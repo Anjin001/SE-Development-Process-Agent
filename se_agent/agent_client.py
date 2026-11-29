@@ -8,14 +8,11 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from .providers import OpenAICompatibleProvider, ProviderError
+from .providers import OpenAICompatibleProvider, ProviderError, open_model_request
 
 from .limits import MODEL_TIMEOUT_SECONDS
 
 CHAT_TIMEOUT_SECONDS = MODEL_TIMEOUT_SECONDS
-
-
-from .limits import MODEL_TIMEOUT_SECONDS
 
 
 class AgentError(RuntimeError):
@@ -100,7 +97,7 @@ class ChatAgent:
             request.add_unredirected_header("Authorization", "Bearer " + self.api_key)
         stage_name = _STAGE_NAMES[stage]
         try:
-            with urlopen(request, timeout=MODEL_TIMEOUT_SECONDS) as response:
+            with open_model_request(request, timeout=MODEL_TIMEOUT_SECONDS, default_open=urlopen) as response:
                 result = (OpenAICompatibleProvider._read_stream(response) if stream
                           else json.loads(response.read()))
         except HTTPError as error:

@@ -8,11 +8,24 @@ from .limits import MODEL_TIMEOUT_SECONDS
 import json
 import os
 import ssl
+from ipaddress import ip_address
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from http.client import HTTPException
 from urllib.parse import urlsplit
+
+
+def open_model_request(request, *, timeout, default_open):
+    host = urlsplit(request.full_url).hostname
+    try:
+        loopback = bool(host and ip_address(host).is_loopback)
+    except ValueError:
+        loopback = host == "localhost"
+    if loopback:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(request, timeout=timeout)
+    return default_open(request, timeout=timeout)
 
 
 class ProviderError(RuntimeError):
@@ -149,7 +162,7 @@ class OpenAICompatibleProvider(Provider):
             timeout = self.timeout
             if stream and (max_output_tokens or 0) > 8192:
                 timeout = max(timeout, 240)
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with open_model_request(request, timeout=timeout, default_open=urllib.request.urlopen) as response:
                 payload = self._read_stream(response) if stream else json.loads(response.read().decode("utf-8"))
         except TimeoutError as exc:
             raise ProviderTimeout(f"{model} 调用超时") from exc

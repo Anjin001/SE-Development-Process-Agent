@@ -37,8 +37,10 @@ class ChatAgentTest(unittest.TestCase):
             response = {"choices": [{"message": {"content": json.dumps({"question": "缺少啥？"})}}]}
             return closing(BytesIO(json.dumps(response).encode()))
 
-        with patch("se_agent.agent_client.urlopen", side_effect=transport):
+        with patch("se_agent.providers.urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = transport
             actual = agent("challenge", {"group_id": "C", "group_prompt": "核对迁移成本"})
+        self.assertEqual(opener.call_args.args[0].proxies, {})
         self.assertEqual(actual, "缺少啥？")
         url, body = calls[0]
         self.assertTrue(url.endswith("/v1/chat/completions"))

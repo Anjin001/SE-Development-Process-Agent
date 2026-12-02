@@ -15,6 +15,17 @@ import re
 from .contracts import InvalidOutput, InvalidReference, PlanCycle
 
 OUTPUT_KINDS = ("git_commit", "text")
+PROFILE_CHECKS = {
+    "cli": {"cli_help"}, "library": {"library_import"},
+    "web": {"web_health"}, "service": {"web_health"},
+    "desktop": {"desktop_window"}, "generic": set(),
+}
+
+
+def task_validation(task):
+    """Validation policy on the primary commit output. Legacy plans have none."""
+    return next((output["validation"] for output in task.get("outputs", [])
+                 if output.get("validation")), {})
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
 
@@ -100,6 +111,7 @@ def _check_outputs(task, task_id, where):
         raise InvalidOutput("任务至少需要一项输出",
                             field=f"{where}.outputs", task_id=task_id)
     seen = set()
+    has_policy = False
     for index, output in enumerate(outputs):
         at = f"{where}.outputs[{index}]"
         if not isinstance(output, dict):
@@ -115,6 +127,18 @@ def _check_outputs(task, task_id, where):
         if kind not in OUTPUT_KINDS:
             raise InvalidOutput("输出类型必须为 git_commit 或 text",
                                 field=f"{at}.kind", task_id=task_id, kind=kind)
+        if "validation" in output:
+            policy = output["validation"]
+            if (has_policy or kind != "git_commit" or not isinstance(policy, dict)
+                    or not isinstance(policy.get("profile"), str)
+                    or policy["profile"] not in PROFILE_CHECKS
+                    or not isinstance(policy.get("checks"), list)
+                    or any(not isinstance(check, str) or check not in PROFILE_CHECKS[policy["profile"]]
+                           for check in policy["checks"])
+                    or len(policy["checks"]) != len(set(policy["checks"]))
+                    or type(policy.get("windows_exe", False)) is not bool):
+                raise InvalidOutput("项目类型或验证项配置无效", field=f"{at}.validation", task_id=task_id)
+            has_policy = True
         path = output.get("path")
         if path is None:
             if kind == "git_commit":

@@ -1,4 +1,5 @@
 """Progress and delivery services for the local workbench."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 from .contracts import InvalidReference, InvalidState
 from .gitcheck import CommitVerifier
+from .team_plan import project_profile, requires_windows_exe
 
 
 class Progress:
@@ -116,7 +118,85 @@ class ProjectDelivery:
     def delivery_name(project_id):
         return "SE-Agent-交付-" + project_id[:8]
 
-    def export(self, project):
+    @staticmethod
+    def windows_delivery_names(markdown):
+        requirement = {"markdown": markdown}
+        if not requires_windows_exe(requirement):
+            return []
+        names = re.findall(r"(?<![A-Za-z0-9_-])[A-Za-z0-9][A-Za-z0-9_-]*\.exe(?![A-Za-z0-9_])", markdown, re.IGNORECASE)
+        return list({name.casefold(): name for name in names}.values()) or (
+            ["ConsoleApp.exe"] if project_profile(requirement) == "cli" else
+            ["MathExamGenerator.exe"] if "计算题" in markdown else ["DesktopApp.exe"])
+
+    @classmethod
+    def _check_windows_delivery(cls, root, markdown, *, expected_commit=None):
+        names = cls.windows_delivery_names(markdown)
+        if not names:
+            return []
+        evidence_name = "acceptance.json"
+        cli = project_profile({"markdown": markdown}) == "cli"
+        required = [*names, "README.md", evidence_name, "build.log", "self-test.log"]
+        if not cli:
+            required += ["gui-verification.md", "gui-test.log"]
+
+        def blocked(message, paths, stage):
+            raise InvalidState(message, failure_code="DELIVERY_EVIDENCE_INVALID",
+                               paths=paths, responsible_stage=stage, directory=str(root))
+
+        def is_present(name):
+            file = root / name
+            return not file.is_symlink() and file.is_file() and file.stat().st_size > 0
+
+        missing_exes = [name for name in names if not is_present(name)]
+        if missing_exes:
+            blocked("交付未完成，缺少实际构建的 EXE：" + "、".join(missing_exes), missing_exes, "build")
+        missing = [name for name in required if not is_present(name)]
+        if missing:
+            blocked("交付未完成，缺少文件：" + "、".join(missing), missing, "verification")
+        try:
+            evidence = json.loads((root / evidence_name).read_text(encoding="utf-8-sig"))
+        except (ValueError, OSError) as error:
+            blocked(f"无法读取验收记录：{error}", [evidence_name], "verification")
+        if (not isinstance(evidence, dict)
+                or not isinstance(evidence.get("build_command"), str) or not evidence["build_command"].strip()
+                or any(type(evidence.get(key)) is not int or evidence[key] != 0
+                       for key in ("build_exit_code", "self_test_exit_code"))
+                or (not cli and evidence.get("gui_verified") is not True)
+                or (cli and evidence.get("binary_probe") != "--help")
+                or not isinstance(evidence.get("sha256"), dict)):
+            blocked("验收记录须包含构建命令、成功退出码、GUI 实跑结果和 EXE SHA-256。",
+                    [evidence_name], "verification")
+        if expected_commit and evidence.get("source_commit") != expected_commit:
+            blocked("构建证据对应的源码与当前验收提交不同，请重新构建。", [evidence_name], "verification")
+        tested_exports = evidence.get("tested_exports")
+        if tested_exports is not None or not cli and ("计算题" in markdown or "试卷" in markdown):
+            export_format = "pdf" if "pdf" in markdown.casefold() else "txt"
+            paths = [f"{label}-exam.{export_format}" for label in ("self-test", "gui-test")]
+            if not isinstance(tested_exports, dict) or set(tested_exports) != set(paths):
+                blocked("验收记录必须包含两次实际导出的试卷。", paths, "verification")
+            for name in paths:
+                if (not is_present(name) or (root / name).stat().st_size > 16 * 1024 * 1024
+                        or hashlib.sha256((root / name).read_bytes()).hexdigest() != tested_exports[name]):
+                    blocked(f"功能验收产物缺失或已变化：{name}", [name], "verification")
+            required.extend(paths)
+        for name in names:
+            digest = hashlib.sha256()
+            with (root / name).open("rb") as binary:
+                if binary.read(2) != b"MZ":
+                    blocked(f"{name} 缺少 Windows 可执行文件标头。", [name], "build")
+                binary.seek(0)
+                for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if evidence["sha256"].get(name) != digest.hexdigest():
+                blocked(f"{name} 的 SHA-256 与验收记录不符。", [name, evidence_name], "verification")
+            if cli:
+                continue
+            gui_record = (root / "gui-verification.md").read_text(encoding="utf-8-sig")
+            if f"SHA-256: {digest.hexdigest()}" not in gui_record.splitlines():
+                blocked(f"{name} 的 GUI 验收记录缺少匹配的 SHA-256。", ["gui-verification.md"], "verification")
+        return required
+
+    def export(self, project, *, require_delivery_evidence=False, expected_commit=None):
         review, planning, run = (project[k] for k in ("review", "planning", "run"))
         target = self.target(review["id"])
         if not target["path"]:
@@ -126,6 +206,8 @@ class ProjectDelivery:
         if root.is_symlink() or root.resolve().parent != parent:
             raise InvalidState("交付目录不能指向其他位置。")
         root.mkdir(exist_ok=True)
+        verified_files = (self._check_windows_delivery(root, review["requirement"]["markdown"], expected_commit=expected_commit)
+                          if require_delivery_evidence else [])
         files = {"requirement.md": review["requirement"]["markdown"]}
         if review["specification"]:
             files["specification.md"] = review["specification"]["markdown"]
@@ -148,7 +230,7 @@ class ProjectDelivery:
                 os.replace(tmp, root / name)
             finally:
                 tmp.unlink(missing_ok=True)
-        return dict(directory=str(root), files=list(files))
+        return dict(directory=str(root), files=[*files, *verified_files])
 
 
 # Only internal choices with a fixed, reversible default may be resolved automatically.

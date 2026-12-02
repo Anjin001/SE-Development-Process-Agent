@@ -195,6 +195,11 @@ CREATE TABLE IF NOT EXISTS attempts (
   FOREIGN KEY (run_id, task_id) REFERENCES run_tasks(run_id, task_id)
 );
 
+CREATE TABLE IF NOT EXISTS attempt_validation (
+  attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
+  checks TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS artifacts (
   id             TEXT NOT NULL,                 -- ART-T2-OUT-01, stable across versions
   run_id         TEXT NOT NULL REFERENCES runs(id),

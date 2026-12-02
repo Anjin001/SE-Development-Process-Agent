@@ -51,10 +51,11 @@ window.createWorkspaceLink = function (hooks) {
     existingProject:()=>state.project, views:stewardViews,
     onJobChange:handleJobChange,
     canContinue:()=>!(state.dirty || isDirty()),
-    openProject: id=>{
+    openProject: (id, taskId)=>{
       if(state.dirty || isDirty()){toast('请先保存当前编辑。');return;}
       state.followSteward=true;
       open(steward.current()?.run_id?'workbench':'task-planner');
+      if(taskId) inspect(taskId);
     },
   });
   const split = value => value.split(/[,，、\s]+/).filter(Boolean);
@@ -633,6 +634,13 @@ window.createWorkspaceLink = function (hooks) {
     container.append(box);
     if (!taskRun) { box.append(text('尚未启动开发。')); return; }
     box.append(text('任务状态：' + (taskLabels[taskRun.state] || taskRun.state)));
+    const trace = taskRun.attempts.at(-1)?.execution_trace || [];
+    if (trace.length) {
+      const details = el('details', null, 'space-y-1 text-xs');
+      details.append(el('summary', '本次模型、经验和检查点', 'cursor-pointer text-indigo-700'));
+      for (const step of trace) details.append(text(executionTraceText(step)));
+      box.append(details);
+    }
     for (const blocker of taskRun.blockers || []) {
       box.append(text('暂未放行 · ' + blocker.ref_id + ' · ' + blocker.message, 'text-xs text-amber-800'));
     }
@@ -706,11 +714,29 @@ window.createWorkspaceLink = function (hooks) {
       box.append(entry);
     }
     if(candidate.length && state.run.state === 'active' && canEdit) {
-      let note=''; field(box,'审核备注','',value=>{note=value;});
+      const isVerification = task.phase === 'verification';
+      const noteKey = 'review-note:'+state.project.id+':'+state.run.id+':'+task.id;
+      let note = state.edits.get(noteKey) || '';
+      field(box,isVerification?'审核备注（必填：实际验证步骤和结果）':'审核备注',note,value=>{
+        note=value; state.edits.set(noteKey,value);
+      });
+      if (state.error) {
+        const feedback = text(state.error,'text-sm p-3 rounded-lg bg-red-50 text-red-700');
+        feedback.setAttribute('role','alert');
+        box.append(feedback);
+      }
+      const submitReview = decision => operate(async()=>{
+        if (isVerification && decision !== 'reject' && !note.trim()) {
+          throw new Error('请记录实际验证的步骤和结果，再批准验收。');
+        }
+        await runAction('review',{task_id:task.id,decision,expected_versions:expected,note,
+          ...(decision==='revise'?{revisions}:{})});
+        state.edits.delete(noteKey);
+      });
       box.append(line(
-        action('批准产物',()=>operate(()=>runAction('review',{task_id:task.id,decision:'approve',expected_versions:expected,note})),true),
-        action('保存修改并批准',()=>operate(()=>runAction('review',{task_id:task.id,decision:'revise',expected_versions:expected,revisions,note}))),
-        action('退回修改',()=>operate(()=>runAction('review',{task_id:task.id,decision:'reject',expected_versions:expected,note})))
+        action('批准产物',()=>submitReview('approve'),true),
+        action('保存修改并批准',()=>submitReview('revise')),
+        action('退回修改',()=>submitReview('reject'))
       ));
     }
     if(task.phase==='verification' && state.run.state==='active' && canEdit &&
@@ -891,12 +917,14 @@ window.createWorkspaceLink = function (hooks) {
     }
   }
   let profiles;
-  function loadProfiles() {
+  function loadProfiles(force = false) {
     const id = state.project?.id;
-    if (profiles && profiles.id === id) return;
-    const view = profiles = {id, agents: [], pending: !!id};
+    const previous = profiles?.id === id ? profiles : null;
+    if (previous && (!force || previous.pending)) return;
+    const view = profiles = previous || {id, agents: [], pending: !!id};
     if (!id) return;
-    get(projectURL('/profiles')).then(data => { view.agents = data.items; })
+    view.pending = true;
+    get(projectURL('/profiles')).then(data => { view.agents = data.items; view.error = null; })
       .catch(error => { view.error = error.message; })
       .finally(() => {
         view.pending = false;
@@ -910,13 +938,15 @@ window.createWorkspaceLink = function (hooks) {
     const saved = await write(projectURL('/profiles'), body);
     if (profiles !== view) return;
     if (!body.id) view.agents.push(saved);
-    else view.agents.find(agent => agent.id === body.id)[body.field] = saved[body.field];
+    else Object.assign(view.agents.find(agent => agent.id === body.id), saved);
+    if (body.field === 'task_role') loadProfiles(true);
   }
 
   let memory;
   const evidenceLabels = {pending:'待验证', simulated:'模拟验证', walkthrough:'方案走查', pilot:'单测验证', production:'真实代码执行'};
   function applyMemory(view, data) {
     view.baseline = data.baseline;
+    view.observations = data.observations || [];
     view.cards = data.items.map(record => {
       const body = record.body;
       return {id:record.id, version:record.version, domain:body.domain, phenomenon:body.problem || '',
@@ -924,16 +954,28 @@ window.createWorkspaceLink = function (hooks) {
         aliases:(body.tags || []).join('、'), cause:body.cause || '', verification:body.pass_condition,
         evidence:body.evidence || '', pubStatus:record.visibility === 'published' ? '已发布' : '草稿',
         evidStatus:evidenceLabels[body.evidence_state] || '待验证', readOnly:record.project !== view.id,
+        managed:body.origin === 'runtime_memory' && record.id.startsWith('EXP-AUTO-'), recoveries:body.recoveries || 0,
         inBaseline:data.baseline?.some(ref => ref.id === record.id && ref.version === record.version)};
     });
   }
 
-  function loadMemory() {
+  function loadMemory(force = false) {
     const id = state.project?.id;
-    if (memory && memory.id === id) return;
-    const view = memory = {id, cards:[], pending:!!id};
+    const previous = memory?.id === id ? memory : null;
+    if (previous && (!force || previous.pending)) return;
+    const view = memory = previous || {id, cards:[], pending:!!id};
     if (!id) return;
-    get(projectURL('/memory')).then(data => applyMemory(view, data))
+    view.pending = true;
+    get(projectURL('/memory')).then(data => {
+      const edits = new Map(view.cards.filter(card => !card.readOnly).map(card => [card.id, card]));
+      applyMemory(view, data);
+      view.cards = view.cards.map(card => {
+        const edited = edits.get(card.id);
+        return edited?.version === card.version ? {...edited, inBaseline:card.inBaseline} : card;
+      });
+      view.cards.unshift(...[...edits.values()].filter(card => card.local));
+      view.error = null;
+    })
       .catch(error => { view.error = error.message; })
       .finally(() => {
         view.pending = false;
@@ -1399,12 +1441,13 @@ window.createWorkspaceLink = function (hooks) {
       const run=await get(projectURL('/runs/'+current.id));
       if(epoch !== currentEpoch || state.run !== current) return;
       const changed = run.revision !== current.revision;
+      const traceChanged = run.latest_event_seq !== current.latest_event_seq;
       if (changed) await readRunDetails(run);
       if(epoch !== currentEpoch || state.run !== current) return;
       state.run=run; state.statusError='';
       const editingForm = document.activeElement?.matches(
         '#panel-details input, #panel-details textarea, #panel-details select, #storage-after-seq');
-      if (changed && !editingForm && ['workbench', 'code-review', 'autogen-resume', 'git-worktree', 'sqlite-store'].includes(state.module)) refresh();
+      if ((changed || traceChanged) && !editingForm && ['workbench', 'code-review', 'autogen-resume', 'git-worktree', 'sqlite-store', 'model-router'].includes(state.module)) refresh();
       else renderStatus();
     }catch(error){state.statusError='状态同步中断，当前画面可能已过时。'; renderStatus();}
     finally{polling=false;}
@@ -1477,8 +1520,11 @@ window.createWorkspaceLink = function (hooks) {
         configure:() => open('task-planner')};
     },
     reviewDashboard, showSteward: container => steward?.show(container),
-    memory: () => memory, updateMemory,
-    profiles: () => profiles,
+    memory: () => memory, updateMemory, refreshMemory: () => loadMemory(true),
+    async recallMemory(phrase) {
+      return (await get(projectURL('/memory?recall=' + encodeURIComponent(phrase)))).items;
+    },
+    profiles: () => profiles, refreshProfiles: () => loadProfiles(true),
     saveProfile,
     modelRouting() {
       return { lowCostModel: state.config?.low_cost_model || '', highCapModel: state.config?.high_capability_model || '',
@@ -1563,13 +1609,27 @@ window.createWorkspaceLink = function (hooks) {
       'task.failed':'任务失败', 'task.retry_requested':'任务重新排队',
       'task.input_required':'等待补充信息', 'task.input_supplied':'已补充信息',
       'artifact.submitted':'提交产物', 'artifact.approved':'审查放行', 'artifact.rejected':'审查退回',
+      'worker.model_requested':'请求模型', 'worker.checkpoint_saved':'保存检查点',
+      'worker.checkpoint_restored':'恢复检查点', 'worker.checkout_prepared':'工作区已准备',
     };
     const names = new Map((plan?.tasks || []).map(task => [task.id, task.title]));
     return events.map(event => ({
       seq: event.seq, actor: labels[event.type] || '运行更新',
       time: event.created_at ? new Date(event.created_at).toLocaleTimeString() : '',
-      text: [names.get(event.task_id) || event.task_id, event.payload?.note ||
+      text: [names.get(event.task_id) || event.task_id, event.type.startsWith('worker.')
+        ? executionTraceText({...event.payload, type:event.type}) : event.payload?.note ||
         event.payload?.error?.message].filter(Boolean).join(' · '),
     }));
+  }
+
+  function executionTraceText(step) {
+    if (step.type === 'worker.checkout_prepared') return step.branch + ' · ' + step.commit.slice(0, 12);
+    if (step.type === 'worker.checkpoint_saved') return '已保存 · ' + step.path;
+    if (step.type === 'worker.checkpoint_restored') return '已恢复 · ' + step.path + ' · 来源 ' + step.from_attempt;
+    const tier = {low_cost:'低成本', high_capability:'高能力'}[step.tier] || step.tier;
+    const profile = step.profile ? step.profile.name + ' ' + step.profile.id + '@v' + step.profile.version : '';
+    const lessons = (step.profile?.applied_lessons || []).map(lesson => '档案经验 ' + lesson.id + '@v' + lesson.version);
+    const cards = (step.experiences || []).map(card => card.id + '@v' + card.version + '（' + card.matched.join('、') + '）');
+    return [step.path, tier, step.model, profile, ...lessons, ...cards].filter(Boolean).join(' · ');
   }
 };

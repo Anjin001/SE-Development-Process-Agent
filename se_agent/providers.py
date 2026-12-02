@@ -4,6 +4,7 @@
 真实链路走 OpenAI 兼容接口；离线场景由 Worker 的模拟链路完成，不经过这里。
 """
 from .limits import MODEL_TIMEOUT_SECONDS
+from .request_metrics import open_observed
 
 import json
 import os
@@ -24,8 +25,8 @@ def open_model_request(request, *, timeout, default_open):
         loopback = host == "localhost"
     if loopback:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        return opener.open(request, timeout=timeout)
-    return default_open(request, timeout=timeout)
+        return open_observed(opener.open, request, timeout)
+    return open_observed(default_open, request, timeout)
 
 
 class ProviderError(RuntimeError):
@@ -34,6 +35,10 @@ class ProviderError(RuntimeError):
 
 class ProviderConnectionError(ProviderError):
     """连接中断，可在当前文件调用内重试。"""
+
+
+class ProviderConfigurationError(ProviderError):
+    """Credentials, endpoint or model must change before generation can proceed."""
 
 
 class ProviderOutputError(ProviderError):
@@ -136,7 +141,7 @@ class OpenAICompatibleProvider(Provider):
 
     def complete(self, model, prompt, system=None, max_output_tokens=None, *, file_output=False):
         if self._api_key is None and not self.api_key:
-            raise ProviderError(f"缺少凭证：请设置环境变量 {self.api_key_env}")
+            raise ProviderConfigurationError(f"缺少凭证：请设置环境变量 {self.api_key_env}")
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": prompt}]
         body = {"model": model, "messages": messages}
@@ -169,7 +174,10 @@ class OpenAICompatibleProvider(Provider):
         except urllib.error.HTTPError as exc:
             status = exc.code
             exc.close()
-            raise ProviderError(f"{model} 的执行接口返回 HTTP {status}") from None
+            failure = (ProviderConfigurationError if status in (401, 403, 404)
+                       else ProviderConnectionError if status in (408, 429) or status >= 500
+                       else ProviderError)
+            raise failure(f"{model} 的执行接口返回 HTTP {status}") from None
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, TimeoutError):
                 raise ProviderTimeout(f"{model} 调用超时") from exc

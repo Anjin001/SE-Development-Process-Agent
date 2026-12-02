@@ -198,7 +198,6 @@
             </button>
             <button type="button" data-module="exp-memory" data-title="领域经验卡库" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="领域经验卡">
               <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">⚡</span><span class="sb-hide-on-collapse">领域经验卡</span></span>
-              <span class="mono text-[10px] text-emerald-600 sb-hide-on-collapse">V1</span>
             </button>
             <button type="button" data-module="model-router" data-title="高低配模型路由" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="高低配模型路由">
               <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">⬡</span><span class="sb-hide-on-collapse">高低配模型路由</span></span>
@@ -214,7 +213,7 @@
           </div>
           <div class="space-y-0.5">
             <button type="button" data-module="autogen-resume" data-title="会话恢复与阶段隔离" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="AutoGen 会话恢复">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">💬</span><span class="sb-hide-on-collapse">AutoGen 会话恢复</span></span>
+              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">💬</span><span class="sb-hide-on-collapse">Worker 检查点恢复</span></span>
             </button>
             <button type="button" data-module="git-worktree" data-title="Git Worktree 沙箱隔离" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="Git Worktree 隔离">
               <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">🌿</span><span class="sb-hide-on-collapse">Git Worktree 隔离</span></span>
@@ -2448,7 +2447,7 @@
           spec: [...task.requirement_ids, ...task.decision_ids, ...task.open_item_ids].join(' · '),
           status: liveStorage.displayStatus(task.id),
           worktree: attempt?.checkout_commit ? 'attempt/' + liveStorage.run.id + '/' + attempt.id : '',
-          writePaths: task.write_paths};
+          writePaths: task.write_paths, trace: attempt?.execution_trace || []};
       });
       const wrap = el('div', undefined, 'max-w-5xl mx-auto space-y-5 text-xs');
 
@@ -2485,6 +2484,13 @@
             return b;
           })()
         );
+        if (liveProfiles) {
+          const refresh = el('button', '刷新档案记录', 'px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700');
+          refresh.type = 'button';
+          refresh.disabled = !liveProfiles.id || liveProfiles.pending;
+          refresh.onclick = () => plannerLink.refreshProfiles();
+          head.append(refresh);
+        }
         card.append(head);
         if (liveProfiles?.error || liveProfiles?.pending || (liveProfiles && !liveProfiles.id)) {
           card.append(el('p', liveProfiles.error || (liveProfiles.pending ? '正在读取数字人档案…' : '请先选择或创建项目。'), 'text-slate-500'));
@@ -2519,7 +2525,47 @@
               }
             };
           }
-          box.append(nameInp, domInp, focusTa, el('div', ag.history, 'text-[11px] text-slate-500 pt-1'));
+          box.append(nameInp, domInp, focusTa);
+          if (liveProfiles) {
+            const role = el('select', undefined, 'w-full border border-slate-300 rounded px-2 py-1 bg-white');
+            role.setAttribute('aria-label', '绑定执行角色');
+            for (const [value, label] of Object.entries({'':'未绑定',plan:'规划',develop:'开发',integrate:'集成',review:'复核与验收',docs:'文档'})) {
+              const option = el('option', label);
+              option.value = value;
+              role.append(option);
+            }
+            role.value = ag.task_role || '';
+            role.onchange = async () => {
+              role.disabled = true;
+              try {
+                await plannerLink.saveProfile({id:ag.id, field:'task_role', value:role.value});
+              } catch (error) {
+                role.value = ag.task_role || '';
+                toast(error.message);
+              } finally {
+                role.disabled = false;
+              }
+            };
+            box.append(role, el('div', '档案版本 V' + (ag.version || 1) + ' · 在下次调用时生效', 'text-slate-500'));
+          }
+          box.append(el('div', ag.history, 'text-[11px] text-slate-500 pt-1'));
+          if (liveProfiles) {
+            const observations = ag.observations || {};
+            box.append(el('p', 'Worker 调用 ' + (ag.worker_calls || 0) + ' 次 · 检查 '
+              + (observations.passed || 0) + ' 项通过 · ' + (observations.failed || 0) + ' 项失败', 'text-slate-600'));
+            const lessons = ag.lessons || [];
+            if (lessons.length) {
+              const learning = el('details', undefined, 'space-y-1 text-slate-600');
+              learning.append(el('summary', '自动学习 · ' + lessons.length + ' 条已验证经验', 'cursor-pointer font-semibold'));
+              for (const lesson of lessons) {
+                learning.append(el('p', lesson.domain + ' · ' + lesson.correction));
+                learning.append(el('p', [lesson.run_id, lesson.task_id, lesson.card_id, lesson.commit_sha.slice(0,12)].join(' · ')));
+              }
+              box.append(learning);
+            } else {
+              box.append(el('p', '自动学习 · 暂无归属于此档案的已验证修复', 'text-slate-500'));
+            }
+          }
           grid.append(box);
         }
         card.append(grid);
@@ -2610,19 +2656,60 @@
           renderAll();
         });
         opGrp.append(addExpBtn, baseBtn, pubAllBtn);
+        if (liveMemory) {
+          const refresh = el('button', '刷新运行记忆', baseBtn.className);
+          refresh.type = 'button';
+          refresh.disabled = !liveMemory.id || liveMemory.pending;
+          refresh.onclick = () => plannerLink.refreshMemory();
+          opGrp.append(refresh);
+        }
         toolRow.append(filterGrp, opGrp);
         topCard.append(toolRow);
         if (busy) topCard.append(el('p', liveMemory.error || (liveMemory.pending ? '正在读取领域经验卡…' : '请先选择或创建项目。'), 'text-slate-500'));
         wrap.append(topCard);
+        if (liveMemory?.id && !busy) {
+          const recent = el('details', undefined, 'bg-white border border-slate-200 rounded-xl p-4 space-y-2');
+          recent.append(el('summary', '项目运行记忆 · 最近 ' + (liveMemory.observations?.length || 0) + ' 条检查记录',
+            'cursor-pointer font-semibold'));
+          for (const row of liveMemory.observations || []) {
+            recent.append(el('p', [row.run_id, row.task_id, row.attempt_id, row.check_id,
+              row.state === 'passed' ? '通过' : '失败', row.commit_sha?.slice(0,12)].filter(Boolean).join(' · '),
+              'text-slate-600 break-all'));
+          }
+          if (!liveMemory.observations?.length) recent.append(el('p', '真实任务产生已核验结果后会自动更新。', 'text-slate-500'));
+          wrap.append(recent);
+        }
 
         // Live Multi-Card Recall & Counter-Example Tester
         const simCard = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-3');
-        simCard.append(el('strong', '实时多卡召回与反例边界测试（自动匹配全部已发布与草稿经验卡）', 'block text-sm text-slate-900'));
+        simCard.append(el('strong', liveMemory ? '预览正式执行会召回的经验卡' : '演示经验卡召回', 'block text-sm text-slate-900'));
         const qInp = el('input', undefined, 'w-full border border-indigo-300 rounded-lg px-3 py-2 bg-indigo-50/20 font-medium');
         qInp.value = memSimQuery;
         qInp.placeholder = '输入讨论问题测试召回，如：仪器周五送修已约怎么办 / 并行修改 router.py 冲突 / Worker 重试重复回报...';
         const resBox = el('div');
+        let recallVersion = 0;
+        let recallTimer;
         function renderRecall() {
+          if (liveMemory) {
+            clearTimeout(recallTimer);
+            const version = ++recallVersion;
+            const phrase = qInp.value.trim();
+            resBox.textContent = !phrase ? '输入任务描述或报错，预览当前基线中的匹配结果。' : busy ? '请先选择项目。' : '正在匹配…';
+            if (!phrase || busy) return;
+            recallTimer = setTimeout(async () => {
+              try {
+                const hits = await plannerLink.recallMemory(phrase);
+                if (version !== recallVersion || !resBox.isConnected) return;
+                resBox.textContent = hits.length ? '' : '当前项目基线没有匹配到可用经验。';
+                for (const card of hits) {
+                  resBox.append(el('p', card.id + '@v' + card.version + ' · ' + card.matched.join('、') + ' · ' + card.correction));
+                }
+              } catch (error) {
+                if (version === recallVersion && resBox.isConnected) resBox.textContent = error.message;
+              }
+            }, 250);
+            return;
+          }
           const isCounter = /改名|名称|不重叠|编号|只读/.test(memSimQuery);
           const hits = [];
           for (const c of cards) {
@@ -2648,6 +2735,8 @@
         const visibleCards = memoryFilterStatus === 'all' ? cards : cards.filter((c) => c.pubStatus === memoryFilterStatus);
         for (const c of visibleCards) {
           const cBox = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-3');
+          if (c.managed) cBox.append(el('p', c.recoveries ? '自动迭代 · 已验证 ' + c.recoveries + ' 次恢复' : '内置检查经验',
+            'font-semibold text-indigo-700'));
           const cTop = el('div', undefined, 'flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5');
           cTop.innerHTML = `
             <div class="flex items-center gap-2">
@@ -2732,14 +2821,14 @@
         const routing = plannerLink?.modelRouting() || modelRouterConfig;
 
         const lowBox = el('label', undefined, 'space-y-1 block');
-        lowBox.append(el('span', '低成本模型配置 · 需求提取 / 独立出案 / 样板代码', 'font-semibold text-slate-700 block'));
+        lowBox.append(el('span', '低成本 Worker 模型 · 常规模块和实现', 'font-semibold text-slate-700 block'));
         const lowInp = el('input', undefined, 'w-full border border-slate-300 rounded-lg px-3 py-2 mono');
         lowInp.value = routing.lowCostModel;
         lowInp.oninput = () => { modelRouterConfig.lowCostModel = lowInp.value; };
         lowBox.append(lowInp);
 
         const highBox = el('label', undefined, 'space-y-1 block');
-        highBox.append(el('span', '高能力模型配置 · 冲突复核 / 方案取舍 / 跨模块排障', 'font-semibold text-slate-700 block'));
+        highBox.append(el('span', '高能力 Worker 模型 · 实现边界和重复故障排查', 'font-semibold text-slate-700 block'));
         const highInp = el('input', undefined, 'w-full border border-slate-300 rounded-lg px-3 py-2 mono');
         highInp.value = routing.highCapModel;
         highInp.oninput = () => { modelRouterConfig.highCapModel = highInp.value; };
@@ -2824,6 +2913,12 @@
           api.onclick = () => plannerLink.showModelSettings();
           card.append(api);
         }
+        if (liveStorage) {
+          const recentRoutes = liveTasks.flatMap(t => t.trace.filter(step => step.type === 'worker.model_requested')
+            .slice(-3).map(step => [t.id, step.executor, step.tier === 'high_capability' ? '高能力' : '低成本', step.model].join(' · ')));
+          card.append(el('p', lowInp.value === highInp.value ? '两档目前使用同一模型。' : '两档模型已分别配置。', 'text-slate-600'));
+          for (const route of [...new Set(recentRoutes)]) card.append(el('p', route, 'text-slate-600'));
+        }
         wrap.append(card);
 
       } else if (activeModule === 'autogen-resume') {
@@ -2831,10 +2926,9 @@
         const card = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-5 space-y-4 shadow-2xs');
         card.innerHTML = `
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <strong class="text-sm text-slate-900">${escapeHtml(caseTitle)} · AutoGen 0.2 会话恢复与阶段隔离</strong>
-            <span class="mono text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded font-semibold">GroupChatManager.resume</span>
+            <strong class="text-sm text-slate-900">${escapeHtml(caseTitle)} · Worker 检查点恢复</strong>
           </div>
-          <p class="text-slate-500">Worker 中断时保留最后检查点，恢复前先对账工作区与已有提交，避免重复修改代码。</p>
+          <p class="text-slate-500">Worker 中断后，输入、模型和工作区一致时，从最近已校验的文件或步骤恢复。中断的模型请求会重新执行。</p>
         `;
         const list = el('div', undefined, 'space-y-2');
         for (const t of tasks) {
@@ -2848,6 +2942,12 @@
             el('div', undefined, 'flex items-center gap-1.5')
           );
           row.children[0].innerHTML = `<div class="font-semibold text-slate-800"><span class="mono text-indigo-600 mr-1.5">${escapeHtml(t.id)}</span>${escapeHtml(t.name)}</div><div class="mono text-[11px] text-slate-500">角色：${escapeHtml(t.owner)} · 会话状态：${escapeHtml(sState)} · 隔离上下文：${escapeHtml(t.spec)}</div>`;
+          if (liveStorage) {
+            const latest = t.trace.filter(step => step.type !== 'worker.model_requested').at(-1);
+            if (latest) row.children[0].append(el('p',
+              [latest.executor, latest.from_attempt ? '已恢复 ' + latest.path + '（来自 ' + latest.from_attempt + '）' : '已保存 ' + latest.path].join(' · '),
+              'text-slate-600'));
+          }
           const btnInt = el('button', liveStorage ? '查看执行记录' : '模拟中断', 'px-2.5 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold text-[11px]');
           btnInt.type = 'button';
           btnInt.addEventListener('click', () => {

@@ -1,9 +1,25 @@
 import unittest
 
-from se_agent.intake import build_snapshot, extract_items, generate_draft, run_group
+from se_agent.intake import DraftValidationError, _mock_agent, build_snapshot, extract_items, generate_draft, run_group
 
 
 class IntakeRaceTest(unittest.TestCase):
+    def test_repairs_only_draft_and_stops_after_three_corrections(self):
+        calls = []
+
+        def agent(stage, context):
+            calls.append(stage)
+            result = _mock_agent(stage, context)
+            if stage == "draft":
+                if "previous_draft" in context:
+                    self.assertIn("REQ-99", context["validation_error"])
+                result["claims"][0]["requirement_ids"] = ["REQ-99"]
+            return result
+
+        with self.assertRaisesRegex(DraftValidationError, "REQ-99"):
+            run_group(self.requirement, "A", agent=agent, repair_draft=True)
+        self.assertEqual(calls, ["idea", "idea", "challenge", "draft", "draft", "draft", "draft"])
+
     def setUp(self):
         self.markdown = "\n# 设备\n- 停用设备显示状态\n- 已有预约怎么办？\n\n```md\n# 示例，不是需求\n```"
         self.requirement = build_snapshot(self.markdown, "REQSET-01", 2)

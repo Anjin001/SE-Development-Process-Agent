@@ -11,6 +11,27 @@ from se_agent.synthesis_preview import PreviewError, PreviewStore, make_preview_
 
 
 class PreviewStoreTest(unittest.TestCase):
+    def test_invalid_model_proposal_recovers_without_rerunning_evaluations(self):
+        calls = []
+
+        def agent(action, context):
+            calls.append(action)
+            result = synthesis.mock_agent(action, context)
+            if action == "synthesize":
+                result["decisions"] = []
+                result["open_items"] = []
+            return result
+
+        store = PreviewStore(agent=agent)
+        project = store.create(handoff())
+        evaluated = store.change(project["id"], "evaluate", {})
+        calls.clear()
+        merged = store.change(project["id"], "propose", {"selection": "merge", "expected_version": 0})
+        specification = merged["specification"]
+        synthesis.validate_proposal(project["requirement"], project["drafts"], specification)
+        self.assertEqual(merged["evaluations"], evaluated["evaluations"])
+        self.assertEqual(calls, ["synthesize"])
+
     def setUp(self):
         self.store = PreviewStore()
         self.project = self.store.create(handoff())

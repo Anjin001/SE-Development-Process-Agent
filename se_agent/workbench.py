@@ -197,11 +197,19 @@ class Handler(WorkbenchHandler):
                         result = workspace.project(project_id)
                     elif suffix == "profiles":
                         result = dict(items=workspace.profiles(project_id))
+                    elif suffix == "memory" and "recall" in query:
+                        phrase = query["recall"][0]
+                        if len(phrase) > 4000:
+                            raise InvalidReference("召回文本最多 4000 字")
+                        result = dict(items=workspace.execution_context(
+                            project_id, None, phrase, "execution")["experiences"])
                     elif suffix == "memory":
                         terms = query.get("terms", [""])[0].replace("，", ",").split(",")
+                        observations = workspace.memory_observations(project_id)
                         result = dict(items=workspace.experiences(
                             project_id, [term.strip() for term in terms if term.strip()],
-                            query.get("domain", [""])[0]), baseline=workspace.experience_baseline(project_id))
+                            query.get("domain", [""])[0]), baseline=workspace.experience_baseline(project_id),
+                                      observations=observations)
                     elif suffix == "memory/records":
                         result = dict(items=workspace.database.memory.list_records(
                             project_id, workspace.actor, "retrospective"))

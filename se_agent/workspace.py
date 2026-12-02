@@ -3,6 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from math import isfinite
 from .model_router import ModelRouter
+from .request_metrics import initialize as initialize_metrics, observe_requests
+from .execution_context import PROFILE_ROLES, WorkerSession, initialize as initialize_checkpoints
+from .runtime_memory import RuntimeMemory
 from .limits import WORKER_LEASE_SECONDS
 
 import json
@@ -12,7 +15,7 @@ from uuid import uuid4
 
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound, VersionConflict
 from .planner import decompose_tasks, render_plan_markdown
-from .team_plan import fallback_modules, team_tasks
+from .team_plan import fallback_modules, profile_support_issue, project_profile, required_desktop_outputs, team_tasks
 from .synthesis_preview import PreviewError, PreviewStore
 from .worker import Worker, build_worker
 from .workspace_experience import Progress, ProjectDelivery
@@ -49,13 +52,31 @@ class ProjectReviews(PreviewStore):
                     {"id": record["id"], "version": record["version"]}
                     for record in self.database.memory.list_records(project_id, "lead-local", "retrospective", kind="experience", limit=1000)
                     if record["visibility"] == "published"])
+                if self.database.runtime_memory:
+                    self.database.runtime_memory.seed_profiles(project_id)
                 self._persist(project_id)
         except Exception:
             self.projects.pop(project_id, None)
             raise
         return result
 
+    def _save_evaluations(self, project, evaluations):
+        previous = project["evaluations"]
+        checkpoint = project.get("evaluation_checkpoint")
+        super()._save_evaluations(project, evaluations)
+        try:
+            self._persist(project["id"])
+        except Exception:
+            project["evaluations"] = previous
+            if checkpoint is None:
+                project.pop("evaluation_checkpoint", None)
+            else:
+                project["evaluation_checkpoint"] = checkpoint
+            raise
+
     def change(self, project_id, action, payload, progress=None, actor="human"):
+        if action == "evaluate" and actor == "steward":
+            return super().change(project_id, action, payload, progress=progress, actor=actor)
         previous = deepcopy(self.get(project_id))
         try:
             result = super().change(project_id, action, payload, progress=progress, actor=actor)
@@ -109,7 +130,8 @@ class ProjectPlans:
                 self.database.save_spec(project_id, adapted)
             modules = fallback_modules(requirement["items"])
             # A single input paragraph can describe several independent product behaviours.
-            if len(requirement["items"]) == 1 and len(modules)>1:
+            if not profile_support_issue(requirement) and (
+                    project_profile(requirement) != "generic" or len(requirement["items"]) == 1 and len(modules) > 1):
                 tasks = team_tasks(review,modules)
             else:
                 tasks = decompose_tasks(dict(spec, requirement_items=requirement["items"]))
@@ -147,6 +169,12 @@ class ProjectPlans:
                 row.setdefault("outputs", [dict(id="OUT-01", kind="text", path=path)])
                 row.setdefault("completion_condition", "按关联需求检查任务产物。")
             rows.append(row)
+        if project_profile(review["requirement"]) == "desktop" and not profile_support_issue(review["requirement"]):
+            paths = {output.get("path") for row in rows for output in row.get("outputs", [])
+                     if isinstance(output, dict)}
+            missing = required_desktop_outputs(review["requirement"]) - paths
+            if missing:
+                raise InvalidReference("桌面计划缺少必需产物：" + "、".join(sorted(missing)))
         with self.database.tx():
             saved = self.database.patch_plan(review["id"], plan["id"], expected_version,
                                              max_parallel=max_parallel, tasks=rows)
@@ -160,6 +188,7 @@ class Dispatch:
         self.database = database
         self.worker = worker or build_worker()
         self.delivery = None
+        self.execution_context = None
         self.progress = Progress()
         self.busy = set()
         self.lock = threading.Lock()
@@ -217,13 +246,18 @@ class Dispatch:
 
     def _execute(self, run_id, request, worker):
         try:
-            if type(worker) is Worker:
-                def milestone(label, seconds=0):
-                    self.database.renew(run_id, request["attempt_id"], "workspace-worker", lease_seconds=WORKER_LEASE_SECONDS)
-                    self.progress.record(request["attempt_id"], label, seconds)
-                result = worker.execute(request, progress=milestone)
-            else:
-                result = worker.execute(request)
+            stage = "worker_repair" if request.get("retry_feedback") or request.get("upstream_rework") else "worker_generate"
+            with observe_requests(self.database, run_id, stage, request["attempt_id"]):
+                if type(worker) is Worker:
+                    def milestone(label, seconds=0):
+                        self.database.renew(run_id, request["attempt_id"], "workspace-worker", lease_seconds=WORKER_LEASE_SECONDS)
+                        self.progress.record(request["attempt_id"], label, seconds)
+                    context = self.execution_context(request["project_id"], request["task"]["role"], request) if self.execution_context else {}
+                    session = WorkerSession(self.database, run_id, request["attempt_id"],
+                                            getattr(worker.executor, "name", type(worker.executor).__name__))
+                    result = worker.execute(dict(request, **context), progress=milestone, session=session)
+                else:
+                    result = worker.execute(request)
         except Exception as exc:
             result = dict(attempt_id=request["attempt_id"], status="failed", artifacts=[],
                           error=dict(code="EXECUTION_FAILED", message=str(exc), retryable=True, details={}),
@@ -256,16 +290,20 @@ class Dispatch:
 class Workspace:
     def __init__(self, database, reviews, worker=None):
         self.database = database
+        initialize_metrics(database.db)
+        initialize_checkpoints(database.db)
         self.reviews = reviews
         self.plans = ProjectPlans(database)
         self.delivery = ProjectDelivery(database)
         database.verifier_for = self.delivery.verifier
-        self.dispatch = Dispatch(database, worker)
-        self.dispatch.delivery = self.delivery
         self.actor = "lead-local"
         database.db.execute("""CREATE TABLE IF NOT EXISTS workspace_profiles (
             project_id TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
             PRIMARY KEY(project_id, id))""")
+        self.runtime_memory = database.runtime_memory = RuntimeMemory(database)
+        self.dispatch = Dispatch(database, worker)
+        self.dispatch.delivery = self.delivery
+        self.dispatch.execution_context = self.worker_context
 
     def projects(self):
         return [{"id": p["id"], "title": p["requirement"]["items"][0]["title"],
@@ -345,6 +383,16 @@ class Workspace:
         snapshot = self.database.snapshot(run_id)
         if snapshot["project_id"] != project_id:
             raise NotFound("运行不属于该项目")
+        latest = {task["attempts"][-1]["id"]: task["attempts"][-1]
+                  for task in snapshot["tasks"].values() if task["attempts"]}
+        for row in self.database.db.execute(
+                "SELECT attempt_id,type,payload FROM events WHERE run_id=?"
+                " AND type IN ('worker.model_requested','worker.checkpoint_saved','worker.checkpoint_restored')"
+                " ORDER BY seq", (run_id,)):
+            attempt = latest.get(row["attempt_id"])
+            if attempt is not None:
+                entries = attempt.setdefault("execution_trace", [])
+                entries.append(dict(type=row["type"], **json.loads(row["payload"])))
         for task in snapshot["tasks"].values():
             attempts = task["attempts"]
             if attempts and task["state"] == "running":
@@ -480,9 +528,47 @@ class Workspace:
 
     def profiles(self, project_id):
         self.reviews.get(project_id)
-        rows = self.database.db.execute(
-            "SELECT payload FROM workspace_profiles WHERE project_id=? ORDER BY rowid", (project_id,))
-        return [json.loads(row["payload"]) for row in rows]
+        with self.database._lock:
+            self.runtime_memory.seed_profiles(project_id)
+            stats = self.runtime_memory.profile_stats(project_id)
+            calls = self.runtime_memory.profile_calls(project_id)
+            lessons = self.runtime_memory.profile_lessons(project_id)
+            rows = self.database.db.execute(
+                "SELECT id,payload FROM workspace_profiles WHERE project_id=? ORDER BY rowid", (project_id,))
+            return [dict(json.loads(row["payload"]), observations=stats.get(row["id"], {}),
+                         worker_calls=calls.get(row["id"], 0), lessons=lessons.get(row["id"], []))
+                    for row in rows]
+
+    def execution_context(self, project_id, role, text, stage):
+        with self.database._lock:
+            self.reviews.get(project_id)
+            self.runtime_memory.seed_profiles(project_id)
+            row = self.database.db.execute(
+                "SELECT payload FROM workspace_profiles WHERE project_id=?"
+                " AND json_extract(payload,'$.task_role')=? ORDER BY rowid LIMIT 1",
+                (project_id, role)).fetchone() if role else None
+            selected = json.loads(row["payload"]) if row else None
+            profile = ({key: str(selected.get(key, ""))[:750] for key in ("id", "name", "domain", "focus")}
+                       | {"role": role, "version": selected.get("version", 1)}) if selected else None
+            self.runtime_memory.update_baseline(project_id, self.actor)
+            cards = self.database.memory.execution_experiences(project_id, self.actor, text, stage)
+            if profile and cards:
+                by_id = {card["id"]: card for card in cards}
+                lessons = self.runtime_memory.profile_lessons(project_id).get(profile["id"], [])
+                profile["applied_lessons"] = [
+                    {"id": lesson["card_id"], "version": by_id[lesson["card_id"]]["version"],
+                     "local_recoveries": lesson["recoveries"], "correction": lesson["correction"]}
+                    for lesson in lessons if lesson["card_id"] in by_id
+                ]
+            return dict(profile=profile, experiences=cards)
+
+    def worker_context(self, project_id, role, request):
+        task = request["task"]
+        spec = request.get("spec_context") or {}
+        feedback = [request.get("retry_feedback", ""), request.get("upstream_rework", {}).get("feedback", "")]
+        text = "\n".join([task["title"], task.get("completion_condition", ""), *task.get("write_paths", []),
+                          *(r.get("text", "") for r in spec.get("requirements", [])), *feedback])
+        return self.execution_context(project_id, role, text, "execution")
 
     def save_profile(self, project_id, body):
         project = self.reviews.get(project_id)
@@ -491,6 +577,7 @@ class Workspace:
             if "id" not in body:
                 title = project["requirement"]["items"][0]["title"]
                 profile = dict(id=f"AG-{len(profiles) + 1:02}", name="安全与权限审计专家", role="交叉评审员",
+                               task_role="", version=1,
                                domain="RBAC 权限隔离、接口鉴权", focus="检查管理员接口越权与跨组数据泄露",
                                history=f"新增数字人角色，已绑定「{title}」基线")
                 db.execute("INSERT INTO workspace_profiles VALUES(?,?,?)",
@@ -500,9 +587,27 @@ class Workspace:
             if profile is None:
                 raise NotFound("数字人档案不存在")
             field, value = body.get("field"), body.get("value")
-            if field not in ("name", "domain", "focus") or not isinstance(value, str) or len(value) > 10000:
+            if field not in ("name", "domain", "focus", "task_role") or not isinstance(value, str) or len(value) > 10000:
                 raise InvalidReference("数字人档案字段或内容不合法")
+            if field == "task_role":
+                if value and value not in PROFILE_ROLES:
+                    raise InvalidReference("未知执行角色")
+                binding = next((p for p in profiles if value and p["id"] != profile["id"]
+                                and p.get("task_role") == value), None)
+                if binding:
+                    if binding["id"] != f"DEFAULT-{value}":
+                        raise InvalidReference("该角色已有自定义档案，请先解除原绑定")
+                    binding.update(task_role="", version=binding["version"] + 1)
+                    for key in ("observations", "worker_calls", "lessons"):
+                        binding.pop(key, None)
+                    db.execute("UPDATE workspace_profiles SET payload=? WHERE project_id=? AND id=?",
+                               (json.dumps(binding, ensure_ascii=False), project_id, binding["id"]))
+            if profile.get(field, "") == value:
+                return profile
             profile[field] = value
+            profile["version"] = profile.get("version", 1) + 1
+            for key in ("observations", "worker_calls", "lessons"):
+                profile.pop(key, None)
             db.execute("UPDATE workspace_profiles SET payload=? WHERE project_id=? AND id=?",
                        (json.dumps(profile, ensure_ascii=False), project_id, profile["id"]))
             return profile
@@ -515,17 +620,25 @@ class Workspace:
 
     def experience_baseline(self, project_id):
         self.reviews.get(project_id)
+        self.runtime_memory.update_baseline(project_id, self.actor)
         row = self.database.db.execute("SELECT refs FROM dm_baselines WHERE project=?", (project_id,)).fetchone()
         return json.loads(row["refs"]) if row else None
+
+    def memory_observations(self, project_id):
+        self.reviews.get(project_id)
+        with self.database._lock:
+            self.runtime_memory.backfill(project_id)
+            return self.runtime_memory.observations(project_id)
 
     def refresh_baseline(self, project_id):
         self.reviews.get(project_id)
         memory = self.database.memory
-        refs = [{"id": row["id"], "version": row["version"]}
-                for row in memory.list_records(project_id, self.actor, "retrospective", kind="experience", limit=1000)
-                if row["visibility"] == "published"]
-        self.database.db.execute("DELETE FROM dm_baselines WHERE project=?", (project_id,))
-        memory.freeze_baseline(project_id, self.actor, refs)
+        with self.database.tx() as db:
+            refs = [{"id": row["id"], "version": row["version"]}
+                    for row in memory.list_records(project_id, self.actor, "retrospective", kind="experience", limit=1000)
+                    if row["visibility"] == "published"]
+            db.execute("DELETE FROM dm_baselines WHERE project=?", (project_id,))
+            memory.freeze_baseline(project_id, self.actor, refs)
         return {"refs": refs}
 
     def record_experience(self, project_id, body):

@@ -2,6 +2,10 @@
 import re
 
 from .plan_rules import _find_cycle
+from .project_profile import (
+    exam_export_format, is_windows_desktop, profile_support_issue, project_profile,
+    requires_windows_exe, static_site,
+)
 
 
 FEATURES = (
@@ -82,11 +86,30 @@ def validate_modules(value, requirements, minimum):
     return modules
 
 
+def required_desktop_outputs(requirement):
+    required = {"app/gui.py", "desktop_main.py", "tests/test_desktop.py", "README.md"}
+    export_format = exam_export_format(requirement)
+    if export_format:
+        required.update({"app/engine.py", f"app/export_{export_format}.py", "docs/build.md"})
+    return required
+
+
 def team_tasks(review, modules):
     spec = review["specification"]
-    requirements = [item["id"] for item in review["requirement"]["items"]]
-    def task(id_,title,phase,role,refs,depends,paths,estimate,completion,review_required):
+    requirement = review["requirement"]
+    requirements = [item["id"] for item in requirement["items"]]
+    profile = project_profile(requirement)
+    windows_exe = requires_windows_exe(requirement)
+    issue = profile_support_issue(requirement)
+    if issue:
+        from .contracts import InvalidState
+        raise InvalidState(issue, failure_code="PROJECT_PROFILE_UNSUPPORTED")
+
+    def task(id_,title,phase,role,refs,depends,paths,estimate,completion,review_required,checks=()):
         outputs = [dict(id=f"OUT-{i:02}",kind=kind,path=path) for i,(path,kind) in enumerate(paths,1)]
+        outputs[0]["validation"] = {"profile": profile, "checks": list(checks)}
+        if windows_exe:
+            outputs[0]["validation"]["windows_exe"] = True
         return dict(id=id_,title=title,phase=phase,role=role,requirement_ids=refs,depends_on=depends,
                     decision_ids=[d["id"] for d in spec["decisions"] if set(d["requirement_ids"])&set(refs)],
                     open_item_ids=[o["id"] for o in spec["open_items"] if o["blocking"]
@@ -96,6 +119,50 @@ def team_tasks(review, modules):
                     completion_condition=completion,review_required=review_required)
     def git(*paths):
         return [(path,"git_commit") for path in paths]
+
+    export_format = exam_export_format(requirement)
+    if export_format:
+        pdf = export_format == "pdf"
+        export_path = "app/export_pdf.py" if pdf else "app/export_txt.py"
+        desktop = [
+            ("出题与答案", "development", "develop", [], ("app/engine.py",), "用 Python 函数实现需求中的出题规则与答案计算。"),
+            ("试卷导出", "development", "develop", ["T1"], (export_path,),
+             "实现 create_pdf_file(filename, questions)，用 ReportLab 导出实际题目，从 Windows Fonts 注册中文字体，标题居中并适合打印。"
+             "可依次尝试黑体、微软雅黑和宋体，全部不可用时报告实际路径。禁止使用模拟字体。" if pdf else "实现 UTF-8 试卷和答案分别导出。"),
+            ("Tkinter 界面", "development", "develop", ["T1", "T2"], ("app/gui.py",),
+             "提供 create_ui(root)，组装窗口并返回控件或控制对象。入口负责启动事件循环。"
+             "按钮调用出题与导出函数，实现预览和保存。"),
+            ("桌面入口", "integration", "integrate", ["T3"], ("desktop_main.py",),
+             "双击进入窗口。--self-test 实际运行核心功能并检查真实导出文件。"
+             "--gui-test 创建可见 Tk 窗口，用真实按钮回调执行生成、预览和保存，核对结果后退出。"
+             f"若已设置 SE_AGENT_TEST_OUTPUT_DIR，两种测试均须通过实际导出功能在该目录保存 exam.{'pdf' if pdf else 'txt'}，"
+             "GUI 测试必须走正式保存回调，可注入测试保存路径。"
+             "两种测试失败均须返回非零退出码，禁止只打印通过。"),
+            ("Windows 打包准备", "integration", "integrate", ["T4"], ("docs/build.md",), "记录从 desktop_main.py 构建 EXE 的命令和预期输出路径。构建结果、哈希与大小由验收时的实际文件提供。"),
+            ("打包程序实跑验收", "verification", "review", ["T5"], ("tests/test_desktop.py",), "编写覆盖入口、自测和试卷导出的可运行测试。工作台从该提交构建 EXE、运行自测和 GUI 检查并记录实际产物哈希。"),
+            ("整理交付", "documentation", "docs", ["T6"], ("README.md",), "说明双击启动和导出方式，列明 EXE 与验收记录。"),
+        ]
+        return [task(f"T{number}", title, phase, role, requirements, depends, git(*paths),
+                     600, completion, True, ("desktop_window",) if "desktop_main.py" in paths else ())
+                for number, (title, phase, role, depends, paths, completion) in enumerate(desktop, 1)]
+
+    if static_site(requirement):
+        return [
+            task("T1", "实现静态页面与交互", "development", "develop", requirements, [],
+                 git("web/index.html", "web/view.css", "web/view.mjs"), 600,
+                 "以 web/index.html 为入口，用相对路径加载页面资源。业务逻辑从 view.mjs 导出以便测试。", True),
+            task("T2", "验证静态资源与用户操作", "verification", "review", requirements, ["T1"],
+                 git("tests/site.test.mjs"), 300,
+                 "用 node:test 核对 HTML 引用的实际资源及用户操作结果，并覆盖错误输入。", True),
+            task("T3", "整理站点使用说明", "documentation", "docs", requirements, ["T2"],
+                 git("README.md"), 180, "写明静态目录的预览方式、测试命令和验收结果。", True),
+        ]
+
+    # Older unqualified product briefs with UI work packages retain the team Web flow.
+    web_team = profile in ("web", "service") or (
+        profile == "generic" and any(m["kind"] == "web" for m in modules))
+    if not web_team:
+        return _application_tasks(profile, windows_exe, requirements, modules, task, git)
 
     owner_notes = "；".join(f"{m['slug']}：{m['scope']}" for m in modules)
     tasks = [task("T1","技术交接：定接口、数据结构和分支边界","planning","plan",requirements,[],
@@ -123,10 +190,13 @@ def team_tasks(review, modules):
         tasks.append(task(task_ids[slug],module["title"],"development","develop",module["requirement_ids"],
             ["T1", *(task_ids[key] for key in inputs)],files,module.get("minutes",15)*60,completion,True))
     tasks.append(task(f"T{len(tasks)+1}","合并功能分支并组装交付入口","integration","integrate",
-        requirements,[t["id"] for t in tasks],
-        git("app/main.py","web/index.html"),720,
+            requirements,[t["id"] for t in tasks],
+        git("app/main.py") if profile == "service" else git("app/main.py","web/index.html"),720,
         "组装启动入口，按实际文件导入并注册每个模块。逐项对照前端调用与已注册的后端路由，"
-        "包括 HTTP 方法和路径。发现缺失接口或鉴权、字段不一致时列出对应文件和负责模块。",True))
+        "包括 HTTP 方法和路径。发现缺失接口或鉴权、字段不一致时列出对应文件和负责模块。"
+        + ("以 python -m app.main 启动，监听环境变量 PORT 指定的端口，GET /health 成功返回 2xx。"
+           if profile in ("web", "service") else ""), True,
+        ("web_health",) if profile in ("web", "service") else ()))
     integration_id = tasks[-1]["id"]
     tasks.append(task(f"T{len(tasks)+1}","编写端到端验收与回归用例","verification","review",
         requirements,[integration_id],git("tests/test_integration.py")+[("docs/verification.md","text")],600,
@@ -136,6 +206,59 @@ def team_tasks(review, modules):
         requirements,[tasks[-1]["id"]],git("README.md")+[("docs/delivery.md","text")],300,
         "以实际代码和验收记录编写安装、启动、测试命令，列出尚待验证或修复的功能。"
         "交付清单引用实际提交；禁止声称未执行的测试已经通过。",True))
+    return tasks
+
+
+def _application_tasks(profile, windows_exe, requirements, modules, task, git):
+    """Use the package's public surface to choose the integration and acceptance work."""
+    tasks = []
+    by_slug = {m["slug"]: f"T{i}" for i, m in enumerate(modules, 1)}
+    for m in modules:
+        path = f"app/features/{m['slug']}.py"
+        deps = [by_slug[key] for key in m.get("inputs_from", {})]
+        tasks.append(task(by_slug[m["slug"]], m["title"], "development", "develop",
+                          m["requirement_ids"], deps, git(path), m.get("minutes", 10) * 60,
+                          f"{m['scope']}。提供可直接调用的 Python 接口，公开函数写明输入、返回值和失败条件。", True))
+
+    def append(title, phase, role, deps, paths, condition, checks=()):
+        item = task(f"T{len(tasks) + 1}", title, phase, role, requirements, deps,
+                    git(*paths), 420, condition, True, checks)
+        tasks.append(item)
+        return item["id"]
+
+    deps = list(by_slug.values())
+    if profile == "desktop":
+        ui = append("连接桌面界面与业务操作", "development", "develop", deps, ["app/gui.py"],
+                    "提供 create_ui(root) 并返回窗口控制对象；按规格将控件连接到业务模块，入口负责事件循环。")
+        entry = append("组装桌面入口", "integration", "integrate", [ui], ["desktop_main.py"],
+                       "python desktop_main.py 打开正式窗口。--self-test 通过正式模块验证业务结果，"
+                       "--gui-test 启动真实窗口，触发规格中的关键操作、核对结果并关闭窗口。失败返回非零退出码。",
+                       ["desktop_window"])
+        test_path = "tests/test_desktop.py"
+        test_condition = "用 unittest 执行入口的自测并核对结果，覆盖 GUI 操作和用户要求保存的真实文件。"
+    elif profile == "cli":
+        entry = append("组装命令行入口", "integration", "integrate", deps, ["app/cli.py"],
+                       "用 python -m app.cli 运行。--help 成功退出并显示帮助。"
+                       "通过参数或标准输入执行业务，将结果写到标准输出或约定文件，错误输入返回非零退出码。",
+                       ["cli_help"])
+        test_path = "tests/test_cli.py"
+        test_condition = "用 unittest 以子进程运行 python -m app.cli，检查有效示例的输出、错误参数的退出码和要求的输出文件。"
+    elif profile == "library":
+        entry = append("发布可导入的公共接口", "integration", "integrate", deps, ["app/__init__.py"],
+                       "在包入口导出已实现的函数或类型。import app 可直接完成，不启动服务或等待输入。",
+                       ["library_import"])
+        test_path = "tests/test_public_api.py"
+        test_condition = "用 unittest 从 app 导入真实公共接口，以已确认的输入核对返回值、异常和边界情况。"
+    else:
+        entry = append("集成需求指定的使用入口", "integration", "integrate", deps, ["app/main.py"],
+                       "连接已实现的业务接口。根据确认规格提供实际可调用的入口，并记录具体调用方式和输入。")
+        test_path = "tests/test_integration.py"
+        test_condition = "以 unittest 通过正式入口运行至少一个主要业务场景及一个失败场景，并检查实际返回值或产物。"
+    verified = append("核验主要使用场景", "verification", "review", [entry], [test_path], test_condition)
+    docs = "记录与代码一致的使用示例、验证命令与实测结果。"
+    if windows_exe:
+        docs += "注明 Windows 打包入口与实际交付的 EXE，实测大小和哈希引用工作台构建记录。"
+    append("整理使用与交付说明", "documentation", "docs", [verified], ["README.md"], docs)
     return tasks
 
 
@@ -161,9 +284,10 @@ def repair_tasks(tasks, proposal):
             raise ValueError(f"{id_} 的依赖无效")
         if task["phase"] in ("planning", "integration", "verification", "documentation") and deps != task["depends_on"]:
             raise ValueError(f"{id_} 的阶段门禁依赖不可移除或替换")
-        if task["phase"] == "development" and (
-                "T1" not in deps or any(by_id[dep]["phase"] not in ("planning", "development") for dep in deps)):
-            raise ValueError(f"{id_} 必须保留技术交接，只能依赖交接或开发任务")
+        if task["phase"] == "development":
+            handoffs = {dep for dep in task["depends_on"] if by_id[dep]["phase"] == "planning"}
+            if not handoffs.issubset(deps) or any(by_id[dep]["phase"] not in ("planning", "development") for dep in deps):
+                raise ValueError(f"{id_} 必须保留已有技术交接，只能依赖交接或开发任务")
         task.update(completion_condition=condition.strip(), depends_on=deps)
     revised = list(by_id.values())
     cycle = _find_cycle(revised, list(by_id))

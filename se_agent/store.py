@@ -14,6 +14,8 @@ Concurrency rules that matter here:
     comparison is by path segment so ``app`` does not collide with ``app2``.
 """
 import json
+import hashlib
+import re
 import sqlite3
 
 from .api_contract import service_units
@@ -70,6 +72,7 @@ class Store:
         self.db.executescript(SCHEMA.read_text(encoding="utf-8"))
         from .domain_memory import DomainMemory
         self.memory = DomainMemory(store=self)
+        self.runtime_memory = None
 
     def close(self):
         self.db.close()
@@ -537,19 +540,9 @@ class Store:
         supplied = {row["item_id"]: row["value"] for row in db.execute(
             "SELECT item_id, value FROM input_submissions WHERE run_id=? AND task_id=?",
             (run["id"], task["id"]))}
-        retry_feedback = ""
-        previous = db.execute(
-            "SELECT state,error FROM attempts WHERE run_id=? AND task_id=? AND id<>? ORDER BY number DESC LIMIT 1",
-            (run["id"],task["id"],attempt_id)).fetchone()
-        if previous:
-            if previous["state"] == "failed":
-                detail = _load(previous["error"], {})
-                retry_feedback = detail.get("message","") if isinstance(detail,dict) else str(detail)
-            else:
-                review = db.execute(
-                    "SELECT note FROM review_records WHERE run_id=? AND task_id=? AND decision='reject' ORDER BY rowid DESC LIMIT 1",
-                    (run["id"],task["id"])).fetchone()
-                retry_feedback = review["note"] if review else ""
+        feedback = self._repair_history(db, run["id"], task["id"], attempt_id)
+        candidate = self._revalidation_candidate(db, run["id"], task, attempt_id, inputs)
+        rework = self._pending_upstream_rework(db, run["id"], task["id"])
         handoff = ""
         units = []
         if task["phase"] == "planning":
@@ -558,7 +551,9 @@ class Store:
             handoff = "\n".join(t["title"]+" → "+", ".join(o["path"] or "" for o in t["outputs"])
                                 for t in future if t["phase"] != "planning")
         return {"project_id": run["project_id"], "run_id": run["id"],
-                "attempt_id": attempt_id, "task": task, "retry_feedback":retry_feedback[:900],
+                "attempt_id": attempt_id, "task": task, **feedback,
+                **({"revalidate_source": candidate} if candidate else {}),
+                **({"upstream_rework": rework} if rework else {}),
                 "handoff_package":handoff[:10000],"handoff_units":units,
                 "spec_ref": {"id": plan["spec_id"], "version": plan["spec_version"]},
                 "spec_context": self._spec_context(run["project_id"],
@@ -566,6 +561,121 @@ class Store:
                 "base_commit": plan["base_commit"],
                 "workspace_id": f"{run['id']}/{task['id']}",
                 "inputs": inputs, "supplied_inputs": supplied}
+
+    @staticmethod
+    def _repair_history(db, run_id, task_id, current_id):
+        """Tie each failure to its own attempt; an intervening approval ends a streak."""
+        from .execution_context import resumable_error
+        result = {"retry_feedback": ""}
+        count = 0
+        fingerprint = None
+        for attempt in db.execute(
+                "SELECT id,state,error FROM attempts WHERE run_id=? AND task_id=? AND id<>?"
+                " ORDER BY number DESC", (run_id, task_id, current_id)):
+            if attempt["state"] == "failed":
+                error = _load(attempt["error"], {})
+                if resumable_error(error):
+                    continue
+                details = error.get("details") or {}
+                feedback = error.get("message") or _dump(error.get("problems") or error)
+                identity = [error.get("code"), details.get("check_id"), details.get("path")]
+            elif attempt["state"] == "succeeded":
+                review = db.execute(
+                    "SELECT r.note FROM review_records r JOIN json_each(r.expected_versions) v"
+                    " JOIN artifacts a ON a.output_id=v.key AND a.version=v.value AND a.run_id=r.run_id"
+                    " AND a.task_id=r.task_id WHERE a.attempt_id=? AND a.status='rejected'"
+                    " AND r.decision='reject' ORDER BY r.id DESC LIMIT 1", (attempt["id"],)).fetchone()
+                if not review:
+                    break
+                feedback, identity = review["note"], ["review"]
+            else:
+                break
+            normalized = str(feedback).partition("。日志目录：")[0]
+            summary, location, stack = normalized.partition("。源码位置：")
+            if location and re.search(r"(?:Error|Exception):", summary):
+                # A different launcher or inserted line can change the printed stack,
+                # even when the leaf function and exception are exactly the same.
+                leaf = stack.partition("。")[0].rsplit(" → ", 1)[-1]
+                undefined = re.search(
+                    r"(?:UnboundLocalError: cannot access local variable '([^']+)' where it is not associated with a value"
+                    r"|NameError: name '([^']+)' is not defined)", summary)
+                if undefined:
+                    summary = summary[:undefined.start()] + "UndefinedName: " + (undefined[1] or undefined[2])
+                normalized = summary + location + re.sub(r":\d+(?=\s|$)", ":#", leaf)
+            normalized = re.sub(r"\b[0-9a-f]{40,64}\b|(?<=line )\d+|(?<=第)\s*\d+(?=\s*行)",
+                                "#", normalized, flags=re.I)
+            key = hashlib.sha256(_dump([identity, " ".join(normalized.split())]).encode()).hexdigest()
+            if fingerprint is not None and key != fingerprint:
+                break
+            if not count:
+                result["retry_feedback"] = str(feedback)[:900]
+                fingerprint = key
+            count += 1
+        if count >= 2:
+            result["repair_context"] = {"fingerprint": fingerprint, "consecutive_failures": count,
+                                        "feedback": result["retry_feedback"]}
+        if count:
+            # Preserve the latest rejected source across a subsequent failed local check.
+            rows = db.execute(
+                "SELECT output_id,commit_sha FROM artifacts a WHERE run_id=? AND task_id=?"
+                " AND status='rejected' AND commit_sha IS NOT NULL"
+                " AND version=(SELECT MAX(version) FROM artifacts WHERE id=a.id)",
+                (run_id, task_id))
+            commits = {row["output_id"]: row["commit_sha"] for row in rows}
+            if commits:
+                result["repair_commits"] = commits
+        return result
+
+    def repeated_repair(self, run_id, task_id, *, exclude_attempt=None):
+        with self._lock:
+            return self._repair_history(self.db, run_id, task_id, exclude_attempt or "").get("repair_context", {})
+
+    @staticmethod
+    def _revalidation_candidate(db, run_id, task, attempt_id, inputs):
+        # Once claimed, fall back to ordinary repair if that candidate fails fresh checks.
+        event = db.execute(
+            "SELECT payload FROM events WHERE run_id=? AND task_id=? AND type='task.revalidation_requested'"
+            " AND seq>COALESCE((SELECT MAX(seq) FROM events WHERE run_id=? AND task_id=?"
+            " AND type='task.dispatched' AND attempt_id<>?),0) ORDER BY seq DESC LIMIT 1",
+            (run_id, task["id"], run_id, task["id"], attempt_id)).fetchone()
+        if not event:
+            return None
+        payload = _load(event["payload"], {})
+        previous = db.execute("SELECT checkout_commit,input_refs FROM attempts WHERE id=? AND run_id=?"
+                              " AND task_id=? AND state='succeeded'",
+                              (payload["attempt_id"], run_id, task["id"])).fetchone()
+        if not previous or not previous["checkout_commit"]:
+            return None
+        # Git trees account for the contents of Git inputs, including transitive deps.
+        # Text inputs live in SQLite, so their exact versions must agree independently.
+        def text_refs(refs):
+            return sorted((ref["id"], ref["version"]) for ref in refs if not ref.get("commit_sha"))
+        if text_refs(_load(previous["input_refs"], [])) != text_refs(inputs):
+            return None
+        return {**payload, "checkout": previous["checkout_commit"]}
+
+    @staticmethod
+    def _pending_upstream_rework(db, run_id, task_id):
+        # An execution failure or a later review rejection must not replace runtime evidence.
+        row = db.execute(
+            "SELECT payload FROM events WHERE run_id=? AND task_id=? AND type='artifact.rejected'"
+            " AND (json_type(payload, '$.verification_task_id') IS NOT NULL"
+            " OR json_type(payload, '$.integration_task_id') IS NOT NULL)"
+            " AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE run_id=? AND task_id=?"
+            " AND type='artifact.approved'), 0) ORDER BY seq DESC LIMIT 1",
+            (run_id, task_id, run_id, task_id)).fetchone()
+        if row is None:
+            return None
+        payload = _load(row["payload"], {})
+        versions = payload.get("versions", {})
+        commits = {}
+        for output_id, version in versions.items():
+            artifact = db.execute(
+                "SELECT commit_sha FROM artifacts WHERE run_id=? AND task_id=? AND output_id=? AND version=?",
+                (run_id, task_id, output_id, version)).fetchone()
+            if artifact and artifact["commit_sha"]:
+                commits[output_id] = artifact["commit_sha"]
+        return {"feedback": payload["note"], "commits": commits}
 
     def _spec_context(self, project_id, spec_version, task):
         decisions = [dict(row) for row in self.db.execute(
@@ -620,11 +730,17 @@ class Store:
     # ---------- reports ----------
 
     def report(self, run_id, attempt_id, worker_id, status, artifacts=None, error=None,
-               provider=None, model=None, usage=None, checkout_commit=None):
+               provider=None, model=None, usage=None, checkout_commit=None, validation_checks=None):
         if status not in ("succeeded", "failed", "input_required"):
             raise InvalidReference("回报状态无效", field="status", status=status)
-        payload_hash = _dump({"status": status, "artifacts": artifacts or [],
-                              "error": error or {}})
+        if validation_checks is not None and (
+                not isinstance(validation_checks, list) or any(not isinstance(check, dict)
+                    or check.get("status") not in ("passed", "failed", "blocked", "not_run")
+                    or not isinstance(check.get("check_id"), str) or not check["check_id"].strip()
+                    for check in validation_checks)):
+            raise InvalidOutput("实测记录缺少检查编号或有效状态", field="validation_checks")
+        payload_hash = _dump({"status": status, "artifacts": artifacts or [], "error": error or {},
+                              **({"validation_checks": validation_checks} if validation_checks is not None else {})})
         expired, stale_id = False, None
         with self.tx() as db:
             run, rows = self._task_map(db, run_id)
@@ -690,13 +806,18 @@ class Store:
                                  "message": "等待补充输入"} for item in missing]),
                          run_id, task_id))
                 db.execute("UPDATE attempts SET provider=?, model=?, usage=?,"
-                           " checkout_commit=? WHERE id=?",
+                           " checkout_commit=COALESCE(?,checkout_commit) WHERE id=?",
                            (provider, model, _dump(usage) if usage else None,
                             checkout_commit, attempt_id))
+                if validation_checks is not None:
+                    db.execute("INSERT INTO attempt_validation(attempt_id, checks) VALUES(?,?)",
+                               (attempt_id, _dump(validation_checks)))
                 self._recompute(db, run_id)
                 self._bump(db, run_id)
         if expired:
             raise StaleAttempt(current_attempt_id=stale_id)
+        if self.runtime_memory and validation_checks:
+            self.runtime_memory.observe_attempt(attempt_id)
         return self.snapshot(run_id)
 
     def _check_git(self, project_id, task, attempt, artifacts, baseline, reported_checkout=None):
@@ -739,7 +860,29 @@ class Store:
                            provider=result.get("provider"),
                            model=result.get("model"),
                            usage=result.get("usage"),
-                           checkout_commit=result.get("checkout_commit"))
+                           checkout_commit=result.get("checkout_commit"),
+                           validation_checks=result.get("validation_checks"))
+
+    def validation_checks(self, run_id, task_id, versions):
+        """Only a check against the submitted Git commit can support that version's review."""
+        if not versions:
+            return []
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT a.output_id,a.version,a.commit_sha,v.checks FROM artifacts a"
+                " JOIN attempts t ON t.id=a.attempt_id JOIN attempt_validation v ON v.attempt_id=t.id"
+                " JOIN json_each(?) ref ON ref.key=a.output_id AND ref.value=a.version"
+                " WHERE a.run_id=? AND a.task_id=? AND a.origin='agent' AND t.state='succeeded'"
+                " AND a.status IN ('approved','draft')",
+                (_dump(versions), run_id, task_id)).fetchall()
+            if len(rows) != len(versions):
+                return []
+            checks = {}
+            for row in rows:
+                for check in _load(row["checks"], []):
+                    if row["commit_sha"] and check.get("commit_sha") == row["commit_sha"]:
+                        checks[_dump(check)] = check
+            return list(checks.values())
 
     def _accept(self, db, run_id, task, attempt, artifacts, now, report_hash):
         task_id = task["id"]
@@ -885,9 +1028,20 @@ class Store:
                  _dump(revisions), note, actor_id, _stamp(self.now())))
             self._recompute(db, run_id)
             self._bump(db, run_id)
-            return self.snapshot(run_id)
+        if self.runtime_memory and decision == "approve":
+            for attempt_id in {artifact["attempt_id"] for artifact in drafts.values()}:
+                self.runtime_memory.observe_attempt(attempt_id)
+        return self.snapshot(run_id)
 
     def return_from_verification(self, run_id, verification_id, target_id, note, actor_id):
+        return self._return_upstream(run_id, verification_id, target_id, note, actor_id,
+                                     phase="verification", states=(REVIEW, FAILED))
+
+    def return_from_integration(self, run_id, integration_id, target_id, note):
+        return self._return_upstream(run_id, integration_id, target_id, note, "steward",
+                                     phase="integration", states=(FAILED,))
+
+    def _return_upstream(self, run_id, verification_id, target_id, note, actor_id, *, phase, states):
         if not isinstance(note, str) or not note.strip() or len(note) > 2000:
             raise InvalidReference("请填写验收证据和返工要求（最多 2000 字）")
         with self.tx() as db:
@@ -895,9 +1049,9 @@ class Store:
             tasks = {task["id"]: task for task in
                      self.plan_tasks(run["project_id"], run["plan_id"], run["plan_version"])}
             if (run["state"] != "active" or verification_id not in tasks
-                    or tasks[verification_id]["phase"] != "verification"
-                    or rows[verification_id]["state"] not in (REVIEW, FAILED)):
-                raise InvalidState("请在验收待审或失败时提交返工")
+                    or tasks[verification_id]["phase"] != phase
+                    or rows[verification_id]["state"] not in states):
+                raise InvalidState("当前任务状态不允许退回上游")
             if not isinstance(target_id, str) or target_id not in rows or rows[target_id]["state"] != DONE:
                 raise InvalidReference("返工目标必须是已完成的上游任务")
             downstream = self._descendants(tasks, target_id)
@@ -910,19 +1064,34 @@ class Store:
                 "SELECT output_id, version FROM artifacts WHERE run_id=? AND task_id=?"
                 " AND status='approved' ORDER BY version", (run_id, target_id))}
             for key in affected:
+                if (key != target_id and tasks[key]["review_required"] and not tasks[key]["open_item_ids"]
+                        and rows[key]["state"] in (DONE, REVIEW)
+                        and all(o["kind"] == "git_commit" for o in tasks[key]["outputs"])):
+                    # Only source candidates qualify. Approval and runtime evidence expire below.
+                    candidates = db.execute(
+                        "SELECT output_id,attempt_id,commit_sha FROM artifacts a WHERE run_id=? AND task_id=?"
+                        " AND status IN ('approved','draft') AND origin='agent' AND commit_sha IS NOT NULL"
+                        " AND version=(SELECT MAX(version) FROM artifacts WHERE id=a.id)", (run_id,key)).fetchall()
+                    if (len(candidates) == len(tasks[key]["outputs"]) and candidates
+                            and len({item["attempt_id"] for item in candidates}) == 1):
+                        self._emit(db, run_id, "task.revalidation_requested", task_id=key,
+                                   payload={"attempt_id": candidates[0]["attempt_id"],
+                                            "was_approved": rows[key]["state"] == DONE,
+                                            "commits": {item["output_id"]: item["commit_sha"] for item in candidates}})
                 db.execute("UPDATE artifacts SET status=? WHERE run_id=? AND task_id=?"
                            " AND status IN ('approved','draft')",
                            ("rejected" if key == target_id else "superseded", run_id, key))
                 db.execute("UPDATE run_tasks SET state=?, blockers='[]' WHERE run_id=? AND task_id=?",
                            (WAITING, run_id, key))
-            db.execute("DELETE FROM dispatch_queue WHERE run_id=?", (run_id,))
-            db.execute("UPDATE runs SET mode='manual' WHERE id=?", (run_id,))
-            feedback = f"{verification_id} 验收退回：{note.strip()}"
+            db.executemany("DELETE FROM dispatch_queue WHERE run_id=? AND task_id=?",
+                           [(run_id, key) for key in affected])
+            stage = "验收" if phase == "verification" else "集成"
+            feedback = f"{verification_id} {stage}退回：{note.strip()}"
             db.execute("INSERT INTO review_records(run_id, task_id, decision, expected_versions,"
                        " approved_versions, note, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?)",
                        (run_id, target_id, "reject", _dump(versions), "{}", feedback, actor_id, _stamp(self.now())))
             self._emit(db, run_id, "artifact.rejected", task_id=target_id,
-                       payload={"note": feedback, "verification_task_id": verification_id,
+                           payload={"note": feedback, f"{phase}_task_id": verification_id,
                                 "affected_task_ids": downstream, "versions": versions})
             self._recompute(db, run_id)
             self._bump(db, run_id)
@@ -1011,10 +1180,11 @@ class Store:
                 "task_id": row["task_id"], "state": row["state"],
                 "blockers": _load(row["blockers"], []),
                 "missing_input_ids": _load(row["missing_input_ids"], []),
-                "attempts": [dict(attempt) for attempt in self.db.execute(
-                    "SELECT id, number, state, worker_id, lease_until, created_at,"
+                "attempts": [self._attempt_snapshot(attempt) for attempt in self.db.execute(
+                    "SELECT t.id, number, state, worker_id, lease_until, created_at,"
                     " started_at, ended_at, error, provider, model, usage,"
-                    " checkout_commit FROM attempts WHERE run_id=? AND task_id=?"
+                    " checkout_commit, v.checks FROM attempts t LEFT JOIN attempt_validation v ON t.id=v.attempt_id"
+                    " WHERE run_id=? AND task_id=?"
                     " ORDER BY number", (run_id, row["task_id"]))],
                 "artifacts": [dict(artifact) for artifact in self.db.execute(
                     "SELECT id, output_id, version, kind, origin, status, commit_sha,"
@@ -1036,6 +1206,14 @@ class Store:
                              for row in self.db.execute(
                                  "SELECT * FROM findings WHERE run_id=?"
                                  " ORDER BY severity, code, ref_id", (run_id,))]}
+
+    @staticmethod
+    def _attempt_snapshot(row):
+        result = dict(row)
+        checks = result.pop("checks")
+        if checks is not None:
+            result["validation_checks"] = _load(checks, [])
+        return result
 
     def events(self, run_id, after=0, limit=100):
         rows = self.db.execute(

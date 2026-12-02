@@ -116,7 +116,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
   }
   async function send(raw,command=null,takeover=false,settings=null){
     if(busy || savingGates || !raw.trim()) return;
-    if(selected && (command==='continue' || /^(?:继续|开始|同意|确认|通过|确认继续|继续推进)[。！!？? ]*$/.test(raw.trim()))
+    if(selected && (command==='continue' || /^(?:继续|开始|同意|确认|通过|确认继续|继续推进|继续未完成的?任务|继续剩余任务|继续派发|恢复运行)[。！!？? ]*$/.test(raw.trim()))
         && !canContinue()) return messageContent('请先回到对应栏目保存手动修改，再继续。');
     const maxBytes = limits()?.max_input_bytes;
     if (maxBytes && new TextEncoder().encode(raw.trim()).length > maxBytes) return messageContent('输入超过 '+maxBytes.toLocaleString()+' 字节（UTF-8）。');
@@ -218,7 +218,9 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
       overviewKey = nextOverviewKey;
       overview.replaceChildren(views.overview(model));
     }
-    const current=s ? (statuses[s.status] || s.status) + ' · ' + (s.activity || phases[index]?.[1]) :
+    const current=s?.waiting_for_verification ? '等待人工验收 · '+s.waiting_for_verification :
+      s?.waiting_for_dispatch ? '等待手动派发' :
+      s ? (statuses[s.status] || s.status) + ' · ' + (s.activity || phases[index]?.[1]) :
       busy ? '正在交接给主理人' : '等待你的需求';
     let duration='';
     if(s?.status==='running'){
@@ -228,7 +230,10 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     }
     const mainText=current+(refreshFailed?' · 暂时无法同步':'');
     if(activity.firstChild?.textContent!==mainText)activity.replaceChildren(strong(mainText),small(''));
-    activity.lastChild.textContent=s?.error || (s?.status==='gate'?'你开启了「'+gateLabels[s.gate]+'」确认。直接回复继续，或说要改哪里。':duration);
+    activity.lastChild.textContent=s?.error || (s?.waiting_for_verification
+      ? '在开发流程工作台打开该任务，记录实测结果后审批。'
+      : s?.waiting_for_dispatch ? '请点击右上角「单轮推进」。'
+      : s?.status==='gate'?'你开启了「'+gateLabels[s.gate]+'」确认。直接回复继续，或说要改哪里。':duration);
     let indicator=s? '第 '+s.phase+' 轮 · '+(s.summary?.mode==='real'?'真实代码开发':s.summary?.mode==='mock'?'模拟执行':'方案与任务准备中') :
       (modelMode()==='model'?'已配置真实模型 · 可直接交给主理人':'未配置模型 API · 可先跑离线演示');
     if(s?.groups.length){
@@ -240,9 +245,11 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     const running=(s?.execution?.running || []).map(t=>t.id+' · '+t.step);
     if(s?.stage==='race')running.push(...s.groups.filter(g=>g.status==='running' || g.status==='failed').map(g=>g.step));
     if(taskList.textContent!==indicator+running.join('')) taskList.replaceChildren(small(indicator),...running.map(small));
-    const key=(s?.id || '')+':'+(s?.status || '')+':'+busy+':'+canReplan;
+    const key=(s?.id || '')+':'+(s?.status || '')+':'+busy+':'+canReplan+':'+(s?.waiting_for_verification || '');
     if(key!==activeKey){
       activeKey=key;controls.replaceChildren();
+      if(s?.waiting_for_verification)controls.append(action('打开验收任务',
+        ()=>openProject(s.project_id,s.waiting_for_verification),true));
       if(s?.status==='running')controls.append(action('暂停派发',()=>send('暂停','pause')));
       if(s?.status==='paused'||s?.status==='gate')controls.append(action('继续',()=>send('继续','continue'),true));
       if(s?.status==='failed'){
@@ -266,7 +273,14 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
         summaryBody.append(strong('已生成的任务与依赖'),tasks);
       }
       if(s?.target?.repo)summaryBody.append(small('代码仓库：'+s.target.repo));
-      if(s?.delivery)summaryBody.append(small('交付文件：'+s.delivery.directory));
+      if(s?.delivery){
+        summaryBody.append(small('交付目录：'+s.delivery.directory));
+        if(s.delivery.files?.length){
+          const files=el('ul',null,'list-disc ml-5');
+          for(const name of s.delivery.files)files.append(el('li',name));
+          summaryBody.append(files);
+        }
+      }
       if(s?.delivery?.git_branch)summaryBody.append(small('合并后的交付分支：'+s.delivery.git_branch),
         small('交付提交：'+s.delivery.git_commit));
       if(s?.project_id)summaryBody.append(action('打开任务图、甘特图与产物',()=>openProject(s.project_id)));

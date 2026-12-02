@@ -41,6 +41,16 @@ class SynthesisTest(unittest.TestCase):
         self.assertIsNone(item["resolution"])
         self.assertTrue(all("自动取消" not in d["choice"] for d in result["decisions"]))
 
+    def test_model_supplied_open_answer_stays_unresolved(self):
+        def model(stage, context):
+            draft = s.mock_agent(stage, context)
+            draft["open_items"][0].update(resolution="Unapproved answer", decision_id="DEC-MISSING")
+            return draft
+
+        item = self.proposal(agent=model)["open_items"][0]
+        self.assertIsNone(item["resolution"])
+        self.assertNotIn("decision_id", item)
+
     def test_authorized_cancellation_is_not_misreported(self):
         self.req["items"][1]["text"] += " 停用时自动取消受影响的已有预约。"
         self.req["markdown"] += "\n停用时自动取消受影响的已有预约。"
@@ -110,6 +120,18 @@ class SynthesisTest(unittest.TestCase):
                 change(result)
                 with self.assertRaises(s.SynthesisError):
                     s.evaluate_draft(self.req, self.drafts[0], agent=lambda *_: result)
+
+    def test_normalizes_lossless_model_score_formats(self):
+        result = deepcopy(self.evaluations[0])
+        for criterion, score in zip(result["criteria"], [" 4 ", 3.0, 2]):
+            criterion["score"] = score
+        calls = []
+        def agent(*args):
+            calls.append(args[0])
+            return result
+        evaluated = s.evaluate_draft(self.req, self.drafts[0], agent=agent)
+        self.assertEqual([item["score"] for item in evaluated["criteria"]], [4, 3, 2])
+        self.assertEqual(calls, ["evaluate"])
 
     def test_rejects_missing_or_mismatched_handoff(self):
         changes = [lambda d: d["drafts"].pop(),

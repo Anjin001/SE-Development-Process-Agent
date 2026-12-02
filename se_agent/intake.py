@@ -164,7 +164,11 @@ def _mock_agent(stage, context):
     }
 
 
-def run_group(requirement, group_id, *, prompt=None, agent=_mock_agent, progress=None):
+class DraftValidationError(ValueError):
+    pass
+
+
+def run_group(requirement, group_id, *, prompt=None, agent=_mock_agent, progress=None, repair_draft=False):
     """Run isolated ideas, one group challenge, then a contract-ready draft.
 
     The optional adapter receives (stage, context) and returns the same shapes
@@ -196,23 +200,39 @@ def run_group(requirement, group_id, *, prompt=None, agent=_mock_agent, progress
         raise ValueError("组内质疑不能为空")
     if progress:
         progress(f"{group_id} 组：整理草案", MODEL_TIMEOUT_SECONDS if agent != _mock_agent else 0)
-    proposal = agent("draft", deepcopy({**context, "ideas": ideas, "challenge": challenge}))
+    draft_context = {**context, "ideas": ideas, "challenge": challenge, "allowed_requirement_ids": sorted(known)}
+    proposal = agent("draft", deepcopy(draft_context))
+    for attempt in range(4):
+        try:
+            draft = _validated_draft(requirement, group_id, known, proposal)
+            return {"draft": draft, "ideas": ideas, "challenge": challenge}
+        except DraftValidationError as error:
+            if not repair_draft or attempt == 3:
+                raise
+            if progress:
+                progress(f"{group_id} 组：定向修复草案 · 第 {attempt + 1} 次", MODEL_TIMEOUT_SECONDS)
+            proposal = agent("draft", deepcopy({**draft_context, "previous_draft": proposal,
+                                               "validation_error": str(error)}))
+
+
+def _validated_draft(requirement, group_id, known, proposal):
     if not isinstance(proposal, dict) or not all(isinstance(proposal.get(k), str) and proposal[k].strip() for k in ("title", "summary")):
-        raise ValueError("草案缺少标题或摘要")
+        raise DraftValidationError("草案缺少标题或摘要")
     candidates = proposal.get("claims")
     if not isinstance(candidates, list) or not candidates:
-        raise ValueError("草案缺少主张")
+        raise DraftValidationError("草案缺少主张")
     claims = []
     for i, claim in enumerate(candidates, 1):
         if not isinstance(claim, dict) or not isinstance(claim.get("text"), str) or not claim["text"].strip():
-            raise ValueError("草案主张不能为空")
+            raise DraftValidationError(f"主张 {group_id}-{i:02d} 不能为空")
         refs = claim.get("requirement_ids")
         if not isinstance(refs, list) or not refs or any(not isinstance(ref, str) or ref not in known for ref in refs):
-            raise ValueError("草案引用了未登记的需求")
+            invalid = [repr(ref)[:80] for ref in refs if not isinstance(ref, str) or ref not in known] if isinstance(refs, list) else []
+            raise DraftValidationError(f"主张 {group_id}-{i:02d} 引用了未登记的需求或缺少引用。"
+                                       f"无效引用：{', '.join(invalid[:8]) or '无'}。允许：{', '.join(sorted(known))}")
         claims.append({"id": f"{group_id}-{i:02d}", "text": claim["text"], "requirement_ids": list(dict.fromkeys(refs))})
-    draft = {"id": group_id, "requirement_ref": {"id": requirement["id"], "version": requirement["version"]},
+    return {"id": group_id, "requirement_ref": {"id": requirement["id"], "version": requirement["version"]},
              "title": proposal["title"], "summary": proposal["summary"], "claims": claims}
-    return {"draft": draft, "ideas": ideas, "challenge": challenge}
 
 
 def generate_draft(requirement, group_id, *, prompt=None):

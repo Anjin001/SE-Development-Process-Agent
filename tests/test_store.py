@@ -5,6 +5,7 @@ from pathlib import Path
 
 from se_agent.contracts import (InvalidOutput, InvalidReference, InvalidState,
                                 StaleAttempt, VersionConflict)
+from se_agent.execution_context import WorkerSession, initialize as initialize_checkpoints
 from se_agent.store import Store
 
 SHA = "a" * 40
@@ -154,6 +155,70 @@ class DispatchTest(StoreTestCase):
 
 
 class ReportTest(StoreTestCase):
+    def test_failed_source_available_only_as_repair_input_for_failing_output(self):
+        initialize_checkpoints(self.store.db)
+        _, run = self.start()
+        rid = run["id"]
+        worker = "workspace-worker"
+        attempt = self.store.claim(rid, worker)[0]["attempt_id"]
+        session = WorkerSession(self.store, rid, attempt, "prompt")
+        session.save("implement:OUT-01", "key", "app/status.py", "VALUE = 3")
+        self.store.report(rid, attempt, worker, "failed", error={
+            "code": "OUTPUT_INVALID", "message": "callback failed", "details": {"path": "app/status.py"}})
+        self.store.retry(rid, "T1")
+        retry = WorkerSession(self.store, rid, self.store.claim(rid, worker)[0]["attempt_id"], "prompt")
+        self.assertEqual(retry.failed_source("OUT-01", "app/status.py"), "VALUE = 3")
+        self.assertIsNone(retry.failed_source("OUT-01", "app/other.py"))
+        self.assertIsNone(retry.load("implement:OUT-01", "key"))
+
+    def test_checks_bound_to_versions_and_idempotence(self):
+        _, run = self.start()
+        rid = run["id"]
+        request = self.store.claim(rid, "w1")[0]
+        check = {"check_id": "compile", "status": "passed", "path": "app/status.py", "commit_sha": SHA}
+        result = {"attempt_id": request["attempt_id"], "status": "succeeded",
+                  "validation_checks": [check, {**check, "commit_sha": "f" * 40}],
+                  "artifacts": [{"kind": "git_commit", "output_id": "OUT-01", "commit_sha": SHA}]}
+        run = self.store.submit(rid, result, "w1")
+        self.assertEqual(self.store.validation_checks(rid, "T1", {"OUT-01": 1}), [check])
+        self.assertEqual(self.store.validation_checks(rid, "T1", {"OUT-01": 2}), [])
+        self.assertEqual(self.store.submit(rid, result, "w1")["revision"], run["revision"])
+        with self.assertRaises(StaleAttempt):
+            self.store.submit(rid, dict(result, validation_checks=[]), "w1")
+
+    def test_repeated_defect_history_resets_after_distinct_failure(self):
+        _, run = self.start()
+        rid = run["id"]
+        for line in (12, 26):
+            request = self.store.claim(rid, "w1")[0]
+            self.assertNotIn("repair_context", request)
+            self.store.report(rid, request["attempt_id"], "w1", "failed", error={
+                "code": "OUTPUT_INVALID", "message": f"line {line}: bad option",
+                "details": {"path": "app/status.py"}})
+            self.store.retry(rid, "T1")
+        request = self.store.claim(rid, "w1")[0]
+        self.assertEqual(request["repair_context"]["consecutive_failures"], 2)
+        self.store.report(rid, request["attempt_id"], "w1", "failed",
+                          error={"code": "EXECUTION_FAILED", "message": "connection failed"})
+        self.store.retry(rid, "T1")
+        self.assertNotIn("repair_context", self.store.claim(rid, "w1")[0])
+
+    def test_repeated_runtime_failure_survives_line_and_launcher_changes(self):
+        _, run = self.start()
+        rid = run["id"]
+        message = ("source-gui-test.log 退出码 1：UnboundLocalError: app_instance is undefined。"
+                   "源码位置：")
+        for stack in ("desktop_main.py:363 (<module>) → desktop_main.py:246 (run_gui_test)",
+                      "desktop_main.py:285 (run_gui_test)"):
+            request = self.store.claim(rid, "w1")[0]
+            self.store.report(rid, request["attempt_id"], "w1", "failed", error={
+                "code": "OUTPUT_INVALID", "message": message + stack,
+                "details": {"path": "desktop_main.py"}})
+            self.store.retry(rid, "T1")
+        request = self.store.claim(rid, "w1")[0]
+        self.assertEqual(request["repair_context"]["consecutive_failures"], 2)
+        self.assertIn("desktop_main.py:285", request["retry_feedback"])
+
     def test_success_marks_done_and_appends_contiguous_events(self):
         _, run = self.start(max_parallel=1)
         request = self.store.claim(run["id"], "w1")[0]
@@ -243,6 +308,42 @@ class LeaseTest(StoreTestCase):
 
 
 class ReviewTest(StoreTestCase):
+    def test_rework_revalidates_descendant_source_once_without_old_evidence(self):
+        tasks = make_tasks()
+        tasks[3]["review_required"] = True
+        tasks.append(dict(tasks[3], id="T5", phase="verification", depends_on=["T4"],
+                          write_paths=["tests/test_integration.py"],
+                          outputs=[dict(tasks[3]["outputs"][0], path="tests/test_integration.py")]))
+        _, run = self.start(tasks=tasks)
+        rid = run["id"]
+        def submit(request, sha):
+            return self.store.report(rid, request["attempt_id"], "w1", "succeeded",
+                checkout_commit=SHA, artifacts=[{"output_id": "OUT-01", "kind": "git_commit", "commit_sha": sha}],
+                validation_checks=[{"check_id": "compile", "status": "passed", "commit_sha": sha}])
+        self.succeed(rid, self.store.claim(rid, "w1")[0])
+        requests = {r["task"]["id"]:r for r in self.store.claim(rid, "w1")}
+        self.succeed(rid, requests["T2"])
+        self.store.review(rid, "T2", "approve", {"OUT-01": 1})
+        self.store.report(rid, requests["T3"]["attempt_id"], "w1", "succeeded",
+                          artifacts=[{"kind": "text", "output_id": "OUT-01", "content": "说明"}])
+        integration = self.store.claim(rid, "w1")[0]
+        submit(integration, "c" * 40)
+        self.store.review(rid, "T4", "approve", {"OUT-01": 1})
+        submit(self.store.claim(rid, "w1")[0], "d" * 40)
+        self.store.return_from_verification(rid, "T5", "T2", "runtime defect in T2", "steward")
+        self.assertEqual(self.store.validation_checks(rid, "T4", {"OUT-01": 1}), [])
+        owner = self.store.claim(rid, "w1")[0]
+        self.assertNotIn("revalidate_source", owner)
+        submit(owner, "e" * 40)
+        self.store.review(rid, "T2", "approve", {"OUT-01": 2})
+        follower = self.store.claim(rid, "w1")[0]
+        self.assertEqual(follower["revalidate_source"], {"attempt_id": integration["attempt_id"],
+                         "was_approved": True, "commits": {"OUT-01": "c" * 40}, "checkout": SHA})
+        self.assertEqual(follower["inputs"][0]["commit_sha"], "e" * 40)
+        self.store.report(rid, follower["attempt_id"], "w1", "failed", error={"message":"now incompatible"})
+        self.store.retry(rid, "T4")
+        self.assertNotIn("revalidate_source", self.store.claim(rid, "w1")[0])
+
     def reach_review(self):
         _, run = self.start(max_parallel=4)
         self.succeed(run["id"], self.store.claim(run["id"], "w1")[0])
@@ -260,6 +361,35 @@ class ReviewTest(StoreTestCase):
         run = self.store.review(run_id, "T2", "approve", {"OUT-01": 1}, note="可以")
         self.assertEqual(run["tasks"]["T2"]["state"], "done")
         self.assertEqual(run["tasks"]["T4"]["state"], "ready")
+
+    def test_integration_rework_keeps_runtime_evidence_across_later_failures(self):
+        run_id = self.reach_review()
+        self.store.review(run_id, "T2", "approve", {"OUT-01": 1})
+        integration = self.store.claim(run_id, "w1")[0]
+        failure = {"code": "OUTPUT_INVALID", "message": "GUI cannot load the exporter",
+                   "retryable": False, "details": {}}
+        self.store.report(run_id, integration["attempt_id"], "w1", "failed", error=failure)
+        self.store.return_from_integration(run_id, "T4", "T2", failure["message"])
+        rework = self.store.claim(run_id, "w1")[0]
+        evidence = {"feedback": "T4 集成退回：GUI cannot load the exporter", "commits": {"OUT-01": SHA}}
+        self.assertEqual(rework["upstream_rework"], evidence)
+
+        failure["message"] = "new draft has a syntax error"
+        self.store.report(run_id, rework["attempt_id"], "w1", "failed", error=failure)
+        self.store.retry(run_id, "T2")
+        rework = self.store.claim(run_id, "w1")[0]
+        self.assertEqual(rework["retry_feedback"], failure["message"])
+        self.assertEqual(rework["upstream_rework"], evidence)
+
+        self.succeed(run_id, rework, commit="b" * 40)
+        self.store.review(run_id, "T2", "reject", {"OUT-01": 2}, note="缺少内容检查")
+        self.store.retry(run_id, "T2")
+        rework = self.store.claim(run_id, "w1")[0]
+        self.assertEqual(rework["retry_feedback"], "缺少内容检查")
+        self.assertEqual(rework["upstream_rework"], evidence)
+        self.succeed(run_id, rework, commit="c" * 40)
+        self.store.review(run_id, "T2", "approve", {"OUT-01": 3})
+        self.assertIsNone(self.store._pending_upstream_rework(self.store.db, run_id, "T2"))
 
     def test_revise_creates_next_version_and_downstream_reads_it(self):
         run_id = self.reach_review()

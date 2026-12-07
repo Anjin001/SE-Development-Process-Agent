@@ -24,9 +24,27 @@ class ChatAgentTest(unittest.TestCase):
             self.assertEqual(transport.call_args.kwargs["timeout"], MODEL_TIMEOUT_SECONDS)
         with patch("se_agent.agent_client.sleep"), patch(
                 "se_agent.agent_client.urlopen", side_effect=lambda *a, **k: BytesIO(wire)) as transport:
-            with self.assertRaisesRegex(AgentError, "响应在完成前中断"):
+            with self.assertRaisesRegex(AgentError, "未返回有效 JSON"):
                 agent("synthesize", {})
-            self.assertEqual(transport.call_count, 3)
+            self.assertEqual(transport.call_count, 2)
+            self.assertFalse(json.loads(transport.call_args.args[0].data)["stream"])
+
+    def test_dropped_stream_retries_once_without_streaming(self):
+        agent = ChatAgent("https://api.deepseek.com", "deepseek-flash")
+        streaming = (b"data: " + json.dumps(
+            {"choices": [{"delta": {"content": "{"}, "finish_reason": None}]}).encode() + b"\n\n")
+        content = json.dumps({"markdown": "修复后"})
+        plain = json.dumps({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}).encode()
+        calls = []
+
+        def transport(request, timeout):
+            body = json.loads(request.data)
+            calls.append(body)
+            return BytesIO(streaming if body["stream"] else plain)
+
+        with patch("se_agent.agent_client.sleep"), patch("se_agent.agent_client.urlopen", side_effect=transport):
+            self.assertEqual(agent("synthesize", {}), {"markdown": "修复后"})
+        self.assertEqual([body["stream"] for body in calls], [True, False])
 
     def test_each_stage_sends_its_own_context_and_parses_json(self):
         agent = ChatAgent("http://127.0.0.1:11434/v1", "test-model")

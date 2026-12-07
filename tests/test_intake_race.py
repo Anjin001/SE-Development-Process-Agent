@@ -53,11 +53,26 @@ class IntakeRaceTest(unittest.TestCase):
             return {"title": "草案", "summary": "说明",
                     "claims": [{"text": "没有依据", "requirement_ids": ["REQ-999"]}]}
 
-        with self.assertRaisesRegex(ValueError, "未登记"):
+        with self.assertRaisesRegex(ValueError, "REQ-999.*REQ-01"):
             run_group(self.requirement, "A", agent=agent)
         self.assertEqual(calls, [("idea", "A", False), ("idea", "A", False),
                                  ("challenge", "A", True), ("draft", "A", True)])
         self.assertEqual(self.requirement["markdown"], self.markdown)
+
+    def test_invalid_draft_is_repaired_against_snapshot(self):
+        def agent(stage, context):
+            if stage == "idea":
+                return {"proposal":"查看状态","risk":"状态可能过期"}
+            if stage == "challenge":
+                return "使用哪个状态？"
+            if "validation_error" in context:
+                self.assertIn("REQ-999", context["validation_error"])
+                self.assertEqual(context["allowed_requirement_ids"], ["REQ-01", "REQ-02"])
+                ref = "REQ-01"
+            else:
+                ref = "REQ-999"
+            return {"title":"设备状态","summary":"展示设备状态","claims":[{"text":"展示状态","requirement_ids":[ref]}]}
+        self.assertEqual(run_group(self.requirement,"A",agent=agent,repair_draft=True)["draft"]["claims"][0]["requirement_ids"],["REQ-01"])
 
     def test_group_prompts_are_isolated_and_extra_groups_are_supported(self):
         seen = []

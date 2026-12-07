@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from se_agent.api_contract import parse_endpoints
-from se_agent.candidate_checks import ENTRY_CHECKS, evidence, run_check
+from se_agent.candidate_checks import ENTRY_CHECKS, evidence, inspect_image, run_check
 from se_agent.model_router import ModelRouter, load_config
 from io import BytesIO
 from unittest.mock import Mock, patch
@@ -178,6 +178,23 @@ class DesktopExportContractTest(unittest.TestCase):
 
 
 class RuntimeEvidenceTest(unittest.TestCase):
+    def test_detects_local_runtime_without_an_environment_override(self):
+        image_id = "sha256:" + "a" * 64
+        with patch.dict("os.environ", {"SE_AGENT_TEST_IMAGE": ""}), patch(
+                "se_agent.candidate_checks.subprocess.run", side_effect=[
+                    subprocess.CompletedProcess([], 0, "python:3.12\nse-agent-test-node:local\n", ""),
+                    subprocess.CompletedProcess([], 0, image_id + "\n", "")]) as docker:
+            self.assertEqual(inspect_image(("node",)), (image_id, ""))
+        self.assertEqual(docker.call_args.args[0][-1], "se-agent-test-node:local")
+
+    def test_reports_unavailable_docker_before_running_any_code(self):
+        with patch.dict("os.environ", {"SE_AGENT_TEST_IMAGE": ""}), patch(
+                "se_agent.candidate_checks.subprocess.run", side_effect=FileNotFoundError):
+            image, problem = inspect_image()
+        self.assertIsNone(image)
+        self.assertIn("找不到 Docker", problem)
+        self.assertNotIn("SE_AGENT_TEST_IMAGE", problem)
+
     def test_probes_use_fixed_commands_and_observe_output(self):
         workspace = Path.cwd()
         for kind, stdout, expected in (("cli_help", "usage: cli", "passed"), ("cli_help", "", "failed"),

@@ -308,7 +308,7 @@ def evaluate_draft(requirement, draft, *, agent=mock_agent, progress=None):
                          last_error.path, last_error.code) from last_error
 
 
-def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, progress=None, recover_invalid=False):
+def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False):
     """Return content only; the calling service owns identity and confirmation."""
     validate_handoff(requirement, drafts)
     group_ids = {d["id"] for d in drafts}
@@ -322,16 +322,26 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
     for draft in drafts:
         validate_evaluation(requirement, draft, next(e for e in evaluations if e["draft_id"] == draft["id"]))
     context = {"requirement": requirement, "drafts": drafts, "evaluations": evaluations, "selection": selection}
+    if planning_notes is not None:
+        context["poker_suggestions"] = planning_notes
     if recover_invalid and project_profile(requirement) == "desktop" and not profile_support_issue(requirement):
         context["desktop_runtime"] = "内置桌面实现、窗口探针和打包均使用 Tkinter。对未指定框架的需求采用 Tkinter。"
-    result = deepcopy(agent("synthesize", deepcopy(context)))
-    if agent is not mock_agent and isinstance(result, dict) and isinstance(result.get("open_items"), list):
-        # Model-written answers are drafts, never an accepted resolution.
-        for item in result["open_items"]:
-            if isinstance(item, dict):
-                if "resolution" in item:
-                    item["resolution"] = None
-                item.pop("decision_id", None)
+    source = "mock" if agent is mock_agent else "model"
+
+    def ask(extra=None):
+        payload = deepcopy(context)
+        if extra:
+            payload.update(extra)
+        value = deepcopy(agent("synthesize", payload))
+        if agent is not mock_agent and isinstance(value, dict) and isinstance(value.get("open_items"), list):
+            # Model-written answers are drafts, never an accepted resolution.
+            for item in value["open_items"]:
+                if isinstance(item, dict):
+                    if "resolution" in item:
+                        item["resolution"] = None
+                    item.pop("decision_id", None)
+        return value
+
     def verified_fallback(error):
         if agent is mock_agent or not recover_invalid:
             raise error
@@ -339,12 +349,27 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
         validate_proposal(requirement, drafts, fallback)
         if progress:
             progress("模型草稿未通过校验，已按需求和已评审草案重建：" + str(error), 0)
-        return {key: deepcopy(fallback[key]) for key in ("markdown", "decisions", "open_items")}
+        fallback["markdown"] = ("_本版本由系统按已评审草案重建：模型输出未通过校验。_\n\n"
+                                + fallback["markdown"])
+        fallback["synthesis_source"] = "fallback"
+        return {key: deepcopy(fallback[key]) for key in ("markdown", "decisions", "open_items", "synthesis_source")}
 
+    result = ask()
     try:
         validate_proposal(requirement, drafts, result)
     except SynthesisError as error:
-        return verified_fallback(error)
+        if agent is mock_agent or not recover_invalid:
+            return verified_fallback(error)
+        if progress:
+            progress("模型草稿未通过校验，要求定向修正 " + (error.path or "proposal") + "：" + str(error), 0)
+        result = ask({"previous_proposal": result,
+                      "validation_error": {"path": error.path, "message": str(error)}})
+        source = "model_repair"
+        try:
+            validate_proposal(requirement, drafts, result)
+        except SynthesisError as repeated:
+            return verified_fallback(repeated)
+
     if agent is not mock_agent:
         guard = mock_agent("synthesize", context)
         for issue in guard["open_items"]:
@@ -367,4 +392,5 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
         validate_proposal(requirement, drafts, result)
     except SynthesisError as error:
         return verified_fallback(error)
-    return {key: deepcopy(result[key]) for key in ("markdown", "decisions", "open_items")}
+    result["synthesis_source"] = source
+    return {key: deepcopy(result[key]) for key in ("markdown", "decisions", "open_items", "synthesis_source")}

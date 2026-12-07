@@ -87,6 +87,18 @@ class ProjectReviews(PreviewStore):
             self.projects[project_id] = previous
             raise
 
+    def fork_version(self, project_id, spec_id, version):
+        source = self.version_handoff(project_id, spec_id, version)
+        result = self.create(source)
+        child = self.get(result["id"])
+        spec = source["specification"]
+        spec.update(id="SPEC-" + child["id"][:8], version=1, round=child["round"],
+                    status="draft", confirmed_by=None, confirmed_at=None)
+        child.update(versions=[spec], evaluations=source["evaluations"])
+        child["version_sources"][1] = {k:source[k] for k in ("drafts","evaluations")}
+        self._persist(child["id"])
+        return self.snapshot(child)
+
 
 class ProjectPlans:
     """Use QLM decomposition and ZXQ validation, versioning and scheduling together."""
@@ -136,7 +148,7 @@ class ProjectPlans:
             else:
                 tasks = decompose_tasks(dict(spec, requirement_items=requirement["items"]))
             verifier = self.database.verifier_for(project_id)
-            baseline = verifier._git("rev-parse", "HEAD").strip() if verifier else None
+            baseline = (verifier.head() or None) if verifier else None
             plan = self.database.create_plan(project_id, adapted, baseline, 2, tasks)
             return self.response(project_id, plan["id"], plan["version"])
 
@@ -191,6 +203,7 @@ class Dispatch:
         self.execution_context = None
         self.progress = Progress()
         self.busy = set()
+        self.active_batches = {}
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.loop = threading.Thread(target=self._automatic, daemon=True)
@@ -210,8 +223,9 @@ class Dispatch:
 
     def advance(self, run_id, manual=True, *, single=False, task_id=None):
         with self.lock:
-            if run_id in self.busy:
+            if manual and run_id in self.busy:
                 return False
+            self.active_batches[run_id] = self.active_batches.get(run_id, 0) + 1
             self.busy.add(run_id)
         try:
             with self.database.tx():
@@ -234,15 +248,20 @@ class Dispatch:
                                         worktree_root=worker.worktree_root, router=router,
                                         provider=worker.provider, executor=worker.executor)
             if not handed:
-                with self.lock:
-                    self.busy.discard(run_id)
+                self._finish_batch(run_id)
                 return False
             threading.Thread(target=self._batch, args=(run_id, handed, worker), daemon=True).start()
             return True
         except Exception:
-            with self.lock:
-                self.busy.discard(run_id)
+            self._finish_batch(run_id)
             raise
+
+    def _finish_batch(self, run_id):
+        with self.lock:
+            self.active_batches[run_id] -= 1
+            if not self.active_batches[run_id]:
+                del self.active_batches[run_id]
+                self.busy.discard(run_id)
 
     def _execute(self, run_id, request, worker):
         try:
@@ -279,8 +298,7 @@ class Dispatch:
             with ThreadPoolExecutor(max_workers=len(requests)) as pool:
                 list(pool.map(lambda request: self._execute(run_id, request, worker), requests))
         finally:
-            with self.lock:
-                self.busy.discard(run_id)
+            self._finish_batch(run_id)
 
     def close(self):
         self.stop.set()
@@ -497,8 +515,8 @@ class Workspace:
             raise InvalidReference("未知运行动作")
         return self.run(project_id, run_id)
 
-    def configure_target(self, project_id, path, real=False):
-        target = self.delivery.configure(project_id, path, real)
+    def configure_target(self, project_id, path, real=False, intent=None):
+        target = self.delivery.configure(project_id, path, real, intent)
         if real:
             latest = self.plans.latest(project_id)
             if latest and not latest["plan"]["base_commit"]:

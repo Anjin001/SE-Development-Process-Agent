@@ -1,8 +1,9 @@
 import json
+from copy import deepcopy
 import tempfile
 import time
 from pathlib import Path
-from threading import Barrier, Lock, RLock
+from threading import Barrier, Event, Lock, RLock
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from se_agent.intake import _mock_agent as intake_model
 from se_agent.providers import LLMResult
 from se_agent.steward_pipeline import StewardPipeline
 from se_agent.store import Store
+from se_agent.team_plan import bundled_font_decisions, repair_tasks, validate_modules
 from se_agent.worker import Worker
 from se_agent.windows_build import BuildStepError
 from se_agent.workspace import ProjectReviews, Workspace
@@ -20,6 +22,75 @@ from test_synthesis import handoff
 
 
 class StewardPipelineTest(unittest.TestCase):
+    def test_confirmed_spec_can_reopen_as_a_draft_without_repeating_the_race(self):
+        job = self.wait(self.pipeline.start("做一个图文笔记应用，用户可以发布笔记。",
+                                             {"mode":"mock","gates":["plan"]}), "gate")
+        project_id = job["project_id"]
+        old = self.workspace.project(project_id)
+        version = old["review"]["specification"]["version"]
+        opened = self.pipeline.chat(job["id"], "编辑当前方案", "edit_spec", {"project_id":project_id})
+        self.assertEqual((opened["stage"], opened["gate"]), ("confirm", "spec"))
+        self.assertEqual(opened["project_id"], project_id)
+        latest = self.workspace.project(project_id)
+        self.assertEqual(latest["review"]["specification"]["status"], "draft")
+        self.assertEqual(latest["review"]["specification"]["version"], version + 1)
+        self.assertEqual(latest["review"]["drafts"], old["review"]["drafts"])
+        self.assertEqual(latest["planning"], old["planning"])
+
+    def test_plan_repair_adds_a_declared_deliverable_without_reassigning_files(self):
+        tasks = [
+            dict(id="T1", phase="development", depends_on=[], completion_condition="实现配置",
+                 write_paths=["app/config.py"], outputs=[dict(id="OUT-01", kind="git_commit", path="app/config.py")]),
+            dict(id="T8", phase="integration", depends_on=["T1"], completion_condition="注册命令行入口",
+                 write_paths=["app/main.py"], outputs=[dict(id="OUT-01", kind="git_commit", path="app/main.py")]),
+        ]
+        repaired = repair_tasks(tasks, {"changes":[{"id":"T8","add_output_paths":["pyproject.toml"]}]})
+        self.assertEqual(repaired[1]["write_paths"], ["app/main.py", "pyproject.toml"])
+        self.assertEqual(repaired[1]["outputs"][-1], dict(id="OUT-02", kind="git_commit", path="pyproject.toml"))
+        self.assertEqual(tasks[1]["write_paths"], ["app/main.py"])
+        self.assertEqual(repaired[1]["depends_on"], ["T1"])
+        only_output = dict(tasks[1], outputs=repaired[1]["outputs"])
+        fixed = repair_tasks([tasks[0], only_output], {"changes":[{"id":"T8","add_output_paths":["pyproject.toml"]}]})
+        self.assertEqual(fixed[1]["write_paths"], repaired[1]["write_paths"])
+        self.assertEqual(fixed[1]["outputs"], only_output["outputs"])
+        for invalid in ("APP/CONFIG.py", "assets/fonts/**", "assets/fonts/chinese.ttf", "../config.toml"):
+            with self.subTest(path=invalid), self.assertRaises(ValueError):
+                repair_tasks(tasks, {"changes":[{"id":"T8","add_output_paths":[invalid]}]})
+
+    def test_font_system_command_keeps_race_and_replans(self):
+        project = self.reviews.create(handoff())
+        self.reviews.change(project["id"], "evaluate", {})
+        self.reviews.change(project["id"], "propose", {"selection": "merge", "expected_version": 0})
+        spec = self.reviews.snapshot(self.reviews.get(project["id"]))["specification"]
+        decisions = deepcopy(spec["decisions"])
+        decisions[0]["choice"] = "中文字体随项目 assets/fonts 分发并以 TTF 嵌入。"
+        content = dict(markdown=spec["markdown"], decisions=decisions,
+                       open_items=deepcopy(spec["open_items"]), notes_markdown=spec.get("notes_markdown", ""),
+                       expected_version=spec["version"])
+        saved = self.reviews.change(project["id"], "save", content, actor="steward")
+        self.reviews.change(project["id"], "confirm",
+                            {"expected_version": saved["specification"]["version"]}, actor="steward")
+        with patch.object(self.pipeline, "_spawn"):
+            job = self.pipeline.start("做一个工具。", {})
+            self.pipeline._update(job["id"], project_id=project["id"], stage="plan", status="failed",
+                                  error="缺少字体", failure={"failure_code": "REQUIRED_FONT_ASSETS_MISSING"})
+            result = self.pipeline.chat(job["id"], "改为系统字体", "font_system")
+        self.assertEqual(result["status"], "running")
+        latest = self.reviews.snapshot(self.reviews.get(project["id"]))["specification"]
+        self.assertEqual(bundled_font_decisions(latest["decisions"]), [])
+        self.assertIsNone(self.pipeline._read(job["id"])["plan_checkpoint"])
+
+    def test_plan_distinguishes_repo_fonts_from_system_fonts(self):
+        decisions = [
+            dict(id="DEC-08", choice="中文字体随项目 assets/fonts 分发并以 TTF 子集嵌入。"),
+            dict(id="DEC-09", choice="使用 Windows 系统字体，不随项目分发 assets/fonts 下的字体。"),
+        ]
+        self.assertEqual(bundled_font_decisions(decisions), ["DEC-08"])
+        module = dict(slug="exam", title="出题", scope="实现运算", requirement_ids=["REQ-01"],
+                      extra_output_paths=["pyproject.toml"])
+        result = validate_modules([module], [{"id":"REQ-01"}], 1)
+        self.assertEqual(result[0]["extra_output_paths"], ["pyproject.toml"])
+
     def test_repeated_defect_replans_automatically_after_other_work_finishes(self):
         with patch.object(self.pipeline, "_spawn"):
             job = self.pipeline.start("制作待办清单。", {})
@@ -143,6 +214,40 @@ class StewardPipelineTest(unittest.TestCase):
         self.assertEqual(resumed["activity"], "正在复核")
         self.assertEqual(resumed["timeout"], 600)
 
+    def test_why_question_uses_model_and_cannot_trigger_retry(self):
+        evidence = [{"task": "T3", "title": "集成验收", "attempts": 2,
+                     "reason": "请设置 SE_AGENT_TEST_IMAGE。"}]
+        with (patch.object(self.pipeline, "_spawn") as spawn,
+              patch.object(self.pipeline, "_evidence", return_value=evidence)):
+            job = self.pipeline.start("制作小学试卷。", {})
+            key = job["id"]
+            self.pipeline._update(key, stage="develop", status="failed", error=evidence[0]["reason"])
+            self.pipeline._message(key, "steward", "集成测试的环境没有就绪。")
+            def model(stage, context):
+                self.assertEqual(stage, "steward_chat")
+                self.assertTrue(context["question_only"])
+                self.assertEqual(context["failure_evidence"], evidence)
+                self.assertEqual(context["conversation"][-1]["role"], "steward")
+                return {"intent": "retry", "reply": "镜像为集成测试提供隔离的运行环境和项目依赖。"}
+            self.agent = model
+            spawn.reset_mock()
+            result = self.pipeline.chat(key, "为什么要设置镜像，有什么意义")
+            self.assertEqual(result["messages"][-1]["text"], "镜像为集成测试提供隔离的运行环境和项目依赖。")
+            self.assertEqual(result["status"], "failed")
+            spawn.assert_not_called()
+
+            self.agent = None
+            fallback = self.pipeline.chat(key, "为什么要我配置")
+            self.assertIn("集成测试还没有运行", fallback["messages"][-1]["text"])
+
+    def test_explicit_workflow_request_can_be_interpreted_by_model(self):
+        with patch.object(self.pipeline, "_spawn"):
+            job = self.pipeline.start("制作小学试卷。", {})
+            self.agent = lambda *_: {"intent": "pause", "reply": "我已经停止全部任务。"}
+            result = self.pipeline.chat(job["id"], "先别再分派新的工作")
+        self.assertEqual(result["status"], "pausing")
+        self.assertIn("已发出的调用会收尾", result["messages"][-1]["text"])
+
     def setUp(self):
         self.store = Store()
         self.reviews = ProjectReviews(self.store)
@@ -169,6 +274,30 @@ class StewardPipelineTest(unittest.TestCase):
             time.sleep(.05)
         self.fail(result)
 
+    def test_stage_retries_stop_after_the_configured_limit(self):
+        from se_agent.steward_pipeline import MAX_STAGE_RETRIES
+
+        calls = []
+
+        def model(stage, context):
+            calls.append(stage)
+            raise AgentError("模型持续失败")
+
+        self.agent = model
+        with patch("se_agent.steward_pipeline.STEP_RETRY_DELAY_SECONDS", 0), \
+                patch.object(self.pipeline, "_pause_run"):
+            job = self.pipeline.start("做一个待办清单。", {})
+            deadline = time.monotonic() + 20
+            result = self.pipeline.public(job["id"])
+            while time.monotonic() < deadline and result["status"] == "running":
+                time.sleep(.05)
+                result = self.pipeline.public(job["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("自动重试", result["error"])
+        record = self.pipeline._read(job["id"])
+        self.assertEqual(record["stage_retries"]["groups"], MAX_STAGE_RETRIES + 1)
+        self.assertEqual(calls.count("steward_groups"), MAX_STAGE_RETRIES + 1)
+
     def test_race_overlaps_groups_honors_limit_and_retries_only_failed_group(self):
         meet = Barrier(2)
         lock = Lock()
@@ -190,7 +319,7 @@ class StewardPipelineTest(unittest.TestCase):
                 try:
                     if group in {"A","B"} and number == 1:
                         meet.wait(timeout=3)
-                    if group == "B" and number <= 21:
+                    if group == "B" and number <= 3:
                         raise AgentError("测试限流")
                     return intake_model(stage,context)
                 finally:
@@ -216,7 +345,165 @@ class StewardPipelineTest(unittest.TestCase):
         self.assertEqual(peak, 2)
         self.assertTrue(all(g["finished"] for g in ready["groups"]))
         self.assertCountEqual(built, ["A","B","C","D"])
-        self.assertEqual(first_ideas, {"A":2,"B":23,"C":2,"D":2})
+        self.assertEqual(first_ideas, {"A":2,"B":5,"C":2,"D":2})
+
+    def test_poker_reveals_together_and_keeps_resolution_versions(self):
+        project = self.reviews.create(handoff("cly-handoff"))
+        pid = project["id"]
+        self.reviews.change(pid, "evaluate", {})
+        self.reviews.change(pid, "propose", {"selection":"merge","expected_version":0})
+        slow = Event()
+        calls = []
+
+        def model(stage, context):
+            if stage == "discussion_deliberate":
+                self.assertTrue(context["other_claims"])
+                return {"reviews":[dict(topic_id=topic["id"], summary="对照对方做法后保留管理员处理入口。",
+                    source_option_ids=[option["id"] for option in topic["options"][:1]]) for topic in context["topics"]]}
+            if stage == "discussion_vote":
+                first = context["round"] == 1
+                group = context["group"]["id"]
+                if first and group == "B" and not slow.wait(6):
+                    raise AgentError("fixture waited too long")
+                calls.append((context["round"], group, context["suggestions"], context["previous_reveal"]))
+                votes = []
+                for topic in context["topics"]:
+                    if first:
+                        option = next((o for o in topic["options"] if group in o["groups"]), None)
+                    else:
+                        option = next(o for o in topic["options"] if not o.get("needs_human"))
+                    votes.append(dict(topic_id=topic["id"], option_id=option["id"] if option else None,
+                        points=(2 if group=="A" else 13) if first and option else 3 if option else None,
+                        reason="小组公开说明"))
+                if first and group == "A":
+                    votes[0]["ask"] = {"to":"B","text":"已有预约怎么处理？"}
+                return {"votes":votes}
+            if stage == "discussion_reply":
+                self.assertEqual(context["group"]["id"], "B")
+                self.assertEqual(context["questions"][0]["sender"], "A")
+                return {"answers":[{"id":q["id"],"text":"保留已有预约。" * 160} for q in context["questions"]]}
+            if stage == "discussion_moderate":
+                return {"recommendations":[]}
+            if stage == "steward_plan":
+                return {"modules":[]}
+            raise AssertionError(stage)
+
+        self.agent = model
+        initial = self.wait(self.pipeline.start(None, {"discussion_mode":"poker", "discussion_pause":True,
+            "mode":"mock", "gates":["plan"]}, pid), "gate")
+        self.assertEqual(initial["gate"], "discussion")
+        self.assertEqual(initial["discussion"]["latest"]["version"], 1)
+        self.assertEqual(initial["discussion"]["version_marks"][0]["version"], 1)
+        key = initial["id"]
+        try:
+            self.pipeline.discussions.command(key, {"action":"advance"})
+            end = time.monotonic()+4
+            while time.monotonic()<end:
+                inflight = self.pipeline.public(key)["discussion"]["active"]
+                if inflight and inflight["submitted"] == ["A"]:
+                    break
+                time.sleep(.03)
+            self.assertEqual(inflight["submitted"], ["A"])
+            self.assertNotIn("results", inflight)
+            self.assertNotIn("ballots", inflight)
+            self.pipeline.discussions.command(key, {"action":"suggest","group_id":"B",
+                                                     "text":"已确认已有预约保留，请在下轮核对。"})
+        finally:
+            slow.set()
+        first = self.wait(initial, "gate")
+        round1 = first["discussion"]["rounds"][0]
+        self.assertEqual(round1["version"], 1)
+        self.assertTrue(all(len(entry["votes"]) == 2 for entry in round1["results"]))
+        self.assertFalse(any(entry["agreed"] for entry in round1["results"]))
+        self.assertFalse(round1["notes"])
+        self.assertEqual(list(round1["answers"].values()), ["保留已有预约。" * 160])
+        topic = first["discussion"]["topics"][0]
+        self.pipeline.discussions.command(key, {"action":"add_option","topic_id":topic["id"],"text":"保留已确认的预约。"})
+        self.pipeline.discussions.command(key, {"action":"advance"})
+        second = self.wait(initial, "gate")
+        round2 = second["discussion"]["rounds"][1]
+        self.assertEqual(round2["version"], 2)
+        self.assertEqual(round2["notes"][0]["from_round"], 2)
+        self.assertTrue(all(entry["agreed"] for entry in round2["results"]))
+        self.assertTrue(all(prior and bool(notes) == (group == "B") for number, group, notes, prior in calls if number == 2))
+        self.assertEqual(set(round2["deliberations"]), {"A", "B"})
+        self.assertEqual(first["discussion"]["rounds"][0], second["discussion"]["rounds"][0])
+        self.pipeline.chat(key, "继续")
+        handed = self.wait(initial, "gate")
+        self.assertEqual(handed["gate"], "plan")
+        published = self.reviews.snapshot(self.reviews.get(pid))["specification"]
+        self.assertEqual(published["status"], "confirmed")
+        self.assertTrue(all(item["resolution"] is not None for item in published["open_items"]))
+
+    def test_poker_human_change_does_not_bypass_round_limit(self):
+        initial = self.wait(self.pipeline.start(
+            "做一个实验室设备预约系统。列出设备，管理员可以停用设备并处理预约。",
+            {"discussion_mode":"poker", "discussion_rounds":1, "mode":"mock", "gates":["plan"]}), "gate")
+        key = initial["id"]
+        drafts = initial["discussion"]["drafts"]
+        self.assertEqual(len(drafts), 2)
+        self.assertTrue(initial["discussion"]["materials"]["A"]["ideas"])
+        checkpoint = initial
+        self.assertEqual(len(checkpoint["discussion"]["rounds"]), 1)
+        pending = [topic for topic in checkpoint["discussion"]["topics"] if not topic["resolved"]]
+        self.assertTrue(pending)
+        with self.assertRaisesRegex(ValueError, "还有议题未收敛"):
+            self.pipeline.chat(key, "继续")
+        with self.assertRaisesRegex(ValueError, "讨论已更新"):
+            self.pipeline.discussions.command(key, {"action":"suggest","text":"重复提交","expected_revision":-1})
+        for topic in pending:
+            edit = self.pipeline.discussions.command(key, {"action":"resolve","topic_id":topic["id"],
+                "text":"停用后禁止新增预约，保留已确认的预约。","reason":"已有预约需要另行协商。"})
+        self.assertTrue(all(topic["resolved"] for topic in edit["discussion"]["topics"]))
+        self.assertTrue(any("人工决定" in item["reason"] for item in edit["discussion"]["latest"]["decisions"]))
+        self.assertEqual(edit["discussion"]["version_marks"][-1]["version"], edit["discussion"]["latest"]["version"])
+        pid = initial["project_id"]
+        spec = self.reviews.snapshot(self.reviews.get(pid))["specification"]
+        saved = self.reviews.change(pid, "save", {**spec, "expected_version":spec["version"],
+                                                 "notes_markdown":"评审补充了交接备注。"})
+        with self.assertRaisesRegex(ValueError, "评审页已有变更"):
+            self.pipeline.chat(key, "继续")
+        synced = self.pipeline.discussions.command(key, {"action":"sync_spec"})
+        self.assertEqual(synced["discussion"]["latest"]["version"], saved["latest_version"])
+        self.assertEqual(synced["discussion"]["rounds"], checkpoint["discussion"]["rounds"])
+        self.pipeline.chat(key, "继续")
+        self.assertEqual(self.wait(initial, "gate")["gate"], "plan")
+
+    def test_open_poker_on_a_project_with_an_existing_plan(self):
+        original = self.wait(self.pipeline.start("做一个预约系统。用户可以查看时段并提交预约。",
+            {"mode":"mock","gates":["plan"]}), "gate")
+        parent_id = original["project_id"]
+        saved_project = self.workspace.project(parent_id)
+        self.assertEqual(saved_project["review"]["specification"]["status"], "confirmed")
+        self.assertIsNotNone(saved_project["planning"])
+
+        round_job = self.wait(self.pipeline.start(None, {"discussion_pause":True, "gates":["plan"]},
+            source_project_id=parent_id), "gate")
+        self.assertEqual(round_job["gate"], "discussion")
+        self.assertEqual(round_job["settings"]["discussion_mode"], "poker")
+        self.assertNotEqual(round_job["project_id"], parent_id)
+        self.assertEqual(round_job["discussion"]["drafts"], saved_project["review"]["drafts"])
+        self.assertEqual(self.workspace.project(parent_id), saved_project)
+
+    def test_poker_forks_snapshot_and_merges_selected_decision(self):
+        main = self.wait(self.pipeline.start("管理员可以停用设备并处理已有预约。",
+            {"discussion_mode":"poker","discussion_pause":True,"mode":"mock"}), "gate")
+        command = self.pipeline.discussions.command
+        main_id = main["id"]
+        topic = main["discussion"]["topics"][0]["id"]
+        updated = command(main_id, {"action":"fork","version":1,"text":"探索管理员逐条处理预约。"})
+        child_id = updated["discussion"]["branches"][0]["job_id"]
+        child = self.pipeline.public(child_id)
+        self.assertNotEqual(child["project_id"], main["project_id"])
+        command(child_id, {"action":"resolve","topic_id":topic,"text":"由管理员逐条处理未开始的预约。",
+                           "reason":"保留处理例外的能力。"})
+        preview = command(main_id, {"action":"compare_branch","branch_id":child_id})
+        self.assertEqual(preview["main_version"],1)
+        self.assertEqual([row["id"] for row in preview["changes"]],[topic])
+        merged = command(main_id, {"action":"merge_branch","branch_id":child_id,"selected":[topic],
+                       "main_version":preview["main_version"],"branch_version":preview["branch_version"]})
+        self.assertEqual(merged["discussion"]["latest"]["version"],2)
+        self.assertEqual(merged["discussion"]["version_marks"][-1]["branch_id"],child_id)
 
     def test_one_requirement_message_completes_without_human_confirmation(self):
         job = self.pipeline.start("# 团队图文分享\n\n- 用户可以创建并浏览图文笔记。", {})

@@ -426,6 +426,7 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
         spec: [...task.requirement_ids, ...task.decision_ids, ...task.open_item_ids].join(' · '),
         output: task.write_paths.join(' · '), deps: task.depends_on,
         reviewRequired: task.review_required, isReviewNode: ['review','verification'].includes(task.phase),
+        acceptanceCondition: task.completion_condition.split(requirementMarker)[0],
         customRequirement: task.completion_condition.split(requirementMarker).slice(1).join(requirementMarker),
         testFiles: task.outputs.filter(item=>item.path?.startsWith('tests/')).map(item=>item.path),
         critical: view.schedule?.find(row => row.task_id === task.id)?.critical || false,

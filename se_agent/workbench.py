@@ -45,8 +45,10 @@ class Handler(WorkbenchHandler):
 
     def route(self):
         path = urlsplit(self.path).path
-        if path in ("/workspace-link.js","/steward-link.js") and self.command == "GET":
-            self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), "text/javascript; charset=utf-8")
+        assets = {"/workspace-link.js": "text/javascript", "/steward-link.js": "text/javascript",
+                  "/discussion-link.js": "text/javascript", "/discussion.css": "text/css"}
+        if path in assets and self.command == "GET":
+            self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), assets[path] + "; charset=utf-8")
             return
         if path == "/workspace/steward" or path.startswith("/workspace/steward/"):
             self.steward_route(path)
@@ -132,15 +134,18 @@ class Handler(WorkbenchHandler):
                 payload = self.body()
                 if path == "/workspace/steward":
                     self.respond(202, pipeline.start(payload.get("markdown"), payload.get("settings"),
-                                                     payload.get("project_id")))
+                                                     payload.get("project_id"),
+                                                     source_project_id=payload.get("source_project_id")))
                     return
-                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates)", path)
+                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|discussion)", path)
                 if match:
                     key, action = match.groups()
                     if action == "chat":
                         self.respond(200, pipeline.chat(key, payload.get("message"), payload.get("command"), payload.get("settings")))
-                    else:
+                    elif action == "gates":
                         self.respond(200, pipeline.set_gates(key, payload.get("gates")))
+                    else:
+                        self.respond(200, pipeline.discussions.command(key, payload))
                     return
             if self.command == "GET":
                 if path == "/workspace/steward":
@@ -229,7 +234,7 @@ class Handler(WorkbenchHandler):
                 if suffix in ("target", "export"):
                     self.require_local_json()
                     if suffix == "target":
-                        return 200, workspace.configure_target(project_id, body.get("path"), body.get("real") is True)
+                        return 200, workspace.configure_target(project_id, body.get("path"), body.get("real") is True, body.get("intent"))
                     return 200, workspace.delivery.export(workspace.project(project_id))
                 if suffix == "runs":
                     review = workspace.reviews.snapshot(workspace.reviews.get(project_id))

@@ -23,6 +23,56 @@ from test_synthesis import handoff
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_takeover_checks_only_committed_source_and_persists_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+            git("init", "--quiet")
+            test = repo / "tests/test_existing.py"
+            test.parent.mkdir()
+            test.write_text("# original", encoding="utf8")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "baseline")
+            test.write_text("# unfinished local change", encoding="utf8")
+            service = self.workspace.delivery
+            target = service.configure(self.id, str(repo), True, "existing")
+            def check(tree, image, kind, name, command):
+                self.assertEqual((tree / "tests/test_existing.py").read_text(), "# original")
+                return dict(path=name, status="passed", detail="1 test")
+            with patch("se_agent.workspace_experience.inspect_image", return_value=("test-image", "")), \
+                 patch("se_agent.workspace_experience.run_check", side_effect=check) as probe:
+                service.measure_baseline(self.id, target)
+                service.measure_baseline(self.id, service.target(self.id))
+            probe.assert_called_once()
+            baseline = service.target(self.id)["takeover"]
+            self.assertEqual(baseline["commit"], git("rev-parse", "HEAD"))
+            self.assertEqual(baseline["checks"][0]["status"], "passed")
+            self.assertEqual(test.read_text(), "# unfinished local change")
+
+    def test_release_manifest_survives_next_delivery_and_restores_exact_commit(self):
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            service = self.workspace.delivery
+            service.configure(self.id, folder, True, "new")
+            head = service.verifier(self.id).head()
+            project = self.workspace.project(self.id)
+            project["planning"] = dict(task_markdown="tasks", plan=dict(id="P", version=1, spec_ref={"version":1},
+                                                                        base_commit=head))
+            project["run"] = dict(id="R1", state="completed", tasks={"T1":dict(task_id="T1", artifacts=[
+                dict(kind="git_commit", status="approved", output_id="O", version=1, commit_sha=head, changed_paths=[])])})
+            first = service.export(project)
+            root = Path(first["directory"])
+            name = next(n for n in first["files"] if n.startswith("release-"))
+            original = (root / name).read_bytes()
+            manifest = json.loads(original)
+            self.assertEqual(manifest["integrated_commit"], head)
+            self.assertIn(head, manifest["restore_source"])
+            project["run"]["id"] = "R2"
+            service.export(project)
+            self.assertEqual((root / name).read_bytes(), original)
+            self.assertEqual(len(list(root.glob("release-*.json"))), 2)
+
     def test_build_error_prioritizes_interpreter_diagnostic_over_usage_hint(self):
         failure = BuildStepError("source-self-test.log", 1, "Self-test failed: Exit code 2\n"
                                  "unknown option --gui-test\nusage: python [option]\n"

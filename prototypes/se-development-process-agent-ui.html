@@ -163,6 +163,7 @@
             <button type="button" data-module="review-synthesis" data-title="评审与方案整合" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="评审与方案整合">
               <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">⚖</span><span class="sb-hide-on-collapse">评审与方案整合</span></span>
             </button>
+
           </div>
         </div>
 
@@ -1709,9 +1710,9 @@
       const row = el('div', undefined, 'flex gap-2');
       const input = el('textarea', undefined, 'flex-1 min-w-0 resize-none border border-slate-300 rounded-lg px-3 py-2 text-xs');
       input.rows = 1;
-      input.placeholder = '输入主理指令（例如：推进一轮 / 重试失败任务 / 打开甘特图 / 进入工作台）';
-      input.setAttribute('aria-label', '输入主理指令');
-      const button = el('button', '发送指令', 'px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold');
+      input.placeholder = '问卡住的原因，或告诉主理人要改哪里';
+      input.setAttribute('aria-label', '发给项目主理人的消息');
+      const button = el('button', '发送给主理人', 'px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold');
       button.type = 'button';
       button.addEventListener('click', () => send(input.value));
       input.addEventListener('keydown', event => {
@@ -4183,6 +4184,14 @@
         <div><div class="text-[11px] text-slate-400">估时</div><div class="font-semibold text-slate-800 mt-0.5">${sel.estimateMin} 分钟${sched.criticalSet.has(sel.id) ? ' · 关键路径' : ''}</div></div>
       `;
       detailCard.append(kv);
+      if (sel.acceptanceCondition) {
+        const checks = el('details', undefined, 'p-3 rounded-lg border border-indigo-100 bg-white text-xs');
+        checks.open = true;
+        checks.append(el('summary', '节点验收与测试', 'cursor-pointer font-semibold'),
+          el('p', sel.acceptanceCondition, 'mt-2 whitespace-pre-wrap'),
+          el('p', sel.testFiles?.length ? '本节点测试文件 · ' + sel.testFiles.join('、') : '本节点未声明独立测试文件，请核对交付证据。', 'mt-2 text-slate-600'));
+        detailCard.append(checks);
+      }
       if (sel.customRequirement) {
         detailCard.append(el('div', `✎ 人工补充要求：${sel.customRequirement}`, 'p-2.5 rounded-lg bg-indigo-50/60 border border-indigo-200 text-indigo-900 text-[11px]'));
       }
@@ -4604,7 +4613,11 @@
       if ((proto !== 'http:' && proto !== 'https:') || (host !== 'localhost' && host !== '127.0.0.1' && !host.startsWith('192.168.') && !host.startsWith('10.'))) {
         return;
       }
-      const scripts = ['/steward-link.js', '/workspace-link.js', '/planner-link.js'];
+      const stylesheet = document.createElement('link');
+      stylesheet.rel = 'stylesheet';
+      stylesheet.href = '/discussion.css';
+      document.head.appendChild(stylesheet);
+      const scripts = ['/discussion-link.js', '/steward-link.js', '/workspace-link.js', '/planner-link.js'];
       const loadNext = (idx) => {
         if (idx >= scripts.length) {
           try {

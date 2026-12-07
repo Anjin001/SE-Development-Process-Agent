@@ -1,7 +1,7 @@
 """Turn a confirmed requirement into a handoff, parallel work packages and delivery."""
 import re
 
-from .plan_rules import _find_cycle
+from .plan_rules import _find_cycle, overlaps
 from .project_profile import (
     exam_export_format, is_windows_desktop, profile_support_issue, project_profile,
     requires_windows_exe, static_site,
@@ -66,13 +66,15 @@ def validate_modules(value, requirements, minimum):
         if type(minutes) is not int or not 1 <= minutes <= 120:
             minutes = 15
         inputs = module.get("inputs_from", {})
+        extra_paths = module.get("extra_output_paths", [])
         if (not isinstance(inputs, dict) or any(
                 not isinstance(key, str) or key == slug or not isinstance(reason, str) or not reason.strip()
                 for key, reason in inputs.items())):
             raise ValueError(f"{slug} 的前置产物引用无效")
         modules.append(dict(slug=slug,title=title.strip()[:120],scope=scope.strip()[:650],
                             requirement_ids=list(dict.fromkeys(refs)),kind=kind,minutes=minutes,
-                            inputs_from={key: reason.strip()[:250] for key, reason in inputs.items()}))
+                            inputs_from={key: reason.strip()[:250] for key, reason in inputs.items()},
+                            extra_output_paths=extra_paths))
     if covered != known or not any(m["kind"]=="service" for m in modules):
         raise ValueError("模块未完整覆盖需求或缺少服务端工作包")
     for module in modules:
@@ -83,6 +85,12 @@ def validate_modules(value, requirements, minimum):
     cycle = _find_cycle(edges, [edge["id"] for edge in edges])
     if cycle:
         raise ValueError("模块依赖成环：" + " → ".join(cycle))
+    paths_by_slug = {m["slug"]:dict(id=m["slug"],write_paths=[f"app/features/{m['slug']}.py"],outputs=[])
+                     for m in modules}
+    for module in modules:
+        _repair_outputs(paths_by_slug[module["slug"]], module["extra_output_paths"], paths_by_slug)
+        module["extra_output_paths"] = [out["path"] for out in paths_by_slug[module["slug"]]["outputs"]
+                                        if out["path"] != f"app/features/{module['slug']}.py"]
     return modules
 
 
@@ -92,6 +100,55 @@ def required_desktop_outputs(requirement):
     if export_format:
         required.update({"app/engine.py", f"app/export_{export_format}.py", "docs/build.md"})
     return required
+
+
+_FONT_CLAUSE_NEGATIVE = re.compile(
+    r"不使用|不要|无需|禁止|不随|不分发|不打包|不内置|不附带|不提交|不落盘|不入库|"
+    r"不放入|不存放|不要求|不需要|改为系统|采用系统|系统自带|从系统字体(?:复制|拷贝|安装)")
+_FONT_USER_SUPPLIED = re.compile(
+    r"用户(?:自行|自己|手动)?(?:提供|准备|放入|放置|维护|安装)|由用户(?:提供|准备|放入|放置)")
+_FONT_BUNDLED = {"bundled", "package", "embed", "vendor", "vendored"}
+_FONT_EXTERNAL = {"system", "user", "external", "installed"}
+
+
+def bundled_font_decisions(decisions):
+    """Identify explicit repository font handoff; system-font support uses a separate plan."""
+    selected = []
+    for row in decisions:
+        if not isinstance(row, dict):
+            continue
+        delivery = str(row.get("font_delivery") or "").strip().lower()
+        if delivery in _FONT_BUNDLED:
+            selected.append(row["id"])
+            continue
+        if delivery in _FONT_EXTERNAL:
+            continue
+        for clause in re.split(r"[；;。\n]", str(row.get("choice") or "")):
+            if "assets/fonts" not in clause.casefold():
+                continue
+            if not re.search(r"字体|ttf|otf|ttc", clause, re.I):
+                continue
+            if not re.search(r"随[包项目]|分发|打包|内置|附带|提交|落盘|入库|放入|存放|复制|拷贝", clause):
+                continue
+            if _FONT_CLAUSE_NEGATIVE.search(clause) or _FONT_USER_SUPPLIED.search(clause):
+                continue
+            selected.append(row["id"])
+            break
+    return list(dict.fromkeys(selected))
+
+
+def system_font_decisions(decisions):
+    """Replace bundled-font decisions with an explicit system-font delivery rule."""
+    changed = False
+    result = []
+    for row in decisions:
+        item = dict(row)
+        if bundled_font_decisions([item]):
+            item["choice"] = "使用系统中文字体；缺字直接报错，不随项目分发 assets/fonts 字体。"
+            item["font_delivery"] = "system"
+            changed = True
+        result.append(item)
+    return result, changed
 
 
 def team_tasks(review, modules):
@@ -106,6 +163,9 @@ def team_tasks(review, modules):
         raise InvalidState(issue, failure_code="PROJECT_PROFILE_UNSUPPORTED")
 
     def task(id_,title,phase,role,refs,depends,paths,estimate,completion,review_required,checks=()):
+        if phase == "documentation":
+            completion += (" 给出干净环境中的依赖、配置、安装与启动步骤。记录版本、上一个可用提交、"
+                           "恢复代码的步骤及需要单独备份或恢复的数据；未实跑的发布、迁移和回滚须明确标出。")
         outputs = [dict(id=f"OUT-{i:02}",kind=kind,path=path) for i,(path,kind) in enumerate(paths,1)]
         outputs[0]["validation"] = {"profile": profile, "checks": list(checks)}
         if windows_exe:
@@ -125,11 +185,11 @@ def team_tasks(review, modules):
         pdf = export_format == "pdf"
         export_path = "app/export_pdf.py" if pdf else "app/export_txt.py"
         desktop = [
-            ("出题与答案", "development", "develop", [], ("app/engine.py",), "用 Python 函数实现需求中的出题规则与答案计算。"),
-            ("试卷导出", "development", "develop", ["T1"], (export_path,),
+            ("出题与答案", "development", "develop", [], ("app/engine.py", "tests/test_engine.py"), "按已确认规则生成题目。固定随机种子，逐题断言运算符、操作数位数和答案；除数不得为零，核对约定的整除或余数规则。覆盖最小位数和非法参数。"),
+            ("试卷导出", "development", "develop", ["T1"], (export_path, "tests/test_exam_export.py"),
              "实现 create_pdf_file(filename, questions)，用 ReportLab 导出实际题目，从 Windows Fonts 注册中文字体，标题居中并适合打印。"
              "可依次尝试黑体、微软雅黑和宋体，全部不可用时报告实际路径。禁止使用模拟字体。" if pdf else "实现 UTF-8 试卷和答案分别导出。"),
-            ("Tkinter 界面", "development", "develop", ["T1", "T2"], ("app/gui.py",),
+            ("Tkinter 界面", "development", "develop", ["T1", "T2"], ("app/gui.py", "tests/test_exam_controls.py"),
              "提供 create_ui(root)，组装窗口并返回控件或控制对象。入口负责启动事件循环。"
              "按钮调用出题与导出函数，实现预览和保存。"),
             ("桌面入口", "integration", "integrate", ["T3"], ("desktop_main.py",),
@@ -143,7 +203,11 @@ def team_tasks(review, modules):
             ("整理交付", "documentation", "docs", ["T6"], ("README.md",), "说明双击启动和导出方式，列明 EXE 与验收记录。"),
         ]
         return [task(f"T{number}", title, phase, role, requirements, depends, git(*paths),
-                     600, completion, True, ("desktop_window",) if "desktop_main.py" in paths else ())
+                     600, completion + ({
+                         "试卷导出":" 在临时目录实际写入样卷，断言输出格式、题目数量及已确认的答案输出规则；写入失败要有可读错误。",
+                         "Tkinter 界面":" 测试位数和运算选择能传入出题函数；非法参数给出提示，取消保存时不产生文件。",
+                         "整理交付":" 写明可重现的安装、启动和测试步骤、交付提交及恢复上一版的方法。"
+                     }.get(title,"")), True, ("desktop_window",) if "desktop_main.py" in paths else ())
                 for number, (title, phase, role, depends, paths, completion) in enumerate(desktop, 1)]
 
     if static_site(requirement):
@@ -162,7 +226,8 @@ def team_tasks(review, modules):
     web_team = profile in ("web", "service") or (
         profile == "generic" and any(m["kind"] == "web" for m in modules))
     if not web_team:
-        return _application_tasks(profile, windows_exe, requirements, modules, task, git)
+        tasks = _application_tasks(profile, windows_exe, requirements, modules, task, git)
+        return _apply_module_outputs(tasks, modules, first_task=1)
 
     owner_notes = "；".join(f"{m['slug']}：{m['scope']}" for m in modules)
     tasks = [task("T1","技术交接：定接口、数据结构和分支边界","planning","plan",requirements,[],
@@ -206,6 +271,14 @@ def team_tasks(review, modules):
         requirements,[tasks[-1]["id"]],git("README.md")+[("docs/delivery.md","text")],300,
         "以实际代码和验收记录编写安装、启动、测试命令，列出尚待验证或修复的功能。"
         "交付清单引用实际提交；禁止声称未执行的测试已经通过。",True))
+    return _apply_module_outputs(tasks, modules, first_task=2)
+
+
+def _apply_module_outputs(tasks, modules, first_task):
+    by_id = {task["id"]:task for task in tasks}
+    for number, module in enumerate(modules, first_task):
+        if module.get("extra_output_paths"):
+            _repair_outputs(by_id[f"T{number}"], module["extra_output_paths"], by_id)
     return tasks
 
 
@@ -217,8 +290,8 @@ def _application_tasks(profile, windows_exe, requirements, modules, task, git):
         path = f"app/features/{m['slug']}.py"
         deps = [by_slug[key] for key in m.get("inputs_from", {})]
         tasks.append(task(by_slug[m["slug"]], m["title"], "development", "develop",
-                          m["requirement_ids"], deps, git(path), m.get("minutes", 10) * 60,
-                          f"{m['scope']}。提供可直接调用的 Python 接口，公开函数写明输入、返回值和失败条件。", True))
+                          m["requirement_ids"], deps, git(path, f"tests/test_feature_{m['slug']}.py"), m.get("minutes", 10) * 60,
+                          f"{m['scope']}。提供可直接调用的 Python 接口，公开函数写明输入、返回值和失败条件。用 unittest 从公开入口核对正常结果、边界值和无效输入。", True))
 
     def append(title, phase, role, deps, paths, condition, checks=()):
         item = task(f"T{len(tasks) + 1}", title, phase, role, requirements, deps,
@@ -228,7 +301,7 @@ def _application_tasks(profile, windows_exe, requirements, modules, task, git):
 
     deps = list(by_slug.values())
     if profile == "desktop":
-        ui = append("连接桌面界面与业务操作", "development", "develop", deps, ["app/gui.py"],
+        ui = append("连接桌面界面与业务操作", "development", "develop", deps, ["app/gui.py", "tests/test_gui_controls.py"],
                     "提供 create_ui(root) 并返回窗口控制对象；按规格将控件连接到业务模块，入口负责事件循环。")
         entry = append("组装桌面入口", "integration", "integrate", [ui], ["desktop_main.py"],
                        "python desktop_main.py 打开正式窗口。--self-test 通过正式模块验证业务结果，"
@@ -262,8 +335,45 @@ def _application_tasks(profile, windows_exe, requirements, modules, task, git):
     return tasks
 
 
+_TEXT_OUTPUT_SUFFIXES = {
+    ".py", ".toml", ".json", ".md", ".txt", ".yaml", ".yml", ".ini", ".cfg",
+    ".js", ".mjs", ".ts", ".html", ".css", ".csv", ".sql", ".rst",
+    ".xml", ".svg", ".sh", ".ps1", ".cmd", ".bat", ".lock", ".gitignore",
+}
+
+
+def _repair_outputs(task, additions, by_id):
+    if not isinstance(additions, list) or len(additions) > 12 or any(not isinstance(path, str) for path in additions):
+        raise ValueError(f"{task['id']} 的新增输出必须是至多 12 个具体文本文件路径")
+    used_ids = {output["id"] for output in task["outputs"]}
+    paths = list(task["write_paths"])
+    outputs = list(task["outputs"])
+    for path in additions:
+        parts = path.split("/")
+        basename = parts[-1]
+        suffix = "." + basename.rsplit(".", 1)[-1].lower() if "." in basename else ""
+        if (len(path) > 240 or re.search(r'[\\\\:*?"<>|\x00-\x1f]', path)
+                or any(not p or p != p.strip() or p.endswith(".") or p.casefold() == ".git" for p in parts)
+                or (suffix not in _TEXT_OUTPUT_SUFFIXES and basename not in {"LICENSE", "NOTICE", "Makefile"})):
+            raise ValueError(f"{task['id']} 无法生成「{path}」。请指定具体文本文件，字体等二进制资源需要真实来源")
+        other_owner = next((other["id"] for other in by_id.values() if other["id"] != task["id"] and any(
+            overlaps(path.casefold(), existing.casefold()) for existing in other["write_paths"])), None)
+        if other_owner:
+            raise ValueError(f"{path} 由 {other_owner} 负责，请修复该任务或明确引用它的产物")
+        if not any(path.casefold() == owned.casefold() or path.casefold().startswith(owned.rstrip("/").casefold() + "/")
+                   for owned in paths):
+            paths.append(path)
+        if any(path.casefold() == output.get("path", "").casefold() for output in outputs if output.get("path")):
+            continue
+        number = next(i for i in range(1, len(used_ids) + 2) if f"OUT-{i:02}" not in used_ids)
+        output_id = f"OUT-{number:02}"
+        used_ids.add(output_id)
+        outputs.append(dict(id=output_id, kind="git_commit", path=path))
+    task.update(write_paths=paths, outputs=outputs)
+
+
 def repair_tasks(tasks, proposal):
-    """Apply review corrections without replacing task identity or output ownership."""
+    """Apply review corrections while retaining existing tasks and their output ownership."""
     changes = proposal.get("changes") if isinstance(proposal, dict) else None
     if not isinstance(changes, list) or not changes:
         raise ValueError("修复结果必须列出要修改的任务")
@@ -288,6 +398,8 @@ def repair_tasks(tasks, proposal):
             handoffs = {dep for dep in task["depends_on"] if by_id[dep]["phase"] == "planning"}
             if not handoffs.issubset(deps) or any(by_id[dep]["phase"] not in ("planning", "development") for dep in deps):
                 raise ValueError(f"{id_} 必须保留已有技术交接，只能依赖交接或开发任务")
+        if "add_output_paths" in change:
+            _repair_outputs(task, change["add_output_paths"], by_id)
         task.update(completion_condition=condition.strip(), depends_on=deps)
     revised = list(by_id.values())
     cycle = _find_cycle(revised, list(by_id))

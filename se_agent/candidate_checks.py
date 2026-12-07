@@ -1,7 +1,8 @@
 """Workbench-owned probes. Generated code runs in the configured test container."""
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
+from shutil import which
 import subprocess
 from uuid import uuid4
 
@@ -63,24 +64,64 @@ def test_paths(outputs):
                  or re.fullmatch(r"(test_.*|.*_test)\.py", PurePosixPath(output["path"]).name))]
 
 
-def inspect_image():
+def inspect_image(runtimes=("python",)):
     image = os.environ.get("SE_AGENT_TEST_IMAGE", "").strip()
-    if not image or image.startswith("-"):
-        return None, "请将 SE_AGENT_TEST_IMAGE 设置为含项目运行依赖的本地 Docker 镜像。"
+    if image.startswith("-"):
+        return None, "测试镜像覆盖值无效。"
     try:
-        result = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", "--", image],
-                                capture_output=True, encoding="utf-8", errors="replace", timeout=15)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, f"无法检查测试镜像 {image}，请确认 Docker 已启动：{exc}"
+        if not image:
+            local = _docker_images("ls", "--format", "{{.Repository}}:{{.Tag}}")
+            if local.returncode:
+                return None, _docker_image_error(local.stderr)
+            available = set(local.stdout.splitlines())
+            runtime = "-".join(sorted(set(runtimes)))
+            preferred = [f"se-agent-test-{runtime}:local"]
+            if runtime == "python":
+                preferred.extend(f"python:{version}{variant}" for version in ("3.12", "3.13", "3.11", "3.14")
+                                 for variant in ("", "-slim"))
+            elif runtime == "node":
+                preferred.extend(f"node:{version}{variant}" for version in ("24", "22")
+                                 for variant in ("", "-slim", "-alpine"))
+            image = next((name for name in preferred if name in available), "")
+            if not image:
+                return None, f"工作台找不到适用于 {runtime} 的本地测试镜像，测试尚未运行。"
+        result = _docker_images("inspect", "--format", "{{.Id}}", "--", image)
+    except FileNotFoundError:
+        return None, "工作台找不到 Docker 命令，集成测试尚未运行。"
+    except subprocess.TimeoutExpired:
+        return None, "Docker 引擎在 15 秒内没有回应，测试尚未运行。"
+    except OSError as exc:
+        return None, f"工作台无法调用 Docker：{exc}"
     image_id = result.stdout.strip()
     if result.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
-        return None, f"无法读取本地测试镜像 {image}，请确认 Docker 和镜像可用：{result.stderr.strip()[-400:]}"
+        return None, _docker_image_error(result.stderr, f"无法读取本地测试镜像 {image}。")
     return image_id, ""
+
+
+def _docker_cli():
+    if os.name == "nt" and not which("docker"):
+        desktop_cli = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker/Docker/resources/bin/docker.exe"
+        if desktop_cli.is_file():
+            return str(desktop_cli)
+    return "docker"
+
+
+def _docker_image_error(stderr, fallback="工作台无法读取本地测试镜像列表。"):
+    detail = stderr.strip()[-400:]
+    if re.search(r"failed to connect to the docker API|cannot connect to the docker daemon|error during connect", detail, re.I):
+        return "Docker 命令可用，但 Docker 引擎未连接，测试尚未运行。请检查 Docker Desktop 的启动状态。"
+    return f"{fallback} {detail}".strip()
+
+
+def _docker_images(*args):
+    return subprocess.run([_docker_cli(), "image", *args], capture_output=True,
+                          encoding="utf-8", errors="replace", timeout=15)
 
 
 def run_check(workspace, image, kind, path, command):
     name = "se-agent-test-" + uuid4().hex
-    args = ["docker", "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
+    docker = _docker_cli()
+    args = [docker, "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
             "--read-only", "--tmpfs", "/tmp:rw,size=128m", "--cap-drop", "ALL", "--security-opt",
             "no-new-privileges", "--pids-limit", "64", "--memory", "512m", "--cpus", "1",
             "--mount", f"type=bind,source={workspace.resolve()},target=/work,readonly",
@@ -91,7 +132,7 @@ def run_check(workspace, image, kind, path, command):
         result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     except subprocess.TimeoutExpired:
         try:
-            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10, check=False)
+            subprocess.run([docker, "rm", "-f", name], capture_output=True, timeout=10, check=False)
         except (OSError, subprocess.TimeoutExpired):
             pass
         return evidence(kind, path, "failed", "测试执行超过 60 秒", **metadata)

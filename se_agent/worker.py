@@ -988,12 +988,17 @@ class Worker:
         checks = state["validation_checks"] = []
         tests = test_paths(git_outputs)
         export_format = None
-        require_image = (any(check in ENTRY_CHECKS for check in planned)
-                         or ("desktop_window" in planned and os.name != "nt")
-                         or (tests and policy and not policy.get("windows_exe")))
+        skip_container = os.environ.get("SE_AGENT_SKIP_CONTAINER_TESTS", "").strip() == "1"
+        require_image = not skip_container and (
+            any(check in ENTRY_CHECKS for check in planned)
+            or ("desktop_window" in planned and os.name != "nt")
+            or (tests and policy and not policy.get("windows_exe")))
         image = None
-        if require_image or (tests and os.environ.get("SE_AGENT_TEST_IMAGE")):
-            image, problem = inspect_image()
+        if require_image or (tests and os.environ.get("SE_AGENT_TEST_IMAGE") and not skip_container):
+            runtimes = {test_command(path)[0] for path in tests}
+            if any(check in ENTRY_CHECKS or check == "desktop_window" for check in planned):
+                runtimes.add("python")
+            image, problem = inspect_image(runtimes or ("python",))
             if problem:
                 path = (tests or [git_outputs[0]["path"]])[0]
                 checks.append(evidence("test_environment", path, "blocked", problem))
@@ -1016,7 +1021,7 @@ class Worker:
             elif "desktop_window" in planned:
                 raise OutputContentError("desktop_main.py", "桌面窗口验收缺少 app/gui.py")
         context = dict(request, existing_files=existing, upstream_files=upstream, rework_files=rework_files)
-        produced = reusable_outputs(workspace, context, progress)
+        produced = reusable_outputs(workspace, context, progress, test_image=image)
         if produced is None:
             produced = self._run_steps(context, task, steps, state, progress=progress)
         else:
@@ -1057,6 +1062,10 @@ class Worker:
             for kind in planned:
                 if kind in ENTRY_CHECKS:
                     path, command = ENTRY_CHECKS[kind]
+                    if not image:
+                        checks.append(evidence("test_environment", path, "not_run",
+                                               "已按 SE_AGENT_SKIP_CONTAINER_TESTS 跳过容器验收"))
+                        continue
                     progress("运行验收 " + kind, 60)
                     record = run_check(workspace.path, image, kind, path, command)
                     self._record_check(record, checks, upstream=path not in task.get("write_paths", []))
@@ -1161,7 +1170,7 @@ class Worker:
             image = os.environ.get("SE_AGENT_TEST_IMAGE")
         for path in test_paths(outputs):
             if not image:
-                detail = "未配置 SE_AGENT_TEST_IMAGE，模块测试尚未执行。"
+                detail = "此任务未启用测试容器，模块测试尚未执行。"
                 checks.append(evidence("unit_tests", path, "not_run", detail))
                 progress(detail)
                 continue

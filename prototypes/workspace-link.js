@@ -49,6 +49,7 @@ window.createWorkspaceLink = function (hooks) {
   const steward = window.createStewardLink?.({
     q,el,action,get,post,open,modelMode:()=>state.config?.discussion_mode,limits:()=>state.config?.limits,
     existingProject:()=>state.project, views:stewardViews,
+    openDocument:()=>{state.reviewTab='spec';open('review-synthesis');},
     onJobChange:handleJobChange,
     canContinue:()=>!(state.dirty || isDirty()),
     openProject: (id, taskId)=>{
@@ -510,7 +511,20 @@ window.createWorkspaceLink = function (hooks) {
         await window.openTaskPlanner({review_id:project.id,version:state.project.specification.version});
         state.module = 'task-planner';
       }),
-      appendControls: parent => parent.append(...stageActions('review-synthesis')),
+      appendControls: parent => {
+        parent.append(...stageActions('review-synthesis'));
+        if (spec?.status !== 'confirmed' || state.run?.state === 'active') return;
+        if (job && (job.project_id !== project.id ||
+            !['confirm','plan','start','delivery'].includes(job.stage) ||
+            !['gate','paused','failed','completed'].includes(job.status))) return;
+        parent.append(action('编辑新版方案', () => {
+          if (job) return steward.openSpecEdit(project.id);
+          return operate(() => reviewAction('save', {
+            expected_version:spec.version, markdown:spec.markdown, notes_markdown:spec.notes_markdown || '',
+            decisions:spec.decisions, open_items:spec.open_items,
+          }));
+        },true));
+      },
     };
   }
 
@@ -1308,6 +1322,14 @@ window.createWorkspaceLink = function (hooks) {
     const repoFlag=el('input'); repoFlag.type='checkbox';
     repoFlag.checked=!!state.target?.repo && state.target.path===state.target.repo;
     toggle.append(repoFlag,el('span','绑定为真实代码仓库（空目录会初始化 Git）')); body.append(toggle);
+    const intent=el('select',null,inputClass);
+    intent.setAttribute('aria-label','项目来源');
+    for(const [key,label] of [['new','新建项目'],['existing','修改现有项目']]){
+      const option=el('option',label);option.value=key;intent.append(option);
+    }
+    intent.value=state.target?.repo?'existing':'new';
+    intent.hidden=!repoFlag.checked; repoFlag.onchange=()=>{intent.hidden=!repoFlag.checked;};body.append(intent);
+    if(state.target?.takeover){const b=state.target.takeover;body.append(text('接手提交 '+b.commit.slice(0,12)+' · 已登记 '+b.test_files.length+' 个测试文件 · '+b.test_status));}
     const status = text(state.target?.repo ? '真实代码仓库：'+state.target.repo : '尚未绑定真实代码仓库。');
     status.setAttribute('role','status'); body.append(status);
     const projectId=state.project.id;
@@ -1319,7 +1341,7 @@ window.createWorkspaceLink = function (hooks) {
       finally {save.disabled=false; exportFiles.disabled=!state.target?.path;}
     }
     const save=action('保存位置',()=>request(async()=>{
-      const result = await write(base+'/target',{path:path.value,real:repoFlag.checked});
+      const result = await write(base+'/target',{path:path.value,real:repoFlag.checked,intent:repoFlag.checked?intent.value:null});
       if(state.project?.id!==projectId)return;
       state.target=result.target;
       if(result.planning)accept(result.planning);

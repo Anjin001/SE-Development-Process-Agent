@@ -5,7 +5,7 @@ import subprocess
 from pathlib import PurePosixPath
 
 
-def reusable_outputs(workspace, context, progress):
+def reusable_outputs(workspace, context, progress, *, test_image=None):
     candidate = context.get("revalidate_source")
     if not candidate:
         return None
@@ -56,7 +56,8 @@ def reusable_outputs(workspace, context, progress):
         if git("diff", "--quiet", checkout, "HEAD", "--", *paths).returncode:
             return None
         same_checkout = checkout == workspace.head()
-        runnable_tests = (os.environ.get("SE_AGENT_TEST_IMAGE")
+        runnable_tests = ((os.environ.get("SE_AGENT_TEST_RUNNER", "").strip().lower() == "host"
+                           or os.environ.get("SE_AGENT_TEST_IMAGE"))
                           and context["task"]["phase"] in ("development", "verification")
                           and all(path.startswith("tests/") and path.endswith((".py", ".test.mjs"))
                                   for path in paths))

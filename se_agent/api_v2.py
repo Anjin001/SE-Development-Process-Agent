@@ -11,6 +11,7 @@ router by the lead.
 import hashlib
 import json
 import re
+import sqlite3
 
 from .contracts import (DomainError, IdempotencyConflict, InvalidReference,
                         NotFound, VersionConflict)
@@ -42,6 +43,10 @@ class Router:
             return self._dispatch(method.upper(), path, body, headers, query)
         except DomainError as exc:
             return exc.status, exc.as_body()
+        except sqlite3.Error as exc:
+            # 数据库被别的进程锁住时给一个可重试的 503，而不是让连接直接断掉。
+            return 503, {"error": {"code": "STORE_BUSY", "message": f"数据库繁忙：{exc}",
+                                   "details": {}}}
         except (ValueError, TypeError) as exc:
             return 400, {"error": {"code": "INVALID_ARGUMENT", "message": str(exc),
                                    "details": {}}}
@@ -138,8 +143,9 @@ class Router:
 
     def _events(self, project_id, run_id, query):
         self._run(project_id, run_id)
-        after = int(query.get("after") or 0)
-        limit = min(int(query.get("limit") or 100), 500)
+        # 负值会让 SQLite 的 LIMIT 变成「不限制」，一次吐出整条事件流。
+        after = max(0, int(query.get("after") or 0))
+        limit = max(1, min(int(query.get("limit") or 100), 500))
         return self.store.events(run_id, after, limit)
 
     def _act(self, project_id, run_id, action, path, body, headers):

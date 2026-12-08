@@ -28,8 +28,13 @@ class WorkbenchHandler(ReviewHandler):
         if self.command == "GET" and path in PAGES:
             kind = "text/javascript" if path.endswith(".js") else "text/html"
             self.respond(200, self.server.pages[path], kind + "; charset=utf-8")
-        elif path in {"/preview/config", "/preview/snapshot", "/preview/group"}:
+        elif path in {"/preview/config", "/preview/snapshot"}:
+            # 只读接口，不必排队等评审锁。
             IntakeHandler.route(self)
+        elif path == "/preview/group":
+            # 这一支会真跑模型并写共享 store，必须和评审核对互斥。
+            with self.server.review_lock:
+                IntakeHandler.route(self)
         elif self.command == "POST" and path in {"/preview/plans", "/preview/plans/edit"}:
             with self.server.review_lock:
                 self.plan_route(path)

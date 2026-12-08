@@ -11,6 +11,7 @@ from threading import RLock
 from urllib.parse import parse_qs, urlsplit
 
 from .api_v2 import Router
+from .candidate_checks import ensure_test_runner
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound
 from .gitcheck import CommitVerifier
 from .store import Store
@@ -19,10 +20,11 @@ from .workbench_preview import WorkbenchHandler, PROTOTYPES, PAGES
 from .workspace import ProjectReviews, Workspace
 from .workspace_experience import Progress, help_answer
 from .steward_pipeline import DEFAULT_RACE_PARALLEL, StewardPipeline
-from .agent_client import MODEL_TIMEOUT_SECONDS, AgentError, ChatAgent, configured_agent
+from .agent_client import (MODEL_TIMEOUT_SECONDS, AgentError, ChatAgent, configured_agent,
+                          is_opencode)
 from .env_file import load_env
 from .model_router import ModelRouter
-from .providers import OpenAICompatibleProvider
+from .providers import OpenAICompatibleProvider, OpencodeProvider
 from .worker import Worker
 from http.server import ThreadingHTTPServer
 import socket
@@ -37,19 +39,35 @@ class LocalWorkbenchServer(ThreadingHTTPServer):
 
 
 PROJECT = re.compile(r"^/workspace/projects/([^/]+)(?:/(.*))?$")
+PROBE_TIMEOUT_SECONDS = 20
 
 
 class Handler(WorkbenchHandler):
+    # 半开连接不能永久占住一个线程。
+    timeout = 30
+
     def do_PATCH(self):
         self.route()
 
     def route(self):
         path = urlsplit(self.path).path
-        if path in ("/workspace-link.js","/steward-link.js") and self.command == "GET":
-            self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), "text/javascript; charset=utf-8")
+        assets = {"/workspace-link.js": "text/javascript", "/steward-link.js": "text/javascript",
+                  "/discussion-link.js": "text/javascript", "/discussion.css": "text/css"}
+        if path in assets and self.command == "GET":
+            self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), assets[path] + "; charset=utf-8")
             return
         if path == "/workspace/steward" or path.startswith("/workspace/steward/"):
             self.steward_route(path)
+            return
+        if path == "/workspace/model-settings":
+            # 测试连接与保存都要真调模型（最坏 3 次重试 × 超时），
+            # 放在全局评审锁里会让整个工作台在这段时间完全没有响应。
+            try:
+                body = self.body()
+                with self.server.model_lock:
+                    self.respond(200, self.model_settings(body))
+            except (DomainError, AgentError, ValueError, TypeError, PermissionError, OSError) as exc:
+                self.problem(exc)
             return
         if path.startswith("/workspace/progress/") and self.command == "GET":
             self.respond(200, {"steps": self.server.progress.read(path.rsplit("/", 1)[1])})
@@ -77,10 +95,15 @@ class Handler(WorkbenchHandler):
                 self.problem(exc)
             return
         if path.startswith("/workspace/") or path.startswith("/api/v2/"):
+            # 先把请求体读完再拿锁：body() 会阻塞在 socket 上，
+            # 如果慢客户端或半开连接在读体时卡住，持锁等待会让整个工作台
+            # （所有其它请求）一起挂死。这里用预读缓存交给 workspace_route。
+            self.read_body_early(path)
             with self.server.review_lock:
                 self.workspace_route(path)
             return
         if path.startswith("/preview/plans"):
+            self.read_body_early(path)
             with self.server.review_lock:
                 try:
                     body = self.body()
@@ -98,13 +121,32 @@ class Handler(WorkbenchHandler):
             return
         super().route()
 
+    def read_body_early(self, path):
+        """在拿全局锁之前把请求体读进内存，避免持锁阻塞在 socket 上。"""
+        if self.command == "GET" or getattr(self, "_early_body", None) is not None:
+            return
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            return
+        if not 0 < size <= MAX_JSON_BODY_BYTES:
+            return
+        raw = self.rfile.read(size)
+        self._early_body = raw
+
     def body(self):
         if self.command == "GET":
             return {}
-        size = int(self.headers.get("Content-Length", 0))
-        if not 0 < size <= MAX_JSON_BODY_BYTES:
-            raise ValueError("请求体须为 1 MB 以内的 JSON")
-        data = json.loads(self.rfile.read(size), parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+        early = getattr(self, "_early_body", None)
+        if early is not None:
+            raw = early
+            self._early_body = None
+        else:
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= MAX_JSON_BODY_BYTES:
+                raise ValueError("请求体须为 1 MB 以内的 JSON")
+            raw = self.rfile.read(size)
+        data = json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
         if not isinstance(data, dict):
             raise ValueError("请求体必须为 JSON 对象")
         return data
@@ -132,15 +174,18 @@ class Handler(WorkbenchHandler):
                 payload = self.body()
                 if path == "/workspace/steward":
                     self.respond(202, pipeline.start(payload.get("markdown"), payload.get("settings"),
-                                                     payload.get("project_id")))
+                                                     payload.get("project_id"),
+                                                     source_project_id=payload.get("source_project_id")))
                     return
-                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates)", path)
+                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|discussion)", path)
                 if match:
                     key, action = match.groups()
                     if action == "chat":
                         self.respond(200, pipeline.chat(key, payload.get("message"), payload.get("command"), payload.get("settings")))
-                    else:
+                    elif action == "gates":
                         self.respond(200, pipeline.set_gates(key, payload.get("gates")))
+                    else:
+                        self.respond(200, pipeline.discussions.command(key, payload))
                     return
             if self.command == "GET":
                 if path == "/workspace/steward":
@@ -171,7 +216,11 @@ class Handler(WorkbenchHandler):
                 return
             if path in ("/workspace/docs/runtime", "/workspace/docs/contract") and self.command == "GET":
                 filename = "整合运行说明.md" if path.endswith("runtime") else "接口契约-v2.md"
-                self.respond(200, {"markdown": (PROTOTYPES.parent / "docs" / filename).read_text(encoding="utf-8")})
+                document = PROTOTYPES.parent / "docs" / filename
+                try:
+                    self.respond(200, {"markdown": document.read_text(encoding="utf-8")})
+                except OSError:
+                    raise NotFound(f"文档不存在：{filename}。") from None
                 return
             if path == "/workspace/config" and self.command == "GET":
                 self.respond(200, dict(self.model_details(), projects=workspace.projects(), limits=public_limits()))
@@ -229,7 +278,7 @@ class Handler(WorkbenchHandler):
                 if suffix in ("target", "export"):
                     self.require_local_json()
                     if suffix == "target":
-                        return 200, workspace.configure_target(project_id, body.get("path"), body.get("real") is True)
+                        return 200, workspace.configure_target(project_id, body.get("path"), body.get("real") is True, body.get("intent"))
                     return 200, workspace.delivery.export(workspace.project(project_id))
                 if suffix == "runs":
                     review = workspace.reviews.snapshot(workspace.reviews.get(project_id))
@@ -307,8 +356,9 @@ class Handler(WorkbenchHandler):
         self.require_local_json()
         action = body.get("action")
         if action == "restore":
-            self.server.agent, self.server.workspace.dispatch.worker = self.server.startup_models
-            self.server.store.agent = {"agent": self.server.agent} if self.server.agent else {}
+            with self.server.model_lock:
+                self.server.agent, self.server.workspace.dispatch.worker = self.server.startup_models
+                self.server.store.agent = {"agent": self.server.agent} if self.server.agent else {}
             return self.model_details()
         if action not in ("test", "save"):
             raise InvalidReference("未知模型设置操作。")
@@ -337,23 +387,33 @@ class Handler(WorkbenchHandler):
         if key and not key.isascii():
             raise InvalidReference("API 密钥格式有误。", field="api_key")
 
-        agent = ChatAgent(base_url, discussion, key)
+        agent = ChatAgent(base_url, discussion, key, max_output_tokens=getattr(previous, "max_output_tokens", None))
         if action == "test":
-            agent("challenge", {"test": "连接测试。请返回一个 question 字符串。"})
+            # 测试连接只验证可达性，给一个短超时，免得设置页要等好几分钟。
+            probe = ChatAgent(base_url, discussion, key, timeout=PROBE_TIMEOUT_SECONDS)
+            probe("challenge", {"test": "连接测试。请返回一个 question 字符串。"})
             return {"ok": True}
 
         low_cost = field("low_cost_model", 160)
         high_capability = field("high_capability_model", 160)
         old_worker = self.server.workspace.dispatch.worker
         config = deepcopy(old_worker.router.config)
+        # OpenCode 本地服务没有 OpenAI 兼容端点，档位里要记成 opencode，
+        # 否则 Worker 会用 /chat/completions 撞上 405。
+        opencode = is_opencode(base_url)
+        provider_name = OpencodeProvider.name if opencode else OpenAICompatibleProvider.name
         for tier, model in (("low_cost", low_cost), ("high_capability", high_capability)):
-            config["tiers"][tier].update(model=model, base_url=base_url, provider=OpenAICompatibleProvider.name)
-        provider = OpenAICompatibleProvider(base_url, api_key=key)
-        self.server.workspace.dispatch.worker = Worker(
+            config["tiers"][tier].update(model=model, base_url=base_url, provider=provider_name)
+        provider = (OpencodeProvider(base_url) if opencode
+                    else OpenAICompatibleProvider(base_url, api_key=key))
+        worker = Worker(
             mode=old_worker.mode, repo_root=old_worker.repo_root, worktree_root=old_worker.worktree_root,
             router=ModelRouter(config), provider=provider, executor=old_worker.executor)
-        self.server.agent = agent
-        self.server.store.agent = {"agent": agent}
+        # 三处引用必须一起换掉，否则并发请求会读到「新 agent 配旧 worker」的半更新状态。
+        with self.server.model_lock:
+            self.server.workspace.dispatch.worker = worker
+            self.server.agent = agent
+            self.server.store.agent = {"agent": agent}
         return self.model_details()
 
 
@@ -373,13 +433,14 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None):
     server.startup_models = (server.agent, server.workspace.dispatch.worker)
     server.router = Router(database, actor_id=server.workspace.actor)
     server.review_lock = RLock()
+    server.model_lock = RLock()
     server.progress = Progress()
     server.steward = StewardPipeline(server.workspace, lambda: server.agent, server.review_lock)
+    missing = [filename for filename in PAGES.values() if not (PROTOTYPES / filename).is_file()]
+    if missing:
+        raise SystemExit("缺少前端原型文件，请确认 prototypes 目录完整：" + "、".join(sorted(set(missing))))
     server.pages = {path: (PROTOTYPES / filename).read_bytes() for path, filename in PAGES.items()}
-    page = server.pages["/"].decode("utf-8")
-    server.pages["/"] = page.replace(
-        '<script src="/planner-link.js"></script>',
-        '<script src="/steward-link.js"></script>\n  <script src="/workspace-link.js"></script>\n  <script src="/planner-link.js"></script>').encode("utf-8")
+    # 首页原型自己用 <script src> 顺序加载三个 link 脚本，这里不需要再注入。
     return server
 
 
@@ -395,8 +456,11 @@ def main():
         if exc.errno in (98, 10013, 10048):
             parser.exit(1, f"无法独占端口 {args.port}。请关闭占用该端口的旧工作台后再启动。\n")
         raise
+    except ValueError as exc:
+        parser.exit(1, f"{exc}\n请检查 .env 中的 SE_AGENT_MODEL_CONFIG 与模型配置内容。\n")
     print(f"SE-Agent 工作台 http://127.0.0.1:{server.server_port}", flush=True)
     print(f"项目目录：{Path(__file__).resolve().parent.parent}", flush=True)
+    print(ensure_test_runner(), flush=True)
     print(f"赛马与评审单次模型请求超时：{MODEL_TIMEOUT_SECONDS} 秒", flush=True)
     try:
         server.serve_forever()

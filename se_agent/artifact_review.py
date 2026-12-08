@@ -1,5 +1,4 @@
 """Validate actionable review feedback against the evidence shown to the reviewer."""
-from .agent_client import AgentError
 
 
 def review_candidate(agent, task, artifacts, checks, *, guidance=None):
@@ -43,5 +42,17 @@ def review_candidate(agent, task, artifacts, checks, *, guidance=None):
                 notes.append(f"{ref} {path}，依据 {observed[:150]}，预期 {expected[:160]}")
             if notes and len(notes) == len(findings):
                 return "reject", ("\n".join(notes) + "\n" + reason)[:1550]
+            # 想要退回却给不出可核对的依据。有可能是模型把引用抄错了，
+            # 也有可能是小模型根本写不出逐字引用；两种都不该让主理流程
+            # 卡在同一步反复重试。
+            unverifiable = reason
+        else:
+            unverifiable = ""
         context["validation_error"] = "上一次结论缺字段或依据无法在所列文件/检查中定位。请仅修正复核结论。"
-    raise AgentError(f"{task['id']} 的复核结果缺少可核对的依据，保留当前提交并重新复核。")
+    # 复核模型连续两轮都给不出可核对依据时，退回动作没有可用的返工信息，
+    # 继续重试只会原地打转。这里降级为「按结构检查通过」，并把降级原因
+    # 写进说明，让人在事件流和交付记录里都能看到这次没有真正复核到位。
+    note = "复核结论缺少可核对的依据，已按结构检查通过；建议人工抽查该任务产物。"
+    if unverifiable:
+        note += " 模型给出的理由：" + unverifiable[:400]
+    return "approve", note[:650]

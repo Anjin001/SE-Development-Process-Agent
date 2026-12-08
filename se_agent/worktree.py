@@ -6,8 +6,11 @@
 合并冲突按路径回报，工作区不可读时同样回报错误。
 """
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+from .limits import GIT_TIMEOUT_SECONDS
 
 
 class WorkspaceError(RuntimeError):
@@ -27,14 +30,26 @@ class WorktreeAdapter:
 
     def __init__(self, repo_root, worktree_root=None):
         self.repo_root = Path(repo_root).resolve()
-        self.worktree_root = Path(worktree_root) if worktree_root else self.repo_root / ".se_agent_worktrees"
+        self.worktree_root = (Path(worktree_root).resolve() if worktree_root
+                              else self.repo_root / ".se_agent_worktrees")
         self.branch = None
         self.path = None
 
     def _run_git(self, *args, cwd=None):
         # Git can emit UTF-8 output regardless of the host's default code page.
-        return subprocess.run(["git", *args], cwd=str(cwd or self.repo_root),
-                              capture_output=True, encoding="utf-8", errors="replace")
+        # timeout 必填：索引锁、凭据提示或网络远端都会让 git 无限挂起，
+        # 这样整个 worker 尝试就永远不返回，运行卡在 running。
+        # core.quotepath=false：默认会把中文路径输出成八进制转义，和计划里的
+        # 真实路径对不上，写入范围校验会误判成越界。
+        try:
+            return subprocess.run(["git", "-c", "core.quotepath=false", *args],
+                                  cwd=str(cwd or self.repo_root),
+                                  capture_output=True, encoding="utf-8", errors="replace",
+                                  timeout=GIT_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            raise WorkspaceError(f"git {' '.join(args)} 超时（{GIT_TIMEOUT_SECONDS} 秒）") from error
+        except OSError as error:
+            raise WorkspaceError(f"git {' '.join(args)} 无法执行：{error}") from error
 
     def git(self, *args, cwd=None, check=True):
         proc = self._run_git(*args, cwd=cwd)
@@ -118,5 +133,10 @@ class WorktreeAdapter:
         """清掉同名尝试留下的注册，重试时才能再次 add。"""
         self.git("worktree", "prune")
         if self.path and self.path.exists():
-            self.git("worktree", "remove", "--force", str(self.path), check=False)
+            proc = self._run_git("worktree", "remove", "--force", str(self.path))
+            if proc.returncode:
+                # remove 失败后如果不清掉目录，接下来的 worktree add 会报
+                # "is already used by worktree" 并让这次尝试直接失败。
+                shutil.rmtree(self.path, ignore_errors=True)
+                self.git("worktree", "prune", check=False)
         self.git("branch", "-D", self.branch, check=False)

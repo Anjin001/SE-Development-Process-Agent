@@ -2,9 +2,10 @@
 from .limits import MAX_JSON_BODY_BYTES
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -169,7 +170,7 @@ class PreviewStore:
             current = pending.get(issue["id"])
             if (not current or current.get("options") != issue["options"]
                     or current["affected_requirement_ids"] != issue["affected_requirement_ids"]
-                    or (current["resolution"] is None and not current["blocking"])):
+                    or (issue["blocking"] and current["resolution"] is None and not current["blocking"])):
                 raise synthesis.SynthesisError("请在原议题上处理候选选项，保留来源和影响范围。",
                                                "proposal.open_items", "INVALID_OUTPUT")
 
@@ -191,17 +192,32 @@ class PreviewStore:
                 raise PreviewError("INVALID_STATE", "已有方案版本；更换输入请新建演示项目。")
             evaluations = list(project.get("evaluation_checkpoint", project["evaluations"])) if actor == "steward" else []
             completed = {item["draft_id"] for item in evaluations}
-            for draft in project["drafts"]:
-                if draft["id"] in completed:
-                    continue
-                if progress:
+            pending = [draft for draft in project["drafts"] if draft["id"] not in completed]
+            if progress:
+                for draft in pending:
                     progress(f"独立评价 {draft['id']} 组草案", MODEL_TIMEOUT_SECONDS if self.agent else 0)
-                evaluations.append(synthesis.evaluate_draft(project["requirement"], draft, progress=progress, **self.agent))
-                if actor == "steward":
-                    self._save_evaluations(project, evaluations)
+            errors = []
+            if pending:
+                with ThreadPoolExecutor(max_workers=min(len(pending), 4), thread_name_prefix="review") as pool:
+                    futures = {pool.submit(synthesis.evaluate_draft, project["requirement"], draft,
+                                           progress=None, **self.agent): draft for draft in pending}
+                    for future in as_completed(futures):
+                        try:
+                            evaluations.append(future.result())
+                        except (AgentError, synthesis.SynthesisError, ValueError) as exc:
+                            errors.append(exc)
+                            continue
+                        if actor == "steward":
+                            self._save_evaluations(project, evaluations)
+                        if progress:
+                            progress(f"已完成 {futures[future]['id']} 组评价")
+            order = {draft["id"]: index for index, draft in enumerate(project["drafts"])}
+            evaluations.sort(key=lambda item: order.get(item.get("draft_id"), len(order)))
             if actor != "steward":
                 project["evaluations"] = evaluations
                 project.pop("evaluation_checkpoint", None)
+            if errors:
+                raise errors[0]
             return self.snapshot(project)
         if action not in ("propose", "save", "confirm", "inspect"):
             raise PreviewError("NOT_FOUND", "操作不存在", 404)
@@ -237,8 +253,10 @@ class PreviewStore:
         if action == "propose":
             if progress:
                 progress("比较各组方案并生成综合草稿", MODEL_TIMEOUT_SECONDS if self.agent else 0)
-            content = synthesis.propose_spec(project["requirement"], project["drafts"], project["evaluations"],
-                                             payload.get("selection"), progress=progress, recover_invalid=True, **self.agent)
+            content = synthesis.propose_spec(
+                project["requirement"], project["drafts"], project["evaluations"], payload.get("selection"),
+                planning_notes=payload.get("poker_suggestions") if actor == "steward" else None,
+                progress=progress, recover_invalid=True, **self.agent)
             content["notes_markdown"] = ""
             selection = payload["selection"]
         else:
@@ -334,7 +352,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
 
 
 def make_preview_server(port=8002):
-    server = HTTPServer(("127.0.0.1", port), PreviewHandler)
+    # 评审会为每份草稿各发一次模型调用，单线程服务器会让整页在这段时间无响应。
+    server = ThreadingHTTPServer(("127.0.0.1", port), PreviewHandler)
     server.store = PreviewStore(configured_agent())
     return server
 

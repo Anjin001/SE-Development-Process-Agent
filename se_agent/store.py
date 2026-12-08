@@ -39,6 +39,24 @@ OPEN_STATES = (WAITING, READY, BLOCKED, INPUT_REQUIRED)
 _MISSING = object()
 
 
+def _focus_feedback(text):
+    """从一长段测试日志里挑出最有用的几行，再交给模型。
+
+    4B 模型看到整段 unittest 输出时经常抓不到重点，反而把正确的实现改坏。
+    这里只保留失败行、异常类型和最后的汇总，长度上限比原来更短。
+    """
+    lines = [line.strip() for line in str(text).splitlines() if line.strip()]
+    if not lines:
+        return ""
+    picked = [line for line in lines
+              if re.match(r"(?:FAIL|ERROR)[:(]|AssertionError|(?:[A-Za-z_][\w.]*Error|Exception):", line)
+              or re.match(r"Ran \d+ tests?", line) or line.startswith(("FAILED (", "OK"))]
+    if not picked:
+        picked = lines[:6] + lines[-6:]
+    unique = list(dict.fromkeys(picked))
+    return "；".join(unique)[:600]
+
+
 def utcnow():
     return datetime.now(timezone.utc).replace(microsecond=0)
 
@@ -52,7 +70,15 @@ def _dump(value):
 
 
 def _load(text, default):
-    return default if text in (None, "") else json.loads(text)
+    # 库里的 JSON 列一旦有坏值（旧库、手工改动、写入被截断），json.loads 会抛
+    # ValueError；而 _load 被 snapshot/claim/report 全线调用，一条坏数据就会让
+    # 整个运行的所有操作都不可用。这里退化成默认值，让流程还能继续往前走。
+    if text in (None, ""):
+        return default
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return default
 
 
 class Store:
@@ -115,6 +141,11 @@ class Store:
     def save_spec(self, project_id, spec):
         """Persist a confirmed specification so plans can bind it."""
         with self.tx() as db:
+            # specifications.project_id 是唯一没有外键的子表，所以不校验就会
+            # 写下孤儿规格；之后 create_plan 抛的是裸 ForeignKey 违例，
+            # 对外被兜成「数据库繁忙」，排查方向被彻底带偏。
+            if db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone() is None:
+                raise NotFound("项目不存在", project_id=project_id)
             db.execute(
                 "INSERT INTO specifications(project_id, version, id, status,"
                 " requirement_version, selection, markdown, confirmed_by, confirmed_at)"
@@ -337,8 +368,11 @@ class Store:
         run, rows = self._task_map(db, run_id)
         tasks = {task["id"]: task for task in
                  self.plan_tasks(run["project_id"], run["plan_id"], run["plan_version"])}
-        changed = True
-        while changed:
+        # 每轮至少有一个任务的状态发生变化才会继续，所以正常情况下最多 len(rows) 轮。
+        # 但依赖图若成环（旧库脏数据、绕过 validate_plan 的写入），状态会在
+        # blocked/waiting 之间来回振荡永不收敛，而这里持有 _lock 和写事务，
+        # 会把整个工作台卡死。因此加一个硬上限，到顶就按当前结果收尾。
+        for _round in range(len(rows) + 1):
             changed = False
             for task_id, row in rows.items():
                 if row["state"] not in OPEN_STATES:
@@ -355,6 +389,8 @@ class Store:
                     row = dict(row, state=state, blockers=_dump(blockers))
                     rows[task_id] = row
                     changed = True
+            if not changed:
+                break
         done = [row for row in rows.values() if row["state"] == DONE]
         if len(done) == len(rows):
             db.execute("UPDATE runs SET state='completed', ended_at=? WHERE id=?",
@@ -462,16 +498,23 @@ class Store:
         plan = db.execute("SELECT max_parallel FROM plans WHERE project_id=? AND id=?"
                           " AND version=?", (run["project_id"], run["plan_id"],
                                              run["plan_version"])).fetchone()
+        if plan is None:
+            # 运行引用的计划版本已不存在（外部删行、残缺迁移）。继续往下走会抛
+            # TypeError: 'NoneType' object is not subscriptable，位置在 claim 中段，
+            # 事务回滚后每次 claim 都以同样方式失败。
+            raise NotFound("运行引用的计划版本不存在", plan_id=run["plan_id"],
+                           version=run["plan_version"])
         running = [task_id for task_id, row in rows.items() if row["state"] == RUNNING]
         slots = plan["max_parallel"] - len(running)
         if slots <= 0:
             return []
-        busy = [path for task_id in running for path in tasks[task_id]["write_paths"]]
+        busy = [path for task_id in running for path in tasks.get(task_id, {}).get("write_paths", [])]
         taken, batch = [], []
         for task_id in order:
             if len(batch) >= slots:
                 break
-            if rows[task_id]["state"] != READY:
+            row = rows.get(task_id)
+            if row is None or row["state"] != READY:
                 continue
             paths = tasks[task_id]["write_paths"]
             if any(overlaps(left, right) for left in paths for right in busy + taken):
@@ -502,7 +545,11 @@ class Store:
             if limit is not None:
                 batch = batch[:limit]
             for task_id in queued:
-                if rows[task_id]["state"] != READY:      # stale entry, drop it
+                # 队列里可能残留已经不在 run_tasks 里的任务编号（手改库、旧计划），
+                # 直接下标会抛 KeyError，让每次 claim 都以同样方式失败。
+                # 注意 rows 的值是 sqlite3.Row，没有 .get，必须先判存在。
+                current = rows.get(task_id)
+                if current is None or current["state"] != READY:      # stale entry, drop it
                     db.execute("DELETE FROM dispatch_queue WHERE run_id=? AND task_id=?",
                                (run_id, task_id))
             for task_id in batch:
@@ -545,16 +592,28 @@ class Store:
         rework = self._pending_upstream_rework(db, run["id"], task["id"])
         handoff = ""
         units = []
+        layout = ""
+        future = self.plan_tasks(run["project_id"],plan["id"],plan["version"])
         if task["phase"] == "planning":
-            future = self.plan_tasks(run["project_id"],plan["id"],plan["version"])
             units = service_units(future)
-            handoff = "\n".join(t["title"]+" → "+", ".join(o["path"] or "" for o in t["outputs"])
+            # text 输出没有 path 字段，直接下标会抛 KeyError 并让 claim 每次都失败，
+            # 整个运行连第一步都派发不出去。
+            handoff = "\n".join(t["title"]+" → "+", ".join(o.get("path") or "" for o in t["outputs"])
                                 for t in future if t["phase"] != "planning")
+        else:
+            # 执行任务需要知道整个计划的文件归属：模型常把 app/shared.py 写成
+            # `from shared import ...`，或在两个模块里各建一份同名文件，跑测试
+            # 时才以 ModuleNotFoundError 暴露。这里把完整的文件清单给出去，
+            # 让它按真实路径写 import。
+            layout = "\n".join("、".join(paths)
+                               for paths in ([o.get("path") for o in t["outputs"] if o.get("path")]
+                                             for t in future) if paths)[:4000]
         return {"project_id": run["project_id"], "run_id": run["id"],
                 "attempt_id": attempt_id, "task": task, **feedback,
                 **({"revalidate_source": candidate} if candidate else {}),
                 **({"upstream_rework": rework} if rework else {}),
                 "handoff_package":handoff[:10000],"handoff_units":units,
+                "project_layout":layout,
                 "spec_ref": {"id": plan["spec_id"], "version": plan["spec_version"]},
                 "spec_context": self._spec_context(run["project_id"],
                                                    plan["spec_version"], task),
@@ -574,9 +633,13 @@ class Store:
                 " ORDER BY number DESC", (run_id, task_id, current_id)):
             if attempt["state"] == "failed":
                 error = _load(attempt["error"], {})
+                if not isinstance(error, dict):
+                    error = {"code": "EXECUTION_FAILED", "message": str(error)}
                 if resumable_error(error):
                     continue
                 details = error.get("details") or {}
+                if not isinstance(details, dict):
+                    details = {}
                 feedback = error.get("message") or _dump(error.get("problems") or error)
                 identity = [error.get("code"), details.get("check_id"), details.get("path")]
             elif attempt["state"] == "succeeded":
@@ -591,6 +654,14 @@ class Store:
             else:
                 break
             normalized = str(feedback).partition("。日志目录：")[0]
+            # 每次尝试都在自己的 worktree（RUN-01-T4.12）里跑测试，报错正文里
+            # 因此带着会变化的尝试编号、临时目录和耗时。不做归一的话，同一个
+            # 故障每轮指纹都不同，"连续同样故障" 永远不会成立，定向返工也就
+            # 永远触发不了，只能一路重试到上限。
+            normalized = re.sub(r"RUN-\d+-T\d+\.\d+|RUN-\d+-[A-Za-z0-9_.-]+", "#attempt", normalized)
+            normalized = re.sub(r"Ran \d+ tests? in [\d.]+s", "Ran # tests in #s", normalized)
+            normalized = re.sub(r"(?:0x[0-9a-f]{6,}|\\?\\.se_agent_worktrees\\?[^\s'\"]*)",
+                                "#path", normalized, flags=re.I)
             summary, location, stack = normalized.partition("。源码位置：")
             if location and re.search(r"(?:Error|Exception):", summary):
                 # A different launcher or inserted line can change the printed stack,
@@ -608,7 +679,7 @@ class Store:
             if fingerprint is not None and key != fingerprint:
                 break
             if not count:
-                result["retry_feedback"] = str(feedback)[:900]
+                result["retry_feedback"] = _focus_feedback(str(feedback))
                 fingerprint = key
             count += 1
         if count >= 2:
@@ -641,6 +712,12 @@ class Store:
         if not event:
             return None
         payload = _load(event["payload"], {})
+        if not isinstance(payload, dict):
+            return None
+        # 历史事件可能没有 attempt_id（旧版本写入或手改），缺字段时视为无候选，
+        # 而不是让 KeyError 打断整个 claim。
+        if not payload.get("attempt_id"):
+            return None
         previous = db.execute("SELECT checkout_commit,input_refs FROM attempts WHERE id=? AND run_id=?"
                               " AND task_id=? AND state='succeeded'",
                               (payload["attempt_id"], run_id, task["id"])).fetchone()
@@ -660,14 +737,19 @@ class Store:
         row = db.execute(
             "SELECT payload FROM events WHERE run_id=? AND task_id=? AND type='artifact.rejected'"
             " AND (json_type(payload, '$.verification_task_id') IS NOT NULL"
-            " OR json_type(payload, '$.integration_task_id') IS NOT NULL)"
+            " OR json_type(payload, '$.integration_task_id') IS NOT NULL"
+            " OR json_type(payload, '$.development_task_id') IS NOT NULL)"
             " AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE run_id=? AND task_id=?"
             " AND type='artifact.approved'), 0) ORDER BY seq DESC LIMIT 1",
             (run_id, task_id, run_id, task_id)).fetchone()
         if row is None:
             return None
         payload = _load(row["payload"], {})
-        versions = payload.get("versions", {})
+        if not isinstance(payload, dict):
+            return None
+        versions = payload.get("versions") or {}
+        if not isinstance(versions, dict):
+            return None
         commits = {}
         for output_id, version in versions.items():
             artifact = db.execute(
@@ -675,7 +757,7 @@ class Store:
                 (run_id, task_id, output_id, version)).fetchone()
             if artifact and artifact["commit_sha"]:
                 commits[output_id] = artifact["commit_sha"]
-        return {"feedback": payload["note"], "commits": commits}
+        return {"feedback": payload.get("note") or "", "commits": commits}
 
     def _spec_context(self, project_id, spec_version, task):
         decisions = [dict(row) for row in self.db.execute(
@@ -733,6 +815,13 @@ class Store:
                provider=None, model=None, usage=None, checkout_commit=None, validation_checks=None):
         if status not in ("succeeded", "failed", "input_required"):
             raise InvalidReference("回报状态无效", field="status", status=status)
+        # 错误对象必须是字典：传字符串时 report 里的 .get() 会抛 AttributeError，
+        # 事务回滚后任务永远停在 running，既不能 claim 也不能 stop_run。
+        if error is not None and not isinstance(error, dict):
+            if isinstance(error, str):
+                error = {"code": "EXECUTION_FAILED", "message": error}
+            else:
+                raise InvalidReference("错误信息必须是对象", field="error")
         if validation_checks is not None and (
                 not isinstance(validation_checks, list) or any(not isinstance(check, dict)
                     or check.get("status") not in ("passed", "failed", "blocked", "not_run")
@@ -765,8 +854,12 @@ class Store:
                     if item["id"] == task_id)
                 now = _stamp(self.now())
                 if status == "succeeded":
-                    baseline = db.execute("SELECT base_commit FROM plans WHERE project_id=? AND id=? AND version=?",
-                                          (run["project_id"], run["plan_id"], run["plan_version"])).fetchone()["base_commit"]
+                    plan_row = db.execute("SELECT base_commit FROM plans WHERE project_id=? AND id=? AND version=?",
+                                          (run["project_id"], run["plan_id"], run["plan_version"])).fetchone()
+                    if plan_row is None:
+                        raise NotFound("运行引用的计划版本不存在", plan_id=run["plan_id"],
+                                       version=run["plan_version"])
+                    baseline = plan_row["base_commit"]
                     problems = self._check_git(run["project_id"], task, attempt, artifacts or [], baseline, checkout_commit)
                     if problems:
                         db.execute("UPDATE attempts SET state='failed', ended_at=?,"
@@ -794,7 +887,13 @@ class Store:
                                payload={"code": (error or {}).get("code",
                                                                   "EXECUTION_FAILED")})
                 else:
-                    missing = list((error or {}).get("details", {}).get("item_ids", []))
+                    # input_required 必须给出具体的缺项编号：缺项为空会被
+                    # _recompute 直接判回 READY 再派发一次，形成无限重派发。
+                    missing = list((error or {}).get("details", {}).get("item_ids", [])
+                                   if isinstance(error, dict) else [])
+                    if not missing:
+                        raise InvalidOutput("补充输入回报必须给出 item_ids 列表",
+                                            field="error.details.item_ids")
                     db.execute("UPDATE attempts SET state='input_required', ended_at=?,"
                                " error=?, report_hash=? WHERE id=?",
                                (now, _dump(error or {}), payload_hash, attempt_id))
@@ -955,6 +1054,10 @@ class Store:
                                      (attempt["id"],)).fetchone()
                 if current is None or current["state"] != "running":
                     continue
+                # 扫描结果是在事务外取的，这段时间里工作线程可能已经 renewal 过。
+                # 不复核租约时间就会把正在正常执行的任务误判成超时。
+                if current["lease_until"] >= _stamp(self.now()):
+                    continue
                 self._timeout(db, current["run_id"], current)
                 self._recompute(db, current["run_id"])
                 self._bump(db, current["run_id"])
@@ -996,6 +1099,9 @@ class Store:
                     new_version = artifact["version"]
                     if decision == "revise" and output_id in revisions:
                         payload = revisions[output_id]
+                        if not isinstance(payload, dict):
+                            raise InvalidReference("修订内容必须是对象",
+                                                   field=f"revisions.{output_id}")
                         new_version = artifact["version"] + 1
                         db.execute(
                             "INSERT INTO artifacts(id, run_id, task_id, attempt_id, output_id,"
@@ -1041,6 +1147,17 @@ class Store:
         return self._return_upstream(run_id, integration_id, target_id, note, "steward",
                                      phase="integration", states=(FAILED,))
 
+    def return_from_development(self, run_id, development_id, target_id, note):
+        """开发任务自测时发现缺陷在更早的任务里，把那个任务退回返工。
+
+        原来只有验收(task 与集成任务能退回上游；开发任务撞到同一情况时会被
+        ``return_from_integration`` 的阶段校验挡下，直接抛
+        ``InvalidState("当前任务状态不允许退回上游")`` 让整个作业停下。开发任务的
+        预检同样会产生 ``upstream_repair_path``，必须走同一条返工路径。
+        """
+        return self._return_upstream(run_id, development_id, target_id, note, "steward",
+                                     phase="development", states=(FAILED,))
+
     def _return_upstream(self, run_id, verification_id, target_id, note, actor_id, *, phase, states):
         if not isinstance(note, str) or not note.strip() or len(note) > 2000:
             raise InvalidReference("请填写验收证据和返工要求（最多 2000 字）")
@@ -1085,7 +1202,7 @@ class Store:
                            (WAITING, run_id, key))
             db.executemany("DELETE FROM dispatch_queue WHERE run_id=? AND task_id=?",
                            [(run_id, key) for key in affected])
-            stage = "验收" if phase == "verification" else "集成"
+            stage = {"verification": "验收", "integration": "集成"}.get(phase, "开发")
             feedback = f"{verification_id} {stage}退回：{note.strip()}"
             db.execute("INSERT INTO review_records(run_id, task_id, decision, expected_versions,"
                        " approved_versions, note, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?)",

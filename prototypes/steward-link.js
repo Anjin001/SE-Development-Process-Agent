@@ -1,5 +1,5 @@
 /* Primary workspace: one conversation, with inspectable execution milestones. */
-window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits,existingProject,openProject,onJobChange,canContinue,views}) {
+window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits,existingProject,openProject,openDocument,onJobChange,canContinue,views}) {
   const section = () => el('section',null,'bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-3');
   const small = message => el('p',message,'text-xs text-slate-600 leading-relaxed');
   const strong = message => el('strong',message,'text-sm text-slate-900');
@@ -10,12 +10,12 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     input.value=initial || ''; wrap.append(input); return [wrap,input];
   };
   const phases = [
-    ['groups','分组'],['race','出案'],['evaluate','评审'],['merge','整合'],
+    ['groups','分组'],['race','出案'],['evaluate','评审'],['merge','整合'],['discussion','讨论收敛'],
     ['decisions','定规则'],['confirm','需求规格'],['plan','编排'],['start','开工'],['develop','开发'],['delivery','交付'],
   ];
   const statuses = {running:'运行中',pausing:'正在收尾',paused:'已暂停',gate:'等你选定的确认点',
                     failed:'执行遇到问题',completed:'已交付',cancelled:'已停止'};
-  const gateLabels = {spec:'发布需求规格前',plan:'开始开发前',verification:'集成验收时',delivery:'交付前'};
+  const gateLabels = {spec:'发布需求规格前',plan:'开始开发前',verification:'集成验收时',delivery:'交付前',discussion:'讨论检查点'};
   const safeRead = key=>{try {return sessionStorage.getItem(key);}catch{return null;}};
   const safeSave = (key,value)=>{try {sessionStorage.setItem(key,value);}catch{}};
   let selected=null, busy=false, syncing=false, visible=false, refreshFailed=false, history=[], shown=null;
@@ -29,7 +29,8 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
   historyPicker.setAttribute('aria-label','历史对话');
   historyPicker.onchange=()=> { if(historyPicker.value) select(historyPicker.value); };
   const adopt=action('接管当前项目',()=>send('接管当前项目',null,true));
-  buttons.append(newButton,historyPicker,adopt);
+  const discussButton=action('用当前草案开始讨论',()=>startFromDrafts());
+  buttons.append(newButton,historyPicker,adopt,discussButton);
   const progress=section();
   const log=el('details',null,'border border-slate-200 rounded-xl bg-white p-4 text-xs text-slate-600');
   const eventView=el('ul',null,'ml-4 mt-2 list-disc space-y-1');
@@ -109,6 +110,10 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
       action('从需求重新出案',()=>restart()),action('打开任务分解',()=>open('task-planner'))));
   advanced.append(settings);
   const root = views.layout(overview,gateBar,conversation,progress,advanced,summaryBox,log);
+  const discussion = window.createDiscussionLink?.({submit:submitDiscussion, pause:()=>send('暂停','pause'),
+    openJob:id=>select(id), openDocument:openDocument || (()=>open('review-synthesis')),
+    loadVersion:(project,spec,version)=>get('/preview/projects/'+project+'/specifications/'+spec+'/versions/'+version+'/handoff')});
+  if(discussion) root.insertBefore(discussion.root, conversation);
 
   function messageContent(value){alert.textContent=value || '';alert.hidden=!value;}
   function elapsed(seconds){
@@ -116,12 +121,12 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
   }
   async function send(raw,command=null,takeover=false,settings=null){
     if(busy || savingGates || !raw.trim()) return;
-    if(selected && (command==='continue' || /^(?:继续|开始|同意|确认|通过|确认继续|继续推进|继续未完成的?任务|继续剩余任务|继续派发|恢复运行)[。！!？? ]*$/.test(raw.trim()))
+    if(selected && (command==='continue' || /^(?:继续|开始|同意|确认|通过|确认继续|继续推进|继续未完成的?任务|继续剩余任务|继续派发|恢复运行)[。！! ]*$/.test(raw.trim()))
         && !canContinue()) return messageContent('请先回到对应栏目保存手动修改，再继续。');
     const maxBytes = limits()?.max_input_bytes;
     if (maxBytes && new TextEncoder().encode(raw.trim()).length > maxBytes) return messageContent('输入超过 '+maxBytes.toLocaleString()+' 字节（UTF-8）。');
     const project=takeover?existingProject():null;
-    const submittingSettings = !selected || takeover || command === 'redo';
+    const submittingSettings = !selected || takeover || command === 'redo' || command === 'edit_spec';
     busy=true; messageContent(''); render();
     try {
       const value=takeover
@@ -132,8 +137,15 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
       if (submittingSettings) displaySettings(value.settings);
       if(raw===input.value)input.value='';
       loadHistory();
+      return value;
     }catch(err){messageContent(err.message);}
     finally{busy=false; render();}
+  }
+  async function openSpecEdit(projectId) {
+    if (selected?.project_id !== projectId) return messageContent('请先打开这个项目的主理人对话。');
+    const value = await send('编辑当前方案', 'edit_spec', false, {project_id:projectId});
+    if (value) (openDocument || (()=>open('review-synthesis')))(projectId);
+    return value;
   }
   async function restart(){
     if(!selected || busy) return;
@@ -188,6 +200,39 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
       if (request === selection) messageContent(error.message);
     }
   }
+  async function submitDiscussion(id, payload) {
+    if (busy || savingGates) throw new Error('正在同步，请稍后提交。');
+    busy = true;
+    try {
+      const value = await post('/workspace/steward/' + id + '/discussion', payload);
+      if (selected?.id === id) selected = value;
+      return value;
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  async function startFromDrafts() {
+    const project = existingProject();
+    if (busy || savingGates || !project || (project.drafts || []).length < 2) return;
+    busy = true;
+    messageContent('');
+    render();
+    try {
+      const value = await post('/workspace/steward', {source_project_id: project.id,
+        settings: {discussion_mode: 'poker', discussion_pause: true, gates: ['plan']}});
+      picked = value.id;
+      safeSave('se-agent-steward-job', picked);
+      selected = value;
+      refreshFailed = false;
+      loadHistory();
+    } catch (error) {
+      messageContent(error.message);
+    } finally {
+      busy = false;
+      render();
+    }
+  }
   async function loadHistory(){
     try{
       const index=await get('/workspace/steward');
@@ -210,7 +255,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     const model = {
       title:s?.title || '项目主理人', version:s?.summary?.plan_version,
       done:s?.execution?.done ?? 0, total:s?.execution?.total ?? s?.summary?.tasks?.length ?? 0,
-      stage:s?.status === 'completed' ? 8 : [0,1,2,3,3,3,4,5,6,7][index] ?? -1,
+      stage:s?.status === 'completed' ? 8 : [0,1,2,3,3,3,3,4,5,6,7][index] ?? -1,
       complete:s?.status === 'completed',
     };
     const nextOverviewKey = JSON.stringify(model);
@@ -233,10 +278,13 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     activity.lastChild.textContent=s?.error || (s?.waiting_for_verification
       ? '在开发流程工作台打开该任务，记录实测结果后审批。'
       : s?.waiting_for_dispatch ? '请点击右上角「单轮推进」。'
+      : s?.gate==='discussion' ? '讨论还有未收敛议题：在下方讨论板逐项确认、采纳建议，或回复「继续」。'
       : s?.status==='gate'?'你开启了「'+gateLabels[s.gate]+'」确认。直接回复继续，或说要改哪里。':duration);
-    let indicator=s? '第 '+s.phase+' 轮 · '+(s.summary?.mode==='real'?'真实代码开发':s.summary?.mode==='mock'?'模拟执行':'方案与任务准备中') :
+    const stageLabel = s?.stage === 'plan' ? '任务分解与编排' :
+      s?.stage === 'race' ? '各组独立出案' : phases[index]?.[1] || '准备中';
+    let indicator=s? '第 '+s.phase+' 轮 · '+stageLabel :
       (modelMode()==='model'?'已配置真实模型 · 可直接交给主理人':'未配置模型 API · 可先跑离线演示');
-    if(s?.groups.length){
+    if(s?.stage==='race' && s.groups.length){
       const racing=s.groups.filter(g=>g.status==='running').length;
       indicator+=' · '+s.groups.filter(g=>g.finished).length+'/'+s.groups.length+' 组交案';
       if(racing)indicator+=' · '+racing+' 组正在并发出案';
@@ -245,7 +293,9 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     const running=(s?.execution?.running || []).map(t=>t.id+' · '+t.step);
     if(s?.stage==='race')running.push(...s.groups.filter(g=>g.status==='running' || g.status==='failed').map(g=>g.step));
     if(taskList.textContent!==indicator+running.join('')) taskList.replaceChildren(small(indicator),...running.map(small));
-    const key=(s?.id || '')+':'+(s?.status || '')+':'+busy+':'+canReplan+':'+(s?.waiting_for_verification || '');
+    const fontFailure=['REQUIRED_FONT_ASSETS_MISSING','REQUIRED_FONT_BASELINE_NO_REPO'].includes(s?.failure?.failure_code);
+    const needsFonts=s?.failure?.failure_code === 'REQUIRED_FONT_ASSETS_MISSING';
+    const key=JSON.stringify([s?.id,s?.stage,s?.status,existingProject()?.id,busy,canReplan,s?.waiting_for_verification,fontFailure]);
     if(key!==activeKey){
       activeKey=key;controls.replaceChildren();
       if(s?.waiting_for_verification)controls.append(action('打开验收任务',
@@ -253,8 +303,17 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
       if(s?.status==='running')controls.append(action('暂停派发',()=>send('暂停','pause')));
       if(s?.status==='paused'||s?.status==='gate')controls.append(action('继续',()=>send('继续','continue'),true));
       if(s?.status==='failed'){
-        controls.append(action('从当前步骤重试',()=>send('重试','retry'),true));
+        controls.append(action(needsFonts?'资源提交后重新检查':'从当前步骤重试',()=>send('重试','retry'),true));
+        if(fontFailure)controls.append(action('改为系统字体（保留当前方案）',()=>{
+          if(!window.confirm('会把方案里的随包字体决策改为使用系统字体，并重新编排。继续？'))return;
+          send('改为系统字体，不随包分发','font_system');
+        }));
         if(canReplan && s?.project_id && s?.run_id)controls.append(action('按模块重新拆分',()=>send('按模块重新拆分','replan')));
+      }
+      if (s?.project_id && existingProject()?.id === s.project_id &&
+          ['gate','paused','failed','completed'].includes(s.status) &&
+          ['plan','start','delivery'].includes(s.stage)) {
+        controls.append(action('编辑新版方案',()=>openSpecEdit(s.project_id)));
       }
     }
     const changes=JSON.stringify([s?.id,s?.messages,s?.events,s?.summary,s?.target,s?.delivery,s?.groups]);
@@ -296,7 +355,10 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     historyPicker.disabled=busy || savingGates;
     adopt.hidden=!existingProject() || !!s;
     adopt.disabled=busy || savingGates;
-    sendBtn.textContent=busy?'正在处理…':'发送指令';
+    discussButton.hidden=!((existingProject()?.drafts || []).length >= 2) || !!s;
+    discussButton.disabled=busy || savingGates;
+    sendBtn.textContent=busy?'正在处理…':'发送给主理人';
+    discussion?.render(s && s.discussion ? s : null);
     gateInputs.forEach(({key,input})=>{input.checked=cfg.gates.includes(key); input.disabled=busy || savingGates;});
   }
   let initialized=false;
@@ -315,6 +377,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,limits
     show(wrap){visible=true; if(root.parentNode!==wrap)wrap.append(root);render(); if(!initialized){initialized=true;loadHistory();if(picked)select(picked);}},
     hide(){visible=false;},
     current(){return selected;},
+    openSpecEdit,
     control(command){return send(command==='pause'?'暂停':'继续',command);},
     async enableGate(name){
       if(!selected || busy || savingGates || cfg.gates.includes(name))return;

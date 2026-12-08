@@ -20,8 +20,17 @@ def load_config(path=None):
     target = Path(path or os.environ.get("SE_AGENT_MODEL_CONFIG") or DEFAULT_CONFIG_PATH)
     if not target.is_absolute():
         target = Path(__file__).resolve().parent.parent / target
-    with target.open(encoding="utf-8") as handle:
-        config = json.load(handle)
+    try:
+        with target.open(encoding="utf-8") as handle:
+            config = json.load(handle)
+    except FileNotFoundError:
+        raise ValueError(f"模型配置文件不存在：{target}") from None
+    except OSError as exc:
+        raise ValueError(f"模型配置文件无法读取：{target}（{exc}）") from None
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"模型配置文件不是有效 JSON：{target}（{exc}）") from None
+    if not isinstance(config, dict):
+        raise ValueError(f"模型配置文件应为 JSON 对象：{target}")
     for tier in ("low_cost", "high_capability"):
         if tier not in config.get("tiers", {}):
             raise ValueError(f"模型配置缺少档位：{tier}")

@@ -36,6 +36,10 @@ pause
 exit /b 1
 
 :run
+rem 中文路径 + GBK 控制台下，Python 默认用本地代码页输出，
+rem 日志和报错会变成乱码甚至直接抛 UnicodeEncodeError，这里固定成 UTF-8。
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 %PY_EXE% %PY_ARG% -m se_agent.workbench --port 8008
 set "WORKBENCH_EXIT=%ERRORLEVEL%"
 if not "%WORKBENCH_EXIT%"=="0" pause

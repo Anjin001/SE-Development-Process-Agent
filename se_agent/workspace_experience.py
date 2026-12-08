@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from tempfile import TemporaryDirectory
+
+from .candidate_checks import inspect_image, run_check
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
@@ -44,6 +47,8 @@ class ProjectDelivery:
         database.db.execute("CREATE TABLE IF NOT EXISTS workspace_targets "
                             "(project_id TEXT PRIMARY KEY, path TEXT NOT NULL, repo TEXT UNIQUE)")
 
+        database.db.execute("CREATE TABLE IF NOT EXISTS workspace_takeovers "
+                            "(project_id TEXT PRIMARY KEY, baseline TEXT NOT NULL, evidence TEXT NOT NULL)")
         database.db.execute("CREATE TABLE IF NOT EXISTS workspace_model_budgets "
                             "(project_id TEXT PRIMARY KEY, budget REAL NOT NULL)")
 
@@ -60,13 +65,17 @@ class ProjectDelivery:
     def target(self, project_id):
         row = self.database.db.execute("SELECT * FROM workspace_targets WHERE project_id=?",
                                        (project_id,)).fetchone()
-        return dict(path=row["path"], repo=row["repo"]) if row else dict(path="", repo=None)
+        target = dict(path=row["path"], repo=row["repo"]) if row else dict(path="", repo=None)
+        baseline = self.database.db.execute("SELECT baseline,evidence FROM workspace_takeovers WHERE project_id=?", (project_id,)).fetchone()
+        if baseline:
+            target["takeover"] = dict(commit=baseline["baseline"], **json.loads(baseline["evidence"]))
+        return target
 
     def verifier(self, project_id):
         repo = self.target(project_id)["repo"]
         return CommitVerifier(repo) if repo else self.database.verifier
 
-    def configure(self, project_id, value, real):
+    def configure(self, project_id, value, real, intent=None):
         if (not isinstance(value, str) or not value.strip() or len(value) > 500
                 or value.strip().startswith(("\\\\", "//"))):
             raise InvalidReference("请填写本机的完整文件夹路径。")
@@ -79,6 +88,12 @@ class ProjectDelivery:
             raise InvalidReference("请选择磁盘根目录和本工作台源码以外的文件夹。")
         old = self.target(project_id)
         repo = old["repo"]
+        if intent not in (None, "new", "existing") or intent and not real:
+            raise InvalidReference("请选择有效的仓库绑定方式。")
+        if intent == "existing" and not (path / ".git").exists():
+            raise InvalidReference("接手项目需要选择已有 Git 仓库根目录。")
+        if intent == "new" and (path / ".git").exists() and not repo:
+            raise InvalidReference("该目录已有 Git 项目，请选择修改现有项目。")
         if real:
             name = str(path)
             if repo and Path(repo) != path:
@@ -87,18 +102,35 @@ class ProjectDelivery:
                                              (name, project_id)).fetchone()
             if other:
                 raise InvalidReference("这个 Git 仓库已绑定另一个项目。")
-            if not (path / ".git").exists():
-                if path.exists() and (not path.is_dir() or any(
+            # 只看 .git 是否存在不够：目录里残留半截仓库（只有 objects、没有 HEAD）时
+            # 会跳过初始化，随后 rev-parse HEAD 失败，整个计划在建立基线时直接中断。
+            if not self._has_head(path):
+                if (path / ".git").exists():
+                    stray = ([item.name for item in path.iterdir() if item.name != ".git"]
+                             if path.is_dir() else [])
+                    stray = [name for name in stray if name != self.delivery_name(project_id)]
+                    if stray:
+                        raise InvalidReference(
+                            "这个文件夹里的 Git 仓库还没有任何提交，无法作为基线。"
+                            "请先在里面提交一次，或换一个空文件夹。")
+                elif path.exists() and (not path.is_dir() or any(
                         item.name != self.delivery_name(project_id) for item in path.iterdir())):
                     raise InvalidReference("用于真实执行的目录必须是 Git 仓库或空文件夹。")
                 path.mkdir(parents=True, exist_ok=True)
                 self._git(path, "init")
                 self._git(path, "-c", "user.name=SE Agent", "-c", "user.email=se-agent@local",
                           "commit", "--allow-empty", "-m", "Initialize project workspace")
-            elif not path.is_dir():
+            if not path.is_dir():
                 raise InvalidReference("请选择文件夹。")
             verifier = CommitVerifier(path)
             verifier._git("rev-parse", "--verify", "HEAD")
+            if intent == "existing" and not old.get("takeover"):
+                head = verifier.head()
+                files = verifier._git("ls-tree", "-r", "--name-only", head).splitlines()
+                tests = [f for f in files if f.startswith(("tests/", "test/")) or ".test." in f]
+                evidence = dict(source_paths=files[:200], tracked_files=len(files), test_files=tests, test_status="尚未运行")
+                self.database.db.execute("INSERT OR IGNORE INTO workspace_takeovers VALUES(?,?,?)",
+                                         (project_id, head, json.dumps(evidence, ensure_ascii=False)))
             repo = name
         else:
             path.mkdir(parents=True, exist_ok=True)
@@ -107,10 +139,59 @@ class ProjectDelivery:
                                  (project_id, str(path), repo))
         return self.target(project_id)
 
+    def measure_baseline(self, project_id, target):
+        baseline = target.get("takeover")
+        if not baseline or ("checks" in baseline and all(
+                c["status"] != "unavailable" for c in baseline["checks"])):
+            return
+        paths = baseline["test_files"]
+        suites = []
+        for directory in ("tests", "test"):
+            if any(p.startswith(directory + "/") and Path(p).match("test_*.py") for p in paths):
+                suites.append(("python", directory, ["python", "-B", "-m", "unittest", "discover", "-s", directory]))
+        node_files = [p for p in paths if p.endswith((".test.js", ".test.mjs", ".test.cjs"))]
+        if node_files:
+            suites.append(("node", "node tests", ["node", "--test", *node_files]))
+        checks = []
+        with TemporaryDirectory(prefix="se-baseline-") as temp:
+            tree = Path(temp) / "source"
+            for runtime, name, command in suites:
+                image, detail = inspect_image((runtime,))
+                if image is None:
+                    checks.append(dict(path=name, status="unavailable", detail=detail))
+                    continue
+                if not tree.exists():
+                    self._git(Path(temp), "clone", "--quiet", "--no-local", "--no-checkout", "--",
+                              target["repo"], str(tree))
+                    self._git(tree, "checkout", "--quiet", "--detach", baseline["commit"])
+                checks.append(run_check(tree, image, "unit_tests", name, command))
+        evidence = {k:v for k,v in baseline.items() if k != "commit"}
+        evidence.update(checks=checks, test_status=("未识别可直接运行的测试套件" if not checks else
+            "；".join(c["path"] + " " + c["status"] for c in checks)))
+        with self.database.tx() as db:
+            db.execute("UPDATE workspace_takeovers SET evidence=? WHERE project_id=? AND baseline=?",
+                       (json.dumps(evidence, ensure_ascii=False), project_id, baseline["commit"]))
+        baseline.update(evidence)
+
+    @staticmethod
+    def _has_head(path):
+        """目录里的 .git 是否能解析到一个提交；残缺仓库返回 False 以便重新初始化。"""
+        if not (path / ".git").exists():
+            return False
+        try:
+            result = subprocess.run(["git", "-C", str(path), "rev-parse", "--verify", "HEAD"],
+                                    capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return result.returncode == 0
+
     @staticmethod
     def _git(path, *args):
-        result = subprocess.run(["git", "-C", str(path), *args], capture_output=True,
-                                encoding="utf-8", errors="replace", timeout=15)
+        try:
+            result = subprocess.run(["git", "-C", str(path), *args], capture_output=True,
+                                    encoding="utf-8", errors="replace", timeout=15)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise InvalidState(f"Git 初始化失败：{error}。请检查 Git 和文件夹权限。") from error
         if result.returncode:
             raise InvalidState("Git 初始化失败。请检查 Git 和文件夹权限。")
 
@@ -222,6 +303,27 @@ class ProjectDelivery:
                         name = f"{task['task_id']}-{artifact['output_id']}-v{artifact['version']}.md"
                         if re.fullmatch(r"[\w.-]+", name):
                             files[name] = artifact["content"] or ""
+        if run and run.get("state") == "completed" and planning:
+            plan = planning["plan"]
+            manifest = dict(project_id=review["id"], run_id=run["id"], spec_ref=plan["spec_ref"],
+                            plan_id=plan["id"], plan_version=plan["version"], baseline=plan.get("base_commit"),
+                            takeover_commit=(target.get("takeover") or {}).get("commit"),
+                            approved_outputs=[
+                                dict(task=task["task_id"], output=item["output_id"], version=item["version"],
+                                     commit=item.get("commit_sha"), paths=item.get("changed_paths", []))
+                                for task in run["tasks"].values() for item in task["artifacts"]
+                                if item["status"] == "approved"])
+            verifier = self.verifier(review["id"]) if target.get("repo") else None
+            commits = list(dict.fromkeys(a["commit"] for a in manifest["approved_outputs"] if a["commit"]))
+            tip = next((candidate for candidate in reversed(commits) if verifier and verifier.exists(candidate)
+                        and all(verifier.is_ancestor(sha, candidate) for sha in commits)), None)
+            manifest["integrated_commit"] = tip
+            manifest["restore_source"] = (f"git worktree add --detach ../restore-{tip[:12]} {tip}" if tip else None)
+            manifest["restore_scope"] = ("在项目仓库执行 restore_source 可将交付源码恢复到独立目录。数据库及外部配置需按交付说明单独恢复。"
+                                         if tip else "未找到包含所有批准改动的单一提交；按任务提交追溯。")
+            manifest_text = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2)
+            release_id = hashlib.sha256(manifest_text.encode()).hexdigest()[:16]
+            files[f"release-{release_id}.json"] = manifest_text
         for name, content in files.items():
             tmp = root / (".tmp-" + uuid4().hex)
             try:

@@ -1,5 +1,6 @@
 """Durable, chat-led orchestration for the integrated workbench."""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from copy import deepcopy
 from contextvars import copy_context
 from itertools import combinations
@@ -17,30 +18,43 @@ from .artifact_review import review_candidate
 from .execution_context import context_refs
 from .plan_rules import task_validation
 from .project_profile import desktop_toolkit_conflict
-from .limits import MAX_INPUT_BYTES, MODEL_TIMEOUT_SECONDS
+from .limits import (MAX_INPUT_BYTES, MAX_REPAIR_RETRIES, MAX_REPLAN_RETRIES, MAX_ROUND_RETRIES,
+                     MAX_TASK_RETRIES, MODEL_TIMEOUT_SECONDS)
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound
+from .discussion_workflow import DiscussionWorkflow, MAX_ROUNDS
 from .intake import DraftValidationError, build_snapshot, default_group_prompts, run_group
+from .synthesis import render_spec_markdown
 from .synthesis_preview import PreviewError
 from .team_plan import (fallback_modules, is_windows_desktop, profile_support_issue, project_profile, requires_windows_exe,
-                        repair_tasks, team_tasks, validate_modules)
+                        bundled_font_decisions, repair_tasks, system_font_decisions, team_tasks, validate_modules)
 from .windows_build import BuildStepError, DesktopWiringError, ExportVerificationError, build_commit
 from subprocess import TimeoutExpired
 
 STAGES = {
     "groups": "设计讨论路线", "race": "多组独立出案", "evaluate": "独立评审",
-    "merge": "整合方案", "decisions": "主理人补齐决策", "confirm": "发布需求规格",
+    "merge": "整合草稿", "discussion": "小组讨论与收敛", "decisions": "主理人补齐决策", "confirm": "发布需求规格",
     "plan": "拆任务与排期", "start": "启动开发", "develop": "开发与复核", "delivery": "整理交付",
 }
 GATES = {"spec": "方案确认", "plan": "开工确认", "verification": "集成验收确认", "delivery": "交付确认"}
 RUNNING = {"running", "pausing"}
 STEP_RETRY_DELAY_SECONDS = 1
+MAX_STAGE_RETRIES = 5
 DEFAULT_RACE_PARALLEL = 3
+RESTART_NOTE = "服务重启，等待从上次检查点继续。"
+# 开发阶段完全没有进展（运行修订号不变）超过这个秒数就判定卡死并停下。
+DEVELOP_STALL_SECONDS = MODEL_TIMEOUT_SECONDS * 3
+# 停在确认点时，这些说法都应当被理解为「放行」，避免用户换个说法就推不动。
+CONTINUE_RE = re.compile(r"^(?:继续|开始|同意|确认|通过|可以|好的?|行|没问题|往下|下一步|放行|"
+                         r"接着|接着来|来吧|OK|ok|好|开始吧|继续吧)")
 BASE = Path(__file__).resolve().parents[1]
+CHAT_QUESTION = re.compile(r"为什么|为何|为啥|什么意思|有(?:什么|啥)(?:意义|用|作用)|怎么回事|如何|怎么办|怎么做|怎么改|怎么解决|是不是|是否|[吗呢][。！!？?\s]*$|[？?]")
+CHAT_INTENTS = ("ask", "status", "pause", "continue", "retry", "revise", "redo", "replan", "replan_manual", "font_system")
 
 
 def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
-                  guidance="", directory="", mode="auto")
+                  guidance="", directory="", mode="auto", discussion_mode="classic",
+                  discussion_rounds=3, discussion_pause=False)
     if previous:
         result.update(previous)
     if not isinstance(body, dict):
@@ -69,6 +83,12 @@ def options(body, previous=None):
         raise InvalidReference("流程偏好或产物目录格式无效。")
     if result["mode"] not in ("auto", "mock", "real"):
         raise InvalidReference("代码执行模式无效。")
+    if result["discussion_mode"] not in ("classic", "poker"):
+        raise InvalidReference("讨论模式无效。")
+    if type(result["discussion_rounds"]) is not int or not 1 <= result["discussion_rounds"] <= MAX_ROUNDS:
+        raise InvalidReference(f"讨论轮数须介于 1 和 {MAX_ROUNDS}。")
+    if type(result["discussion_pause"]) is not bool:
+        raise InvalidReference("讨论暂停设置须为布尔值。")
     return result
 
 
@@ -182,22 +202,34 @@ class StewardPipeline:
         self.db = workspace.database
         self.agent = agent
         self.review_lock = review_lock
+        self.discussions = DiscussionWorkflow(self)
         self.output_root = Path(output_root or BASE.parent / "SE-Agent-Projects").resolve()
         self.worker_lock = Lock()
         self.threads = set()
         self.db.db.execute("CREATE TABLE IF NOT EXISTS steward_jobs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+        resume = []
         with self.db.tx():
             for record in self._all():
-                if record["status"] in RUNNING:
-                    record.update(status="paused", activity="服务重启，等待从上次检查点继续。")
-                    if record["run_id"]:
-                        run = self.db.snapshot(record["run_id"])
-                        if run["state"] == "active" and run["dispatch"] == "active":
-                            self.db.set_dispatch(run["id"], True)
+                restarted = record.get("activity") == RESTART_NOTE
+                if record["status"] in RUNNING or (record["status"] == "paused" and restarted):
+                    # 服务重启后自动从检查点续跑：原来只改成 paused 就不再动，
+                    # 没人点「继续」的话流程会永远停在这里。
+                    record.update(status="running", activity="服务重启，正在从上次检查点自动继续。")
                     for route in record.get("race_progress", {}).values():
                         if route["status"] == "running":
                             route.update(status="queued", step="服务重启，等待继续出案。")
                     self._save(record)
+                    resume.append((record["id"], record.get("run_id")))
+        for key, run_id in resume:
+            # 重启前如果运行被暂停派发，这里恢复派发，否则任务不会再被领取。
+            if run_id:
+                try:
+                    run = self.db.snapshot(run_id)
+                    if run["state"] == "active" and run["dispatch"] != "active":
+                        self.db.set_dispatch(run_id, False)
+                except (NotFound, InvalidState):
+                    pass
+            self._spawn(key)
 
     def _all(self):
         return [json.loads(row["payload"]) for row in self.db.db.execute("SELECT payload FROM steward_jobs ORDER BY rowid DESC")]
@@ -243,6 +275,12 @@ class StewardPipeline:
                       "activity_at", "timeout", "events", "messages", "settings", "gate",
                       "project_id", "run_id", "summary", "target", "delivery")}
             output["settings"].setdefault("race_parallel", DEFAULT_RACE_PARALLEL)
+            output["settings"].setdefault("discussion_mode", "classic")
+            output["settings"].setdefault("discussion_rounds", 3)
+            output["settings"].setdefault("discussion_pause", False)
+            discussion = self.discussions.view(record)
+            if discussion is not None:
+                output["discussion"] = discussion
             output["failure"] = record.get("failure")
             progress = record.get("race_progress", {})
             output["groups"] = []
@@ -290,12 +328,24 @@ class StewardPipeline:
 
     def list(self):
         with self.db._lock:
-            return [dict(id=row["id"], title=row["title"], status=row["status"], created=row["created"])
+            return [dict(id=row["id"], title=row["title"], status=row["status"], created=row["created"],
+                         discussion_mode=row["settings"].get("discussion_mode", "classic"))
                     for row in self._all()][:25]
 
-    def start(self, markdown, settings, project_id=None, *, phase=1, prior_messages=None):
+    def start(self, markdown, settings, project_id=None, *, phase=1, prior_messages=None, source_project_id=None):
         config = options(settings or {})
-        if project_id:
+        source = None
+        if source_project_id is not None:
+            if not isinstance(source_project_id, str) or not source_project_id or project_id is not None or markdown is not None:
+                raise InvalidReference("请只选择一个已有草案的项目作为讨论来源。")
+            with self.review_lock:
+                source = self.workspace.reviews.snapshot(self.workspace.reviews.get(source_project_id))
+            if len(source["drafts"]) < 2:
+                raise InvalidState("至少需要两组已提交的草案才能开始讨论。")
+            config["discussion_mode"] = "poker"
+            markdown = source["requirement"]["markdown"]
+            stage = "evaluate"
+        elif project_id:
             with self.review_lock, self.db._lock:
                 project = self.workspace.project(project_id)
                 if project["run"] and project["run"]["state"] == "active":
@@ -312,18 +362,29 @@ class StewardPipeline:
             markdown = markdown_for(markdown)
             stage = "groups"
         id_ = uuid4().hex
-        requirement = build_snapshot(markdown, "REQ-" + id_[:8], 1)
+        requirement = source["requirement"] if source else build_snapshot(markdown, "REQ-" + id_[:8], 1)
         now = time()
-        with self.db.tx():
+        review_guard = self.review_lock if source else nullcontext()
+        with review_guard, self.db.tx():
+            if source:
+                project_id = self.workspace.reviews.create(dict(requirement=requirement, drafts=source["drafts"]))["id"]
             if project_id and any(job["project_id"] == project_id and job["status"] not in ("completed","cancelled")
                                   for job in self._all()):
                 raise InvalidState("这份方案已有主理流程，可在主理人对话中继续。")
+            drafts = {draft["id"]:draft for draft in source["drafts"]} if source else {}
+            groups = [dict(id=draft["id"], focus=draft["title"], prompt="") for draft in drafts.values()]
             self._save(dict(id=id_, title=requirement["items"][0]["title"], markdown=markdown, phase=phase, created=now,
-                            stage=stage, status="running", error=None, activity="收到需求", activity_at=now, timeout=0, metrics_enabled=True,
+                            stage=stage, status="running", error=None,
+                            activity="已载入小组草案" if source else "收到需求", activity_at=now, timeout=0,
+                            metrics_enabled=True,
                             events=[], messages=prior_messages or [dict(role="user", text=markdown, time=now)],
                             settings=config, gate=None, accepted=[], project_id=project_id, run_id=None,
-                            summary=None, target=None, delivery=None, groups=[], drafts={}, resolutions={}, retries={}))
-        self._message(id_, "steward", "收到。我会按所选流程推进，并在这里更新进度。")
+                            summary=None, target=None, delivery=None, groups=groups, drafts=drafts, resolutions={}, retries={}))
+        self._message(id_, "steward", "已载入原项目的小组草案。我会从评审开始，讨论结果会保存在新项目中。"
+                      if source else "收到。我会按所选流程推进，并在这里更新进度。")
+        if config["discussion_mode"] == "poker" and project_id and stage == "decisions":
+            with self.review_lock:
+                self.discussions.initialize(id_, review, self.agent())
         self._spawn(id_)
         return self.public(id_)
 
@@ -354,7 +415,21 @@ class StewardPipeline:
                     count = attempts.get(stage, 0) + 1
                     attempts[stage] = count
                     self._save(current)
-                    self._event(key, f"自动重试当前步骤 · 第 {count} 次", message[:400])
+                    if count <= MAX_STAGE_RETRIES:
+                        self._event(key, f"自动重试当前步骤 · 第 {count} 次", message[:400])
+                    else:
+                        self._event(key, f"自动重试已达上限 · 第 {count} 次失败", message[:400])
+                if count > MAX_STAGE_RETRIES:
+                    # 自动重试必须有上限：否则模型持续失败时流程会永远重跑同一阶段，
+                    # 既不产出结果也不结束，只能靠人工终止。
+                    reason = (f"{STAGES.get(stage, stage)}连续自动重试 {count - 1} 次仍未成功，已停止自动重试。"
+                              f"最后一次错误：{message[:400]}")
+                    self._pause_run(record)
+                    self._update(key, status="failed", error=reason[:700], timeout=0,
+                                 failure=getattr(err, "details", None))
+                    self._event(key, "自动重试达到上限，已停在当前检查点", reason[:700])
+                    self._message(key, "steward", reason[:700] + " 可以告诉我要改哪里，我会按新要求重新生成。")
+                    return
                 delay = min(60, 2 ** min(count, 6)) if isinstance(err, TransientAgentError) else STEP_RETRY_DELAY_SECONDS
                 for _ in range(delay):
                     if self._current_status(key) != "running":
@@ -439,14 +514,31 @@ class StewardPipeline:
                 event("主理人比较方案并整合取舍", budget)
                 with self.review_lock:
                     review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
-                    self.workspace.reviews.change(pid, "propose", {"selection":"merge",
-                        "expected_version": review["latest_version"]}, progress=event)
-                    forward("decisions")
+                    payload = {"selection":"merge", "expected_version":review["latest_version"]}
+                    if cfg.get("discussion_mode") == "poker":
+                        with self.db._lock:
+                            notes = self._read(key).get("discussion", {}).get("notes", [])
+                        payload["poker_suggestions"] = [note["text"] for note in notes[-16:]]
+                    merged = self.workspace.reviews.change(pid, "propose", payload, progress=event, actor="steward")
+                    if cfg.get("discussion_mode") == "poker":
+                        self.discussions.initialize(key, merged, agent)
+                    else:
+                        forward("decisions")
+            elif stage == "discussion":
+                self.discussions.run(row, agent)
             elif stage == "decisions":
                 event("主理人处理开放项，形成可执行的原型规则", budget)
                 with self.review_lock:
                     review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
-                payload = resolve_spec(review, agent, cfg["guidance"])
+                guidance = cfg["guidance"]
+                rounds = (row.get("discussion") or {}).get("rounds", [])
+                if rounds:
+                    pending_ids = {i["id"] for i in review["specification"]["open_items"] if i["resolution"] is None}
+                    for result in rounds[-1]["results"]:
+                        if result["id"] in pending_ids:
+                            guidance += "\n" + result["id"] + " 各组公开依据：" + "；".join(
+                                v["group_id"] + "组支持" + str(v["option_id"]) + "，" + v["reason"] for v in result["votes"])
+                payload = resolve_spec(review, agent, guidance)
                 with self.review_lock:
                     if any(o["resolution"] is None for o in review["specification"]["open_items"]):
                         review = self.workspace.reviews.change(pid, "save", payload, actor="steward")
@@ -481,6 +573,11 @@ class StewardPipeline:
             elif stage == "develop":
                 if self._development(row, agent):
                     forward("delivery")
+                elif self._stalled(row):
+                    raise InvalidState(
+                        "开发运行长时间没有任何进展（没有任务在执行，也没有任务可派发）。"
+                        "已停止等待，避免一直空转。可以告诉我要改哪里，或直接重试。",
+                        failure_code="DEVELOP_STALLED")
                 else:
                     sleep(.6)
             elif stage == "delivery":
@@ -564,6 +661,9 @@ class StewardPipeline:
         def from_group(group):
             kwargs = {"agent": agent} if agent else {}
             id_ = group["id"]
+            if row["settings"].get("discussion_mode") == "poker":
+                self.discussions.material(key, id_, None, None, reset=True)
+                kwargs["publish"] = lambda kind, artifact: self.discussions.material(key, id_, kind, artifact)
             return run_group(deepcopy(requirement), id_, prompt=group["prompt"], repair_draft=bool(agent), **kwargs,
                 progress=lambda label, seconds=0: self._race_progress(key, id_, "running", label, seconds))["draft"]
 
@@ -634,29 +734,150 @@ class StewardPipeline:
             self._event(key, f"{'评审' if stage == 'review' else '规划'}使用项目档案或经验", "、".join(labels))
         return guidance
 
-    def _prepare_plan(self, key, pid, cfg, agent):
+    @staticmethod
+    def _font_bundle_problem(assets):
+        if not assets:
+            return "缺少 assets/fonts 下的字体与许可证"
+        if not any(asset.get("kind") == "license" for asset in assets):
+            return "缺少有效的字体许可证（LICENSE/LICENSE.txt/COPYING）"
+        fonts = [asset for asset in assets if asset.get("kind") == "font"]
+        if not fonts:
+            return "缺少 TTF/OTF/TTC 字体文件"
+        if not any(asset.get("cjk") for asset in fonts):
+            return "字体缺少常用中文字形覆盖"
+        return ""
+
+    def _plan_baseline(self, key, pid, cfg, target, review):
+        """Validate baseline font assets and bind the plan to the commit that contains them."""
+        spec = review["specification"]
+        font_ids = bundled_font_decisions(spec["decisions"])
+        verifier = self.db.verifier_for(pid) if target["repo"] else None
+        head = verifier.head() if verifier else ""
+        font_assets = []
+        if font_ids:
+            if not verifier:
+                if cfg["mode"] == "mock":
+                    self._event(key, "模拟模式跳过真实字体基线检查", "绑定真实 Git 仓库后再校验字体资源。")
+                else:
+                    raise InvalidState("确认规格要求随项目交付中文字体，但当前没有绑定 Git 仓库。"
+                                       "请先绑定仓库并提交字体与许可证，或回到方案确认环节调整字体交付方式。",
+                                       failure_code="REQUIRED_FONT_BASELINE_NO_REPO", decision_ids=font_ids)
+            elif not head:
+                raise InvalidState("确认规格要求随项目交付中文字体，但仓库还没有任何提交。"
+                                   "请先提交字体与许可证，再重试。",
+                                   failure_code="REQUIRED_FONT_ASSETS_MISSING", decision_ids=font_ids)
+            else:
+                font_assets = verifier.bundled_fonts(head)
+                problem = self._font_bundle_problem(font_assets)
+                if problem:
+                    raise InvalidState(
+                        f"确认规格要求随项目交付中文字体。当前 Git 基线 {head[:8]} {problem}。"
+                        "请把有权分发的中文 TTF/OTF/TTC 与许可证（LICENSE、LICENSE.txt 等）提交到 "
+                        "assets/fonts，或点「改为系统字体（保留当前方案）」调整字体交付方式，再继续编排。",
+                        failure_code="REQUIRED_FONT_ASSETS_MISSING", decision_ids=font_ids,
+                        baseline=head, assets=[asset["path"] for asset in font_assets])
+        with self.db.tx():
+            plan = self.workspace.plans.generate(review, spec["version"])["plan"]
+            if font_ids and verifier and head and plan["base_commit"] != head:
+                others = []
+                if plan["base_commit"]:
+                    try:
+                        others = [path for path in verifier.changed_paths(head, plan["base_commit"])
+                                  if not path.startswith("assets/fonts/")]
+                    except Exception:
+                        others = []
+                plan = self.db.create_plan(pid, plan["spec_ref"], head, plan["max_parallel"],
+                                           plan["tasks"], plan_id=plan["id"])
+                self._event(key, f"字体已进入基线，计划基线更新到 {head[:8]}",
+                            ("同时包含其他改动：" + "、".join(others[:6])) if others else "基线仅包含字体资源")
+        return font_assets, plan
+
+    def _open_spec_edit(self, key, project_id):
         with self.review_lock, self.db.tx():
-            data = self.workspace.project(pid)
-            review = data["review"]
-            issue = profile_support_issue(review["requirement"])
-            if issue:
-                raise InvalidState(issue, failure_code="PROJECT_PROFILE_UNSUPPORTED")
-            if project_profile(review["requirement"]) == "desktop":
-                issue = desktop_toolkit_conflict(review["specification"]["decisions"])
+            row = self._read(key)
+            if not project_id or row["project_id"] != project_id:
+                raise InvalidState("当前对话与所选项目不一致。请重新选择项目。")
+            if row["stage"] not in ("confirm", "plan", "start", "delivery") or row["status"] not in ("gate", "paused", "failed", "completed"):
+                raise InvalidState("请在方案确认、编排或交付检查点打开编辑。")
+            project = self.workspace.project(project_id)
+            if project["run"] and project["run"]["state"] == "active":
+                raise InvalidState("当前项目仍有开发运行，请先结束该运行。")
+            spec = project["review"]["specification"]
+            if not spec:
+                raise InvalidState("当前项目还没有综合方案。")
+            if spec["status"] == "confirmed":
+                self.workspace.reviews.change(project_id, "save", {**spec, "expected_version":spec["version"]})
+            if "spec" not in row["settings"]["gates"]:
+                row["settings"]["gates"].append("spec")
+            row.update(stage="confirm", status="gate", gate="spec", accepted=[], error=None, failure=None,
+                       run_id=None, delivery=None, plan_checkpoint=None, summary=None, timeout=0,
+                       activity="等待你编辑并确认新版方案")
+            self._save(row)
+        return self.public(key)
+
+    def _switch_to_system_fonts(self, key):
+        """Rewrite bundled-font decisions to system fonts and replan without restarting the race."""
+        with self.review_lock, self.db.tx():
+            row = self._read(key)
+            if row["status"] != "failed" or row["stage"] != "plan":
+                raise InvalidState("只有任务分解失败时才能改为系统字体。")
+            pid = row["project_id"]
+            if not pid:
+                raise InvalidState("这一轮还没有关联项目，不能修改字体交付方式。")
+            review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
+            spec = review["specification"]
+            if not spec or spec["status"] != "confirmed":
+                raise InvalidState("当前没有可修改的确认版方案。")
+            decisions, changed = system_font_decisions(spec["decisions"])
+            if not changed:
+                raise InvalidState("当前方案没有随包字体决策，可直接重试。")
+            content = dict(
+                markdown=render_spec_markdown(review["requirement"], decisions, spec["open_items"],
+                                               spec.get("notes_markdown", "")),
+                decisions=decisions,
+                open_items=deepcopy(spec["open_items"]),
+                notes_markdown=spec.get("notes_markdown", ""),
+                expected_version=spec["version"])
+            saved = self.workspace.reviews.change(pid, "save", content, actor="steward")
+            new_spec = saved["specification"]
+            if new_spec["status"] != "confirmed":
+                self.workspace.reviews.change(pid, "confirm",
+                                              {"expected_version": new_spec["version"]}, actor="steward")
+            row.update(stage="plan", status="running", gate=None, error=None, failure=None,
+                       plan_checkpoint=None, summary=None, timeout=0,
+                       activity="已改为系统字体，重新编排")
+            self._save(row)
+        self._message(key, "steward", "已把字体交付改为系统字体，并生成新的方案版本。正在重新编排。")
+        self._spawn(key)
+        return self.public(key)
+
+    def _prepare_plan(self, key, pid, cfg, agent):
+        with self.review_lock:
+            with self.db.tx():
+                data = self.workspace.project(pid)
+                review = data["review"]
+                issue = profile_support_issue(review["requirement"])
                 if issue:
-                    raise InvalidState(issue, failure_code="DESKTOP_TOOLKIT_CONFLICT")
-            target = data["target"]
-            real = cfg["mode"] != "mock" and bool(agent or target["repo"])
-            if cfg["mode"] == "real" and not real:
-                raise InvalidState("你选择了真实开发，请配置模型 API，然后对主理人说「重试」。")
-            if (not target["path"] and (cfg["directory"] or real)) or (
-                    target["path"] and real and not target["repo"]):
-                path = cfg["directory"].strip() or target["path"] or str(self.output_root / pid[:12])
-                data = self.workspace.configure_target(pid, path, real)
+                    raise InvalidState(issue, failure_code="PROJECT_PROFILE_UNSUPPORTED")
+                if project_profile(review["requirement"]) == "desktop":
+                    issue = desktop_toolkit_conflict(review["specification"]["decisions"])
+                    if issue:
+                        raise InvalidState(issue, failure_code="DESKTOP_TOOLKIT_CONFLICT")
                 target = data["target"]
-            if not real and target["repo"]:
-                raise InvalidState("这份方案绑定了真实 Git 仓库；要模拟时请从对话新建一轮。")
-            plan = self.workspace.plans.generate(review, review["specification"]["version"])["plan"]
+                real = cfg["mode"] != "mock" and bool(agent or target["repo"])
+                if cfg["mode"] == "real" and not real:
+                    raise InvalidState("你选择了真实开发，请配置模型 API，然后对主理人说「重试」。")
+                if (not target["path"] and (cfg["directory"] or real)) or (
+                        target["path"] and real and not target["repo"]):
+                    path = cfg["directory"].strip() or target["path"] or str(self.output_root / pid[:12])
+                    data = self.workspace.configure_target(pid, path, real)
+                    target = data["target"]
+                if not real and target["repo"]:
+                    raise InvalidState("这份方案绑定了真实 Git 仓库；要模拟时请从对话新建一轮。")
+            font_assets, plan = self._plan_baseline(key, pid, cfg, target, review)
+        if target.get("takeover"):
+            self._event(key, "读取接手版本，在隔离环境检查原有测试")
+            self.workspace.delivery.measure_baseline(pid, target)
         requirements = review["requirement"]["items"]
         modules = fallback_modules(requirements)
         spec_version = review["specification"]["version"]
@@ -666,18 +887,25 @@ class StewardPipeline:
             checkpoint = None
         profile = project_profile(review["requirement"])
         requirements_text = "\n".join(r["text"] for r in requirements)
+        proposed_tasks = None
         if agent and not checkpoint and profile in ("web", "service", "generic"):
             self._event(key,"按功能划分工作包、对齐接口和文件所有权",timeout=MODEL_TIMEOUT_SECONDS)
             context = dict(profile=profile, requirements=requirements, decisions=review["specification"]["decisions"],
                 guidance=cfg["guidance"], suggested=[dict(slug=m["slug"],scope=m["scope"]) for m in modules],
-                minimum_modules=min(len(modules),4))
+                minimum_modules=min(len(modules),4), baseline_assets=font_assets)
+            if target.get("takeover"):
+                baseline = target["takeover"]
+                context["existing_project"] = dict(commit=baseline["commit"], tests=baseline["test_files"][:80],
+                    files=baseline.get("source_paths", []), baseline_status=baseline["test_status"],
+                    instruction="保留现有接口与数据行为，为变更模块指定应复跑的既有测试，明确测试尚未实跑的部分。")
             context["project_guidance"] = self._project_guidance(key, pid, "plan", requirements_text, "execution")
             try:
                 proposed = agent("steward_plan", context)
-                modules = validate_modules(proposed.get("modules"),requirements,min(len(modules),4))
+                validated = validate_modules(proposed.get("modules"),requirements,min(len(modules),4))
+                proposed_tasks = team_tasks(review, validated)
             except (AgentError, TypeError, ValueError, AttributeError) as exc:
                 self._event(key, "模型拆分未通过结构检查，生成备用工作包", str(exc)[:600])
-        tasks = checkpoint["tasks"] if checkpoint else team_tasks(review,modules)
+        tasks = checkpoint["tasks"] if checkpoint else proposed_tasks or team_tasks(review,modules)
         parallel = cfg["parallel"] or min(3, sum(t["phase"] == "development" for t in tasks))
         if checkpoint and checkpoint.get("require_change") and not (agent and target["repo"]):
             raise InvalidState("自动重编排需要可用的规划模型和项目仓库，已保留实跑诊断与计划草稿。",
@@ -686,9 +914,16 @@ class StewardPipeline:
             review_input = dict(task={"title": "开工前复核任务编排",
                                       "completion_condition": f"逐条核对 {profile} 项目的业务入口、真实依赖和交付目标。"
                                                               "检查每项用户需求是否有责任模块和可执行的验收路径。"},
-                                requirements=requirements, decisions=review["specification"]["decisions"])
+                                requirements=requirements, decisions=review["specification"]["decisions"],
+                                baseline_assets=font_assets)
+            if target.get("takeover"):
+                baseline = target["takeover"]
+                review_input["existing_project"] = dict(commit=baseline["commit"], tests=baseline["test_files"][:80],
+                    files=baseline.get("source_paths", []), baseline_status=baseline["test_status"],
+                    instruction="检查本次任务是否覆盖受影响的既有行为。基线文件清单不能证明测试已通过。")
             review_input["project_guidance"] = self._project_guidance(key, pid, "review", requirements_text, "review")
             feedback = checkpoint.get("feedback", "") if checkpoint else ""
+            repair_error = ""
             require_change = bool(checkpoint and checkpoint.get("require_change"))
             for round_ in range(4):
                 if self._current_status(key) != "running":
@@ -699,15 +934,17 @@ class StewardPipeline:
                     self._event(key, f"按退回意见修复已有任务 · 第 {round_+1} 次", feedback, MODEL_TIMEOUT_SECONDS)
                     guidance = self._project_guidance(key, pid, "plan", requirements_text + "\n" + feedback, "execution")
                     correction = agent("steward_plan_repair", dict(review_input, tasks=tasks, review_feedback=feedback,
+                                                                  previous_repair_error=repair_error,
                                                                   project_guidance=guidance))
                     try:
                         repaired = repair_tasks(tasks, correction)
                         if require_change and repaired == tasks:
                             raise ValueError("重复故障需要调整完成条件或实际依赖")
                     except ValueError as exc:
-                        feedback = (feedback + f"\n上次修复结果无效：{exc}")[:1500]
+                        repair_error = str(exc)[:500]
                         continue
                     tasks = repaired
+                    repair_error = ""
                     require_change = False
                     self._update(key, plan_checkpoint=dict(spec_version=spec_version, tasks=tasks, feedback=""))
                 self._event(key, "复核任务覆盖、接口责任与验收依赖", timeout=MODEL_TIMEOUT_SECONDS)
@@ -720,12 +957,42 @@ class StewardPipeline:
                 if verdict["approved"]:
                     self._event(key, "计划复核通过", reason)
                     break
+                if verdict.get("return_to") == "specification":
+                    with self.review_lock, self.db.tx():
+                        current = self._read(key)
+                        if current["status"] != "running":
+                            return
+                        spec = self.workspace.project(pid)["review"]["specification"]
+                        if spec["version"] != spec_version:
+                            raise InvalidState("方案在复核期间已变更，请按新版本重新编排。")
+                        if spec["status"] == "confirmed":
+                            self.workspace.reviews.change(pid, "save", {**spec, "expected_version": spec_version},
+                                                          actor="steward")
+                        current.update(stage="confirm", status="gate", gate="spec", plan_checkpoint=None,
+                                       accepted=[], timeout=0, activity="方案需要取舍，等待确认修改")
+                        self._save(current)
+                        self._event(key, "编排复核已退回方案", reason)
+                        self._message(key, "steward", f"编排时发现方案需要取舍：{reason}。请在方案页调整后确认，我会接着编排。")
+                    return
                 feedback = reason
                 self._event(key, "计划被退回，自动修复相关任务", feedback)
             else:
+                # 复核四轮仍未通过时，原本直接抛错，整个项目停在 plan 阶段
+                # 再也推不动。小模型的复核意见经常提出「换成 asyncio 服务」
+                # 这类超出需求范围的重构要求，按它改反而越改越远。
+                # 这里退回到内置的确定性工作包，让流程能继续走完，
+                # 并把复核意见留在事件流里，人能看到为什么退回来。
                 self._update(key, plan_checkpoint=dict(spec_version=spec_version, tasks=tasks, feedback=feedback,
                                                        require_change=require_change))
-                raise InvalidState(f"计划复核达到上限，已保留最新草稿：{feedback or reason}")
+                if require_change:
+                    # 因重复故障触发的重编排必须真的换一套任务，退回内置
+                    # 工作包只会重复刚才失败的那套，所以这种情况仍然停下。
+                    detail = (f"自动修复仍有问题：{repair_error}。最近的复核意见：{feedback}"
+                              if repair_error else feedback or reason)
+                    raise InvalidState(f"计划复核达到上限，已保留最新草稿：{detail}") 
+                self._event(key, "计划复核未达成一致，改用内置工作包继续",
+                            (feedback or reason)[:900])
+                tasks = team_tasks(review, modules)
         if self._current_status(key) != "running":
             return
         with self.review_lock:
@@ -738,6 +1005,44 @@ class StewardPipeline:
                       for t in plan["tasks"]],
             "mode":"real" if plan["base_commit"] else "mock", "plan_version":plan["version"]})
 
+    def _stalled(self, row):
+        """判断开发阶段是否已经原地打转。
+
+        原来 develop 分支只是 `sleep(.6)` 然后重来一遍：如果运行里既没有可推进的任务，
+        也没有失败任务可重试（例如任务全被置成 done 但运行没结束），这个分支就会
+        永远空转，界面看起来「一直在跑」，实际什么都不会发生。
+        这里按运行修订号记录最后一次有进展的时间，超过阈值就判定卡死。
+
+        注意：worker 续租租约只更新 attempts.lease_until，不会提升 run.revision，
+        所以只要有任务还处在 running（正在跑模型或构建 EXE），就不能算卡死。
+        """
+        try:
+            run = self.workspace.run(row["project_id"], row["run_id"])
+        except (NotFound, InvalidState):
+            return False
+        if any(task["state"] == "running" for task in run["tasks"].values()):
+            # 有任务在执行就持续把计时器往后推：worker 续租不会提升 revision，
+            # 长任务（例如构建 EXE）不该被误判成卡死；真挂住的由租约到期回收。
+            with self.db.tx():
+                current = self._read(row["id"])
+                if current["status"] != "running" or current.get("run_id") != row["run_id"]:
+                    return False
+                current["develop_progress"] = {"revision": ["running"], "since": time()}
+                self._save(current)
+            return False
+        revision = run["revision"]
+        with self.db.tx():
+            current = self._read(row["id"])
+            if current["status"] != "running" or current.get("run_id") != row["run_id"]:
+                return False
+            mark = current.get("develop_progress") or {}
+            if mark.get("revision") != revision or "since" not in mark:
+                current["develop_progress"] = {"revision": revision, "since": time()}
+                self._save(current)
+                return False
+            since = mark["since"]
+        return time() - since >= DEVELOP_STALL_SECONDS
+
     def _development(self, row, agent):
         key, pid, rid = row["id"], row["project_id"], row["run_id"]
         with self.db._lock:
@@ -748,6 +1053,7 @@ class StewardPipeline:
             raise InvalidState("当前运行仍绑定旧版 Web 计划。请按桌面模板重新编排后再构建 EXE。",
                                failure_code="DESKTOP_REPLAN_REQUIRED")
         verification_ids = {task["id"] for task in plan["tasks"] if task["phase"] == "verification"}
+        phase_of = {task["id"]: task["phase"] for task in plan["tasks"]}
         if run["state"] == "completed":
             return True
         if run["state"] != "active":
@@ -799,19 +1105,35 @@ class StewardPipeline:
                             return False
                         if id_ in verification_ids:
                             self.db.return_from_verification(rid, id_, owner, detail, "steward")
-                        else:
+                        elif phase_of.get(id_) == "integration":
                             self.db.return_from_integration(rid, id_, owner, detail)
+                        else:
+                            # 开发任务的预检同样可能把缺陷指向更早的任务；
+                            # 交给集成返工会被阶段校验挡下并让整个作业停下。
+                            self.db.return_from_development(rid, id_, owner, detail)
                         self._event(key, f"{owner} 自动返工 · {id_} 预检未通过", detail)
                     return False
                 if details.get("environment_blocked") is True:
                     environment_failures.append(f"{id_}：{detail}")
                     continue
                 retries = row["retries"]
+                used = retries.get(id_, 0)
+                # 只统计「现在还没做成」的任务。已经 done 的任务此前失败过几次
+                # 与当前是不是在原地打转无关；把它们的历史一起累加，会让几个
+                # 各自都还没到上限的任务合起来撞线，把还有希望的作业提前停掉。
+                total = sum(count for task_id, count in retries.items()
+                            if run["tasks"].get(task_id, {}).get("state") != "done")
+                if used >= MAX_TASK_RETRIES or total >= MAX_ROUND_RETRIES:
+                    # 同一个任务反复失败时，继续自动重试永远不会有新结果；
+                    # 这里必须停下并给出可操作的说明，而不是继续空转。
+                    reason = (f"{id_} 已自动重试 {used} 次仍未成功（本轮累计 {total} 次），"
+                              f"已停止自动重试以免无限循环。最后一次失败：{detail}")
+                    raise InvalidState(reason[:650], failure_code="RETRY_LIMIT_REACHED", task_id=id_)
                 with self.db.tx():
                     if self._current_status(key) != "running":
                         return False
                     self.db.retry(rid, id_)
-                    retries[id_] = retries.get(id_, 0) + 1
+                    retries[id_] = used + 1
                     if id_ in verification_ids:
                         self._update(key, retries=retries,
                                      accepted=[gate for gate in row["accepted"] if gate != "verification"])
@@ -844,10 +1166,16 @@ class StewardPipeline:
                             if packaging:
                                 executed.append("EXE 构建与启动测试")
                             if not executed or "verification" in current["settings"]["gates"]:
+                                # 没有开启人工确认时，"缺实跑证据"是确定性失败：等下去只会
+                                # 一直停在 review 上，界面显示运行中但永远不会结束。
+                                if not executed:
+                                    raise InvalidState(
+                                        f"{id_} 缺少可核对的实跑记录，无法自动验收。"
+                                        f"请配置本文档第 3 节所述测试环境后重试。",
+                                        failure_code="VALIDATION_EVIDENCE_MISSING", task_id=id_)
                                 if current.get("manual_verification") != id_:
                                     self._update(key, manual_verification=id_)
-                                    self._event(key, f"{id_} 等待人工验收",
-                                                "已开启人工确认。" if executed else "此版本缺少可核对的实跑记录。")
+                                    self._event(key, f"{id_} 等待人工验收", "已开启人工确认。")
                             else:
                                 self.db.review(rid, id_, "approve", versions,
                                                note="已核对当前版本的实跑记录：" + "、".join(executed), actor_id="steward")
@@ -866,6 +1194,12 @@ class StewardPipeline:
 
     def _replan_after_repair(self, row, plan, failures):
         key, rid = row["id"], row["run_id"]
+        if row.get("replan_count", 0) >= MAX_REPLAN_RETRIES:
+            # 反复重新编排仍复现同一故障，说明靠换任务切分解决不了。
+            raise InvalidState(
+                f"已自动重新编排 {row.get('replan_count', 0)} 次，仍未通过实跑验证，"
+                f"已停止自动重编以免无限循环。请调整需求或在对话中重新拆分任务。",
+                failure_code="REPLAN_LIMIT_REACHED")
         evidence = "\n".join(f"{item['task_id']} ({item['attempt_id'] or rid})：{item['diagnostic']}"
                              for item in failures)
         feedback = ("定向修复后仍复现同一故障。按以下实跑证据调整责任任务的完成条件和依赖，"
@@ -880,8 +1214,10 @@ class StewardPipeline:
                 return
             self.db.stop_run(rid)
             self._update(key, stage="plan", run_id=None, retries={}, verification_reviews={},
+                         review_returns={}, windows_repair_count=0, stage_retries={},
                          windows_build_signature=None, windows_build_commit=None,
                          manual_verification=None, delivery=None, error=None, failure=None,
+                         replan_count=current.get("replan_count", 0) + 1,
                          accepted=[gate for gate in current["accepted"] if gate == "spec"],
                          plan_checkpoint=dict(spec_version=plan["spec_ref"]["version"],
                                               tasks=plan["tasks"], feedback=feedback,
@@ -919,6 +1255,7 @@ class StewardPipeline:
                 else:
                     paths = [error.repair_path]
                 detail = f"自动构建或实跑失败：{error}。日志目录：{directory}"
+                limit_note = None
                 with self.db.tx():
                     current = self._read(key)
                     if current["status"] != "running" or current["run_id"] != row["run_id"]:
@@ -936,12 +1273,21 @@ class StewardPipeline:
                         owner = next((id_ for path in paths for id_ in owners
                                       if path in tasks[id_]["write_paths"]), None)
                         if owner:
-                            count = current.get("windows_repair_count", 0) + 1
-                            self.db.return_from_verification(row["run_id"], verification_id, owner,
-                                                             detail[:1950], "steward")
-                            self._update(key, windows_repair_count=count)
-                            self._event(key, f"{owner} 自动返工 · 第 {count} 次", detail[:1950])
-                            return
+                            count = current.get("windows_repair_count", 0)
+                            if count >= MAX_REPAIR_RETRIES:
+                                # 反复返工同一条链路说明不是偶发问题，继续循环只会空转。
+                                limit_note = (f"{owner} 已被自动返工 {count} 次仍未通过构建，"
+                                              f"已停止自动返工以免无限循环。最后一次失败：{detail}")
+                            else:
+                                count += 1
+                                self.db.return_from_verification(row["run_id"], verification_id, owner,
+                                                                 detail[:1950], "steward")
+                                self._update(key, windows_repair_count=count)
+                                self._event(key, f"{owner} 自动返工 · 第 {count} 次", detail[:1950])
+                                return
+                if limit_note:
+                    raise InvalidState(limit_note[:650], failure_code="REPAIR_LIMIT_REACHED",
+                                       directory=str(directory))
             raise InvalidState(f"Windows 构建或自测失败：{error}。日志目录：{directory}",
                                failure_code="WINDOWS_BUILD_FAILED", directory=str(directory)) from error
         with self.db.tx():
@@ -1002,6 +1348,13 @@ class StewardPipeline:
         drafts = [a for a in task["artifacts"] if a["status"] == "draft"]
         if not drafts:
             return
+        returns = row.setdefault("review_returns", {}).get(id_, 0)
+        if returns >= MAX_REPAIR_RETRIES:
+            # 同一份产物被反复退回时，再复核下去也不会有新结论。
+            raise InvalidState(
+                f"{id_} 已被复核退回 {returns} 次，已停止自动复核以免无限循环。"
+                f"请查看最近的退回意见后调整需求，或在对话中重新拆分任务。",
+                failure_code="REVIEW_RETURN_LIMIT", task_id=id_)
         self._event(key, f"主理人复核 {id_} 的产物", timeout=MODEL_TIMEOUT_SECONDS if agent else 0)
         note = "离线模拟：产物已通过编排器的结构检查。"
         verdict = "approve"
@@ -1067,6 +1420,14 @@ class StewardPipeline:
                 return
             self.db.review(rid, id_, verdict, expected,
                            note=note, actor_id="steward")
+            if verdict != "approve":
+                returns_map = current.setdefault("review_returns", {})
+                returns_map[id_] = returns_map.get(id_, 0) + 1
+                self._save(current)
+            else:
+                returns_map = current.get("review_returns", {})
+                if returns_map.pop(id_, None) is not None:
+                    self._save(current)
         self._event(key, f"{id_} {'已通过主理复核' if verdict == 'approve' else '被主理退回'}", note)
 
     def _pause_run(self, row):
@@ -1084,9 +1445,12 @@ class StewardPipeline:
         with self.db._lock:
             row = self._read(key)
         intent = command
+        answer = None
         if not intent:
-            count = re.search(r"(?:分组数改成|分成|改成|设为)([2-5二三四五])\s*组", message)
-            parallel = re.search(r"并发(?:数|上限)?(?:改成|设为|改为|用)?\s*([1-6一二三四五六])", message)
+            words = message.strip("。！!？? ")
+            question = bool(CHAT_QUESTION.search(message))
+            count = None if question else re.search(r"(?:分组数改成|分成|改成|设为)([2-5二三四五])\s*组", message)
+            parallel = None if question else re.search(r"并发(?:数|上限)?(?:改成|设为|改为|用)?\s*([1-6一二三四五六])", message)
             if count or parallel:
                 convert = lambda x: "一二三四五六".index(x)+1 if x in "一二三四五六" else int(x)
                 settings = {}
@@ -1097,16 +1461,24 @@ class StewardPipeline:
                 intent = "redo"
             gate_names = {"方案确认":"spec", "开工确认":"plan", "集成验收确认":"verification", "交付确认":"delivery"}
             matched = [value for label, value in gate_names.items() if label in message]
-            if not intent and (matched or "全部确认" in message) and re.search(r"打开|开启|关闭|取消",message):
+            if not question and not intent and (matched or "全部确认" in message) and re.search(r"打开|开启|关闭|取消",message):
                 current = set(row["settings"]["gates"])
                 matched = set(matched or GATES)
                 enabled = not bool(re.search(r"关闭|取消",message))
                 self._message(key, "user", message)
                 self._message(key, "steward", "已更新这一轮的确认点。")
                 return self.set_gates(key, sorted(current | matched if enabled else current - matched))
-            words = message.strip("。！!？? ")
             if intent:
                 pass
+            elif row["status"] == "gate" and CONTINUE_RE.match(words):
+                # 停在确认点时，用户说的任何像「继续/可以/同意」的话都应该放行；
+                # 原来只认十几个完整字面量，一句话说偏就落到 ask，流程永远停在
+                # 这个 gate 上，界面显示「等你确认」但怎么回都推不动。
+                intent = "continue"
+            elif words in {"进度", "查看进度", "项目状态", "卡在哪", "到哪一步了", "还在跑"}:
+                intent = "status"
+            elif question:
+                intent, answer = self._interpret_chat(row, message, question=True)
             elif words in {"继续","开始","同意","确认","通过","确认继续","继续推进",
                            "继续未完成的任务","继续未完成任务","继续剩余任务","继续派发","恢复运行"}:
                 intent = "continue"
@@ -1119,28 +1491,21 @@ class StewardPipeline:
             elif (words in {"重拆任务","重新拆分任务","重新编排","按模块重新拆分"}
                   or re.search(r"(?:重做|重新|重跑|从).{0,18}(?:编排|任务分解)", words)):
                 intent = "replan_manual" if "单步" in words else "replan"
-            elif re.match(r"^(改成|把|请改|想改|修改|增加|删除|去掉|加上|调整|改一下|别做)", message):
-                intent = "revise"
-            elif re.search(r"到哪一?步|还要|进度|还在跑|没动|为什么|状态|卡在哪", message):
-                intent = "status"
-            elif self.agent():
-                parsed = self.agent()("steward_chat", dict(message=message, stage=STAGES[row["stage"]],
-                    status=row["status"], recent=[e["title"] for e in row["events"][-5:]],
-                    failure_evidence=self._evidence(row),
-                    conversation=[m["text"][:320] for m in row["messages"][-6:]]))
-                kind = parsed.get("intent") if isinstance(parsed, dict) else None
-                intent = kind if kind in ("revise", "pause", "continue", "retry", "redo", "status") else "ask"
-                if intent == "ask":
-                    answer = parsed.get("reply") if isinstance(parsed, dict) else None
-                    self._message(key, "user", message)
-                    self._message(key, "steward", answer[:700] if isinstance(answer, str) and answer.strip()
-                                  else "可以直接告诉我要改什么，也可以说暂停、继续或查看进度。")
-                    return self.public(key)
+            elif re.search(r"改用系统字体|改为系统字体|不随包.*字体", message) and row["stage"] == "plan":
+                intent = "font_system"
             else:
-                intent = "ask"
-        if intent not in ("pause", "continue", "retry", "status", "ask", "revise", "redo", "replan", "replan_manual"):
+                intent, answer = self._interpret_chat(row, message)
+        if intent == "edit_spec":
+            return self._open_spec_edit(key, settings.get("project_id") if isinstance(settings, dict) else None)
+        if intent not in CHAT_INTENTS:
             raise InvalidReference("未知主理人指令。")
+        if row["stage"] == "discussion" and intent in ("continue", "retry"):
+            return self.discussions.command(key, {"action":"advance"})
+        if row["stage"] == "discussion" and intent == "revise":
+            return self.discussions.command(key, {"action":"suggest", "text":message})
         self._message(key, "user", message)
+        if intent == "font_system":
+            return self._switch_to_system_fonts(key)
         if intent in ("replan", "replan_manual"):
             if not row["project_id"] or row["status"] not in ("failed","paused","completed","gate"):
                 raise InvalidState("请在本轮暂停或失败后再重新拆分。")
@@ -1202,6 +1567,14 @@ class StewardPipeline:
                     if row["status"] == "failed":
                         row["retries"] = {}
                         row["stage_retries"] = {}
+                        # 失败后用户主动说「继续」，等于给这一轮重新记一次机会：
+                        # 不清这些计数器的话，同名任务会立刻撞上同一个上限，
+                        # 变成「失败 → 继续 → 原地失败」的死循环。
+                        row["review_returns"] = {}
+                        row["replan_count"] = 0
+                        row["windows_repair_count"] = 0
+                    row["manual_verification"] = None
+                    row["develop_progress"] = None
                     row.update(status="running", gate=None, error=None, failure=None)
                     if not was_pausing:
                         row.update(activity="正在继续", activity_at=time(), timeout=0)
@@ -1231,8 +1604,47 @@ class StewardPipeline:
                 answer = f"目前{statuses.get(row['status'],row['status'])}，在{STAGES[row['stage']]}。{reason}"
             self._message(key, "steward", answer)
         else:
-            self._message(key, "steward", "告诉我具体想改哪一条，我会按新要求生成下一轮；也可以直接说暂停、继续或查看进度。")
+            self._message(key, "steward", answer or "你可以问我当前步骤的情况，或告诉我想调整的内容。")
         return self.public(key)
+
+    def _interpret_chat(self, row, message, *, question=False):
+        failures = self._evidence(row)
+        reasons = [row["error"] or "", *(item["reason"] for item in failures)]
+        docker_required = any(re.search(r"SE_AGENT_TEST_IMAGE|Docker|测试镜像", reason) for reason in reasons)
+        explanation = ("镜像给测试提供固定的运行环境和项目依赖，让工作台能在隔离环境中验收。"
+                       "当前记录显示测试环境检查没过，集成测试还没有运行。")
+        agent = self.agent()
+        if agent:
+            try:
+                parsed = agent("steward_chat", dict(
+                    message=message, question_only=question, stage=STAGES[row["stage"]],
+                    status=row["status"], activity=row["activity"], workflow_error=row["error"],
+                    project_requirements=row["markdown"][:1800],
+                    recent=row["events"][-5:], failure_evidence=failures,
+                    environment_context=explanation if docker_required else "",
+                    conversation=[dict(role=m["role"], text=m["text"][:480]) for m in row["messages"][-8:]]))
+            except AgentError:
+                unavailable = "主理人模型暂时无法回答，稍后可以再问一次。"
+                return "ask", explanation + unavailable if docker_required else unavailable
+            if isinstance(parsed, dict):
+                intent = parsed.get("intent")
+                if not question and intent in CHAT_INTENTS and intent != "ask":
+                    return intent, None
+                answer = parsed.get("reply")
+                if isinstance(answer, str) and answer.strip():
+                    return "ask", answer.strip()[:1100]
+        if question:
+            if docker_required:
+                return "ask", explanation
+            reason = (failures[0]["reason"] if failures else row["error"]) or ""
+            return "ask", (f"当前记录是「{reason}」。" if reason else "") + "当前没有模型答复，暂时无法进一步判断原因。"
+        if re.match(r"^(改成|把|请改|想改|修改|增加|删除|去掉|加上|调整|改一下|别做)", message):
+            return "revise", None
+        if re.search(r"到哪一?步|还要|进度|还在跑|没动|状态|卡在哪", message):
+            return "status", None
+        if docker_required:
+            return "ask", explanation
+        return "ask", None
 
     def _stop_for_revision(self, key):
         with self.db.tx():
@@ -1247,7 +1659,7 @@ class StewardPipeline:
             row = self._read(key)
             settings = options({"gates":gates}, row["settings"])
             row["settings"] = settings
-            resume = row["status"] == "gate" and row["gate"] not in settings["gates"]
+            resume = row["status"] == "gate" and row["gate"] != "discussion" and row["gate"] not in settings["gates"]
             if resume:
                 row.update(status="running", gate=None)
             self._save(row)

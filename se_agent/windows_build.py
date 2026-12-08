@@ -395,7 +395,8 @@ def desktop_window_probe(source):
 
 
 def run_build_step(command, cwd, log_file, timeout, *, source, evidence_dir=None):
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
+               PYTHONUTF8="1")
     if evidence_dir is not None:
         env["SE_AGENT_TEST_OUTPUT_DIR"] = str(evidence_dir)
     header = (subprocess.list2cmdline(command) + "\n").encode("utf-8")
@@ -403,14 +404,21 @@ def run_build_step(command, cwd, log_file, timeout, *, source, evidence_dir=None
         log.write(header)
         log.flush()
         try:
-            result = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, env=env)
+            # stdin 必须显式接空：生成的程序若调用 input()，会抢走服务进程的终端
+            # 输入并一直卡住，直到超时。
+            result = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, timeout=timeout, env=env)
             log.write(f"\nexit_code={result.returncode}\n".encode("ascii"))
         except subprocess.TimeoutExpired:
             result = None
             log.write(f"\ntimeout_seconds={timeout}\n".encode("ascii"))
     if result is None or result.returncode:
         with log_file.open("rb") as log:
-            log.seek(max(len(header), log.seek(0, os.SEEK_END) - 4096))
+            # log.seek(...) 本身有返回值，套在 log.seek(len(header), ...) 里算的是
+            # 「先定位到 header 长度处再求偏移」，短日志会得到空 tail。
+            log.seek(0, os.SEEK_END)
+            size = log.tell()
+            log.seek(max(len(header), size - 4096) if size > 4096 else 0)
             tail = log.read().decode("utf-8", errors="replace").strip()
         raise BuildStepError(log_file.name, result.returncode if result else None, tail, source,
                              timeout=timeout if result is None else None)
@@ -545,10 +553,14 @@ def build_commit(repo, commit, delivery, name, *, export_format=None, cli=False)
     with TemporaryDirectory(prefix="se-agent-source-", ignore_cleanup_errors=True) as directory:
         root = Path(directory)
         archive = root / "source.zip"
+        # text=True 会用系统默认代码页（中文 Windows 是 cp936）解码 git 的 UTF-8
+        # 输出，遇到中文路径直接抛 UnicodeDecodeError，result.stderr 变成 None，
+        # 紧接着的 .strip() 抛 AttributeError，外层 except 接不住。
         result = subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), commit],
-                                cwd=repo, capture_output=True, text=True, timeout=60)
+                                cwd=repo, capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=60)
         if result.returncode:
-            raise ValueError(f"无法导出已审查的提交 {commit}：{result.stderr.strip()}")
+            raise ValueError(f"无法导出已审查的提交 {commit}：{(result.stderr or '').strip()}")
         source = root / "source"
         with ZipFile(archive) as snapshot:
             snapshot.extractall(source)

@@ -30,7 +30,30 @@ class PreviewStoreTest(unittest.TestCase):
         specification = merged["specification"]
         synthesis.validate_proposal(project["requirement"], project["drafts"], specification)
         self.assertEqual(merged["evaluations"], evaluated["evaluations"])
-        self.assertEqual(calls, ["synthesize"])
+        self.assertEqual(calls, ["synthesize", "synthesize"])
+        self.assertEqual(specification["synthesis_source"], "fallback")
+        self.assertIn("模型输出未通过校验", specification["markdown"])
+
+    def test_targeted_proposal_repair_keeps_model_output(self):
+        calls = []
+
+        def agent(action, context):
+            calls.append(action)
+            result = synthesis.mock_agent(action, context)
+            if action == "synthesize" and "validation_error" not in context:
+                result["decisions"] = []
+                result["open_items"] = []
+            return result
+
+        store = PreviewStore(agent=agent)
+        project = store.create(handoff())
+        store.change(project["id"], "evaluate", {})
+        merged = store.change(project["id"], "propose", {"selection": "merge", "expected_version": 0})
+        specification = merged["specification"]
+        synthesis.validate_proposal(project["requirement"], project["drafts"], specification)
+        self.assertEqual(calls[-2:], ["synthesize", "synthesize"])
+        self.assertEqual(specification["synthesis_source"], "model_repair")
+        self.assertNotIn("模型输出未通过校验", specification["markdown"])
 
     def setUp(self):
         self.store = PreviewStore()

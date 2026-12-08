@@ -168,7 +168,7 @@ class DraftValidationError(ValueError):
     pass
 
 
-def run_group(requirement, group_id, *, prompt=None, agent=_mock_agent, progress=None, repair_draft=False):
+def run_group(requirement, group_id, *, prompt=None, agent=_mock_agent, progress=None, publish=None, repair_draft=False):
     """Run isolated ideas, one group challenge, then a contract-ready draft.
 
     The optional adapter receives (stage, context) and returns the same shapes
@@ -193,11 +193,15 @@ def run_group(requirement, group_id, *, prompt=None, agent=_mock_agent, progress
         if not isinstance(result, dict) or not all(isinstance(result.get(k), str) and result[k].strip() for k in ("proposal", "risk")):
             raise ValueError("独立想法缺少主张或风险")
         ideas.append({"role": role, "proposal": result["proposal"], "risk": result["risk"]})
+        if publish:
+            publish("idea", ideas[-1])
     if progress:
         progress(f"{group_id} 组：检查方案风险", MODEL_TIMEOUT_SECONDS if agent != _mock_agent else 0)
     challenge = agent("challenge", deepcopy({**context, "ideas": ideas}))
     if not isinstance(challenge, str) or not challenge.strip():
         raise ValueError("组内质疑不能为空")
+    if publish:
+        publish("challenge", challenge)
     if progress:
         progress(f"{group_id} 组：整理草案", MODEL_TIMEOUT_SECONDS if agent != _mock_agent else 0)
     draft_context = {**context, "ideas": ideas, "challenge": challenge, "allowed_requirement_ids": sorted(known)}

@@ -87,6 +87,18 @@ class ProjectReviews(PreviewStore):
             self.projects[project_id] = previous
             raise
 
+    def fork_version(self, project_id, spec_id, version):
+        source = self.version_handoff(project_id, spec_id, version)
+        result = self.create(source)
+        child = self.get(result["id"])
+        spec = source["specification"]
+        spec.update(id="SPEC-" + child["id"][:8], version=1, round=child["round"],
+                    status="draft", confirmed_by=None, confirmed_at=None)
+        child.update(versions=[spec], evaluations=source["evaluations"])
+        child["version_sources"][1] = {k:source[k] for k in ("drafts","evaluations")}
+        self._persist(child["id"])
+        return self.snapshot(child)
+
 
 class ProjectPlans:
     """Use QLM decomposition and ZXQ validation, versioning and scheduling together."""
@@ -136,7 +148,7 @@ class ProjectPlans:
             else:
                 tasks = decompose_tasks(dict(spec, requirement_items=requirement["items"]))
             verifier = self.database.verifier_for(project_id)
-            baseline = verifier._git("rev-parse", "HEAD").strip() if verifier else None
+            baseline = (verifier.head() or None) if verifier else None
             plan = self.database.create_plan(project_id, adapted, baseline, 2, tasks)
             return self.response(project_id, plan["id"], plan["version"])
 
@@ -191,6 +203,7 @@ class Dispatch:
         self.execution_context = None
         self.progress = Progress()
         self.busy = set()
+        self.active_batches = {}
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.loop = threading.Thread(target=self._automatic, daemon=True)
@@ -203,15 +216,24 @@ class Dispatch:
                     rows = list(self.database.db.execute(
                         "SELECT id FROM runs WHERE state='active' AND mode='auto' AND dispatch='active'"))
                 for row in rows:
+                    if self.stop.is_set():
+                        return
                     self.advance(row["id"], manual=False)
             except (DomainError, RuntimeError):
                 if self.stop.is_set():
                     return
+            except Exception:       # noqa: BLE001
+                # 后台派发线程不能因为一次未预料的异常就静默退出：
+                # 那样界面还在显示「运行中」，但再也没有任务被派发。
+                if self.stop.is_set():
+                    return
+                logging.exception("自动派发循环遇到未预期异常，跳过本次并继续运行")
 
     def advance(self, run_id, manual=True, *, single=False, task_id=None):
         with self.lock:
-            if run_id in self.busy:
+            if manual and run_id in self.busy:
                 return False
+            self.active_batches[run_id] = self.active_batches.get(run_id, 0) + 1
             self.busy.add(run_id)
         try:
             with self.database.tx():
@@ -234,15 +256,20 @@ class Dispatch:
                                         worktree_root=worker.worktree_root, router=router,
                                         provider=worker.provider, executor=worker.executor)
             if not handed:
-                with self.lock:
-                    self.busy.discard(run_id)
+                self._finish_batch(run_id)
                 return False
             threading.Thread(target=self._batch, args=(run_id, handed, worker), daemon=True).start()
             return True
         except Exception:
-            with self.lock:
-                self.busy.discard(run_id)
+            self._finish_batch(run_id)
             raise
+
+    def _finish_batch(self, run_id):
+        with self.lock:
+            self.active_batches[run_id] -= 1
+            if not self.active_batches[run_id]:
+                del self.active_batches[run_id]
+                self.busy.discard(run_id)
 
     def _execute(self, run_id, request, worker):
         try:
@@ -276,15 +303,22 @@ class Dispatch:
 
     def _batch(self, run_id, requests, worker):
         try:
-            with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+            # 不用 `with ThreadPoolExecutor(...)`：它在退出时会无超时地 join 所有
+            # 工作线程，而 ThreadPoolExecutor 的线程不是 daemon。Ctrl+C 或服务关闭
+            # 时进程会被最长 600 秒的模型调用拖住，而且那时 DB 已经关掉了。
+            pool = ThreadPoolExecutor(max_workers=len(requests))
+            try:
                 list(pool.map(lambda request: self._execute(run_id, request, worker), requests))
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
         finally:
-            with self.lock:
-                self.busy.discard(run_id)
+            self._finish_batch(run_id)
 
     def close(self):
         self.stop.set()
         self.loop.join(timeout=2)
+        if self.loop.is_alive():
+            logging.warning("自动派发线程未能在 2 秒内退出，进程退出时会一并回收")
 
 
 class Workspace:
@@ -404,11 +438,16 @@ class Workspace:
                 artifact.update(content=row["content"],changed_paths=json.loads(row["changed_paths"]),
                                 attempt_id=row["attempt_id"])
         snapshot["rework_edges"] = [
-            {"from": payload["verification_task_id"], "to": row["task_id"], "note": payload.get("note", "")}
+            {"from": next((payload[key] for key in
+                           ("verification_task_id", "integration_task_id", "development_task_id")
+                           if payload.get(key)), ""),
+             "to": row["task_id"], "note": payload.get("note", "")}
             for row in self.database.db.execute(
                 "SELECT task_id,payload FROM events WHERE run_id=? AND type='artifact.rejected' ORDER BY seq DESC LIMIT 30",
                 (run_id,))
-            for payload in [json.loads(row["payload"])] if payload.get("verification_task_id")
+            for payload in [json.loads(row["payload"])]
+            if any(payload.get(key) for key in
+                   ("verification_task_id", "integration_task_id", "development_task_id"))
         ]
         return snapshot
 
@@ -497,8 +536,8 @@ class Workspace:
             raise InvalidReference("未知运行动作")
         return self.run(project_id, run_id)
 
-    def configure_target(self, project_id, path, real=False):
-        target = self.delivery.configure(project_id, path, real)
+    def configure_target(self, project_id, path, real=False, intent=None):
+        target = self.delivery.configure(project_id, path, real, intent)
         if real:
             latest = self.plans.latest(project_id)
             if latest and not latest["plan"]["base_commit"]:

@@ -3,8 +3,10 @@ from .limits import MAX_JSON_BODY_BYTES
 
 import argparse
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import RLock
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import intake, orchestrator, planner, runner, synthesis
@@ -12,6 +14,8 @@ from .contracts import Conflict
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 PROJECTS = {}
+PROJECTS_LOCK = RLock()
+REQUEST_TIMEOUT_SECONDS = 30
 
 
 def create(markdown):
@@ -58,6 +62,9 @@ def snapshot(project):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # 没有超时的话，慢客户端可以永久占住一个线程。
+    timeout = REQUEST_TIMEOUT_SECONDS
+
     def respond(self, status, data, content_type):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -75,16 +82,21 @@ class Handler(BaseHTTPRequestHandler):
         self.route()
 
     def route(self):
-        parts = self.path.strip("/").split("/")
+        path = urlsplit(self.path).path
+        parts = path.strip("/").split("/")
+        payload = {}
         try:
-            if self.command == "GET" and self.path == "/":
+            if self.command == "GET" and path == "/":
                 self.respond(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
                 return
             if parts[:2] != ["api", "projects"]:
                 self.send_json(404, {"error": "未知接口"})
                 return
             if self.command == "POST":
-                size = int(self.headers.get("Content-Length", "0"))
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                except (TypeError, ValueError):
+                    raise ValueError("请求体长度无效") from None
                 if not 0 < size <= MAX_JSON_BODY_BYTES:
                     raise ValueError("请求体长度无效")
                 payload = json.loads(self.rfile.read(size))
@@ -92,27 +104,44 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请求体必须为 JSON 对象")
                 if len(parts) == 2:
                     project = create(payload.get("markdown"))
-                    PROJECTS[project["id"]] = project
+                    with PROJECTS_LOCK:
+                        PROJECTS[project["id"]] = project
                     self.send_json(201, snapshot(project))
                     return
-            if len(parts) >= 3 and parts[2] in PROJECTS:
-                project = PROJECTS[parts[2]]
-                if self.command == "GET" and len(parts) == 3:
-                    self.send_json(200, snapshot(project))
-                    return
-                if self.command == "POST" and len(parts) == 5 and parts[3] == "actions":
+            with PROJECTS_LOCK:
+                project = PROJECTS.get(parts[2]) if len(parts) >= 3 else None
+            if project is None:
+                self.send_json(404, {"error": "项目或接口不存在"})
+                return
+            if self.command == "GET" and len(parts) == 3:
+                self.send_json(200, snapshot(project))
+                return
+            if self.command == "POST" and len(parts) == 5 and parts[3] == "actions":
+                with PROJECTS_LOCK:
                     change(project, parts[4], payload)
-                    self.send_json(200, snapshot(project))
-                    return
+                    data = snapshot(project)
+                self.send_json(200, data)
+                return
             self.send_json(404, {"error": "项目或接口不存在"})
         except Conflict as exc:
             self.send_json(409, {"error": str(exc)})
         except (ValueError, TypeError) as exc:
             self.send_json(400, {"error": str(exc)})
+        except OSError:
+            # 客户端提前断开时写响应会失败；此处不再上抛，避免线程里留一堆堆栈。
+            pass
+        except Exception:                                  # noqa: BLE001
+            import logging
+            logging.exception("处理 %s %s 时发生未预期错误", self.command, self.path)
+            try:
+                self.send_json(500, {"error": "服务内部错误，请查看控制台日志"})
+            except OSError:
+                pass
 
 
 def make_server(port=8000):
-    return HTTPServer(("127.0.0.1", port), Handler)
+    # 赛马与评审都会在请求线程里同步调用模型，单线程服务器会让整站挂起。
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
 def main():

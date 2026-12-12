@@ -13,11 +13,11 @@ python -m unittest discover -s tests -v
 
 需求注明具名 Windows EXE 时，最终交付目录须包含该 EXE、`README.md`、`build.log`、`self-test.log`、`gui-verification.md` 和 `acceptance.json`。由实际构建和验收步骤写入这些文件。`acceptance.json` 使用 `build_command`、`build_exit_code`、`self_test_exit_code`、`gui_verified` 和 `sha256` 字段，其中 `sha256` 是文件名到小写 SHA-256 的映射。工作台校验这些文件及哈希，实跑和图形操作记录由验收人员核对。
 
-在 Windows 上，用安装了 PyInstaller 的 Python 从 `end` 运行 `python -m se_agent.windows_build "<已审查的源码目录>" "<交付目录>" MathExamGenerator`。工具使用源码目录里的 `desktop_main.py` 构建并运行 EXE 的 `--self-test`。只有构建和自测都成功才会复制 EXE。实际完成 GUI 验收后，在 `gui-verification.md` 中记录操作、结果及单独一行 `SHA-256: <工具输出的哈希>`，然后在 `acceptance.json` 中确认 `gui_verified`。
+在 Windows 上，用安装了 PyInstaller 和 ReportLab 的 Python 从仓库根目录运行 `python -m se_agent.windows_build "<已审查的源码目录>" "<交付目录>" MathExamGenerator --gui-test --export-format pdf`。工具使用 `desktop_main.py` 构建 EXE，执行自测和图形界面测试，验证并归档两次导出的 PDF，再复制 EXE 并写入验收记录。对只导出文本的试卷使用 `--export-format txt`。
 
 使用 Anaconda 时，可将上述 `python` 替换为对应的 `python.exe` 完整路径，并先用同一个解释器执行 `-m PyInstaller --version` 确认构建依赖可用。
 
-工作台启动解释器和打包解释器可以独立配置。构建工具先检查当前解释器，再检查启动盘和源码盘根目录下的 `Anaconda/python.exe`。可用 `SE_AGENT_BUILD_PYTHON` 显式指定打包解释器。PDF 导出任务也会检查 ReportLab。
+工作台先使用当前或可用的 Anaconda 解释器。首次构建缺少 PyInstaller 或 ReportLab 时，会在当前 Windows 用户的 `%LOCALAPPDATA%\SE-Agent\windows-build` 下准备并复用独立环境，只从 PyPI 安装工作台固定版本的工具。安装故障会记录日志路径，可以在恢复连接后从原验收任务继续。可用 `SE_AGENT_BUILD_PYTHON` 指定已有环境，或用 `SE_AGENT_BUILD_CACHE` 调整缓存目录。
 
 任务分解页直接显示甘特图，以分钟呈现开始时间、持续时间、依赖连线与关键路径。编辑估时、依赖或并发上限并保存后，会调用 ZXQ 排期器重算。点击时间条可定位任务编辑区。开发工作台的进度页也显示运行所绑定计划的甘特图。
 
@@ -27,15 +27,41 @@ python -m unittest discover -s tests -v
 
 接入本机 Qwen 时，先启动 Ollama，再启动本机 OpenAI 兼容桥接（若使用 `D:/Qwen_Local` 的方案，桥接默认在 11435）。先检查 `http://127.0.0.1:11435/v1/models` 是否列出实际模型，然后把工作台的基础地址设为 `http://127.0.0.1:11435/v1`，模型 ID 填列表中的名称。使用本机配置文件时，把路径和密钥留在未跟踪的 `.env`，修改后重启工作台。
 
+## 用本机 CodeBuddy 执行主流程
+
+在同一个 Windows 账户下先登录 CodeBuddy，再启动工作台。工作台从 PATH 查找 CLI，也可以通过环境变量指定桌面安装目录内的启动脚本。
+
+```powershell
+python -m pip install -r requirements-workbench.txt
+$env:SE_AGENT_CODEBUDDY_EXECUTABLE = 'E:/CodeBuddy CN/bin/buddycn.cmd'
+python -m se_agent.workbench --codebuddy --port 18090 --db data/codebuddy.sqlite3
+```
+
+在「项目主理人」打开现有流程的阶段节点，或在开发工作台选择任务并打开「节点 CLI 提示词与日志」。节点保留发送给 CodeBuddy 的完整提示词、CLI 输出和人工操作。追加内容会在当前调用结束后进入同一会话。申请接管后等页面显示已停稳。开发节点会显示对应 Git 工作区的位置，完成操作后点击「交还并继续」。
+
+LangGraph 根据工作台保存的检查点推进阶段。AutoGen 组织 CodeBuddy 方案评审、检查评分结构并将结果交回主流程。开发任务由 CodeBuddy 在分支工作区执行，工作台在本机运行可识别的 Python 和 Node 测试，集成时复跑前序模块测试。正式产物与继承关系从项目交付和版本视图查看。
+
+## CLI 试跑记录
+
+从原版工作台左栏进入「CLI 试跑记录」。在产品版本图中选定已交付的运行，点击「从当前版本继续迭代」，下一轮会从该提交创建独立工作区。试运行可以用独立数据库启动。
+
+```powershell
+python -m se_agent.workbench --port 18089 --db data/cli-pilot.sqlite3
+```
+
+执行器默认从 PATH 查找 Codex CLI，使用 CLI 自己的登录状态。安装了多个版本时，可以在启动进程前用 `SE_AGENT_CODEX_EXECUTABLE` 指定可执行文件的绝对路径。Windows 可用 `SE_AGENT_CODEX_WINDOWS_SANDBOX` 选择所用 CLI 支持的沙箱后端。
+
+每次运行的仓库与日志保存在数据库旁的独立目录。节点可查看原始提示词和命令输出。追加要求在本次 CLI 调用结束后生效。接管后等待页面显示可操作，完成本地工作区内的修改后点击「交还并继续」。验收通过的 PDF 可从版本图打开。集成 CLI 提前退出时，已有实跑记录会保留。合并工作区无未提交改动时，可以核对记录并在页面上人工确认交付。
+
 详细启动与模块交接说明见 [整合运行说明](docs/整合运行说明.md)。
 
 - [六人并行开发对接文档](docs/对接文档.md)
 - [现有 v1 接口样例](examples/)
 - [下一轮 v2 联调契约](docs/接口契约-v2.md) · [v2 正常与异常样例](examples/v2/scenario.json)
 
-默认使用离线模拟。点击顶部「配置 API」或左侧「高低配模型路由」，可填写 API 基础地址、API Key 和模型 ID，测试连接后保存。界面设置在服务重启后恢复为启动配置。启用真实代码执行还需要配置目标 Git 仓库。QLM 分解器按结构化需求生成确定性任务，估时和建议文件路径需要负责人核对。
+默认使用离线模拟。点击顶部「配置 API」或左侧「高低配模型路由」，可填写 API 基础地址、API Key 和模型 ID，测试连接后保存。保存后重启同一工作台会自动加载地址、密钥和三个模型；Windows 使用当前账户加密保存。启用真实代码执行还需要配置目标 Git 仓库。QLM 分解器按结构化需求生成确定性任务，估时和建议文件路径需要负责人核对。
 
-启动时会自动读取项目根目录的 `.env`（模板见下方「阿里云百炼」一节），这样密钥和模型配置可以固化在本地，不必每次开窗口设环境变量。用 `SE_AGENT_ENV_FILE` 可指向别的密钥文件。界面里保存的设置在服务重启后仍然会回落到这份启动配置。
+启动时会自动读取项目根目录的 `.env`（模板见下方「阿里云百炼」一节），这样密钥和模型配置可以固化在本地，不必每次开窗口设环境变量。用 `SE_AGENT_ENV_FILE` 可指向别的密钥文件。界面保存的设置优先，点击「恢复启动配置」可清除界面保存的设置并恢复启动时的配置。
 
 ## 赛马、评审与任务分解联动预览
 
@@ -87,4 +113,12 @@ Windows 双击 start-local.cmd 后打开 http://127.0.0.1:8008。右上角按钮
 
 ### 运行生成项目的模块测试
 
-需要容器验证时，工作台会按任务语言查找本地 Docker 镜像，优先选择 `se-agent-test-python:local` 或 `se-agent-test-node:local`，其次查找支持版本的 Python 或 Node 基础镜像。使用混合运行环境时，可提供 `se-agent-test-node-python:local`。项目需要额外依赖时，可由开发环境维护者在本机准备包含这些依赖的镜像，或用 `SE_AGENT_TEST_IMAGE` 指定本地镜像。工作台在无网络、只读挂载的容器中执行测试和入口检查，并把结果与候选提交绑定。必需环境不可用时，界面会说明原因，环境恢复后可从检查点继续。
+需要容器验证时，工作台按任务语言选取本地 Docker 镜像。可以为项目准备带所需依赖的镜像，并登记为 `se-agent-test-<项目ID>-python:local` 或 `se-agent-test-<项目ID>-node:local`。可用 `SE_AGENT_TEST_IMAGE_PYTHON`、`SE_AGENT_TEST_IMAGE_NODE` 或 `SE_AGENT_TEST_IMAGE_NODE_PYTHON` 显式覆盖对应运行时。没有项目镜像时，工作台依次查找 `SE_AGENT_TEST_IMAGE`、本地通用测试镜像和受支持的基础镜像。工作台在无网络、只读挂载的容器中执行测试和入口检查，并把结果与候选提交绑定。必需环境不可用时，界面会说明原因，环境恢复后可从检查点继续。
+
+需要复跑开发、失败修复、交付和增量迭代时，可用本地 Python 镜像执行下面的独立验收。它会创建临时仓库，用固定的本地模型响应驱动流程，并在 Docker 容器里实际执行样例的单元测试和命令行验收。
+
+```powershell
+$env:SE_AGENT_RUN_DOCKER_E2E = '1'
+$env:SE_AGENT_TEST_IMAGE_PYTHON = 'python:3.12'
+python -m unittest discover -s tests -p test_live_delivery.py -v
+```

@@ -140,9 +140,12 @@ def validate_evaluation(requirement, draft, evaluation):
            "必须且只能包含 value、feasibility、cost 三项", "evaluation.criteria")
 
 
-def validate_proposal(requirement, drafts, proposal):
+def validate_proposal(requirement, drafts, proposal, *, goal_only=False):
     """Also validate human edits; semantic agreement remains a human review."""
-    validate_handoff(requirement, drafts)
+    if goal_only:
+        validate_requirement(requirement)
+    else:
+        validate_handoff(requirement, drafts)
     _object(proposal, "proposal")
     _text(proposal.get("markdown"), "proposal.markdown")
     known = {item["id"] for item in requirement["items"]}
@@ -157,7 +160,7 @@ def validate_proposal(requirement, drafts, proposal):
         for key in ("scope", "choice", "reason"):
             _text(decision.get(key), path + "." + key)
         _refs(decision.get("requirement_ids"), known, path + ".requirement_ids")
-        _refs(decision.get("draft_ids"), group_ids, path + ".draft_ids")
+        _refs(decision.get("draft_ids"), group_ids, path + ".draft_ids", nonempty=not goal_only)
         covered.update(decision["requirement_ids"])
     for i, item in enumerate(proposal["open_items"]):
         path = f"proposal.open_items[{i}]"
@@ -212,10 +215,19 @@ def _known_behavior_conflict(options):
 
 
 def render_spec_markdown(requirement, decisions, open_items, notes=""):
-    parts = ["# 综合开发方案", "## 需求原文与约束", requirement["markdown"], "## 方案决策"]
+    parts = ["# 综合开发方案", "## 需求原文与约束", requirement["markdown"]]
+    sections = {}
     for row in decisions:
-        parts.append(f"### {row['id']} · {row['scope']}\n{row['choice']}\n\n理由：{row['reason']}\n\n来源："
-                     + "、".join(row["requirement_ids"] + row["draft_ids"]))
+        scope = row["scope"]
+        heading = next((name for name in ("交付形态", "技术选型", "交付验收")
+                        if scope.startswith(name)), "模块设计" if scope.startswith("模块") else "方案决策")
+        sections.setdefault(heading, []).append(row)
+    for heading in ("交付形态", "模块设计", "技术选型", "方案决策", "交付验收"):
+        if heading in sections:
+            parts.append("## " + heading)
+            for row in sections[heading]:
+                parts.append(f"### {row['id']} · {row['scope']}\n{row['choice']}\n\n理由：{row['reason']}\n\n来源："
+                             + "、".join(row["requirement_ids"] + row["draft_ids"]))
     parts.append("## 待处理事项")
     for row in open_items:
         parts.append(f"- {row['id']} · {row['question']}\n  影响：{'、'.join(row['affected_requirement_ids'])}；"

@@ -22,10 +22,10 @@ def _text(requirement):
 
 def _exe_requested(text):
     # A filename used as an input to a tool does not make the tool a GUI app.
-    positive = re.sub(r"(?:无需|不需要|不要求|不要|不必|禁止)[^。，；;\n]{0,20}?\bexe\b", "", text)
+    positive = re.sub(r"(?:无需|不需要|不要求|不要|不必|禁止)[^。，；;\n]{0,20}?exe(?![a-z0-9_])", "", text)
     return bool(re.search(
         r"(?:封装|打包|构建|生成|交付|输出|点开|打开|双击|deliver|build|package)"
-        r"(?:成|为|一个|文件|[\s:：`*])*[a-z0-9_-]*(?:\.|\b)exe\b"
+        r"(?:成|为|一个|文件|可运行的|可执行的|[\s:：`*])*(?:[a-z0-9_-]+\.)?\.?exe(?![a-z0-9_])"
         r"|(?:^|[\s`])(?:[\w-]+\.exe)(?:\s*(?:程序|可执行文件)|\s*$)"
         r"|(?:desktop|桌面|tkinter)[^。，；;\n]{0,40}\.exe\b", positive))
 
@@ -55,16 +55,22 @@ def is_windows_desktop(requirement):
     return project_profile(requirement) == "desktop" and requires_windows_exe(requirement)
 
 
-def exam_export_format(requirement):
+def exam_export_format(requirement, decisions=()):
     text = _text(requirement)
     if not is_windows_desktop(requirement) or not re.search(r"计算题|试卷", text):
         return None
-    return "pdf" if "pdf" in text else "txt"
+    if "pdf" in text:
+        return "pdf"
+    if re.search(r"\btxt\b|纯文本", text):
+        return "txt"
+    return "pdf" if any("pdf" in (decision.get("choice") or "").casefold() for decision in decisions) else "txt"
 
 
 def static_site(requirement):
+    text = _text(requirement)
     return project_profile(requirement) == "web" and bool(re.search(
-        r"纯静态|静态(?:网页|网站|页面|站点)|纯前端|static (?:site|website|page)", _text(requirement)))
+        r"纯静态|静态[^。；\n]{0,16}(?:网页|页面|网站|站点)|纯前端|单文件|单个?\s*index\.html|"
+        r"file://|无服务端|不需要服务端|static (?:site|website|page)", text))
 
 
 def profile_support_issue(requirement):

@@ -1,28 +1,92 @@
 """Regressions at the boundaries between the independently developed modules."""
 from copy import deepcopy
+import json
 import os
 import subprocess
 import time
 import sqlite3
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import tempfile
+import threading
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 from se_agent.providers import LLMResult, ProviderTimeout
 from se_agent.workspace_experience import Progress, ProjectDelivery, help_answer, steward_question
-from se_agent.windows_build import (BuildStepError, DesktopWiringError, ExportVerificationError, build,
-                                    check_desktop_wiring, run_source_gui_test, verify_exam_export)
+from se_agent.windows_build import (BuildEnvironmentError, BuildStepError, DesktopWiringError, ExportVerificationError,
+                                    build, build_python, check_desktop_wiring, run_source_gui_test, verify_exam_export)
+from se_agent.windows_build_env import build_process_env
 
-from se_agent.contracts import DomainError
+from se_agent.contracts import DomainError, InvalidState
 from se_agent.store import Store
 from se_agent.workspace import ProjectReviews, Workspace
 from se_agent.worker import Worker
+from se_agent.workbench import make_server
 from test_synthesis import handoff
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_local_workbench_downloads_only_registered_release_files(self):
+        with tempfile.TemporaryDirectory() as folder, make_server(0, ":memory:") as app:
+            project = app.store.create(handoff())["id"]
+            release_id = "1" * 16
+            root = Path(folder).resolve() / "releases" / release_id
+            root.mkdir(parents=True)
+            with ZipFile(root / "source.zip", "w") as source:
+                source.writestr("README.md", "Release package")
+            (root / "hidden.txt").write_text("Unlisted file", encoding="utf8")
+            app.workspace.delivery.remember_release(project, "RUN-01", {
+                "release_id":release_id, "release_directory":str(root), "release_files":["source.zip"]})
+            thread = threading.Thread(target=app.serve_forever)
+            thread.start()
+            base = f"http://127.0.0.1:{app.server_port}/workspace/projects/{project}/releases/{release_id}/files/"
+            try:
+                with urlopen(base + "source.zip", timeout=5) as response:
+                    self.assertEqual(response.headers["Content-Disposition"], 'attachment; filename="source.zip"')
+                    self.assertEqual(response.read(), (root / "source.zip").read_bytes())
+                contents = base.removesuffix("files/") + "contents"
+                with urlopen(contents, timeout=5) as response:
+                    self.assertEqual(json.load(response), {
+                        "count":1, "files":["README.md"], "readme":"Release package"})
+                for request, code in (
+                    (base + "hidden.txt", 404),
+                    (Request(base + "source.zip", headers={"Sec-Fetch-Site":"cross-site"}), 403),
+                    (Request(contents, headers={"Sec-Fetch-Site":"cross-site"}), 403),
+                ):
+                    with self.assertRaises(HTTPError) as rejected:
+                        urlopen(request, timeout=5)
+                    self.assertEqual(rejected.exception.code, code)
+                    rejected.exception.close()
+            finally:
+                app.shutdown()
+                thread.join()
+                app.workspace.dispatch.close()
+                app.workspace.database.close()
+
+    @unittest.skipUnless(os.name == "nt", "Windows build environment")
+    def test_missing_windows_tools_prepare_a_managed_environment(self):
+        with (patch.dict(os.environ, {"SE_AGENT_BUILD_PYTHON":""}),
+              patch("se_agent.windows_build.has_imports", side_effect=lambda exe, modules: modules == ["venv"]),
+              patch("se_agent.windows_build.prepare_build_python", return_value="managed-python.exe") as provision):
+            self.assertEqual(build_python(Path.cwd(), needs_pdf=True), "managed-python.exe")
+        provision.assert_called_once_with(Path(sys.executable), ["PyInstaller","reportlab"], None)
+
+    def test_respects_explicit_windows_interpreter_and_keeps_model_secrets_out_of_build(self):
+        with (patch.dict(os.environ, {"SE_AGENT_BUILD_PYTHON":"configured-python.exe",
+                                     "SE_AGENT_API_KEY":"test-only", "DEEPSEEK_API_KEY":"test-only"}),
+              patch("se_agent.windows_build.has_imports", return_value=False),
+              patch("se_agent.windows_build.prepare_build_python") as provision):
+            with self.assertRaisesRegex(BuildEnvironmentError, "SE_AGENT_BUILD_PYTHON"):
+                build_python(Path.cwd())
+            env = build_process_env()
+            self.assertNotIn("SE_AGENT_API_KEY", env)
+            self.assertNotIn("DEEPSEEK_API_KEY", env)
+        provision.assert_not_called()
+
     def test_takeover_checks_only_committed_source_and_persists_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder)
@@ -57,20 +121,36 @@ class WorkspaceTest(unittest.TestCase):
             service.configure(self.id, folder, True, "new")
             head = service.verifier(self.id).head()
             project = self.workspace.project(self.id)
-            project["planning"] = dict(task_markdown="tasks", plan=dict(id="P", version=1, spec_ref={"version":1},
+            spec = project["review"]["specification"]
+            project["planning"] = dict(task_markdown="tasks", plan=dict(id="P", version=1,
+                                                                        spec_ref={"id":spec["id"], "version":spec["version"]},
                                                                         base_commit=head))
-            project["run"] = dict(id="R1", state="completed", tasks={"T1":dict(task_id="T1", artifacts=[
+            project["run"] = dict(id="R1", plan_ref={"id":"P","version":1}, state="completed",
+                                  tasks={"T1":dict(task_id="T1", artifacts=[
                 dict(kind="git_commit", status="approved", output_id="O", version=1, commit_sha=head, changed_paths=[])])})
             first = service.export(project)
+            service.remember_release(self.id, "R1", {"release_id":"legacy", "directory":folder})
+            self.assertEqual(service.releases(self.id), [first])
             root = Path(first["directory"])
             name = next(n for n in first["files"] if n.startswith("release-"))
             original = (root / name).read_bytes()
             manifest = json.loads(original)
             self.assertEqual(manifest["integrated_commit"], head)
+            self.assertEqual(first["git_commit"], manifest["integrated_commit"])
+            self.assertEqual(name, f"release-{first['release_id']}.json")
             self.assertIn(head, manifest["restore_source"])
             project["run"]["id"] = "R2"
-            service.export(project)
+            project["planning"]["task_markdown"] = "next tasks"
+            second = service.export(project)
+            self.assertEqual((Path(first["release_directory"]) / "task.md").read_text(encoding="utf8"), "tasks")
+            self.assertEqual((Path(second["release_directory"]) / "task.md").read_text(encoding="utf8"), "next tasks")
+            self.assertTrue((Path(first["release_directory"]) / "source.zip").is_file())
+            self.assertEqual([item["run_id"] for item in service.releases(self.id)], ["R2","R1"])
             self.assertEqual((root / name).read_bytes(), original)
+            self.assertEqual(len(list(root.glob("release-*.json"))), 2)
+            project["run"]["tasks"]["T1"]["artifacts"][0]["commit_sha"] = "f" * 40
+            with self.assertRaisesRegex(InvalidState, "重新集成"):
+                service.export(project, require_delivery_evidence=True)
             self.assertEqual(len(list(root.glob("release-*.json"))), 2)
 
     def test_build_error_prioritizes_interpreter_diagnostic_over_usage_hint(self):
@@ -225,6 +305,11 @@ class WorkspaceTest(unittest.TestCase):
                 verify_exam_export(root, "pdf")
             (root / "exam.txt").write_text("计算题\n1 + 2 = ____", encoding="utf-8")
             self.assertEqual(len(verify_exam_export(root, "txt")), 64)
+            (root / "exam.txt").rename(root / "口算试卷.txt")
+            self.assertEqual(len(verify_exam_export(root, "txt")), 64)
+            (root / "另一份.txt").write_text("2 + 2 = ____", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "没有实际保存"):
+                verify_exam_export(root, "txt")
 
     def test_windows_delivery_blocks_missing_executable_and_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -303,6 +388,63 @@ class WorkspaceTest(unittest.TestCase):
             self.assertTrue((location / "specification.md").is_file())
             self.assertIn(newer["base_commit"], (location / "workflow.json").read_text(encoding="utf8"))
 
+    def test_group_mention_records_the_agent_reply_in_the_same_run(self):
+        plan = self.workspace.plans.generate(self.confirmed, 1)["plan"]
+        run = self.db.create_run(self.id, plan["id"], plan["version"])
+        task_id = plan["tasks"][0]["id"]
+        agent = Mock(return_value={"answer":"我会核对失败样例。"})
+        result = self.workspace.coordinate(self.id, run["id"], {
+            "action":"message", "recipient":task_id, "request_reply":True, "message":"请核对失败样例。"
+        }, agent)
+        human, bot = result["messages"]
+        self.assertEqual(bot["reply_to"], human["id"])
+        self.assertEqual(bot["author"], task_id)
+        self.assertEqual(bot["message"], "我会核对失败样例。")
+        self.assertEqual(self.db.arbitration.context(run["id"],task_id)["room_messages"], [human["message"]])
+
+    def test_task_conversation_lists_approved_files_without_a_model(self):
+        plan = self.workspace.plans.generate(self.confirmed, 1)["plan"]
+        run = self.db.create_run(self.id, plan["id"], plan["version"])
+        self.workspace.action(self.id, run["id"], "advance", {"expected_revision":run["revision"], "single":True})
+        completed = self.wait_idle(run["id"])
+        task_id, task = next((id_, task) for id_, task in completed["tasks"].items() if task["artifacts"])
+        if task["state"] == "review":
+            self.db.review(run["id"], task_id, "approve",
+                           {item["output_id"]:item["version"] for item in task["artifacts"]})
+        result = self.workspace.task_conversation(self.id, run["id"], task_id, "这项任务交付了什么？", None)
+        answer = result["items"][-1]["answer"]
+        definition = next(item for item in plan["tasks"] if item["id"] == task_id)
+        for item in definition["outputs"]:
+            self.assertIn(item["path"] or item["id"], answer)
+        self.assertIn("已批准", answer)
+
+    def test_task_conversation_persists_and_requested_repair_reaches_next_attempt(self):
+        plan = self.workspace.plans.generate(self.confirmed, 1)["plan"]
+        run = self.db.create_run(self.id, plan["id"], plan["version"])
+        run_id = run["id"]
+        self.db.step(run_id)
+        attempt = self.db.claim(run_id, "node-test")[0]
+        task_id = attempt["task"]["id"]
+        self.db.report(run_id, attempt["attempt_id"], "node-test", "failed",
+                       error={"message": "日期格式校验失败"})
+
+        def diagnose(stage, context):
+            self.assertEqual(stage, "task_diagnosis")
+            self.assertEqual(context["failure"]["message"], "日期格式校验失败")
+            return {"answer":"日期解析不接受空值。", "repair_note":"补充空值校验并复跑用例。"}
+
+        result = self.workspace.task_conversation(self.id, run_id, task_id, "失败原因是什么？", diagnose)
+        turn = result["items"][-1]
+        self.assertEqual(result, self.workspace.task_conversation(self.id, run_id, task_id, None, None))
+        self.assertEqual(self.db.snapshot(run_id)["tasks"][task_id]["state"], "failed")
+        self.workspace.action(self.id, run_id, "retry", {
+            "expected_revision":self.db.snapshot(run_id)["revision"], "task_id":task_id,
+            "attempt_id":turn["attempt_id"], "note":turn["repair_note"]})
+        self.db.step(run_id)
+        retry = self.db.claim(run_id, "node-test")[0]
+        self.assertIn("日期格式校验失败", retry["retry_feedback"])
+        self.assertIn(turn["repair_note"], retry["retry_feedback"])
+
     def test_steward_preserves_product_decision_and_applies_single_answer(self):
         plan = self.workspace.plans.generate(self.confirmed, 1)["plan"]
         run = self.db.create_run(self.id, plan["id"], plan["version"])
@@ -353,11 +495,33 @@ class WorkspaceTest(unittest.TestCase):
         changed = self.workspace.plans.save(self.confirmed, 1, tasks, 1)
         self.assertEqual(changed["plan"]["version"], 2)
         self.assertEqual(changed["plan"]["max_parallel"], 1)
-        self.assertIn("421", changed["task_markdown"])
+        self.assertEqual(changed["plan"]["tasks"][0]["estimate_seconds"], 421)
+        self.assertNotIn("estimate_seconds", changed["task_markdown"])
         tasks[0]["depends_on"] = [tasks[-1]["id"]]
         with self.assertRaises(DomainError):
             self.workspace.plans.save(self.confirmed, 2, tasks)
         self.assertEqual(changed, self.workspace.plans.latest(self.id))
+
+    def test_plan_node_changes_keep_project_history_and_required_phases(self):
+        initial = self.workspace.plans.generate(self.confirmed, 1)["plan"]
+        tasks = deepcopy(initial["tasks"])
+        example = next(task for task in tasks if task["phase"] == "development")
+        added = {key: value for key, value in example.items()
+                 if key not in ("outputs", "write_paths")}
+        added.update(id="T99", title="补充回归记录")
+        tasks.append(added)
+        saved = self.workspace.plans.save(self.confirmed, 1, tasks)["plan"]
+        self.assertIn("T99", {task["id"] for task in saved["tasks"]})
+        removed = self.workspace.plans.save(self.confirmed, 2, initial["tasks"])["plan"]
+        self.assertNotIn("T99", {task["id"] for task in removed["tasks"]})
+        self.assertIn("T99", {task["id"] for task in self.db.get_plan(self.id, saved["id"], 2)["plan"]["tasks"]})
+        with self.assertRaisesRegex(DomainError, "缺少必要阶段"):
+            self.workspace.plans.save(self.confirmed, 3, [task for task in removed["tasks"]
+                                                          if task["phase"] != "integration"])
+        with self.assertRaisesRegex(DomainError, "指定开发任务"):
+            self.workspace.plans.save(self.confirmed, 3, [task for task in removed["tasks"]
+                                                          if task["id"] != example["id"]])
+        self.assertEqual(self.workspace.plans.latest(self.id)["plan"]["version"], 3)
 
     def test_complete_manual_flow_with_human_revised_artifact(self):
         plan = self.workspace.plans.generate(self.confirmed, 1)["plan"]

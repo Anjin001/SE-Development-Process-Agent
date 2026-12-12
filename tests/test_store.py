@@ -1,12 +1,17 @@
 """Run lifecycle: eight states, lease claiming, reports, review and events."""
+import json
 import unittest
+from io import BytesIO
+from unittest.mock import Mock, patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from se_agent.agent_client import ChatAgent
 from se_agent.contracts import (InvalidOutput, InvalidReference, InvalidState,
                                 StaleAttempt, VersionConflict)
 from se_agent.execution_context import WorkerSession, initialize as initialize_checkpoints
 from se_agent.store import Store
+from se_agent.workspace import Workspace
 
 SHA = "a" * 40
 
@@ -163,13 +168,59 @@ class ReportTest(StoreTestCase):
         attempt = self.store.claim(rid, worker)[0]["attempt_id"]
         session = WorkerSession(self.store, rid, attempt, "prompt")
         session.save("implement:OUT-01", "key", "app/status.py", "VALUE = 3")
+        session.save("implement:OUT-02", "test-key", "tests/test_status.py", "assert VALUE == 3")
         self.store.report(rid, attempt, worker, "failed", error={
             "code": "OUTPUT_INVALID", "message": "callback failed", "details": {"path": "app/status.py"}})
         self.store.retry(rid, "T1")
         retry = WorkerSession(self.store, rid, self.store.claim(rid, worker)[0]["attempt_id"], "prompt")
+        files, error = retry.failed_candidates()
+        self.assertEqual(files, {"OUT-01":"VALUE = 3","OUT-02":"assert VALUE == 3"})
+        self.assertEqual(error["details"]["path"], "app/status.py")
         self.assertEqual(retry.failed_source("OUT-01", "app/status.py"), "VALUE = 3")
         self.assertIsNone(retry.failed_source("OUT-01", "app/other.py"))
         self.assertIsNone(retry.load("implement:OUT-01", "key"))
+
+    def test_repair_note_and_failed_candidate_survive_transport_retries(self):
+        initialize_checkpoints(self.store.db)
+        _, run = self.start()
+        rid, worker = run["id"], "workspace-worker"
+        first = self.store.claim(rid, worker)[0]
+        session = WorkerSession(self.store, rid, first["attempt_id"], "prompt")
+        session.save("implement:OUT-01", "key", "app/status.py", "VALUE = 3")
+        self.store.report(rid, first["attempt_id"], worker, "failed", error={
+            "code": "OUTPUT_INVALID", "message": "Wrong result", "details": {"path": "app/status.py"}})
+        self.store.retry(rid, "T1", note="先排查输入，再复验原断言")
+        for _ in range(3):
+            retry = self.store.claim(rid, worker)[0]
+            self.assertIn("先排查输入，再复验原断言", retry["retry_feedback"])
+            WorkerSession(self.store, rid, retry["attempt_id"], "prompt").save("boundary", "new", None, "reviewed")
+            self.store.report(rid, retry["attempt_id"], worker, "failed", error={"code":"WORKER_TIMEOUT"})
+            self.store.retry(rid, "T1")
+        retry = self.store.claim(rid, worker)[0]
+        self.assertIn("先排查输入，再复验原断言", retry["retry_feedback"])
+        session = WorkerSession(self.store, rid, retry["attempt_id"], "prompt")
+        files, error = session.failed_candidates()
+        self.assertEqual(files, {"OUT-01":"VALUE = 3"})
+        self.assertEqual(error["candidate_attempt_id"], first["attempt_id"])
+        session.checkout(SHA)
+        self.assertEqual(session.failed_candidates(), ({}, {}))
+
+    def test_documentation_receives_the_approved_upstream_test_evidence(self):
+        tasks = make_tasks()
+        tasks[0]["phase"] = "verification"
+        tasks[1]["phase"] = "documentation"
+        tasks[1]["depends_on"] = ["T1"]
+        _, run = self.start(tasks=tasks[:2])
+        rid = run["id"]
+        first = self.store.claim(rid,"w1")[0]
+        self.store.report(rid,first["attempt_id"],"w1","succeeded",
+            artifacts=[{"output_id":"OUT-01","kind":"git_commit","commit_sha":SHA}],
+            validation_checks=[{"check_id":"test:integration","kind":"unit_tests",
+                "path":"tests/test_integration.py","status":"passed","exit_code":0,"commit_sha":SHA,
+                "command":["python","-m","unittest"],"detail":"Ran 5 tests\nOK"}])
+        request = self.store.claim(rid,"w1")[0]
+        self.assertEqual(request["task"]["phase"],"documentation")
+        self.assertEqual(request["acceptance_evidence"][0]["summary"],"Ran 5 tests\nOK")
 
     def test_checks_bound_to_versions_and_idempotence(self):
         _, run = self.start()
@@ -274,6 +325,135 @@ class ReportTest(StoreTestCase):
                                           "content": "x"}])
 
 
+class ArbitrationTest(StoreTestCase):
+    def test_arbiter_chat_keeps_issue_thread_without_deciding_or_dispatching(self):
+        initialize_checkpoints(self.store.db)
+        _, run = self.start()
+        rid = run["id"]
+        first = self.store.claim(rid, "workspace-worker")[0]
+        session = WorkerSession(self.store, rid, first["attempt_id"], "prompt")
+        session.save("implement:OUT-01", "key", "app/status.py",
+                     "# other content\n" * 29 + "raise ValueError('test fixture')\n")
+        failure = 'Traceback: File "D:\\project\\worktree\\app\\status.py", line 30\nValueError: test fixture'
+        self.store.report(rid, first["attempt_id"], "workspace-worker", "failed", error={"message":failure})
+        arbiter = self.store.arbitration
+        issue = arbiter.report(rid,{"source":"T1","evidence":"错误摘要","attempt_id":first["attempt_id"]})["issues"][0]
+        decision = {"issue_id":issue["id"],"outcome":"keep","version":1,"reason":"核对夹具"}
+        with self.assertRaises(InvalidReference):
+            arbiter.decide(rid,{**decision,"repair_paths":["app/not-owned.py"]})
+        arbiter.decide(rid,{**decision,"repair_paths":["app/status.py"]})
+        workspace = Workspace(self.store, Mock())
+        self.addCleanup(workspace.dispatch.close)
+        agent = Mock(return_value={"answer":"候选代码第 1 行触发异常。"})
+        result = workspace.coordinate(self.project,rid,{"action":"ask_arbiter","issue_id":issue["id"],
+            "message":"证据在哪？"},agent)
+        role, context = agent.call_args.args
+        self.assertEqual(role,"boundary_arbiter_chat")
+        self.assertEqual(context["failure"],failure)
+        self.assertIn("test fixture",context["candidate_excerpts"][0]["text"])
+        self.assertGreater(context["candidate_excerpts"][0]["start_line"], 1)
+        self.assertEqual(result["messages"][-1]["reply_to"],result["messages"][0]["id"])
+        self.assertEqual(result["messages"][-1]["issue_id"],issue["id"])
+        self.assertEqual(result["issues"][0]["decision"]["reason"],"核对夹具")
+        self.assertEqual(self.store.snapshot(rid)["tasks"]["T1"]["state"],"failed")
+        workspace.coordinate(self.project,rid,{"action":"ask_arbiter","issue_id":issue["id"],
+            "message":"这会影响公开接口吗？"},agent)
+        self.assertEqual(len(agent.call_args.args[1]["messages"]),2)
+        self.store.retry(rid,"T1",note=decision["reason"],repair_paths=["app/status.py"])
+        self.assertEqual(self.store.claim(rid,"w1")[0]["repair_paths"],["app/status.py"])
+
+    def test_arbiter_chat_retries_saved_question_through_model_client(self):
+        _, run = self.start()
+        rid = run["id"]
+        workspace = Workspace(self.store,Mock())
+        self.addCleanup(workspace.dispatch.close)
+        issue = self.store.arbitration.report(rid,{"source":"T1","evidence":"测试证据"})["issues"][0]
+        body = {"action":"ask_arbiter","issue_id":issue["id"],"message":"是哪条约定？"}
+        model = ChatAgent("http://example.invalid/v1", "test-model")
+        wire = json.dumps({"choices":[{"message":{
+            "content":json.dumps({"answer":"The test fixture conflicts with the limit."})}}]}).encode()
+        with patch("se_agent.agent_client.urlopen",return_value=BytesIO(b"invalid JSON")):
+            result = workspace.coordinate(self.project,rid,body,model)
+        self.assertIn("仲裁对话失败",result["reply_error"])
+        self.assertEqual(len(result["messages"]),1)
+        with patch("se_agent.agent_client.urlopen",return_value=BytesIO(wire)) as call:
+            result = workspace.coordinate(self.project,rid,body,model)
+        call.assert_called_once()
+        question, answer = result["messages"]
+        self.assertEqual(answer["reply_to"],question["id"])
+        self.assertIn("fixture",answer["message"])
+
+    def test_automatic_arbitration_requires_evidence_and_a_new_repair_action(self):
+        _, run = self.start()
+        rid = run["id"]
+        arbiter = self.store.arbitration
+        failure = "ERROR: test_limit (SelectPortTest.test_limit)\n"
+        old = arbiter.report(rid,{"source":"T1","evidence":failure+"line 12"})["issues"][0]
+        action = {"outcome":"keep","diagnosis":"test","repair_paths":["app/status.py"],"reason":"修测试夹具"}
+        arbiter.decide(rid,{**action,"issue_id":old["id"],"version":1})
+        new = arbiter.report(rid,{"source":"T1","evidence":failure+"line 27"})["issues"][-1]
+        workspace = Workspace(self.store,Mock())
+        self.addCleanup(workspace.dispatch.close)
+        body = {"action":"arbitrate","issue_id":new["id"],"diagnose_before_retry":True}
+        with self.assertRaisesRegex(InvalidState,"定位"):
+            workspace.coordinate(self.project,rid,body,Mock(return_value={"outcome":"keep","reason":"重试"}))
+        agent = Mock(return_value=action)
+        with self.assertRaisesRegex(InvalidState,"仍然失败"):
+            workspace.coordinate(self.project,rid,body,agent)
+        self.assertEqual(agent.call_args.args[1]["prior_decisions_for_this_failure"][0]["issue_id"],old["id"])
+        self.assertNotIn("decision",arbiter.read(rid)["issues"][-1])
+
+    def test_known_owner_receives_repair_before_reporting_task_retries(self):
+        tasks = make_tasks()
+        tasks[1]["phase"] = "verification"
+        _, run = self.start(tasks=tasks[:2])
+        rid = run["id"]
+        self.succeed(rid,self.store.claim(rid,"w1")[0])
+        verification = self.store.claim(rid,"w1")[0]
+        self.store.report(rid,verification["attempt_id"],"w1","failed",error={"message":"上游交付缺项"})
+        arbiter = self.store.arbitration
+        issue = arbiter.report(rid,{"source":"T2","owner":"T1","evidence":"上游结果缺少必要字段"})["issues"][0]
+        decision = {"issue_id":issue["id"],"outcome":"keep","version":1,"reason":"补齐交易状态字段"}
+        with self.assertRaises(InvalidReference):
+            arbiter.decide(rid,{**decision,"repair_task_id":"T2"})
+        result = arbiter.decide(rid,decision)["issues"][0]["decision"]
+        self.assertEqual(result["repair_task_id"],"T1")
+        resumed = self.store.return_from_verification(rid,"T2",result["repair_task_id"],result["reason"],"steward")
+        self.assertEqual(resumed["tasks"]["T1"]["state"],"ready")
+        self.assertEqual(resumed["tasks"]["T2"]["state"],"waiting")
+        self.assertEqual(self.store.claim(rid,"w1")[0]["task"]["id"],"T1")
+        self.assertEqual(resumed["plan_ref"],run["plan_ref"])
+
+    def test_amendment_keeps_approved_work_and_rechecks_only_its_recipients(self):
+        _, run = self.start()
+        key = run["id"]
+        self.succeed(key,self.store.claim(key,"w1")[0])
+        requests = {item["task"]["id"]:item for item in self.store.claim(key,"w1")}
+        arbiter = self.store.arbitration
+        arbiter.message(key,{"message":"核对预约边界","recipient":"T2"})
+        issue = arbiter.report(key,{"source":"T2","owner":"T1","attempt_id":requests["T2"]["attempt_id"],
+                                    "evidence":"未找到满额时的返回示例"})["issues"][0]
+        body = {"issue_id":issue["id"],"version":1,"outcome":"amend","compatible":True,
+                "reason":"已通过的交接保留，补充现有行为示例","clause":"满额时返回不可用","audience":["T2"]}
+        result = arbiter.decide(key,body)
+        self.assertEqual(result["version"],2)
+        self.assertEqual(result["amendments"][0]["audience"],["T2","T4"])
+        with self.assertRaises(VersionConflict):
+            arbiter.decide(key,body)
+        self.succeed(key,requests["T2"])
+        self.store.report(key,requests["T3"]["attempt_id"],"w1","succeeded",
+                          artifacts=[{"kind":"text","output_id":"OUT-01","content":"使用说明"}])
+        current = self.store.snapshot(key)
+        self.assertEqual(current["plan_ref"],run["plan_ref"])
+        self.assertEqual([current["tasks"][node]["state"] for node in ("T1","T2","T3")],["done","failed","done"])
+        self.assertIn("CONTRACT_UPDATED",current["tasks"]["T2"]["attempts"][-1]["error"])
+        self.store.retry(key,"T2")
+        request = self.store.claim(key,"w1")[0]
+        self.assertEqual(request["task"]["id"],"T2")
+        self.assertEqual(request["contract_amendments"][0]["clause"],"满额时返回不可用")
+        self.assertEqual(request["room_messages"],["核对预约边界"])
+
+
 class LeaseTest(StoreTestCase):
     def test_expired_lease_turns_into_stale_attempt(self):
         _, run = self.start(max_parallel=1)
@@ -362,6 +542,32 @@ class ReviewTest(StoreTestCase):
         self.assertEqual(run["tasks"]["T2"]["state"], "done")
         self.assertEqual(run["tasks"]["T4"]["state"], "ready")
 
+    def test_development_handoff_reopens_only_the_responsible_chain(self):
+        tasks = make_tasks()
+        tasks[1]["phase"] = "development"
+        tasks[2]["depends_on"] = []
+        _, run = self.start(tasks=tasks)
+        rid = run["id"]
+        first = {item["task"]["id"]:item for item in self.store.claim(rid,"w1")}
+        self.succeed(rid,first["T1"])
+        self.store.report(rid,first["T3"]["attempt_id"],"w1","succeeded",
+                          artifacts=[{"output_id":"OUT-01","kind":"text","content":"说明"}])
+        downstream = self.store.claim(rid,"w1")[0]
+        self.store.report(rid,downstream["attempt_id"],"w1","failed",error={"message":"missing shared field"})
+        with self.assertRaises(InvalidReference):
+            self.store.return_from_development(rid,"T2","T3","字段缺失")
+        snapshot = self.store.return_from_development(rid,"T2","T1","共享契约缺少返回字段")
+        self.assertEqual(snapshot["tasks"]["T3"]["state"],"done")
+        self.assertNotEqual(snapshot["tasks"]["T2"]["state"],"ready")
+        repair = self.store.claim(rid,"w1")[0]
+        self.assertEqual(repair["task"]["id"],"T1")
+        self.assertEqual(repair["upstream_rework"]["feedback"],"T2 开发退回：共享契约缺少返回字段")
+        self.assertEqual(repair["upstream_rework"]["commits"],{"OUT-01":SHA})
+        self.succeed(rid,repair,commit="b"*40)
+        resumed = self.store.claim(rid,"w1")[0]
+        self.assertEqual(resumed["task"]["id"],"T2")
+        self.assertEqual(resumed["inputs"][0]["version"],2)
+
     def test_integration_rework_keeps_runtime_evidence_across_later_failures(self):
         run_id = self.reach_review()
         self.store.review(run_id, "T2", "approve", {"OUT-01": 1})
@@ -373,6 +579,11 @@ class ReviewTest(StoreTestCase):
         rework = self.store.claim(run_id, "w1")[0]
         evidence = {"feedback": "T4 集成退回：GUI cannot load the exporter", "commits": {"OUT-01": SHA}}
         self.assertEqual(rework["upstream_rework"], evidence)
+        returned = next(item for item in self.store.events(run_id)["items"] if item["type"] == "artifact.rejected")
+        self.assertEqual(returned["task_id"], "T2")
+        self.assertEqual(returned["payload"]["integration_task_id"], "T4")
+        self.assertEqual(returned["payload"]["versions"], {"OUT-01": 1})
+        self.assertEqual(returned["payload"]["note"], evidence["feedback"])
 
         failure["message"] = "new draft has a syntax error"
         self.store.report(run_id, rework["attempt_id"], "w1", "failed", error=failure)
@@ -404,6 +615,8 @@ class ReviewTest(StoreTestCase):
                    self.store.claim(run_id, "w1")}["T4"]
         self.assertEqual(request["inputs"][0]["version"], 2)
         self.assertEqual(request["inputs"][0]["commit_sha"], "b" * 40)
+        saved_attempt = self.store.snapshot(run_id)["tasks"]["T4"]["attempts"][-1]
+        self.assertEqual(saved_attempt["input_versions"][0]["version"], 2)
 
     def test_reject_requires_a_note_and_blocks_downstream(self):
         run_id = self.reach_review()

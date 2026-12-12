@@ -58,7 +58,7 @@ class WorktreeAdapter:
         self.git("worktree", "add", "-B", self.branch, str(self.path), base_commit)
         return self.path
 
-    def include(self, commits):
+    def include(self, commits, *, resolve=None):
         """按顺序纳入上游提交，返回纳入后的完整 SHA 作为本次起点。
 
         只有一个上游时是快进，起点即该上游提交；多个上游时形成显式合并提交。
@@ -68,9 +68,28 @@ class WorktreeAdapter:
             proc = self._run_git("-c", "user.name=se-agent", "-c", "user.email=se-agent@local",
                                  "merge", "--no-edit", sha, cwd=self.path)
             if proc.returncode:
-                paths = self.conflicted_paths() or [sha]
-                self.git("merge", "--abort", cwd=self.path, check=False)
-                raise MergeConflict(paths)
+                paths = self.conflicted_paths()
+                try:
+                    if not paths or not resolve:
+                        raise MergeConflict(paths or [sha])
+                    for name in paths:
+                        path = self.path / name
+                        if path.is_symlink() or not path.resolve().is_relative_to(self.path.resolve()):
+                            raise MergeConflict(paths)
+                        stages = [self._run_git("show", f":{stage}:{name}", cwd=self.path) for stage in (1, 2, 3)]
+                        if any(part.returncode for part in stages[1:]):
+                            raise MergeConflict(paths)
+                        contents = [part.stdout if part.returncode == 0 else "" for part in stages]
+                        resolved = resolve(name, contents)
+                        if resolved is None:
+                            raise MergeConflict(paths)
+                        path.write_text(resolved, encoding="utf-8")
+                        self.git("add", "--", name, cwd=self.path)
+                    self.git("-c", "user.name=se-agent", "-c", "user.email=se-agent@local",
+                             "commit", "-m", "Resolve integration conflicts", cwd=self.path)
+                except Exception:
+                    self.git("merge", "--abort", cwd=self.path, check=False)
+                    raise
         return self.head()
 
     def ensure_readable(self, commits):
@@ -81,18 +100,20 @@ class WorktreeAdapter:
                 raise WorkspaceError(f"无法读取批准提交 {sha}")
 
     def conflicted_paths(self):
-        out = self.git("diff", "--name-only", "--diff-filter=U", cwd=self.path, check=False)
-        return [line for line in out.splitlines() if line.strip()]
+        out = self.git("diff", "--name-only", "--diff-filter=U", "-z", cwd=self.path, check=False)
+        return [name for name in out.split("\0") if name]
 
     def head(self):
         return self.git("rev-parse", "HEAD", cwd=self.path)
 
-    def commit_paths(self, message, paths):
-        """暂存指定路径并提交，确保提交真实存在且 HEAD 已推进。"""
+    def commit_paths(self, message, paths, *, allow_unchanged=False):
+        """暂存指定路径并提交，或在允许时返回已重新检查的工作区提交。"""
         self.git("add", "--", *paths, cwd=self.path)
         previous = self.head()
         check = self._run_git("diff","--cached","--quiet",cwd=self.path)
         if check.returncode == 0:
+            if allow_unchanged:
+                return previous
             raise WorkspaceError("输出没有产生实际改动，未生成代码提交")
         if check.returncode != 1:
             raise WorkspaceError("无法验证已暂存的代码改动")

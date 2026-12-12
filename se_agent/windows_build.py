@@ -12,13 +12,41 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from .candidate_checks import _observed_passed_tests, test_command
+from .windows_build_env import BuildEnvironmentError, build_process_env, has_imports, prepare_build_python
+
 DESKTOP_TEST_TIMEOUT_SECONDS = 180
+
+# Preserve each failure in the log even when a later child process hangs.
+PYTEST_ACCEPTANCE_RUNNER = """\
+import faulthandler
+import sys
+import pytest
+
+class FailureLog:
+    def pytest_runtest_logstart(self, nodeid):
+        print(f"\\n开始验收 {nodeid}", flush=True)
+        faulthandler.dump_traceback_later(30)
+
+    def pytest_runtest_logfinish(self):
+        faulthandler.cancel_dump_traceback_later()
+
+    def pytest_runtest_logreport(self, report):
+        if report.failed:
+            print(f"\\nFAILED {report.nodeid}", flush=True)
+            print(report.longreprtext, flush=True)
+
+raise SystemExit(pytest.main(sys.argv[1:], plugins=[FailureLog()]))
+"""
 
 
 class BuildStepError(ValueError):
-    def __init__(self, log_name, exit_code, tail, source, *, timeout=None):
+    def __init__(self, log_name, exit_code, tail, source, *, timeout=None, acceptance_test=None):
         self.log_name = log_name
         self.exit_code = exit_code
+        self.acceptance_test = acceptance_test
+        self.output = tail
+        self.waiting_check = None
         lines = [line.strip() for line in tail.splitlines()
                  if line.strip() and not line.startswith(("exit_code=", "timeout_seconds="))]
         self.frames = []
@@ -36,10 +64,17 @@ class BuildStepError(ValueError):
             r"^(?:unknown|unrecognized|invalid) (?:option|argument)s?(?=[:\s])", line, re.I)]
         errors = [line for line in lines if re.match(r"^(?:error\b|fail(?:ed)?\b|(?:\w+\.)*\w*(?:Error|Exception):)", line, re.I)]
         errors += usage_errors
+        if acceptance_test:
+            errors.extend(line[1:].strip() for line in lines if re.match(r"^E\s+\S", line))
         missing_detail = "超时前没有输出" if timeout is not None else "命令未返回错误详情"
         explanation = (errors or lines or [missing_detail])[-1][:350]
         self.diagnostic = next((line[:350] for line in reversed(errors)
                                 if re.match(r"^(?:\w+\.)*\w*(?:Error|Exception):", line)), explanation)
+        if timeout is not None and acceptance_test:
+            self.waiting_check = next((line.removeprefix("开始验收 ") for line in reversed(lines)
+                                       if line.startswith("开始验收 ")), None)
+            if self.waiting_check:
+                explanation = f"{self.waiting_check} 未结束"
         # Applications may catch several real exceptions before reporting a generic FAIL.
         # Keep distinct underlying messages even when each fallback logs the same error.
         causes = {}
@@ -122,28 +157,40 @@ def _diagnostic_sources(source, errors):
     return list(owners) if len(owners) == 1 else []
 
 
-def build_python(source, *, needs_pdf=False, for_probe=False):
+def build_python(source, *, needs_pdf=False, for_probe=False, needs_pytest=False, progress=None):
     override = os.environ.get("SE_AGENT_BUILD_PYTHON")
     current = Path(sys.executable)
     candidates = [Path(override)] if override else [
         current, *(Path(drive) / "Anaconda" / "python.exe" for drive in (current.anchor, source.anchor) if drive),
     ]
+    if needs_pytest and not override:
+        candidates = [current]
     dependencies = ["tkinter" if for_probe else "PyInstaller"]
     if needs_pdf:
         dependencies.append("reportlab")
-    imports = "import " + ", ".join(dependencies)
+    if needs_pytest:
+        dependencies.append("pytest")
     for candidate in dict.fromkeys(candidates):
-        if not candidate.is_file():
-            continue
-        try:
-            check = subprocess.run([str(candidate), "-c", imports], capture_output=True, timeout=15)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if check.returncode == 0:
+        if has_imports(candidate, dependencies):
             return str(candidate)
     required = " 和 ".join(dependencies)
-    raise OSError(f"找不到已安装 {required} 的打包 Python。"
-                  "请将 SE_AGENT_BUILD_PYTHON 设置为该解释器的完整路径。")
+    if override:
+        raise BuildEnvironmentError(f"SE_AGENT_BUILD_PYTHON 指定的解释器无法导入 {required}。"
+                                    "请修正该配置，或清除它以使用工作台自动准备的环境。")
+    if os.name == "nt":
+        # Tkinter ships with the Windows Python distribution; it is not installed from PyPI.
+        required_base = ["venv", "tkinter"] if for_probe else ["venv"]
+        base = next((candidate for candidate in dict.fromkeys(candidates)
+                     if has_imports(candidate, required_base)), None)
+        if base:
+            try:
+                return prepare_build_python(base, dependencies, progress)
+            except BuildEnvironmentError:
+                raise
+            except (OSError, subprocess.SubprocessError) as error:
+                raise BuildEnvironmentError(f"无法准备 Windows 打包环境：{error}") from error
+    raise BuildEnvironmentError(f"找不到能运行 {required} 的 Windows Python。"
+                                "请安装带 venv 和 Tkinter 的 Python，或配置 SE_AGENT_BUILD_PYTHON。")
 
 
 class ExportVerificationError(ValueError):
@@ -256,8 +303,18 @@ def check_desktop_framework(entry, gui):
                 "入口和自测应沿用 app.gui 的 Tkinter 接口。", path)
 
 
-def verify_exam_export(folder, export_format):
+def _exam_export_path(folder, export_format):
     path = folder / ("exam." + export_format)
+    if not path.exists():
+        matches = [item for item in folder.glob("*." + export_format)
+                   if item.is_file() and not item.is_symlink()]
+        if len(matches) == 1:
+            return matches[0]
+    return path
+
+
+def verify_exam_export(folder, export_format):
+    path = _exam_export_path(folder, export_format)
     if not path.is_file() or path.is_symlink():
         raise ExportVerificationError(f"功能测试没有实际保存 {path.name}。", "desktop_main.py")
     exporter = f"app/export_{export_format}.py"
@@ -394,10 +451,13 @@ def desktop_window_probe(source):
     )
 
 
-def run_build_step(command, cwd, log_file, timeout, *, source, evidence_dir=None):
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+def run_build_step(command, cwd, log_file, timeout, *, source, evidence_dir=None, executable=None,
+                   acceptance_test=None):
+    env = build_process_env()
     if evidence_dir is not None:
         env["SE_AGENT_TEST_OUTPUT_DIR"] = str(evidence_dir)
+    if executable is not None:
+        env["SE_AGENT_TEST_EXE"] = str(executable)
     header = (subprocess.list2cmdline(command) + "\n").encode("utf-8")
     with log_file.open("wb") as log:
         log.write(header)
@@ -413,7 +473,7 @@ def run_build_step(command, cwd, log_file, timeout, *, source, evidence_dir=None
             log.seek(max(len(header), log.seek(0, os.SEEK_END) - 4096))
             tail = log.read().decode("utf-8", errors="replace").strip()
         raise BuildStepError(log_file.name, result.returncode if result else None, tail, source,
-                             timeout=timeout if result is None else None)
+                             timeout=timeout if result is None else None, acceptance_test=acceptance_test)
 
 
 def run_source_gui_test(source, python, folder, log_file, *, export_format=None):
@@ -426,7 +486,8 @@ def run_source_gui_test(source, python, folder, log_file, *, export_format=None)
         verify_exam_export(outputs, export_format)
 
 
-def build(source, delivery, name, *, gui_test=False, export_format=None, cli=False, commit=None):
+def build(source, delivery, name, *, gui_test=False, export_format=None, cli=False, commit=None, progress=None,
+          acceptance_tests=()):
     if os.name != "nt":
         raise ValueError("Windows EXE 必须在 Windows 上构建。")
     if not name or not name.isascii() or not name.replace("-", "").replace("_", "").isalnum():
@@ -443,7 +504,10 @@ def build(source, delivery, name, *, gui_test=False, export_format=None, cli=Fal
         check_desktop_self_test(tree)
         if gui.is_file():
             check_desktop_framework(tree, ast.parse(gui.read_text(encoding="utf-8-sig")))
-    python = build_python(source, needs_pdf=export_format == "pdf" or (source / "app" / "export_pdf.py").is_file())
+    python = build_python(source, needs_pdf=export_format == "pdf" or (source / "app" / "export_pdf.py").is_file(),
+                          progress=progress)
+    if progress:
+        progress("正在构建 Windows EXE 并验证程序入口", 1260)
     delivery.mkdir(parents=True, exist_ok=True)
     (delivery / "acceptance.json").unlink(missing_ok=True)
     filename = name + ".exe"
@@ -471,7 +535,7 @@ def build(source, delivery, name, *, gui_test=False, export_format=None, cli=Fal
             gui_preflight.mkdir()
             run_source_gui_test(source, python, gui_preflight, delivery / "source-gui-test.log",
                                 export_format=export_format)
-        command = [python, "-m", "PyInstaller", "--onefile", "--name", name,
+        command = [python, "-m", "PyInstaller", "--onefile", "--python-option", "X utf8", "--name", name,
                    "--distpath", str(scratch), "--workpath", str(scratch / "work"),
                    "--specpath", str(scratch)]
         if export_format in ("pdf", "txt"):
@@ -499,11 +563,33 @@ def build(source, delivery, name, *, gui_test=False, export_format=None, cli=Fal
                 evidence_dir=folder if export_format else None)
             if export_format:
                 exports[label] = verify_exam_export(folder, export_format)
-                shutil.copyfile(folder / ("exam." + export_format), delivery / (label + "-exam." + export_format))
+                shutil.copyfile(_exam_export_path(folder, export_format), delivery / (label + "-exam." + export_format))
 
         run_exam_test("--help" if cli else "--self-test", "self-test")
         if gui_test:
             run_exam_test("--gui-test", "gui-test")
+        native_checks = []
+        for index, path in enumerate(acceptance_tests, start=1):
+            target = source / path
+            if not target.is_file() or not target.resolve().is_relative_to(source) or not path.endswith(".py"):
+                raise ValueError(f"Windows EXE 验收需要可执行的 Python 测试文件：{path}")
+            if progress:
+                progress("在 Windows 上验证正式 EXE：" + path, 240)
+            test = test_command(path, source)
+            if test[3] == "pytest":
+                test_python = build_python(source, for_probe=True, needs_pdf=export_format == "pdf",
+                                           needs_pytest=True, progress=progress)
+                test = [test_python, "-B", "-c", PYTEST_ACCEPTANCE_RUNNER, "--tb=short", "--no-summary", *test[4:]]
+            else:
+                test = [python, *test[1:]]
+            log = delivery / f"windows-acceptance-{index}.log"
+            with TemporaryDirectory(prefix=f"acceptance-{index}-", dir=scratch) as output_dir:
+                run_build_step(test, source, log, 240, source=source, executable=binary,
+                               evidence_dir=Path(output_dir), acceptance_test=path)
+            detail = log.read_text(encoding="utf-8", errors="replace")
+            if not _observed_passed_tests("python", detail):
+                raise BuildStepError(log.name, 1, "没有观测到通过的 Windows 验收用例。\n" + detail[-1500:], source)
+            native_checks.append(dict(path=path, log=log.name, exit_code=0))
         digest = hashlib.sha256()
         with binary.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -515,6 +601,8 @@ def build(source, delivery, name, *, gui_test=False, export_format=None, cli=Fal
     if commit:
         evidence["source_commit"] = commit
     evidence["binary_probe"] = "--help" if cli else "--self-test"
+    if native_checks:
+        evidence["windows_acceptance"] = native_checks
     if exports:
         evidence["tested_exports"] = {label + "-exam." + export_format: digest for label, digest in exports.items()}
     if gui_test:
@@ -533,14 +621,16 @@ def main():
     parser.add_argument("delivery")
     parser.add_argument("name")
     parser.add_argument("--gui-test", action="store_true")
+    parser.add_argument("--export-format", choices=("pdf", "txt"))
     args = parser.parse_args()
     try:
-        build(args.source, args.delivery, args.name, gui_test=args.gui_test)
+        build(args.source, args.delivery, args.name, gui_test=args.gui_test, export_format=args.export_format,
+              progress=lambda text, _seconds: print(text, flush=True))
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"{error}\n")
 
 
-def build_commit(repo, commit, delivery, name, *, export_format=None, cli=False):
+def build_commit(repo, commit, delivery, name, *, export_format=None, cli=False, progress=None, acceptance_tests=()):
     """Export the reviewed Git tree so dirty worktree files are excluded."""
     with TemporaryDirectory(prefix="se-agent-source-", ignore_cleanup_errors=True) as directory:
         root = Path(directory)
@@ -552,7 +642,8 @@ def build_commit(repo, commit, delivery, name, *, export_format=None, cli=False)
         source = root / "source"
         with ZipFile(archive) as snapshot:
             snapshot.extractall(source)
-        return build(source, delivery, name, gui_test=not cli, export_format=export_format, cli=cli, commit=commit)
+        return build(source, delivery, name, gui_test=not cli, export_format=export_format, cli=cli,
+                     commit=commit, progress=progress, acceptance_tests=acceptance_tests)
 
 
 if __name__ == "__main__":

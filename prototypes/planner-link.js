@@ -422,6 +422,7 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
         'Phase ' + (phaseNumber[key] || index + 1) + ' · ' + (phaseNames.get(key) || key),
         box, tasks: items.map((task, position) => ({
         id: task.id, code: task.id, name: task.title, owner: task.role, status: extension?.taskStatus(task.id) || 'planned',
+        reused: extension?.taskReused(task.id),
         estimateMin: Number((task.estimate_seconds / 60).toFixed(2)),
         spec: [...task.requirement_ids, ...task.decision_ids, ...task.open_item_ids].join(' · '),
         output: task.write_paths.join(' · '), deps: task.depends_on,
@@ -587,22 +588,60 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
     await savePlannerPage(value);
   }
 
-  function addPlannerRow() {
+  function addPlannerRow(after) {
     if (!snapshot || !(extension?.canEditPlan() ?? true)) throw new Error('当前计划暂不可编辑。');
     let number = 1;
-    while (draft.some(task => task.id === 'T' + number)) number++;
+    while ([...snapshot.plan.tasks, ...draft].some(task => task.id === 'T' + number)) number++;
     const id = 'T' + number;
-    const source = draft.find(task => task.requirement_ids.length);
+    const source = draft.find(task => task.id === after && task.requirement_ids.length) ||
+      draft.find(task => task.requirement_ids.length);
     if (!source) throw new Error('请先交接至少一条已确认的需求。');
     const path = 'docs/custom/' + id.toLowerCase() + '.md';
     draft.push({
       id, title: '新增自定义开发任务', role: 'developer', phase: 'development',
-      depends_on: [], estimate_seconds: 300, review_required: true,
+      depends_on: source.id === after && ['planning','development'].includes(source.phase) ? [source.id] : [],
+      estimate_seconds: 300, review_required: true,
       requirement_ids: [source.requirement_ids[0]], decision_ids: [], open_item_ids: [],
       write_paths: [path], outputs: [{id: 'OUT-01', kind: 'text', path}],
       completion_condition: '按关联需求核对并记录成果。',
     });
+    for (const task of draft.filter(task => task.phase === 'integration')) task.depends_on.push(id);
     dirty = true;
+    return id;
+  }
+
+  function graphEditInfo(id) {
+    const task = draft.find(row => row.id === id);
+    return {
+      editable: !!snapshot && !dirty && (extension?.canEditPlan() ?? true),
+      removable: task?.phase === 'development',
+      successors: draft.filter(row => row.depends_on.includes(id)).map(row => row.id),
+      predecessors: task?.depends_on || [],
+    };
+  }
+
+  async function editGraph(id, operation) {
+    const info = graphEditInfo(id);
+    if (!info.editable) throw new Error('请在编排确认点编辑已保存的当前计划。');
+    const before = structuredClone(draft);
+    let selected = id;
+    try {
+      if (operation === 'add') selected = addPlannerRow(id);
+      else if (operation === 'remove' && info.removable) {
+        draft = draft.filter(row => row.id !== id);
+        for (const row of draft.filter(task => task.depends_on.includes(id))) {
+          row.depends_on = [...new Set(row.depends_on.flatMap(dep => dep === id ? info.predecessors : [dep]))];
+        }
+        dirty = true;
+        selected = info.successors[0] || info.predecessors[0] || draft[0]?.id;
+      } else throw new Error('只能移除开发任务。技术交接、集成和验收节点仍需保留。');
+      await savePlannerPage();
+      return selected;
+    } catch (error) {
+      draft = before;
+      dirty = false;
+      throw error;
+    }
   }
 
   function editTask(id) {
@@ -617,10 +656,11 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
   return { render, graphData, open, editTask, nodeEditData, saveNodeEdit,
     intakePage: () => extension?.intakePage(),
     reviewPage: () => extension?.reviewPage(),
-    plannerPage, updatePlannerRow, savePlannerPage, addPlannerRow,
+    plannerPage, updatePlannerRow, savePlannerPage, addPlannerRow, graphEditInfo, editGraph,
     appendPlannerActions: parent => extension?.planActions(parent, snapshot, () => dirty),
     showSteward: container => extension?.showSteward(container),
     historicalPlan: () => extension?.historicalPlan(),
+    taskCliNode: id => extension?.taskCliNode(id),
     workbenchWaiting: () => extension?.workbenchWaiting(),
     plannerWaiting: () => extension?.plannerWaiting(),
     appendWaitingControls: (parent, module) => extension?.appendWaitingControls(parent, module),

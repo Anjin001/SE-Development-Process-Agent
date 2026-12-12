@@ -186,6 +186,22 @@ class CommitVerifier:
              ancestor, descendant], capture_output=True)
         return result.returncode == 0
 
+    def same_approved_paths(self, commit, baseline, paths):
+        if not paths or not all(isinstance(path, str) and path for path in paths):
+            return False
+        try:
+            if not self.exists(commit) or not self.is_ancestor(commit, baseline) or not self.file_info(baseline, paths[0]):
+                return False
+            result = subprocess.run(
+                ["git", "--literal-pathspecs", "-C", self.repo, "diff", "--quiet", "--no-ext-diff",
+                 "--no-textconv", commit, baseline, "--", *dict.fromkeys(paths)], capture_output=True, timeout=5)
+        except (OSError, OutputInvalid, subprocess.TimeoutExpired, ValueError):
+            return False
+        return result.returncode == 0
+
+    def tracked_paths(self, commit_sha):
+        return self._git("ls-tree", "-r", "--name-only", commit_sha).splitlines()
+
     def changed_paths(self, commit_sha, base_commit=None):
         if base_commit:
             output = self._git("diff", "--name-only", f"{base_commit}..{commit_sha}")
@@ -267,7 +283,8 @@ class CommitVerifier:
         unique = list(dict.fromkeys(sha for sha in upstreams if sha))
         if any(not self.exists(sha) or not self.is_ancestor(sha, checkout) for sha in unique):
             raise OutputInvalid("执行起点没有纳入所有批准的上游提交", field="checkout_commit")
-        allowed = {p for sha in unique for p in self.changed_paths(sha, baseline)}
+        allowed = {p for sha in unique if not self.is_ancestor(sha, baseline)
+                   for p in self.changed_paths(sha, baseline)}
         outside = set(self.changed_paths(checkout, baseline)) - allowed
         if outside:
             raise OutputInvalid("执行起点包含上游之外的文件", field="checkout_commit",

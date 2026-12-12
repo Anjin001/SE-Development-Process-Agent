@@ -2,6 +2,10 @@
 from .agent_client import AgentError
 
 
+class ReviewEvidenceError(AgentError):
+    """The model returned a finding that could not be tied to the candidate."""
+
+
 def review_candidate(agent, task, artifacts, checks, *, guidance=None):
     context = dict(task=task, artifacts=artifacts, validation_checks=checks)
     if guidance and any(guidance.values()):
@@ -44,4 +48,4 @@ def review_candidate(agent, task, artifacts, checks, *, guidance=None):
             if notes and len(notes) == len(findings):
                 return "reject", ("\n".join(notes) + "\n" + reason)[:1550]
         context["validation_error"] = "上一次结论缺字段或依据无法在所列文件/检查中定位。请仅修正复核结论。"
-    raise AgentError(f"{task['id']} 的复核结果缺少可核对的依据，保留当前提交并重新复核。")
+    raise ReviewEvidenceError(f"{task['id']} 的评审意见未能引用对应源码或实跑记录。候选和实跑记录已保留。")

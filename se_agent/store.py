@@ -19,6 +19,7 @@ import re
 import sqlite3
 
 from .api_contract import service_units
+from .arbitration import Arbitration
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -72,6 +73,7 @@ class Store:
         self.db.executescript(SCHEMA.read_text(encoding="utf-8"))
         from .domain_memory import DomainMemory
         self.memory = DomainMemory(store=self)
+        self.arbitration = Arbitration(self)
         self.runtime_memory = None
 
     def close(self):
@@ -289,7 +291,7 @@ class Store:
 
     # ---------- runs ----------
 
-    def create_run(self, project_id, plan_id, plan_version, mode="manual"):
+    def create_run(self, project_id, plan_id, plan_version, mode="manual", *, revision_source=None, delivery_scope=None, product_version=None, git_workflow=False):
         plan = self.db.execute("SELECT * FROM plans WHERE project_id=? AND id=? AND version=?",
                                (project_id, plan_id, plan_version)).fetchone()
         if plan is None:
@@ -303,6 +305,7 @@ class Store:
         pending = set(self.open_items(project_id, plan["spec_version"]))
         now = _stamp(self.now())
         with self.tx() as db:
+            prior = self._revision_run(project_id, plan["base_commit"], revision_source)
             run_id = self._run_id(project_id)
             db.execute(
                 "INSERT INTO runs(id, project_id, plan_id, plan_version, mode, dispatch,"
@@ -314,10 +317,86 @@ class Store:
                 db.execute(
                     "INSERT INTO run_tasks(run_id, task_id, state, blockers, missing_input_ids)"
                     " VALUES (?,?,?,?,?)", (run_id, task["id"], WAITING, "[]", _dump(missing)))
-            self._emit(db, run_id, "run.started", payload={"plan_ref": {
-                "id": plan_id, "version": plan_version}})
+            payload = {"plan_ref": {"id": plan_id, "version": plan_version}}
+            if prior:
+                payload["revision_source"] = revision_source
+            if git_workflow and plan["base_commit"]:
+                payload["git_workflow"] = True
+            if delivery_scope:
+                payload["delivery_scope"] = delivery_scope
+            if product_version:
+                payload["product_version"] = product_version
+            self._emit(db, run_id, "run.started", payload=payload)
+            if prior:
+                self._inherit_approved_outputs(db, run_id, plan, prior, tasks, pending, now)
             self._recompute(db, run_id)
         return self.snapshot(run_id)
+
+    def _revision_run(self, project_id, baseline, source):
+        if not source or not baseline:
+            return None
+        verifier = self.verifier_for(project_id)
+        if not verifier or not verifier.exists(baseline) or not verifier.exists(source["git_commit"]):
+            return None
+        if not verifier.is_ancestor(source["git_commit"], baseline):
+            return None
+        return self.db.execute(
+            "SELECT * FROM runs WHERE id=? AND project_id=? AND state IN ('completed','stopped')",
+            (source["run_id"], project_id)).fetchone()
+
+    def _inherit_approved_outputs(self, db, run_id, plan, prior, tasks, pending, now):
+        project_id = prior["project_id"]
+        old_tasks = self.plan_tasks(project_id, prior["plan_id"], prior["plan_version"])
+        previous = {task["id"]:task for task in old_tasks}
+        old_plan = self.get_plan(project_id, prior["plan_id"], prior["plan_version"])["plan"]
+        verifier = self.verifier_for(project_id)
+        handoff = lambda items: (service_units(items), [(t["title"], t["outputs"]) for t in items])
+        same_handoff = handoff(tasks) == handoff(old_tasks)
+        completed = {row["task_id"] for row in db.execute(
+            "SELECT task_id FROM run_tasks WHERE run_id=? AND state=?", (prior["id"], DONE))}
+        candidates = {}
+        for task in tasks:
+            task_id = task["id"]
+            if task_id not in completed or task["phase"] not in ("planning", "development"):
+                continue
+            if task["phase"] == "planning" and not same_handoff:
+                continue
+            old = previous[task_id]
+            if dict(old, estimate_seconds=task["estimate_seconds"]) != task or pending.intersection(task["open_item_ids"]):
+                continue
+            if self._spec_context(project_id, old_plan["spec_ref"]["version"], old) != self._spec_context(
+                    project_id, plan["spec_version"], task):
+                continue
+            outputs = {output["id"]:output for output in task["outputs"]}
+            artifacts = self._approved_inputs(db, prior["id"], [task_id])
+            if {item["output_id"] for item in artifacts} != outputs.keys():
+                continue
+            if not all((item["kind"] == "text" and item["content"] is not None) or (
+                    item["kind"] == "git_commit" and item["commit_sha"] and
+                    verifier.same_approved_paths(item["commit_sha"], plan["base_commit"],
+                                                 [outputs[item["output_id"]]["path"], *item["changed_paths"]]))
+                    for item in artifacts):
+                continue
+            candidates[task_id] = artifacts
+        reused = set()
+        while candidates:
+            ready = [task["id"] for task in tasks if task["id"] in candidates and set(task["depends_on"]) <= reused]
+            if not ready:
+                break
+            for task_id in ready:
+                source_artifacts = candidates.pop(task_id)
+                for item in source_artifacts:
+                    db.execute(
+                        "INSERT INTO artifacts(id,run_id,task_id,output_id,version,kind,origin,status,"
+                        " commit_sha,changed_paths,content,created_at) VALUES (?,?,?,?,1,?,?,?,?,?,?,?)",
+                        (f"ART-{run_id}-{task_id}-{item['output_id']}", run_id, task_id, item["output_id"],
+                         item["kind"], "reused", "approved", item["commit_sha"], _dump(item["changed_paths"]),
+                         item["content"], now))
+                db.execute("UPDATE run_tasks SET state=? WHERE run_id=? AND task_id=?", (DONE, run_id, task_id))
+                self._emit(db, run_id, "task.reused", task_id=task_id, payload={
+                    "from_run":prior["id"], "note":f"沿用 {prior['id']} 的已批准产物",
+                    "outputs":[{"id":item["id"], "version":item["version"]} for item in source_artifacts]})
+                reused.add(task_id)
 
     def _run_id(self, project_id):
         total = self.db.execute("SELECT COUNT(*) AS n FROM runs").fetchone()["n"]
@@ -459,7 +538,7 @@ class Store:
 
     def _admit(self, db, run, rows, tasks, order):
         """Slots and write-path contention decide which candidates may start."""
-        plan = db.execute("SELECT max_parallel FROM plans WHERE project_id=? AND id=?"
+        plan = db.execute("SELECT max_parallel,base_commit FROM plans WHERE project_id=? AND id=?"
                           " AND version=?", (run["project_id"], run["plan_id"],
                                              run["plan_version"])).fetchone()
         running = [task_id for task_id, row in rows.items() if row["state"] == RUNNING]
@@ -467,6 +546,7 @@ class Store:
         if slots <= 0:
             return []
         busy = [path for task_id in running for path in tasks[task_id]["write_paths"]]
+        concurrent_branches = bool(plan["base_commit"])
         taken, batch = [], []
         for task_id in order:
             if len(batch) >= slots:
@@ -474,7 +554,8 @@ class Store:
             if rows[task_id]["state"] != READY:
                 continue
             paths = tasks[task_id]["write_paths"]
-            if any(overlaps(left, right) for left in paths for right in busy + taken):
+            if not (concurrent_branches and tasks[task_id]["phase"] == "development") and any(
+                    overlaps(left, right) for left in paths for right in busy + taken):
                 continue
             taken.extend(paths)
             batch.append(task_id)
@@ -528,10 +609,11 @@ class Store:
                          {key: item[key] for key in ("id", "version", "commit_sha")} for item in inputs])))
                 db.execute("UPDATE run_tasks SET state=?, blockers='[]' WHERE run_id=? AND task_id=?",
                            (RUNNING, run_id, task_id))
-                self._emit(db, run_id, "task.dispatched", task_id=task_id,
-                           attempt_id=attempt_id)
-                requests.append(self._worker_request(db, run, plan, tasks[task_id],
-                                                    attempt_id, inputs))
+                request = self._worker_request(db, run, plan, tasks[task_id],attempt_id,inputs)
+                self._emit(db, run_id, "task.dispatched", task_id=task_id, attempt_id=attempt_id,
+                           payload={"contract_version":max(
+                               (item["version"] for item in request["contract_amendments"]), default=1)})
+                requests.append(request)
             self._bump(db, run_id)
             return requests
 
@@ -541,26 +623,98 @@ class Store:
             "SELECT item_id, value FROM input_submissions WHERE run_id=? AND task_id=?",
             (run["id"], task["id"]))}
         feedback = self._repair_history(db, run["id"], task["id"], attempt_id)
+        retry_note = db.execute(
+            "SELECT seq,payload FROM events WHERE run_id=? AND task_id=? AND type='task.retry_requested'"
+            " AND json_extract(payload,'$.note')<>'' AND seq>COALESCE((SELECT MAX(seq) FROM events"
+            " WHERE run_id=? AND task_id=? AND type='artifact.approved'),0) ORDER BY seq DESC LIMIT 1",
+            (run["id"], task["id"], run["id"], task["id"])).fetchone()
+        if retry_note:
+            payload = _load(retry_note["payload"], {})
+            note = payload["note"]
+            if payload.get("repair_paths"):
+                feedback["repair_paths"] = payload["repair_paths"]
+            feedback["retry_feedback"] = (feedback["retry_feedback"] + "\n待复验的修复要求：" + note).strip()
+            feedback["repair_note_event"] = retry_note["seq"]
         candidate = self._revalidation_candidate(db, run["id"], task, attempt_id, inputs)
         rework = self._pending_upstream_rework(db, run["id"], task["id"])
         handoff = ""
         units = []
+        future = self.plan_tasks(run["project_id"],plan["id"],plan["version"])
+        input_paths = {(item["id"], output["id"]):output["path"]
+                       for item in future if item["id"] in task["depends_on"]
+                       for output in item["outputs"] if output["path"]}
+        regression = []
+        verification_tests = []
+        if task["phase"] in ("integration","verification"):
+            from .candidate_checks import test_paths
+            verification_tests = test_paths(output for item in future if item["phase"] == "verification"
+                                            for output in item["outputs"] if output["kind"] == "git_commit")
+            by_id = {item["id"]:item for item in future}
+            ancestors = set()
+            remaining = list(task["depends_on"])
+            while remaining:
+                id_ = remaining.pop()
+                if id_ not in ancestors:
+                    ancestors.add(id_)
+                    remaining.extend(by_id[id_]["depends_on"])
+            regression = test_paths([output for item in future if item["id"] in ancestors
+                                     for output in item["outputs"] if output["kind"] == "git_commit"])
         if task["phase"] == "planning":
-            future = self.plan_tasks(run["project_id"],plan["id"],plan["version"])
             units = service_units(future)
             handoff = "\n".join(t["title"]+" → "+", ".join(o["path"] or "" for o in t["outputs"])
                                 for t in future if t["phase"] != "planning")
+        started = db.execute("SELECT payload FROM events WHERE run_id=? AND type='run.started'", (run["id"],)).fetchone()
+        baseline = _load(started["payload"], {}) if started else {}
+        revision = baseline.get("revision_source")
+        if revision and task["phase"] in ("integration","verification"):
+            previous = db.execute("SELECT plan_id,plan_version FROM runs WHERE id=? AND project_id=?",
+                                  (revision["run_id"],run["project_id"])).fetchone()
+            if previous:
+                inherited = self.plan_tasks(run["project_id"],previous["plan_id"],previous["plan_version"])
+                if task["phase"] == "verification":
+                    prior_tests = test_paths(output for item in inherited for output in item["outputs"]
+                                             if output["kind"] == "git_commit")
+                    regression = list(dict.fromkeys([*regression,*prior_tests]))
+                verification_tests.extend(test_paths(
+                    output for item in inherited if item["phase"] == "verification" for output in item["outputs"]
+                    if output["kind"] == "git_commit"))
+        spec_context = self._spec_context(run["project_id"],plan["spec_version"],task)
+        delivery = baseline.get("delivery_scope")
+        if delivery:
+            spec_context["requirements"] = [dict(item,text=delivery["items"][item["id"]])
+                for item in spec_context["requirements"] if item["id"] in delivery["items"]]
+        acceptance_evidence = []
+        if task.get("phase") == "documentation":
+            upstream = {}
+            for item in inputs:
+                upstream.setdefault(item["task_id"], {})[item["output_id"]] = item["version"]
+            for owner, versions in upstream.items():
+                for check in self.validation_checks(run["id"], owner, versions):
+                    if check["status"] == "passed" and check.get("exit_code") == 0:
+                        acceptance_evidence.append({"task_id":owner,"kind":check["kind"],"path":check["path"],
+                            "command":check.get("command"),"image":check.get("image"),"summary":check.get("detail","")[-450:]})
         return {"project_id": run["project_id"], "run_id": run["id"],
                 "attempt_id": attempt_id, "task": task, **feedback,
+                **({"acceptance_evidence":acceptance_evidence[:12]} if acceptance_evidence else {}),
+                **self.arbitration.context(run["id"],task["id"]),
+                "other_source_owners":{o["path"]:t["id"] for t in future if t["id"] != task["id"]
+                                       for o in t["outputs"] if (o.get("path") or "").endswith(".py")},
+                "regression_test_paths": regression,
+                "verification_test_paths": list(dict.fromkeys(verification_tests)),
+                "git_workflow": baseline.get("git_workflow", False),
+                **({"revision_source":revision} if revision else {}),
                 **({"revalidate_source": candidate} if candidate else {}),
                 **({"upstream_rework": rework} if rework else {}),
                 "handoff_package":handoff[:10000],"handoff_units":units,
                 "spec_ref": {"id": plan["spec_id"], "version": plan["spec_version"]},
-                "spec_context": self._spec_context(run["project_id"],
-                                                   plan["spec_version"], task),
+                "spec_context":spec_context,
+                **({"delivery_path":delivery["path"]} if delivery else {}),
                 "base_commit": plan["base_commit"],
                 "workspace_id": f"{run['id']}/{task['id']}",
-                "inputs": inputs, "supplied_inputs": supplied}
+                "inputs": [{**artifact, "path":input_paths[(artifact["task_id"], artifact["output_id"])]}
+                           if (artifact["task_id"], artifact["output_id"]) in input_paths else artifact
+                           for artifact in inputs],
+                "supplied_inputs": supplied}
 
     @staticmethod
     def _repair_history(db, run_id, task_id, current_id):
@@ -569,6 +723,7 @@ class Store:
         result = {"retry_feedback": ""}
         count = 0
         fingerprint = None
+        cli_failure = None
         for attempt in db.execute(
                 "SELECT id,state,error FROM attempts WHERE run_id=? AND task_id=? AND id<>?"
                 " ORDER BY number DESC", (run_id, task_id, current_id)):
@@ -578,6 +733,11 @@ class Store:
                     continue
                 details = error.get("details") or {}
                 feedback = error.get("message") or _dump(error.get("problems") or error)
+                # A transport failure has no test verdict. Keep the preceding
+                # evidence for the same task, up to its last approved attempt.
+                if not count and details.get("path") == "Agent":
+                    cli_failure = cli_failure or str(feedback)[:400]
+                    continue
                 identity = [error.get("code"), details.get("check_id"), details.get("path")]
             elif attempt["state"] == "succeeded":
                 review = db.execute(
@@ -608,9 +768,14 @@ class Store:
             if fingerprint is not None and key != fingerprint:
                 break
             if not count:
-                result["retry_feedback"] = str(feedback)[:900]
+                diagnostic = str(feedback)
+                result["retry_feedback"] = (diagnostic if len(diagnostic) <= 2400 else
+                                            diagnostic[:850] + "\n…\n" + diagnostic[-1500:])
                 fingerprint = key
             count += 1
+        if cli_failure:
+            result["retry_feedback"] = cli_failure + (
+                "\n最近一次有效的失败证据（请重新验证）：\n" + result["retry_feedback"] if count else "")
         if count >= 2:
             result["repair_context"] = {"fingerprint": fingerprint, "consecutive_failures": count,
                                         "feedback": result["retry_feedback"]}
@@ -660,7 +825,8 @@ class Store:
         row = db.execute(
             "SELECT payload FROM events WHERE run_id=? AND task_id=? AND type='artifact.rejected'"
             " AND (json_type(payload, '$.verification_task_id') IS NOT NULL"
-            " OR json_type(payload, '$.integration_task_id') IS NOT NULL)"
+            " OR json_type(payload, '$.integration_task_id') IS NOT NULL"
+            " OR json_type(payload, '$.development_task_id') IS NOT NULL)"
             " AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE run_id=? AND task_id=?"
             " AND type='artifact.approved'), 0) ORDER BY seq DESC LIMIT 1",
             (run_id, task_id, run_id, task_id)).fetchone()
@@ -675,9 +841,12 @@ class Store:
                 (run_id, task_id, output_id, version)).fetchone()
             if artifact and artifact["commit_sha"]:
                 commits[output_id] = artifact["commit_sha"]
-        return {"feedback": payload["note"], "commits": commits}
+        return {"feedback":payload["note"],"commits":commits,
+                **({"repair_paths":payload["repair_paths"]} if payload.get("repair_paths") else {})}
 
     def _spec_context(self, project_id, spec_version, task):
+        spec = self.db.execute("SELECT requirement_version, markdown FROM specifications"
+                               " WHERE project_id=? AND version=?", (project_id, spec_version)).fetchone()
         decisions = [dict(row) for row in self.db.execute(
             "SELECT id, scope, choice, reason FROM spec_decisions"
             " WHERE project_id=? AND spec_version=?", (project_id, spec_version))]
@@ -692,7 +861,9 @@ class Store:
             " AND requirement_version=(SELECT requirement_version FROM specifications"
             " WHERE project_id=? AND version=?)", (project_id, project_id, spec_version))
             if row["id"] in wanted_requirements]
-        return {"requirements": requirements,
+        notes = spec["markdown"].partition("\n\n## 人工补充说明\n\n")[2] if spec else ""
+        return {"requirements": requirements, "notes": notes,
+                "requirement_version": spec["requirement_version"] if spec else None,
                 "decisions": [item for item in decisions if item["id"] in wanted_decisions],
                 "open_items": [item for item in open_items if item["id"] in wanted_items]}
 
@@ -765,6 +936,14 @@ class Store:
                     if item["id"] == task_id)
                 now = _stamp(self.now())
                 if status == "succeeded":
+                    dispatched = db.execute("SELECT seq FROM events WHERE run_id=? AND attempt_id=?"
+                                            " AND type='task.dispatched'", (run_id,attempt_id)).fetchone()
+                    changes = self.arbitration.context(run_id,task_id)["contract_amendments"]
+                    if dispatched and any(change["seq"] > dispatched["seq"] for change in changes):
+                        status = "failed"
+                        error = {"code":"CONTRACT_UPDATED","message":"执行期间收到新契约，请按最新约定核对本节点交付。",
+                                 "details":{"contract_version":changes[-1]["version"]}}
+                if status == "succeeded":
                     baseline = db.execute("SELECT base_commit FROM plans WHERE project_id=? AND id=? AND version=?",
                                           (run["project_id"], run["plan_id"], run["plan_version"])).fetchone()["base_commit"]
                     problems = self._check_git(run["project_id"], task, attempt, artifacts or [], baseline, checkout_commit)
@@ -812,6 +991,10 @@ class Store:
                 if validation_checks is not None:
                     db.execute("INSERT INTO attempt_validation(attempt_id, checks) VALUES(?,?)",
                                (attempt_id, _dump(validation_checks)))
+                    for check in validation_checks:
+                        self._emit(db,run_id,"worker.check_finished",task_id,attempt_id,
+                                   {key:check[key] for key in ("kind","path","status","exit_code","command","detail")
+                                    if key in check})
                 self._recompute(db, run_id)
                 self._bump(db, run_id)
         if expired:
@@ -838,13 +1021,17 @@ class Store:
                 verifier.verify_checkout(reported_checkout,baseline,required)
             except DomainError as exc:
                 return [{"message":exc.message,"details":exc.details}]
+        scope = self.db.execute(
+            "SELECT payload FROM events WHERE run_id=? AND attempt_id=? AND type='worker.repair_scope'"
+            " ORDER BY seq DESC LIMIT 1", (attempt["run_id"],attempt["id"])).fetchone()
+        additions = _load(scope["payload"], {}).get("paths", []) if scope else []
         problems = []
         for item in {commit.get("commit_sha"):commit for commit in commits}.values():
             try:
                 verifier.verify(commit_sha=item.get("commit_sha"),
                                      checkout_commit=checkout,
                                      required_shas=required,
-                                     allowed_paths=task["write_paths"])
+                                     allowed_paths=[*task["write_paths"],*additions])
             except DomainError as exc:
                 problems.append({"message": exc.message, "details": exc.details})
         return problems
@@ -943,11 +1130,15 @@ class Store:
         self._emit(db, run_id, "task.failed", task_id=attempt["task_id"],
                    attempt_id=attempt["id"], payload={"code": "WORKER_TIMEOUT"})
 
-    def expire_leases(self, run_id=None):
+    def expire_leases(self, run_id=None, *, force=False):
         clause, params = ("", ()) if run_id is None else (" AND run_id=?", (run_id,))
-        rows = self.db.execute(
-            "SELECT * FROM attempts WHERE state='running' AND lease_until < ?" + clause,
-            (_stamp(self.now()),) + params).fetchall()
+        if force:
+            rows = self.db.execute(
+                "SELECT * FROM attempts WHERE state='running'" + clause, params).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM attempts WHERE state='running' AND lease_until < ?" + clause,
+                (_stamp(self.now()),) + params).fetchall()
         released = 0
         for attempt in rows:
             with self.tx() as db:
@@ -989,8 +1180,9 @@ class Store:
                            " WHERE run_id=? AND task_id=? AND status='draft'", (run_id, task_id))
                 db.execute("UPDATE run_tasks SET state=? WHERE run_id=? AND task_id=?",
                            (FAILED, run_id, task_id))
+                versions = {output_id: item["version"] for output_id, item in drafts.items()}
                 self._emit(db, run_id, "artifact.rejected", task_id=task_id,
-                           payload={"note": note})
+                           payload={"note": note, "versions": versions})
             else:
                 for output_id, artifact in drafts.items():
                     new_version = artifact["version"]
@@ -1041,7 +1233,11 @@ class Store:
         return self._return_upstream(run_id, integration_id, target_id, note, "steward",
                                      phase="integration", states=(FAILED,))
 
-    def _return_upstream(self, run_id, verification_id, target_id, note, actor_id, *, phase, states):
+    def return_from_development(self, run_id, source_id, target_id, note, actor_id="steward"):
+        return self._return_upstream(run_id, source_id, target_id, note, actor_id,
+                                     phase="development", states=(REVIEW, FAILED))
+
+    def _return_upstream(self, run_id, verification_id, target_id, note, actor_id, *, phase, states, repair_paths=()):
         if not isinstance(note, str) or not note.strip() or len(note) > 2000:
             raise InvalidReference("请填写验收证据和返工要求（最多 2000 字）")
         with self.tx() as db:
@@ -1056,7 +1252,7 @@ class Store:
                 raise InvalidReference("返工目标必须是已完成的上游任务")
             downstream = self._descendants(tasks, target_id)
             if verification_id not in downstream:
-                raise InvalidReference("返工目标必须是本次验收任务的上游")
+                raise InvalidReference("返工目标必须是提出问题的任务的上游")
             affected = [target_id, *downstream]
             if any(rows[key]["state"] == RUNNING for key in affected):
                 raise InvalidState("请等受影响的执行结束后再退回")
@@ -1085,19 +1281,20 @@ class Store:
                            (WAITING, run_id, key))
             db.executemany("DELETE FROM dispatch_queue WHERE run_id=? AND task_id=?",
                            [(run_id, key) for key in affected])
-            stage = "验收" if phase == "verification" else "集成"
+            stage = {"verification":"验收", "integration":"集成", "development":"开发"}.get(phase,"执行")
             feedback = f"{verification_id} {stage}退回：{note.strip()}"
             db.execute("INSERT INTO review_records(run_id, task_id, decision, expected_versions,"
                        " approved_versions, note, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?)",
                        (run_id, target_id, "reject", _dump(versions), "{}", feedback, actor_id, _stamp(self.now())))
             self._emit(db, run_id, "artifact.rejected", task_id=target_id,
                            payload={"note": feedback, f"{phase}_task_id": verification_id,
-                                "affected_task_ids": downstream, "versions": versions})
+                                "affected_task_ids": downstream, "versions": versions,
+                                **({"repair_paths":repair_paths} if repair_paths else {})})
             self._recompute(db, run_id)
             self._bump(db, run_id)
             return self.snapshot(run_id)
 
-    def retry(self, run_id, task_id):
+    def retry(self, run_id, task_id, *, note="", repair_paths=()):
         with self.tx() as db:
             run, rows = self._task_map(db, run_id)
             row = rows.get(task_id)
@@ -1105,7 +1302,9 @@ class Store:
                 raise InvalidState("仅可重试失败任务", task_id=task_id)
             db.execute("UPDATE run_tasks SET state=?, blockers='[]' WHERE run_id=? AND task_id=?",
                        (WAITING, run_id, task_id))
-            self._emit(db, run_id, "task.retry_requested", task_id=task_id)
+            self._emit(db, run_id, "task.retry_requested", task_id=task_id,
+                       payload={"note":note, **({"repair_paths":repair_paths} if repair_paths else {})}
+                       if note else None)
             self._recompute(db, run_id)
             self._bump(db, run_id)
             return self.snapshot(run_id)
@@ -1183,7 +1382,7 @@ class Store:
                 "attempts": [self._attempt_snapshot(attempt) for attempt in self.db.execute(
                     "SELECT t.id, number, state, worker_id, lease_until, created_at,"
                     " started_at, ended_at, error, provider, model, usage,"
-                    " checkout_commit, v.checks FROM attempts t LEFT JOIN attempt_validation v ON t.id=v.attempt_id"
+                    " checkout_commit, input_refs, v.checks FROM attempts t LEFT JOIN attempt_validation v ON t.id=v.attempt_id"
                     " WHERE run_id=? AND task_id=?"
                     " ORDER BY number", (run_id, row["task_id"]))],
                 "artifacts": [dict(artifact) for artifact in self.db.execute(
@@ -1191,6 +1390,10 @@ class Store:
                     " based_on_version FROM artifacts WHERE run_id=? AND task_id=?"
                     " ORDER BY output_id, version", (run_id, row["task_id"]))],
             }
+        for event in self.db.execute("SELECT task_id,payload FROM events WHERE run_id=? AND type='task.reused'", (run_id,)):
+            task = tasks[event["task_id"]]
+            if any(item["origin"] == "reused" and item["status"] == "approved" for item in task["artifacts"]):
+                task["reused_from"] = _load(event["payload"], {})
         return {"id": run["id"], "project_id": run["project_id"],
                 "plan_ref": {"id": run["plan_id"], "version": run["plan_version"]},
                 "mode": run["mode"], "dispatch": run["dispatch"], "state": run["state"],
@@ -1210,6 +1413,12 @@ class Store:
     @staticmethod
     def _attempt_snapshot(row):
         result = dict(row)
+        inputs = _load(result.pop("input_refs"), [])
+        if inputs:
+            result["input_versions"] = [
+                {name: ref[name] for name in ("id", "task_id", "output_id", "version") if name in ref}
+                for ref in inputs
+            ]
         checks = result.pop("checks")
         if checks is not None:
             result["validation_checks"] = _load(checks, [])

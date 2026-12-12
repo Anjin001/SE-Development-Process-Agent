@@ -1,4 +1,6 @@
 from contextlib import closing
+from pathlib import Path
+import tempfile
 from io import BytesIO
 import json
 import unittest
@@ -9,6 +11,23 @@ from se_agent.limits import MODEL_TIMEOUT_SECONDS
 
 
 class ChatAgentTest(unittest.TestCase):
+
+    def test_planning_toolbox_reads_and_runs_inside_repo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "package.json").write_text('{"name":"x"}', encoding="utf-8")
+            agent = ChatAgent("https://api.deepseek.com", "deepseek-chat")
+            self.assertIn("package.json", agent._tool(folder, {"tool": "list", "path": "."}))
+            self.assertIn('"name"', agent._tool(folder, {"tool": "read", "path": "package.json"}))
+            output = agent._tool(folder, {"tool": "run", "command": "python -c \"print('ok')\""})
+            self.assertIn("exit=0", output)
+            self.assertIn("ok", output)
+
+    def test_planning_toolbox_rejects_escape(self):
+        with tempfile.TemporaryDirectory() as folder:
+            agent = ChatAgent("https://api.deepseek.com", "deepseek-chat")
+            with self.assertRaises(ValueError):
+                agent._tool(folder, {"tool": "read", "path": "../outside.txt"})
+
     def test_deepseek_synthesis_requires_complete_stream(self):
         agent = ChatAgent("https://api.deepseek.com", "deepseek-flash")
         parts = ['{"markdown":', '"摘要"}']

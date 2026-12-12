@@ -209,7 +209,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
   version        INTEGER NOT NULL CHECK (version >= 1),
   based_on_version INTEGER,
   kind           TEXT NOT NULL,                 -- git_commit / text
-  origin         TEXT NOT NULL,                 -- agent / human
+  origin         TEXT NOT NULL,                 -- agent / human / reused
   status         TEXT NOT NULL,                 -- draft / approved / rejected / superseded
   commit_sha     TEXT,
   changed_paths  TEXT NOT NULL DEFAULT '[]',

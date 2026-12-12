@@ -2,12 +2,14 @@
 from .limits import MAX_JSON_BODY_BYTES
 
 import argparse
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -15,6 +17,11 @@ from . import synthesis
 from .agent_client import MODEL_TIMEOUT_SECONDS, AgentError, configured_agent
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def goal_text(text):
+    return re.sub(r"(?m)(^|(?<=[。！？\n]))[ \t]*先(?:给我|提供|出)(?:一份|一个)?(?:开发|产品)?方案[^。！？\n]*[。！？]?",
+                  "", text).strip() or text
 
 
 class PreviewError(ValueError):
@@ -41,6 +48,10 @@ def _records(project, spec, action, actor="human"):
                     reason = "依据需求和草案编号关联到候选决策，具体语义须人工复查。"
                 records.append({"version": spec["version"], "action": disposition,
                                 "source_refs": [draft["id"], claim["id"], *claim["requirement_ids"]], "reason": reason})
+    elif action == "publish-goal":
+        records.append({"version":spec["version"],"action":"目标卡",
+                        "source_refs":[item["id"] for item in project["requirement"]["items"]],
+                        "reason":"记录用户目标，供本轮验收。"})
     else:
         by = "主理人 AI" if actor == "steward" else "人工"
         previous = project["versions"][-1]
@@ -61,12 +72,15 @@ class PreviewStore:
         self.projects = {}
         self.agent = {"agent": agent} if agent else {}
 
-    def create(self, payload):
-        synthesis.validate_handoff(payload.get("requirement"), payload.get("drafts"))
+    def create(self, payload, *, goal_only=False):
+        if goal_only:
+            synthesis.validate_requirement(payload.get("requirement"))
+        else:
+            synthesis.validate_handoff(payload.get("requirement"), payload.get("drafts"))
         project = {"id": uuid4().hex, "requirement": deepcopy(payload["requirement"]),
                    "drafts": sorted(deepcopy(payload["drafts"]), key=lambda d: d["id"]),
                    "evaluations": [], "versions": [], "review_records": [],
-                   "round": 1, "round_changes": [], "version_sources": {}}
+                   "round": 1, "round_changes": [], "version_sources": {}, "goal_only": goal_only}
         self.projects[project["id"]] = project
         return self.snapshot(project)
 
@@ -116,7 +130,7 @@ class PreviewStore:
                          "specification": spec, "review_records":
                              [record for record in project["review_records"] if record["version"] <= version]})
 
-    def update_drafts(self, project, payload):
+    def update_drafts(self, project, payload, *, new_round=False):
         if payload.get("expected_round") != project["round"]:
             raise PreviewError("VERSION_CONFLICT", "赛马轮次已更新，请刷新。", current_round=project["round"])
         if payload.get("requirement") != project["requirement"]:
@@ -124,7 +138,7 @@ class PreviewStore:
         drafts = payload.get("drafts")
         synthesis.validate_handoff(project["requirement"], drafts)
         drafts = sorted(deepcopy(drafts), key=lambda d: d["id"])
-        if drafts == project["drafts"]:
+        if drafts == project["drafts"] and not new_round:
             return self.snapshot(project)
 
         def claims(rows):
@@ -186,7 +200,7 @@ class PreviewStore:
         previous = project["versions"][-1] if project["versions"] else None
         latest = previous if previous and previous["round"] == project["round"] else None
         if action == "update-drafts":
-            return self.update_drafts(project, payload)
+            return self.update_drafts(project,payload,new_round=actor == "steward" and payload.get("new_round") is True)
         if action == "evaluate":
             if latest:
                 raise PreviewError("INVALID_STATE", "已有方案版本；更换输入请新建演示项目。")
@@ -199,7 +213,7 @@ class PreviewStore:
             errors = []
             if pending:
                 with ThreadPoolExecutor(max_workers=min(len(pending), 4), thread_name_prefix="review") as pool:
-                    futures = {pool.submit(synthesis.evaluate_draft, project["requirement"], draft,
+                    futures = {pool.submit(copy_context().run, synthesis.evaluate_draft, project["requirement"], draft,
                                            progress=None, **self.agent): draft for draft in pending}
                     for future in as_completed(futures):
                         try:
@@ -219,7 +233,7 @@ class PreviewStore:
             if errors:
                 raise errors[0]
             return self.snapshot(project)
-        if action not in ("propose", "save", "confirm", "inspect"):
+        if action not in ("propose", "save", "confirm", "inspect", "publish-goal", "inherit-version", "product-goals"):
             raise PreviewError("NOT_FOUND", "操作不存在", 404)
         current = previous["version"] if previous else 0
         expected = payload.get("expected_version")
@@ -227,12 +241,51 @@ class PreviewStore:
             raise PreviewError("INVALID_REQUEST", "expected_version 必须是非负整数", 400)
         if expected != current:
             raise PreviewError("VERSION_CONFLICT", "方案已变化，请刷新后核对；本次修改未保存。", current_version=current)
+        if action in ("inherit-version", "product-goals"):
+            if actor != "steward":
+                raise PreviewError("NOT_FOUND", "操作不存在", 404)
+            base = self.version(project_id, payload.get("spec_id"), payload.get("base_version"))
+            if base["status"] != "confirmed":
+                raise PreviewError("INVALID_STATE", "只能从已确认的方案继续迭代。")
+            sources = deepcopy(project["version_sources"][base["version"]])
+            project.update(sources, round=project["round"] + 1)
+            project.pop("evaluation_checkpoint", None)
+            spec = {**base, "version": current + 1, "round": project["round"], "status": "draft",
+                    "confirmed_by": None, "confirmed_at": None}
+            reason = "沿用已确认方案作为新草稿的起点。"
+            if action == "product-goals":
+                requirements = project["requirement"]
+                decisions = []
+                for index, item in enumerate(requirements["items"], 1):
+                    refs = [draft["id"] for draft in project["drafts"] if any(
+                        item["id"] in claim["requirement_ids"] for claim in draft["claims"])]
+                    decisions.append({"id": f"DEC-{index:02d}", "scope": "产品目标" if len(requirements["items"]) == 1 else item["title"],
+                                      "choice": goal_text(item["text"]),
+                                      "reason": "来自原始产品需求", "requirement_ids": [item["id"]],
+                                      "draft_ids": refs or [draft["id"] for draft in project["drafts"]]})
+                references = [item["id"] for item in requirements["items"]]
+                draft_refs = [draft["id"] for draft in project["drafts"]]
+                for number, goal in enumerate(payload.get("user_goals", []), 1):
+                    decisions.append({"id":f"DEC-{len(decisions)+1:02d}", "scope":f"用户迭代要求 {number}",
+                                      "choice":goal, "reason":"来自用户此前明确提出的改进",
+                                      "requirement_ids":references, "draft_ids":draft_refs})
+                spec.update(selection="goal", decisions=decisions, open_items=[], notes_markdown="",
+                            markdown=synthesis.render_spec_markdown(requirements, decisions, []))
+                synthesis.validate_proposal(requirements, project["drafts"], spec, goal_only=True)
+                project["goal_only"] = True
+                reason = "从原需求整理产品目标，由后续开发决定实现。"
+            project["version_sources"][spec["version"]] = deepcopy(sources)
+            project["versions"].append(spec)
+            project["review_records"].append({"version": spec["version"], "action": "继承",
+                "source_refs": [f"{base['id']}@{base['version']}"], "reason": reason})
+            return self.snapshot(project)
         if action == "inspect":
             if not latest:
                 raise PreviewError("INVALID_STATE", "请先生成方案草稿。")
             content = self.edited_content(payload)
             try:
-                synthesis.validate_proposal(project["requirement"], project["drafts"], content)
+                synthesis.validate_proposal(project["requirement"], project["drafts"], content,
+                                            goal_only=project.get("goal_only", False))
                 self.protect_issues(latest, content)
             except synthesis.SynthesisError as error:
                 return {"version": current, "findings": [
@@ -245,12 +298,21 @@ class PreviewStore:
         if action == "confirm":
             if not latest or latest["status"] != "draft":
                 raise PreviewError("INVALID_STATE", "只有最新草稿可以确认。")
-            synthesis.validate_proposal(project["requirement"], project["drafts"], latest)
+            synthesis.validate_proposal(project["requirement"], project["drafts"], latest,
+                                        goal_only=project.get("goal_only", False))
             if latest["requirement_ref"] != {"id": project["requirement"]["id"], "version": project["requirement"]["version"]}:
                 raise PreviewError("VERSION_CONFLICT", "绑定的需求版本已变化。", current_version=current)
             latest.update(status="confirmed", confirmed_by="steward" if actor == "steward" else "lead-demo", confirmed_at=datetime.now(timezone.utc).isoformat())
             return self.snapshot(project)
-        if action == "propose":
+        if action == "publish-goal":
+            if not project.get("goal_only") or latest:
+                raise PreviewError("INVALID_STATE", "这份目标卡已建立。")
+            content = self.edited_content(payload)
+            synthesis.validate_proposal(project["requirement"], project["drafts"], content, goal_only=True)
+            content["markdown"] = synthesis.render_spec_markdown(project["requirement"], content["decisions"],
+                                                                content["open_items"], content["notes_markdown"])
+            selection = "goal"
+        elif action == "propose":
             if progress:
                 progress("比较各组方案并生成综合草稿", MODEL_TIMEOUT_SECONDS if self.agent else 0)
             content = synthesis.propose_spec(
@@ -263,7 +325,8 @@ class PreviewStore:
             if not latest:
                 raise PreviewError("INVALID_STATE", "请先生成方案草稿。")
             content = self.edited_content(payload)
-            synthesis.validate_proposal(project["requirement"], project["drafts"], content)
+            synthesis.validate_proposal(project["requirement"], project["drafts"], content,
+                                        goal_only=project.get("goal_only", False))
             self.protect_issues(latest, content)
             content["markdown"] = synthesis.render_spec_markdown(project["requirement"], content["decisions"], content["open_items"], content["notes_markdown"])
             selection = latest["selection"]

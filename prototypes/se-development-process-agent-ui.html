@@ -120,6 +120,9 @@
       #workbench-task-rail { width: 100% !important; max-height: 220px; border-right: 0; border-bottom: 1px solid #e2e8f0; }
     }
   </style>
+  <link rel="stylesheet" href="/cli-workbench.css">
+  <script defer src="/cli-workbench.js"></script>
+  <script defer src="/workflow-cli-node.js"></script>
 </head>
 <body class="h-screen w-screen flex select-none">
 
@@ -148,6 +151,9 @@
           <button type="button" data-module="steward" data-title="项目主理人" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 font-medium" title="项目主理人">
             <span class="flex items-center gap-2"><span class="text-indigo-500 text-xs">★</span><span class="sb-hide-on-collapse">项目主理人</span></span>
             <span class="mono text-[10px] text-indigo-600 sb-hide-on-collapse">AI</span>
+          </button>
+          <button type="button" data-module="cli" data-title="CLI 试跑记录" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="CLI 试跑记录">
+            <span class="flex items-center gap-2"><span aria-hidden="true" class="text-indigo-500">›_</span><span class="sb-hide-on-collapse">CLI 试跑记录</span></span>
           </button>
         </div>
         <!-- 1. 需求与赛马中心 -->
@@ -262,7 +268,7 @@
     </header>
 
     <!-- 二级工具栏：项目切换与快捷操作 -->
-    <div class="min-h-[44px] py-1.5 px-5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+    <div id="classic-project-toolbar" class="min-h-[44px] py-1.5 px-5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
       <div class="flex flex-wrap items-center gap-2.5 text-xs">
         <span class="flex items-center gap-1.5 font-semibold text-slate-700">
           <span class="text-indigo-600">⊞</span>
@@ -305,6 +311,33 @@
 
         <!-- ==================== 视图 A：独立模块工作区 (当点击左侧非 Workbench 栏目时展示) ==================== -->
         <div id="module-dedicated-view" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/60"></div>
+
+        <div id="cli-module" class="hidden flex-1 min-w-0 overflow-y-auto p-4 md:p-6 bg-slate-50">
+<section>
+  <div class="bar"><label for="cli-runs">运行记录</label><select id="cli-runs"><option value="">新建运行</option></select><span id="cli-cli" class="muted"></span></div>
+  <form id="cli-new"><p id="cli-base" hidden class="muted"></p><label for="cli-goal">本轮要交付什么</label><textarea id="cli-goal" rows="3" required maxlength="18000"></textarea>
+  <label><input id="cli-hold" type="checkbox"> 分支自测和合并后，先交给我跟进，再开始集成验收</label>
+  <button class="primary" id="cli-submit">启动本地 CLI</button>
+  <button type="button" id="cli-cancel-base" hidden>取消迭代</button></form>
+  <p id="cli-notice" role="status" class="error"></p>
+</section>
+<div id="cli-run" hidden>
+<section><h2 id="cli-title"></h2><p id="cli-status" role="status"></p><nav id="cli-steps" class="steps" aria-label="执行节点"></nav></section>
+<section><div class="bar version-heading"><h2>产品版本图</h2><button id="cli-recheck-release" type="button" hidden>CLI 复验交付版本</button><button id="cli-iterate" class="primary" type="button" hidden>从当前版本继续迭代</button></div><div id="cli-versions" class="versions"></div></section>
+<div class="columns">
+<section><h2 id="cli-node-title">节点记录</h2><p id="cli-assignment" class="muted"></p><div class="bar"><button id="cli-latest">查看最新</button><label><input id="cli-follow" type="checkbox" checked> 跟随最新日志</label></div><div id="cli-timeline" class="timeline" tabindex="0"></div></section>
+<aside><h2>人工跟进</h2><p id="cli-handoff"></p><p class="workspace" id="cli-workspace"></p>
+<form id="cli-note"><label for="cli-input">给当前节点补充要求</label><textarea id="cli-input" rows="4" required maxlength="10000"></textarea><button class="primary">追加给 Agent</button></form>
+<div class="bar"><button id="cli-take">申请接管</button><button id="cli-continue">交还并继续</button></div>
+<div id="cli-manual-review" hidden>
+  <p>请核对本节点记录里的实跑命令、测试输出和交付文件。</p>
+  <label><input id="cli-reviewed" type="checkbox"> 我已核对合并后的测试与交付文件</label>
+  <button id="cli-manual-release" type="button" disabled>人工确认交付</button>
+</div>
+</aside>
+</div>
+</div>
+        </div>
 
         <!-- ==================== 视图 B：默认开发流程工作台 (左侧 Phase 列表 + 右侧 Twin Graph 四标签) ==================== -->
         <div id="workbench-split-view" class="flex-1 flex min-h-0 overflow-hidden">
@@ -466,6 +499,7 @@
     // 1. 全局状态：主体结构完全保持上一版 (S0.1~T3.1 & C1.1~C2.2)，同时支持双案例全局联动
     // =========================================================================
     let activeModule = 'workbench';
+    let bridgesStarted = false;
     let plannerLink = null;
     let currentProjectKey = 'lab';
     let currentTab = 'graph';
@@ -1583,7 +1617,7 @@
 
         const all = getAllTasks();
         const pendingReviewTask = all.find((t) => t.status === 'in_progress');
-        const failedTask = all.find((t) => t.status === 'failed');
+        const failedTask = live ? (sel.status === 'failed' ? sel : null) : all.find((t) => t.status === 'failed');
 
         if (pendingReviewTask) {
           const btnRev = el('button', `🤖 查看代码审查 Agent (${pendingReviewTask.id})`, 'w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition');
@@ -1598,11 +1632,15 @@
         }
 
         if (failedTask) {
-          const btnRetry = el('button', `🔄 重试失败任务 ${failedTask.id}`, 'w-full py-2 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition');
+          const btnRetry = el('button', live ? `处理 ${failedTask.id} 的失败` : `🔄 重试失败任务 ${failedTask.id}`, 'w-full py-2 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition');
           btnRetry.type = 'button';
-          btnRetry.disabled = !!live && !plannerLink.storageState().canRetrySession(failedTask.id);
           btnRetry.addEventListener('click', () => {
-            if (live) return plannerLink.retrySession(failedTask.id);
+            if (live) {
+              currentTab = 'details';
+              selectedTaskId = failedTask.id;
+              renderAll();
+              return;
+            }
             const real = findTask(failedTask.id);
             real.status = 'completed';
             real.output = '预约服务提交 v1';
@@ -1702,8 +1740,20 @@
 
     function renderStewardMessage(message) {
       const user = message.role === 'user';
-      return el('div', `${user ? '负责人：' : '项目主理人：'}${message.text}`,
-        `p-3 rounded-lg leading-relaxed whitespace-pre-wrap ${user ? 'bg-indigo-50 border border-indigo-200 text-indigo-900 ml-8' : 'bg-slate-50 border border-slate-200 text-slate-700 mr-8'}`);
+      const bubble = el('div', undefined, 'sw-message');
+      bubble.dataset.author = user ? 'user' : 'steward';
+      bubble.append(el('strong', user ? '你' : '项目主理人'));
+      if (!user && message.text.length > 360) {
+        const details = el('details');
+        const firstLine = message.text.split('\n')[0];
+        const brief = firstLine.length < 260 ? firstLine : firstLine.slice(0, 150) + '…';
+        bubble.append(el('p', brief));
+        details.append(el('summary', '查看完整消息'), el('p', message.text));
+        bubble.append(details);
+      } else {
+        bubble.append(el('p', message.text));
+      }
+      return bubble;
     }
 
     function renderStewardComposer(send) {
@@ -3338,7 +3388,25 @@
       }
 
       // Render live animated rollback edge when Code Review Agent rejects & sends task back to Dev Agent
-      const rollbackEdges = data.reworkEdges || [autoLoopState.activeRollbackEdge].filter(Boolean);
+      const history = data.reworkEdges || [autoLoopState.activeRollbackEdge].filter(Boolean);
+      const seenReturns = new Set();
+      const rollbackEdges = history.filter(edge=>{
+        const pair = edge.from + '/' + edge.to;
+        if (seenReturns.has(pair)) return false;
+        seenReturns.add(pair);
+        return true;
+      });
+      const lastReturn = rollbackEdges[0];
+      const reworkLane = new Map();
+      for (const edge of [...rollbackEdges].reverse()) {
+        for (const id of edge.affected_task_ids || []) {
+          const status = nodeMap.get(id)?.status;
+          if (status && !['completed','failed'].includes(status)) {
+            reworkLane.set(id,status==='running' || status==='in_progress' ? '复验中' : '等新版复验');
+          }
+        }
+        if (edge.pending!==false) reworkLane.set(edge.to,'返工中');
+      }
       for (const edge of rollbackEdges) {
         const rbFrom = nodeMap.get(edge.from);
         const rbTo = nodeMap.get(edge.to);
@@ -3352,9 +3420,9 @@
           const rbPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
           rbPath.setAttribute('d', `M ${sx} ${sy} C ${ctrlX} ${midY}, ${ctrlX} ${midY}, ${ex} ${ey}`);
           rbPath.setAttribute('fill', 'none');
-          rbPath.setAttribute('stroke', '#dc2626');
-          rbPath.setAttribute('stroke-width', '2.8');
-          rbPath.setAttribute('class', 'edge-animated');
+          rbPath.setAttribute('stroke', edge.pending===false ? '#b08d76' : '#dc2626');
+          rbPath.setAttribute('stroke-width', edge.pending===false ? '1.6' : '2.8');
+          rbPath.setAttribute('class', edge.pending===false ? 'edge-static-dashed' : 'edge-animated');
           rbPath.setAttribute('marker-end', 'url(#arrow-red)');
           svg.appendChild(rbPath);
         }
@@ -3374,7 +3442,7 @@
               <span class="w-2 h-2 rounded-full shrink-0 ${meta.dot}"></span>
               <span class="mono text-[10px] font-bold text-slate-600 truncate">${escapeHtml(t.id)} · ${t.estimateMin}m${isCrit ? ' ★' : ''}</span>
             </span>
-            <span class="text-[9px] font-semibold px-1.5 py-0.2 rounded border ${meta.badgeCls}">${meta.label}</span>
+            <span class="text-[9px] font-semibold px-1.5 py-0.2 rounded border ${meta.badgeCls}">${reworkLane.get(t.id) || (t.reused ? '沿用已通过产物' : meta.label)}</span>
           </div>
           <div class="text-[11px] font-semibold text-slate-800 truncate mt-1" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
           <div class="text-[10px] text-slate-400 truncate mt-0.5">${escapeHtml(t.output)}</div>${t.customRequirement ? `<div class="mt-1 inline-block px-1.5 py-0.2 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-semibold">✎ 含人工要求</div>` : ""}
@@ -3410,6 +3478,57 @@
         return;
       }
       const liveGraph = !!plannerLink?.isFullWorkspace;
+      const cliTarget = plannerLink?.taskCliNode(sel.id);
+      if(cliTarget && window.openWorkflowCliNode){
+        const cliInspect = el('button','节点 CLI 提示词与日志','px-2 py-1 rounded bg-indigo-50 text-indigo-800');
+        cliInspect.type='button';
+        cliInspect.onclick=()=>window.openWorkflowCliNode(cliTarget,sel.name);
+        inspector.append(cliInspect);
+      }
+      if (liveGraph && lastReturn) {
+        const edge = rollbackEdges.find(item=>[item.from,item.to].includes(sel.id) || item.affected_task_ids?.includes(sel.id)) || lastReturn;
+        const count = edge.affected_task_ids?.length || 0;
+        const unfinished = (edge.affected_task_ids || []).filter(id=>nodeMap.get(id)?.status !== 'completed').length;
+        const part = edge.pending!==false ? '局部返工' : unfinished ? '上游已修订，等待下游复验' : '局部返工已通过';
+        inspector.append(el('p', part + ' · ' + edge.from + ' → ' + edge.to +
+          (count ? ' · ' + (count-unfinished) + '/' + count + ' 个下游节点已复验通过' : ''), 'text-xs text-amber-800'));
+        const openHandoff = el('button', '查看这次退回与旧版本', 'text-xs font-semibold text-indigo-700 hover:underline');
+        openHandoff.type = 'button';
+        openHandoff.onclick = () => {selectedTaskId = edge.to;currentTab = 'details';renderAll();};
+        inspector.append(openHandoff);
+      }
+      const editing = liveGraph && plannerLink.graphEditInfo(sel.id);
+      if (editing?.editable) {
+        const feedback = el('p', '', 'text-xs text-red-700');
+        feedback.setAttribute('role', 'status');
+        const graphButton = (label, handler) => {
+          const button = el('button', label, 'px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 text-[11px]');
+          button.type = 'button';
+          button.addEventListener('click', handler);
+          return button;
+        };
+        const change = async (operation) => {
+          actionRow.querySelectorAll('button').forEach(button => { button.disabled = true; });
+          try {
+            selectedTaskId = await plannerLink.editGraph(sel.id, operation);
+            renderAll();
+          } catch (error) {
+            feedback.textContent = error.message;
+            actionRow.querySelectorAll('button').forEach(button => { button.disabled = false; });
+          }
+        };
+        actionRow.append(graphButton('新增开发节点', () => change('add')));
+        if (editing.removable) {
+          actionRow.append(graphButton('移除开发节点', () => {
+            const affected = editing.successors.length
+              ? '\n受影响的后续任务：' + editing.successors.join('、') +
+                '。它们会改为等待此节点的前置任务。'
+              : '\n没有后续任务依赖此节点。';
+            if (confirm('从新版计划移除「' + sel.name + '」？' + affected)) change('remove');
+          }));
+        }
+        inspector.append(feedback);
+      }
 
       if (sel.status === 'in_progress' || sel.isReviewNode) {
         const reviewBtn = el('button', '🤖 打开 Agent 审查报告', 'px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-[11px] transition');
@@ -3419,12 +3538,10 @@
           renderAll();
         });
         actionRow.append(reviewBtn);
-      } else if (sel.status === 'failed') {
-        const retryBtn = el('button', liveGraph ? `🔄 重试 ${sel.id} 并恢复下游` : `🔄 重试 ${sel.id} 预约服务并恢复下游`, 'px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-semibold text-[11px] transition');
+      } else if (sel.status === 'failed' && !liveGraph) {
+        const retryBtn = el('button', `🔄 重试 ${sel.id} 预约服务并恢复下游`, 'px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-semibold text-[11px] transition');
         retryBtn.type = 'button';
-        retryBtn.disabled = liveGraph && !plannerLink.storageState().canRetrySession(sel.id);
         retryBtn.addEventListener('click', () => {
-          if (liveGraph) return plannerLink.retrySession(sel.id);
           sel.status = 'completed';
           sel.output = '预约服务提交 v1';
           const t23 = findTask('T2.3');
@@ -3453,13 +3570,14 @@
         renderAll();
       });
 
-      const detailLink = el('button', '编辑任务字段 / 审阅产物 →', 'px-2 py-1 rounded text-indigo-600 hover:underline font-medium text-[11px]');
+      const detailLink = el('button', liveGraph ? '打开这个节点的任务会话 →' : '编辑任务字段 / 审阅产物 →', 'px-2 py-1 rounded text-indigo-600 hover:underline font-medium text-[11px]');
       detailLink.type = 'button';
       detailLink.addEventListener('click', () => {
         currentTab = 'details';
         renderAll();
       });
-      actionRow.append(cycleBtn, detailLink);
+      if (!liveGraph) actionRow.append(cycleBtn);
+      actionRow.append(detailLink);
       inspector.append(actionRow);
     }
 
@@ -3857,6 +3975,10 @@
       const meta = statusMeta(sel.status);
       const panel = q('#panel-details');
       panel.replaceChildren();
+      if (live && !plannerLink.historicalPlan()) {
+        plannerLink.appendLiveDetails(panel, sel.id);
+        return;
+      }
 
       const wrap = el('div', undefined, 'max-w-4xl space-y-4 text-xs');
 
@@ -4010,7 +4132,6 @@
       wrap.append(card);
 
       if (live) {
-        plannerLink.appendLiveDetails(wrap, sel.id);
         panel.append(wrap);
         return;
       }
@@ -4257,7 +4378,17 @@
     }
 
     function switchModule(modKey, titleText) {
+      const leavingCli = activeModule === 'cli' && modKey !== 'cli';
       activeModule = modKey;
+      const url = new URL(location.href);
+      if (url.searchParams.get('view') === 'cli') url.searchParams.delete('view');
+      if (modKey === 'cli') url.searchParams.set('cli', '1');
+      else {
+        url.searchParams.delete('cli');
+        url.searchParams.delete('run');
+      }
+      if (url.href !== location.href) history.replaceState(null, '', url);
+      document.dispatchEvent(new CustomEvent('se-cli-visibility', {detail: modKey === 'cli'}));
       if (titleText) q('#page-title').textContent = titleText;
 
       document.querySelectorAll('.nav-item').forEach((n) => {
@@ -4268,6 +4399,7 @@
       });
 
       renderAll();
+      if (leavingCli) bootLocalBridges(false);
     }
 
     function renderAll() {
@@ -4281,6 +4413,17 @@
 
       const dedicatedView = q('#module-dedicated-view');
       const workbenchView = q('#workbench-split-view');
+      const cli = activeModule === 'cli';
+      document.body.classList.toggle('se-cli-active', cli);
+      q('#cli-module').classList.toggle('hidden', !cli);
+      if (cli) {
+        document.body.classList.remove('sw-active');
+        dedicatedView.classList.add('hidden');
+        workbenchView.classList.add('hidden');
+        return;
+      }
+      const liveSteward = activeModule === 'steward' && plannerLink?.isFullWorkspace;
+      document.body.classList.toggle('sw-active', Boolean(liveSteward));
 
       if (plannerLink?.render(activeModule)) return;
       if (!plannerLink) renderRightStewardSidebar();
@@ -4349,7 +4492,6 @@
       } else {
         workbenchView.classList.add('hidden');
         dedicatedView.classList.remove('hidden');
-        const liveSteward = activeModule === 'steward' && plannerLink?.isFullWorkspace;
         if (!liveSteward || dedicatedView.dataset.view !== 'steward') dedicatedView.replaceChildren();
         dedicatedView.dataset.view = activeModule;
 
@@ -4577,6 +4719,10 @@
       if (event.target === event.currentTarget) event.currentTarget.close();
     });
     q('#planner-model-mode').addEventListener('click', () => {
+      if (plannerLink?.modelRouting()) {
+        plannerLink.showModelSettings();
+        return;
+      }
       q('#info-modal-title').textContent = '切换使用模式';
       const body = q('#info-modal-body');
       body.replaceChildren();
@@ -4606,18 +4752,19 @@
       q('#info-modal').showModal();
     });
 
-    function bootLocalBridges() {
-      if (localSimulation) return;
+    function bootLocalBridges(routeOnReady = true) {
+      if (localSimulation || bridgesStarted) return;
       const proto = window.location.protocol;
       const host = window.location.hostname;
       if ((proto !== 'http:' && proto !== 'https:') || (host !== 'localhost' && host !== '127.0.0.1' && !host.startsWith('192.168.') && !host.startsWith('10.'))) {
         return;
       }
+      bridgesStarted = true;
       const stylesheet = document.createElement('link');
       stylesheet.rel = 'stylesheet';
       stylesheet.href = '/discussion.css';
       document.head.appendChild(stylesheet);
-      const scripts = ['/discussion-link.js', '/steward-link.js', '/workspace-link.js', '/planner-link.js'];
+      const scripts = ['/discussion-link.js', '/project-conversations.js', '/steward-link.js', '/workspace-link.js', '/planner-link.js'];
       const loadNext = (idx) => {
         if (idx >= scripts.length) {
           try {
@@ -4632,7 +4779,9 @@
                   currentTab = 'details';
                   switchModule('workbench', '开发流程工作台');
                 } });
-              plannerLink.open(new URLSearchParams(location.search).has('configure') ? 'model-router' : 'steward');
+              if (routeOnReady && activeModule !== 'cli') {
+                plannerLink.open(new URLSearchParams(location.search).has('configure') ? 'model-router' : 'steward');
+              }
             }
           } catch (_) {}
           return;
@@ -4647,8 +4796,13 @@
       loadNext(0);
     }
 
-    renderAll();
-    bootLocalBridges();
+    const initialQuery = new URLSearchParams(location.search);
+    if (initialQuery.has('cli') || initialQuery.get('view') === 'cli' || /^[a-f0-9]{32}$/.test(initialQuery.get('run') || '')) {
+      switchModule('cli', 'CLI 试跑记录');
+    } else {
+      renderAll();
+      bootLocalBridges();
+    }
   })();
   </script>
 </body>

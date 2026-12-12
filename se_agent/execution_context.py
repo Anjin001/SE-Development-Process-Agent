@@ -72,26 +72,54 @@ class WorkerSession:
             db.execute("INSERT OR REPLACE INTO worker_checkpoints VALUES (?,?,?,?)",
                        (self.attempt_id, slot, key, content))
             db.execute("DELETE FROM worker_checkpoints WHERE attempt_id IN (SELECT id FROM attempts"
-                       " WHERE run_id=? AND task_id=? AND number<?)",
-                       (self.run_id, active["task_id"], active["number"] - 1))
+                       " WHERE run_id=? AND task_id=? AND number<? AND number<>COALESCE(("
+                       "SELECT MAX(number) FROM attempts WHERE run_id=? AND task_id=? AND state='failed'"
+                       " AND json_extract(error,'$.code')='OUTPUT_INVALID'),?))",
+                       (self.run_id, active["task_id"], active["number"] - 1,
+                        self.run_id, active["task_id"], 0))
             self.store._emit(db, self.run_id, "worker.checkpoint_restored" if restored_from else "worker.checkpoint_saved",
                              active["task_id"], self.attempt_id,
                              {"path": path, "from_attempt": restored_from, "executor": self.executor})
 
-    def failed_source(self, output_id, path):
-        """Return a failing candidate as editing context, never as a validated result."""
+    def failed_candidates(self):
+        """Read the latest failed candidate for the same checkout, skipping transport failures."""
         with self.store._lock:
             db = self.store.db
             active = self._active(db)
-            prior = db.execute(
-                "SELECT c.content FROM attempts a JOIN worker_checkpoints c ON a.id=c.attempt_id"
-                " WHERE a.run_id=? AND a.task_id=? AND a.number=? AND a.state='failed'"
-                " AND c.slot=? AND length(c.content)<=64000 AND json_valid(a.error)"
-                " AND json_extract(a.error,'$.code')='OUTPUT_INVALID'"
-                " AND json_extract(a.error,'$.details.path')=?",
-                (self.run_id, active["task_id"], active["number"] - 1, "implement:" + output_id, path)
-            ).fetchone()
-            return prior["content"] if prior else None
+            attempts = db.execute(
+                "SELECT id,error,input_refs,checkout_commit,state FROM attempts WHERE run_id=? AND task_id=?"
+                " AND number<? ORDER BY number DESC",
+                (self.run_id, active["task_id"], active["number"]))
+            for previous in attempts:
+                if previous["state"] != "failed" or previous["input_refs"] != active["input_refs"]:
+                    return {}, {}
+                error = json.loads(previous["error"] or "{}")
+                if not resumable_error(error):
+                    break
+            else:
+                return {}, {}
+            if error.get("code") != "OUTPUT_INVALID" or previous["checkout_commit"] != active["checkout_commit"]:
+                return {}, {}
+            rows = db.execute("SELECT slot,content FROM worker_checkpoints WHERE attempt_id=?"
+                              " AND slot LIKE 'implement:%' AND length(content)<=64000", (previous["id"],))
+            return {row["slot"].partition(":")[2]:row["content"] for row in rows}, {**error, "candidate_attempt_id": previous["id"]}
+
+    def repair_started(self, candidate_attempt, note_event, paths):
+        with self.store.tx() as db:
+            active = self._active(db)
+            self.store._emit(db, self.run_id, "worker.repair_started", active["task_id"], self.attempt_id,
+                             {"candidate_attempt_id": candidate_attempt, "note_event": note_event, "paths": paths})
+
+    def record_repair_scope(self, paths):
+        with self.store.tx() as db:
+            active = self._active(db)
+            self.store._emit(db,self.run_id,"worker.repair_scope",active["task_id"],self.attempt_id,
+                             {"paths": paths})
+
+    def failed_source(self, output_id, path):
+        """Return the failing file when the previous attempt points to it."""
+        files, error = self.failed_candidates()
+        return files.get(output_id) if (error.get("details") or {}).get("path") == path else None
 
     def model_call(self, context, options, path):
         with self.store.tx() as db:

@@ -4,6 +4,7 @@ import re
 
 
 CONTRACT_PATH = "docs/api-contract.json"
+HTTP_CONTRACT_FORMAT = "se-agent-http-v1"
 _ROUTE = re.compile(r"/(?:[A-Za-z0-9_-]+|\{[A-Za-z_][A-Za-z0-9_]*\})(?:/(?:[A-Za-z0-9_-]+|\{[A-Za-z_][A-Za-z0-9_]*\}))*")
 _HANDLER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
@@ -60,8 +61,12 @@ def view_for_file(content, path):
         return content
     try:
         value = json.loads(content)
+        # Application handoffs can also contain "modules", alongside data models
+        # and cross-module conventions. Only the compact HTTP contract is sliceable.
+        if not isinstance(value, dict) or value.get("format") != HTTP_CONTRACT_FORMAT:
+            return content
         name = match[1] or match[2]
         unit = value["modules"][name]
     except (KeyError,TypeError,ValueError):
         return content
-    return json.dumps(dict(format=value["format"],modules={name:unit}),ensure_ascii=False,separators=(",",":"))
+    return json.dumps(dict(format=HTTP_CONTRACT_FORMAT,modules={name:unit}),ensure_ascii=False,separators=(",",":"))

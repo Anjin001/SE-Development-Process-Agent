@@ -1,4 +1,5 @@
 """Persisted multi-group Planning Poker rounds and the human handoff."""
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from copy import deepcopy
@@ -44,6 +45,16 @@ class DiscussionWorkflow:
         view = {k: data[k] for k in ("step", "revision", "topics", "rounds", "notes",
                                     "materials", "latest", "evaluations", "mode")}
         view["version_marks"] = data.get("version_marks", [])
+        if data["step"] == "handoff" and data["latest"] and job["project_id"]:
+            first = data["latest"]["version"]
+            versions = self.reviews.get(job["project_id"])["versions"]
+            additions = [spec for i, spec in enumerate(versions) if spec["version"] > first
+                         and (spec["status"] == "confirmed" or i == len(versions) - 1)]
+            if additions:
+                view["latest"] = _proposal(additions[-1])
+                view["version_marks"] = [*view["version_marks"], *[
+                    dict(version=spec["version"], label="修订后的方案", revised=True, status=spec["status"])
+                    for spec in additions]]
         view["branches"] = data.get("branches", [])
         view["parent"] = data.get("parent")
         # Drafts can be inspected by the human operator, while each group still gets
@@ -60,10 +71,75 @@ class DiscussionWorkflow:
                 view["active"]["deliberations"] = active.get("deliberations", {})
         return view
 
+    def room(self, job):
+        data = job.get("discussion") or {}
+        pid = job.get("project_id")
+        review = self.reviews.get(pid) if pid else None
+        versions = review["versions"] if review else []
+        tags = {item["version"]:item for item in data.get("version_marks", [])}
+        sources = review["version_sources"] if review else {}
+        in_race = job["stage"] in ("goal", "groups", "race")
+        evaluations = (review.get("evaluation_checkpoint", review["evaluations"])
+                       if review and not in_race else [])
+        return dict(drafts=list(job["drafts"].values()), evaluations=evaluations,
+                    materials=data.get("materials", {}), branches=data.get("branches", []),
+                    parent=data.get("parent"), turns=data.get("group_turns", []),
+                    revision=data.get("revision", 0), versions=[
+                        dict(id=spec["id"], version=spec["version"], status=spec["status"],
+                             round=spec["round"], label=tags.get(spec["version"], {}).get("label"),
+                             group_count=len(sources.get(spec["version"], {}).get("drafts", [])))
+                        for spec in versions])
+
+    def group_chat(self, key, payload):
+        text = _text(payload.get("text"), "消息")
+        group_id = payload.get("group_id")
+        message_id = uuid4().hex
+        with self.db.tx():
+            job = self.pipeline._read(key)
+            group = next((item for item in job["groups"] if item["id"] == group_id), None)
+            if not group:
+                raise InvalidReference("找不到指定小组。")
+            data = job.get("discussion") or _new()
+            turns = data.setdefault("group_turns", [])
+            if len(turns) >= MAX_NOTES:
+                raise InvalidState("本轮对话已达到记录上限。")
+            turns.append(dict(id=message_id, group_id=group_id, text=text, time=time(), state="pending"))
+            if job["settings"].get("discussion_mode") == "poker" and len(data["notes"]) < MAX_NOTES:
+                data["notes"].append(dict(text=text, topic_id=None, group_id=group_id, time=time(),
+                                          from_round=len(data["rounds"]) + (2 if data["active"] else 1)))
+            data["revision"] += 1
+            job["discussion"] = data
+            self.pipeline._save(job)
+            phase = job["phase"]
+            context = dict(group_id=group_id, focus=group["focus"], message=text,
+                           requirement=job["markdown"][:6000], stage=job["stage"],
+                           materials=deepcopy(data["materials"].get(group_id, {})),
+                           draft=deepcopy(job["drafts"].get(group_id)),
+                           conversation=[deepcopy(item) for item in turns if item["group_id"] == group_id][-8:])
+        agent = self.pipeline.agent() if job["settings"].get("mode") != "mock" else None
+        try:
+            result = agent("discussion_group_chat", context) if agent else None
+            answer = result.get("answer") if isinstance(result, dict) else None
+        except AgentError:
+            answer = None
+        with self.db.tx():
+            job = self.pipeline._read(key)
+            data = job.get("discussion") or {}
+            turn = next((item for item in data.get("group_turns", []) if item["id"] == message_id), None)
+            if job["phase"] == phase and turn:
+                if isinstance(answer, str) and answer.strip():
+                    turn.update(state="answered", answer=answer.strip()[:4000])
+                else:
+                    turn.update(state="saved", answer="消息已记录。小组模型暂未回复。")
+                data["revision"] += 1
+                self.pipeline._save(job)
+        return self.pipeline.public(key)
+
     def material(self, key, group, kind, value, reset=False):
         with self.db.tx():
             job = self.pipeline._read(key)
-            data = job.setdefault("discussion", _new())
+            data = job.get("discussion") or _new()
+            job["discussion"] = data
             if reset:
                 data["materials"][group] = dict(ideas=[], challenge=None)
             else:
@@ -77,7 +153,8 @@ class DiscussionWorkflow:
     def initialize(self, key, review, agent):
         with self.db.tx():
             job = self.pipeline._read(key)
-            data = job.setdefault("discussion", _new())
+            data = job.get("discussion") or _new()
+            job["discussion"] = data
             data.update(step="agenda", topics=make_topics(review["specification"], review["drafts"], review["requirement"]),
                         latest=_proposal(review["specification"]), evaluations=review["evaluations"],
                         version_marks=[dict(version=review["latest_version"], label="综合草稿")],
@@ -135,14 +212,14 @@ class DiscussionWorkflow:
                         topic["resolved"] = choices[topic["id"]]
                 pending = [t for t in pending if not t["resolved"]]
                 exhausted = bool(pending)
-            if pending and all(t["options"] and not any(o.get("needs_human") for o in t["options"]) for t in pending):
-                # The normal decisions stage can adjudicate an ordinary split.
-                # Keep the original ballots available as evidence for the steward.
-                self._current_spec(job)
-                data["step"] = "handoff"
-                job.update(status="running", stage="decisions", gate=None, error=None,
-                           activity="多数意见已整理，主理人正在比较剩余分歧")
-                return
+        if exhausted and not settings["discussion_pause"] and all(
+                t["options"] and not any(o.get("needs_human") for o in t["options"]) for t in pending):
+            # Keep the original ballots available to the decisions stage.
+            self._current_spec(job)
+            data["step"] = "handoff"
+            job.update(status="running", stage="decisions", gate=None, error=None,
+                       activity="讨论轮数已到，主理人正在处理剩余分歧")
+            return
         if exhausted and explicit:
             raise InvalidState("还有议题未收敛。请给出人工决定，或提高轮数上限后继续。")
         if exhausted or (settings["discussion_pause"] and not explicit):
@@ -259,7 +336,7 @@ class DiscussionWorkflow:
         failures = []
         with ThreadPoolExecutor(max_workers=min(len(groups), job["settings"]["race_parallel"]),
                                 thread_name_prefix="discussion-vote") as pool:
-            futures = {pool.submit(cast, group): group["id"] for group in groups}
+            futures = {pool.submit(copy_context().run, cast, group): group["id"] for group in groups}
             for result in as_completed(futures):
                 try:
                     result.result()
@@ -401,7 +478,7 @@ class DiscussionWorkflow:
         parent = data.get("parent") or {}
         if parent.get("job_id") != job["id"]:
             raise InvalidReference("请选择从当前方案开出的分支。")
-        latest = self._current_spec(job)["specification"]
+        latest = self.reviews.snapshot(self.reviews.get(job["project_id"]))["specification"]
         base = self.reviews.version(job["project_id"], latest["id"], parent["version"])
         tip = self._current_spec(branch)["specification"]
         before = {row["id"]:row for row in base["open_items"]}
@@ -422,17 +499,21 @@ class DiscussionWorkflow:
 
     def command(self, key, payload):
         action = payload.get("action")
+        if action == "group_chat":
+            return self.group_chat(key, payload)
         resume = False
         needs_review = action in ("advance", "settings", "sync_spec", "edit_topic", "add_option", "fork",
                                   "compare_branch", "merge_branch",
                                   "resolve", "reopen", "create_topic")
         with self.pipeline.review_lock if needs_review else nullcontext(), self.db.tx():
             job = self.pipeline._read(key)
-            if (job["settings"].get("discussion_mode") != "poker"
-                    or (action not in ("fork", "compare_branch") and (job["stage"] not in ("groups", "race", "evaluate", "merge", "discussion")
-                        or job["status"] in ("completed", "cancelled")))):
+            if (action not in ("fork", "compare_branch") and
+                    (job["settings"].get("discussion_mode") != "poker"
+                     or job["stage"] not in ("groups", "race", "evaluate", "merge", "discussion")
+                     or job["status"] in ("completed", "cancelled"))):
                 raise InvalidState("当前讨论已交接，请在对应方案版本上继续编辑。")
-            data = job.setdefault("discussion", _new())
+            data = job.get("discussion") or _new()
+            job["discussion"] = data
             if "expected_revision" in payload and payload["expected_revision"] != data["revision"]:
                 raise VersionConflict("讨论已更新，建议仍在输入框中。请核对后再提交。",
                                       current_revision=data["revision"])
@@ -469,16 +550,21 @@ class DiscussionWorkflow:
                                                   adopted=[deepcopy(available[id_]) for id_ in changes])
             elif action == "fork":
                 version = payload.get("version")
-                if type(version) is not int or not data["latest"]:
-                    raise InvalidReference("请先选择已经保存的方案版本。")
+                pid = job.get("project_id")
+                versions = self.reviews.get(pid)["versions"] if pid else []
+                base = next((item for item in versions if item["version"] == version), None)
+                if type(version) is not int or not base or base["selection"] == "goal":
+                    raise InvalidReference("请选择已经保存、带有小组草案的方案版本。")
                 direction = _text(payload.get("text"), "分支探索方向", 500)
-                child = self.reviews.fork_version(job["project_id"], data["latest"]["id"], version)
+                child = self.reviews.fork_version(pid, base["id"], version)
                 child_key = uuid4().hex
                 parent = dict(job_id=key, version=version)
                 branch = _new()
                 branch.update(parent=parent, step="agenda", latest=_proposal(child["specification"]),
                               topics=make_topics(child["specification"], child["drafts"], child["requirement"]),
-                              version_marks=[dict(version=1,label="分支起点")], mode=data["mode"],
+                              version_marks=[dict(version=1,label="分支起点")],
+                              mode=data["mode"] or ("model" if job["settings"].get("mode") != "mock"
+                                                    and self.pipeline.agent() else "mock"),
                               evaluations=child["evaluations"],
                               notes=[dict(text=direction,topic_id=None,group_id=None,time=time(),from_round=1)])
                 for item in child["specification"]["open_items"]:
@@ -488,7 +574,7 @@ class DiscussionWorkflow:
                     topic = make_topics({"open_items":[open_item]},child["drafts"],child["requirement"])[0]
                     topic["resolved"] = dict(text=item["resolution"], source="baseline")
                     branch["topics"].append(topic)
-                settings = dict(job["settings"], discussion_pause=True,
+                settings = dict(job["settings"], discussion_mode="poker", discussion_pause=True,
                                 gates=list(dict.fromkeys([*job["settings"]["gates"], "plan"])))
                 self.pipeline._save(dict(id=child_key, title=f"{job['title']} · 从 v{version} 探索",
                     markdown=child["requirement"]["markdown"], phase=1, created=time(), stage="discussion",

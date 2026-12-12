@@ -1,5 +1,5 @@
 /* Live Planning Poker board for the steward workflow. */
-window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, openDocument}) {
+window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, openDocument, inspector, onInspect, onClose}) {
   const root = document.createElement('section');
   root.className = 'dp-board';
   root.hidden = true;
@@ -45,8 +45,7 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
   }
 
   const header = node('header', null, 'dp-header');
-  const heading = node('div');
-  heading.append(node('h2', '方案版本'));
+  const heading = node('h2','方案版本');
   const version = node('strong', '', 'dp-version');
   const status = node('span', '', 'dp-muted');
   status.setAttribute('aria-live', 'polite');
@@ -55,17 +54,18 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
   const overall = button('给整个项目提建议', () => {
     selectedTopic = ''; targetGroup = ''; showNode('version'); suggestion.focus();
   });
-  const readLatest = button('查看方案正文 →', () => openDocument(current.project_id), true);
+  const readLatest = button('方案正文 →', () => openDocument(current.project_id), true);
   header.append(heading, badgeRow, overall, readLatest);
   const history = node('nav', null, 'dp-history');
   history.setAttribute('aria-label', '方案版本图');
   history.className = 'dp-version-map';
   const body = node('div', null, 'dp-body');
+  body.hidden = true;
   const details = node('section', null, 'dp-detail');
   details.setAttribute('aria-label', '讨论节点详情');
   const side = node('aside', null, 'dp-human');
   side.setAttribute('aria-label', '人工操作');
-  side.append(node('h3', '人工操作'));
+  side.append(node('h3', '反馈与推进'));
   const topicSelect = node('select');
   topicSelect.onchange = () => { selectedTopic = topicSelect.value; paint(true); };
   const recipient = node('select');
@@ -102,7 +102,25 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
   body.append(details, side);
   const desk = node('div', null, 'dp-desk');
   const canvas = node('section',null,'dp-canvas');
+  history.tabIndex = 0;
   const tools = node('div',null,'dp-canvas-tools');
+  tools.setAttribute('aria-label','画布缩放与定位');
+  let drag;
+  history.addEventListener('pointerdown',event=>{
+    if(event.pointerType==='touch' || event.button!==0 || event.target.closest('button'))return;
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:history.scrollLeft,top:history.scrollTop};
+    history.setPointerCapture(event.pointerId);
+    history.classList.add('dp-panning');
+  });
+  history.addEventListener('pointermove',event=>{
+    if(drag?.id!==event.pointerId)return;
+    history.scrollLeft=drag.left+drag.x-event.clientX;
+    history.scrollTop=drag.top+drag.y-event.clientY;
+  });
+  history.addEventListener('lostpointercapture',()=>{
+    drag=null;
+    history.classList.remove('dp-panning');
+  });
   let zoom=1;
   const resetZoom=button('100%',()=>scale(1));
   function scale(value) {
@@ -110,8 +128,13 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
     history.style.setProperty('--canvas-zoom',zoom);
     resetZoom.textContent=Math.round(zoom*100)+'%'; requestAnimationFrame(drawEdges);
   }
-  tools.append(button('缩小',()=>scale(zoom-.1)),resetZoom,button('放大',()=>scale(zoom+.1)));
-  canvas.append(history,tools); desk.append(canvas, body);
+  resetZoom.setAttribute('aria-label','重置缩放');
+  const findLatest=button('定位最新版',()=>{
+    history.querySelector('.dp-version-node[data-latest="true"]')?.scrollIntoView({inline:'center',block:'nearest'});
+  });
+  tools.append(button('缩小',()=>scale(zoom-.1)),resetZoom,button('放大',()=>scale(zoom+.1)),findLatest);
+  canvas.append(history,tools); desk.append(canvas);
+  (inspector || desk).append(body);
   root.append(header, desk);
 
   function showNode(key, round = 0) {
@@ -121,18 +144,20 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
     selectedVersion = null;
     comparison = null;
     paint(true);
+    onInspect?.();
   }
 
-  async function showVersion(mark, tab='exchange') {
+  async function showVersion(mark, tab='exchange', round=0) {
     const job = current;
     expanded = true;
     comparison = null;
     selectedVersion = mark;
     selectedNode = tab;
-    selectedRound = 0;
+    selectedRound = round;
     historical = null;
     versionError = '';
     paint(true);
+    onInspect?.();
     try {
       const value = await loadVersion(job.project_id, job.discussion.latest.id, mark.version);
       if (current?.id === job.id && selectedVersion === mark) historical = value;
@@ -554,7 +579,7 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
   function paint(force = false) {
     const data = current?.discussion;
     root.hidden = !data;
-    if (!data) return;
+    if (!data) {body.hidden = true; return;}
     const fingerprint = JSON.stringify([current.id,current.stage,current.status,current.settings.discussion_rounds,
       current.settings.discussion_pause,current.groups,data]);
     if (!force && shown === fingerprint) return;
@@ -574,21 +599,41 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
     const cards = [...versions.values()].sort((a,b)=>a.version-b.version);
     for (const entry of cards) {
       const isLatest = entry.version === data.latest?.version;
-      const item = button('', () => isLatest ? showNode('exchange') : showVersion(entry));
+      const detailTab = entry.revised ? 'diff' : 'exchange';
+      const item = button('', () => isLatest ? showNode(detailTab) : showVersion(entry, detailTab));
       item.className = 'dp-version-node';
       const settled = data.rounds.filter(r=>r.version===entry.version && r.based_on!==r.version)
         .flatMap(r=>r.results.filter(result=>result.agreed));
       const title = entry.adopted?.[0]?.branch || settled[0]?.options.find(o=>o.id===settled[0].selected)?.text || entry.label;
       item.title = title;
-      item.append(node('small','v' + entry.version), node('strong',title),
-        node('span', isLatest ? current.activity || '当前方案' : '查看这一版', 'dp-muted'));
+      const meta = node('span',null,'dp-node-meta');
+      meta.append(node('small','v' + entry.version));
+      if(isLatest) meta.append(node('span','最新版','dp-latest'));
+      item.append(meta, node('strong',title),
+        node('span', entry.status === 'confirmed' ? '已确认' : entry.revised ? '等待确认' :
+          entry.adopted?.length ? '已采纳分支决定' : '查看讨论与改动', 'dp-muted'));
       item.setAttribute('aria-pressed', String(expanded && (selectedVersion?.version ?? data.latest?.version) === entry.version));
       const lane = node('div', null, 'dp-version-lane');
       item.dataset.version = entry.version;
-      const avatars = node('span',null,'dp-avatars');
-      for (const g of current.groups) avatars.append(node('i',g.id));
-      item.append(avatars);
+      item.dataset.latest = String(isLatest);
+      if(!entry.revised && current.groups.length){
+        const avatars = node('span',null,'dp-avatars');
+        avatars.setAttribute('aria-label','参与小组');
+        for (const g of current.groups) avatars.append(node('i',g.id));
+        item.append(avatars);
+      }
       lane.append(item);
+      const completedRounds=data.rounds.filter(round=>round.version===entry.version);
+      if(completedRounds.length){
+        const checkpoints=node('div',null,'dp-round-checkpoints');
+        for(const round of completedRounds){
+          const checkpoint=button('第 '+round.number+' 轮',()=>isLatest
+            ? showNode('exchange',round.number) : showVersion(entry,'exchange',round.number));
+          checkpoint.setAttribute('aria-label','查看方案 v'+entry.version+' 的第 '+round.number+' 轮讨论');
+          checkpoints.append(checkpoint);
+        }
+        lane.append(checkpoints);
+      }
       for (const branch of (data.branches || []).filter(row=>row.version === entry.version)) {
         const link = button('分支 · ' + branch.title, () => openJob(branch.job_id));
         link.dataset.branch = branch.job_id; link.classList.add('dp-fork-node'); lane.append(link);
@@ -604,15 +649,24 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
       working.className = 'dp-version-node';
       nodes.append(working);
     }
+    findLatest.hidden = !cards.length;
     history.replaceChildren(nodes);
-    body.hidden = !expanded; desk.classList.toggle('dp-inspecting',expanded);
+    body.hidden = !expanded;
+    if(!inspector) desk.classList.toggle('dp-inspecting',expanded);
     requestAnimationFrame(drawEdges);
     const visibleResults = selectedVersion ? [] : data.active?.results || data.rounds.at(-1)?.results || [];
     const caption = selectedVersion ? '方案 v' + selectedVersion.version : data.latest ? '方案 v' + data.latest.version : '赛马出案';
-    const close = button('收起版本', () => {expanded = false; paint(true);});
+    const close = button('关闭详情', () => {
+      const number=selectedVersion?.version ?? data.latest?.version;
+      expanded=false;
+      paint(true);
+      onClose?.();
+      [...history.querySelectorAll('button')].find(item=>item.dataset.version===String(number))?.focus();
+    });
     const nav = node('div', null, 'dp-tabs');
     const choose = key => () => {
       selectedNode = key; selectedRound = 0; paint(true);
+      details.querySelector('.dp-tabs [aria-pressed=true]')?.focus({preventScroll:true});
     };
     for (const [key,label] of [['source','小组方案'],['exchange','组间讨论'],['diff','版本差异'],['version','完整方案'],['agenda','议题']]) {
       if (selectedVersion && key === 'agenda') continue;
@@ -623,8 +677,10 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
     for (const item of visibleRounds) roundPicker.append(button('第 ' + item.number + ' 轮', () => {
       selectedRound = item.number; selectedNode = 'exchange'; paint(true);
     }));
-    const detailHead = node('div',null,'dp-inspector-head'); detailHead.append(node('h3',caption),close);
-    if (data.latest) detailHead.append(button('阅读此版本', () => openDocument(current.project_id,selectedVersion?.version ?? data.latest.version)));
+    const detailHead = node('div',null,'dp-inspector-head');
+    const detailTitle = node('h3',caption);
+    detailTitle.tabIndex = -1;
+    detailHead.append(detailTitle,close);
     details.replaceChildren(detailHead, nav, roundPicker);
     if (focus === 'source') details.append(sourcePanel(data));
     else if (focus === 'agenda') details.append(agendaPanel(data));
@@ -674,8 +730,9 @@ window.createDiscussionLink = function ({submit, pause, loadVersion, openJob, op
     side.hidden = !!selectedVersion;
   }
 
-  return {root, render(job) {
+  return {root, inspect(tab='exchange'){if(current?.discussion) showNode(tab);}, render(job) {
     if (current?.id !== job?.id) {
+      if(expanded) onClose?.();
       snapshots.clear();
       selectedNode = ''; selectedRound = 0; selectedTopic = ''; selectedVersion = null; shown = null;
       expanded = false; targetGroup = '';

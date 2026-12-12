@@ -76,14 +76,190 @@ def export_plan(plan, directory):
     return {'workflow': str(destination / 'workflow.json'), 'tasks': str(destination / 'task.md')}
 
 
-def render_plan_markdown(snapshot):
-    import json
-    lines = ['# 任务计划', '', f"计划：{snapshot['id']}@{snapshot['version']}",
-             f"规格：{snapshot['spec_ref']['id']}@{snapshot['spec_ref']['version']}",
-             f"基线：{snapshot['base_commit']}", f"并发：{snapshot['max_parallel']}", '']
-    for t in snapshot['tasks']:
-        lines.extend([f"## {t['id']} · {t['title']}", ''])
-        for key, value in t.items():
-            lines.extend([f"- {key}: {json.dumps(value, ensure_ascii=False)}"])
-        lines.append('')
-    return '\n'.join(lines).rstrip()+'\n'
+_PHASE_LABELS = {
+    "planning": "准备与交接", "development": "功能开发", "integration": "集成",
+    "verification": "独立验收", "documentation": "交付说明",
+}
+
+
+def _task_description(task):
+    """Read legacy free-form conditions as sections and keep unlabelled text intact."""
+    text = task.get("completion_condition", "").strip()
+    labels = re.compile(r"(职责|本次范围|本轮范围|验收条件|验收|测试用例|测试场景)[：:]")
+    sections = {"scope": [], "acceptance": [], "tests": []}
+    keys = {"职责":"scope", "本次范围":"scope", "本轮范围":"scope",
+            "验收条件":"acceptance", "验收":"acceptance", "测试用例":"tests", "测试场景":"tests"}
+    key, offset = "acceptance", 0
+    for match in labels.finditer(text):
+        if part := text[offset:match.start()].strip(" 。；\n"):
+            sections[key].append(part)
+        key, offset = keys[match[1]], match.end()
+    if part := text[offset:].strip(" 。；\n"):
+        sections[key].append(part)
+    return sections
+
+
+def _task_paths(task):
+    return [item.get("path") for item in task.get("outputs", []) if item.get("path")]
+
+
+def _task_stack(task):
+    paths = _task_paths(task)
+    if any(path.endswith((".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx")) for path in paths):
+        return "node"
+    if any(path.endswith(".py") for path in paths):
+        return "python"
+    return "generic"
+
+
+def _acceptance_commands(task):
+    from .candidate_checks import test_paths
+    commands = []
+    for path in test_paths(task.get("outputs", [])):
+        name = path.rsplit("/", 1)[-1]
+        parent = path.rsplit("/", 1)[0] if "/" in path else "tests"
+        if path.endswith(".py"):
+            commands.append(f"python -m unittest discover -s {parent} -p {name}")
+        else:
+            commands.append(f"node --test {path}")
+    stack = _task_stack(task)
+    if not commands and stack == "node":
+        commands.append("npm test")
+    return list(dict.fromkeys(commands))
+
+
+def _setup_commands(task):
+    paths = _task_paths(task)
+    stack = _task_stack(task)
+    if stack == "node":
+        return ["npm ci" if any(path.endswith("package-lock.json") for path in paths) else "npm install"]
+    if stack == "python":
+        if any(path.endswith("requirements.txt") for path in paths):
+            return ["python -m pip install -r requirements.txt"]
+        return ["python -m pip install -e ."]
+    return []
+
+
+def _fixture_paths(task):
+    return [path for path in _task_paths(task)
+            if any(part in {"fixtures", "testdata", "test_data"} for part in path.split("/"))]
+
+
+def _run_steps_text(task):
+    stack = _task_stack(task)
+    setup = _setup_commands(task)
+    commands = _acceptance_commands(task)
+    steps = []
+    if setup:
+        steps.append("准备依赖：" + "；".join(f"`{command}`" for command in setup))
+    else:
+        steps.append("准备依赖：按任务说明安装当前技术栈依赖。")
+    if commands:
+        steps.append("运行验收：" + "；".join(f"`{command}`" for command in commands))
+        steps.append("预期：命令退出码为 0，测试输出包含通过/OK，且验收条件逐条成立。")
+    else:
+        steps.append("按验收条件逐条操作，记录实际输入、输出和截图。")
+        steps.append("预期：每条验收条件都能观察到对应结果，失败时保留日志并修正后重跑。")
+    if stack == "node":
+        steps.append("如需启动真实入口，使用 `npm start`，再访问任务约定的本地地址。")
+    elif stack == "python":
+        steps.append("如需启动真实入口，使用任务约定的 `python ...` 命令，再检查实际输出。")
+    steps.append("把命令输出、测试数据和关键截图留在任务记录中，供复核节点核对。")
+    return steps
+
+
+def render_plan_markdown(snapshot, requirements=()):
+    from .candidate_checks import test_paths
+    from .schedule import schedule_plan
+
+    tasks = snapshot["tasks"]
+    titles = {task["id"]: task["title"] for task in tasks}
+    requirement_titles = {item["id"]: item["title"] for item in requirements}
+    lines = ["# 任务计划", "", f"计划 {snapshot['id']} v{snapshot['version']} · 最多同时执行 {snapshot['max_parallel']} 项任务", ""]
+    schedule = schedule_plan(snapshot) if tasks else None
+    if schedule:
+        concurrent = []
+        for start in sorted({row["early_start_seconds"] for row in schedule}):
+            batch = tuple(row["task_id"] for row in schedule
+                          if row["early_start_seconds"] <= start < row["early_finish_seconds"])
+            if len(batch) > 1 and batch not in concurrent:
+                concurrent.append(batch)
+        if concurrent:
+            lines.extend(["## 预计并行", ""])
+            lines.extend("- " + "、".join(f"{key} {titles[key]}" for key in group) for group in concurrent)
+            lines.append("")
+        else:
+            lines.extend(["当前排期逐项执行。各任务的直接前置见下方。", ""])
+
+    for phase in dict.fromkeys(task.get("phase") for task in tasks):
+        lines.extend([f"## {_PHASE_LABELS.get(phase, '其他阶段')}", ""])
+        for task in (item for item in tasks if item.get("phase") == phase):
+            lines.extend([f"### {task['id']} · {task['title']}", ""])
+            sections = _task_description(task)
+            refs = "、".join(f"{requirement_titles[ref]}（{ref}）" if ref in requirement_titles else ref
+                            for ref in task.get("requirement_ids", []))
+            lines.append(f"- **需求**  {refs or task['title']}")
+            detail = []
+            for scope in sections["scope"]:
+                if len(scope) > 140:
+                    summary = re.split(r"(?<=[。；])", scope, maxsplit=1)[0]
+                    lines.append(f"  - {summary}" if len(summary) <= 140 else f"  - {task['title']}。")
+                    detail.append(scope)
+                else:
+                    lines.append(f"  - {scope}")
+            if task.get("depends_on"):
+                lines.append("- **前置任务**  " + "、".join(f"{key} {titles[key]}" for key in task["depends_on"]))
+            lines.append("- **验收条件**")
+            scenarios = list(sections["tests"])
+            for section in sections["acceptance"]:
+                for item in re.split(r"[；\n]+", section):
+                    item = item.strip()
+                    if not item:
+                        continue
+                    if re.match(r"(?:用|运行|复跑|编写|执行|保留).{0,28}(?:测试|用例|unittest|pytest|node:test)", item):
+                        scenarios.append(item)
+                    else:
+                        lines.append(f"  - {item}")
+            lines.append("- **测试用例**")
+            lines.extend(f"  - {scenario}" for scenario in scenarios)
+            paths = test_paths(task.get("outputs", []))
+            if paths:
+                lines.append("  - 计划运行 " + "、".join(f"`{path}`" for path in paths))
+                lines.append("  - 在操作台启动此任务。运行日志会列出实际命令、测试输出和通过状态。")
+                fixtures = [item["path"] for item in task.get("outputs", [])
+                            if item.get("path") and any(part in {"fixtures", "testdata", "test_data"}
+                                                       for part in item["path"].split("/"))]
+                if fixtures:
+                    lines.append("  - 测试数据 " + "、".join(f"`{path}`" for path in fixtures))
+                else:
+                    lines.append("  - 当前计划未登记独立测试数据。打开上述用例查看内置样例及其引用。")
+                if task.get("phase") == "verification" and any(
+                        (item.get("validation") or {}).get("windows_exe") for item in task.get("outputs", [])):
+                    lines.append("  - 工作台先构建 Windows EXE，再把该次构建的路径传入验收测试。")
+                lines.append("  - 核对用例实际执行、退出码为 0，并检查本任务列出的验收条件。")
+            elif not scenarios:
+                lines.append("  - 本任务未单列自动测试。按验收条件核对。")
+            commands = _acceptance_commands(task)
+            fixtures = _fixture_paths(task)
+            lines.append("- **验收命令**")
+            if commands:
+                lines.extend(f"  - `{command}`" for command in commands)
+            else:
+                lines.append("  - 本任务没有独立测试命令；按下面的验收条件逐条执行并记录证据。")
+            lines.append("- **测试数据**")
+            if fixtures:
+                lines.extend(f"  - `{path}`" for path in fixtures)
+            elif commands:
+                lines.append("  - 未单列数据文件；使用上面用例内置的样例或任务说明中的输入，执行时核对具体数值。")
+            else:
+                lines.append("  - 未单列数据文件；按验收条件准备最小输入，并记录在任务记录中。")
+            lines.append("- **操作步骤**")
+            lines.extend(f"  {number}. {step}" for number, step in enumerate(_run_steps_text(task), 1))
+            lines.append("- **工具权限**")
+            lines.append("  - 可读写当前工作区、运行 shell 命令、访问网络并使用 Docker；Agent 可自行安装依赖。")
+            if task.get("phase") == "integration":
+                lines.append("  - 在合并后的工作区复跑上游单测，核对日志中的回归结果。")
+            lines.append("")
+            if detail:
+                lines.extend(["<details>", "<summary>原任务补充说明</summary>", "", *detail, "", "</details>", ""])
+    return "\n".join(lines).rstrip() + "\n"

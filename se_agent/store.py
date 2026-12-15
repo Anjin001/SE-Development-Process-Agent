@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .decision_readiness import require_ready_decisions
 from .contracts import (Conflict, DomainError, InvalidOutput, InvalidReference, InvalidState,
                         NotFound, StaleAttempt, VersionConflict)
 from .gitcheck import GIT_METADATA_TIMEOUT
@@ -184,6 +185,8 @@ class Store:
                 "spec_ref": {"id": spec["id"], "version": spec["version"]},
                 "base_commit": base_commit, "max_parallel": max_parallel,
                 "tasks": tasks}
+        require_ready_decisions(spec)
+        self._require_saved_rules(project_id, spec["version"])
         validate_plan(plan, self._spec_payload(project_id, spec))
         with self.tx() as db:
             self._insert_plan(db, project_id, plan)
@@ -258,6 +261,12 @@ class Store:
                               " WHERE project_id=? AND id=?", (project_id, plan_id)).fetchone()
         return row["last"] + 1
 
+    def _require_saved_rules(self, project_id, version):
+        rows = self.db.execute(
+            "SELECT id,scope,choice FROM spec_decisions WHERE project_id=? AND spec_version=?",
+            (project_id, version)).fetchall()
+        require_ready_decisions(dict(version=version, decisions=[dict(row) for row in rows]))
+
     def _spec_payload(self, project_id, spec):
         """The bound specification as validate_plan sees it."""
         if "decisions" in spec:
@@ -313,6 +322,7 @@ class Store:
                                  (project_id,)).fetchone()
         if active:
             raise InvalidState("同一项目已有活动运行", run_id=active["id"])
+        self._require_saved_rules(project_id, plan["spec_version"])
         tasks = self.plan_tasks(project_id, plan_id, plan_version)
         pending = set(self.open_items(project_id, plan["spec_version"]))
         now = _stamp(self.now())

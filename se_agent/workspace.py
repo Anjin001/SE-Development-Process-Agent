@@ -19,7 +19,8 @@ from uuid import uuid4
 
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound, VersionConflict
 from .planner import decompose_tasks
-from .team_plan import fallback_modules, profile_support_issue, project_profile, required_desktop_outputs
+from .team_plan import fallback_modules, profile_support_issue, project_profile, required_desktop_outputs, static_page_assets
+from .project_profile import planning_profile_requirement, static_plan_conflict
 from .linux_bwrap_contract import active as linux_qa_active, render_plan_markdown, team_tasks
 from .synthesis_preview import PreviewError, PreviewStore
 from .worker import Worker, build_worker
@@ -100,7 +101,7 @@ class ProjectReviews(PreviewStore):
     def clarification_change(self, project_id, job_id, action, payload):
         """The owning steward is the only writer while human answers are pending."""
         project = self.get(project_id)
-        if project.get("clarification_job") != job_id or action not in ("save", "confirm"):
+        if project.get("clarification_job") != job_id or action not in ("save", "confirm", "publish-intake", "finish-intake"):
             raise InvalidState("当前项目不接受这次澄清写入。")
         if action == "confirm" and (not project["versions"][-1]["open_items"] or any(
                 item["resolution"] is None for item in project["versions"][-1]["open_items"])):
@@ -108,8 +109,21 @@ class ProjectReviews(PreviewStore):
         original = deepcopy(project)
         try:
             with self.database.tx():
-                result = self._change(project_id, action, payload, None, "human")
-                if action == "confirm":
+                if action == "finish-intake":
+                    spec = project["versions"][-1]
+                    if (not project.get("goal_only") or project["drafts"] or spec["status"] != "draft"
+                            or payload.get("expected_version") != spec["version"]
+                            or any(item["resolution"] is None for item in spec["open_items"])):
+                        raise InvalidState("前置答复仍未核对；不能开始方案讨论。")
+                    project["intake_answers"] = [dict(question=item["question"], answer=item["resolution"],
+                                                     requirement_ids=item["affected_requirement_ids"])
+                                                 for item in spec["open_items"]]
+                    project["goal_only"] = False
+                    result = self.snapshot(project)
+                else:
+                    result = self._change(project_id, "publish-goal" if action == "publish-intake" else action,
+                                          payload, None, "steward" if action == "publish-intake" else "human")
+                if action in ("confirm", "finish-intake"):
                     project.pop("clarification_job", None)
                     self._persist(project_id)
             return result
@@ -173,7 +187,7 @@ class ProjectPlans:
         return dict(result,review_id=project_id,
                     task_markdown=render_plan_markdown(result["plan"],requirement_items))
 
-    def generate(self, review, version):
+    def generate(self, review, version, *, profile_requirement=None):
         spec = review["specification"]
         if type(version) is not int or not spec or spec["status"] != "confirmed" or spec["version"] != version:
             raise PreviewError("INVALID_STATE", "请先确认当前综合方案。")
@@ -182,12 +196,13 @@ class ProjectPlans:
             latest = self.latest(project_id)
             ref = {"id": spec["id"], "version": version}
             requirement = review["requirement"]
+            stack_issue = profile_support_issue(requirement)
+            if profile_requirement is None:
+                profile_requirement = (planning_profile_requirement(requirement, spec)
+                                       if not stack_issue else requirement)
             if latest and latest["plan"]["spec_ref"] == ref:
-                from .project_profile import static_site
-                stale_static = static_site(requirement) and any(
-                    path.startswith(("app/", "web/")) or path.endswith((".py", ".sql"))
-                    for task in latest["plan"].get("tasks", [])
-                    for path in task.get("write_paths", []))
+                stale_static = static_plan_conflict(profile_requirement, latest["plan"]["tasks"],
+                                                   assets=static_page_assets(profile_requirement))
                 if not stale_static:
                     return latest
             db.execute("INSERT OR IGNORE INTO requirements VALUES (?,?,?,?)",
@@ -205,15 +220,23 @@ class ProjectPlans:
                 self.database.save_spec(project_id, adapted)
             modules = fallback_modules(requirement["items"])
             # A single input paragraph can describe several independent product behaviours.
-            if not profile_support_issue(requirement) and (
-                    project_profile(requirement) != "generic" or len(requirement["items"]) == 1 and len(modules) > 1):
-                tasks = team_tasks(review,modules)
+            if not stack_issue and (
+                    project_profile(profile_requirement) != "generic" or len(requirement["items"]) == 1 and len(modules) > 1):
+                tasks = team_tasks(review,modules,profile_requirement=profile_requirement)
             else:
                 tasks = decompose_tasks(dict(spec, requirement_items=requirement["items"]))
             verifier = self.database.verifier_for(project_id)
             baseline = (verifier.head() or None) if verifier else None
             plan = self.database.create_plan(project_id, adapted, baseline, 2, tasks)
             return self.response(project_id, plan["id"], plan["version"])
+
+    def require_compatible_tasks(self, review, tasks, *, profile_requirement=None):
+        if profile_requirement is None:
+            profile_requirement = planning_profile_requirement(review["requirement"], review["specification"])
+        problem = static_plan_conflict(profile_requirement, tasks, assets=static_page_assets(profile_requirement))
+        if problem:
+            raise InvalidState(problem + " 请按当前确认的离线规格重新编排。",
+                               failure_code="STATIC_REPLAN_REQUIRED")
 
     def save(self, review, expected_version, tasks, max_parallel=None, *, preserve_scope=True):
         latest = self.latest(review["id"])

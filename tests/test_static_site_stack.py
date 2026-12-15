@@ -95,6 +95,32 @@ class OfflineStaticModulePlanTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in tasks if "index.html" in t["write_paths"]],["T1"])
         self.assertIn("拒绝指数写法并清空旧结果",tasks[0]["completion_condition"])
         self.assertIn("严格数值校验",tasks[1]["completion_condition"])
+        verification=tasks[1]["completion_condition"]
+        self.assertIn("node:vm",verification)
+        self.assertIn("两个独立页面上下文必须复用同一存储替身",verification)
+        self.assertIn("不新增 package.json",verification)
+        self.assertIn("不是实际浏览器证据",verification)
+        self.assertEqual(tasks[1]["write_paths"],["tests/site.test.mjs"])
+        self.assertIn("并非 T1 的交付物",tasks[0]["completion_condition"])
+
+    def test_review_boundary_does_not_allow_ungrounded_rejection(self):
+        from se_agent.artifact_review import ReviewEvidenceError, review_candidate
+        task={"id":"T1","requirement_ids":["REQ-01"]}
+        evidence=[{"paths":["index.html"],"files":[{"path":"index.html","excerpt":"<title>借阅</title>"}]}]
+        boundary={"current_task":"T1","verification_tasks":["T2"]}
+        seen=[]
+        def bad(stage,c):
+            seen.append(c)
+            return {"approved":False,"reason":"缺少直接引文","findings":[
+                {"requirement_id":"REQ-01","path":"index.html","observed":"不存在的引文","expected":"核对输入"}]}
+        with self.assertRaises(ReviewEvidenceError):
+            review_candidate(bad,task,evidence,[],validation_boundary=boundary)
+        self.assertEqual(len(seen),2)
+        self.assertEqual(seen[0]["validation_boundary"],boundary)
+        def grounded(stage,c):
+            return {"approved":False,"reason":"源码存在可核对问题","findings":[
+                {"requirement_id":"REQ-01","path":"index.html","observed":"<title>借阅</title>","expected":"规格要求另一标题"}]}
+        self.assertEqual(review_candidate(grounded,task,evidence,[],validation_boundary=boundary)[0],"reject")
 
 
 class ExplicitStaticPageRoutingTest(unittest.TestCase):

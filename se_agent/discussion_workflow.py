@@ -9,6 +9,7 @@ from uuid import uuid4
 from .agent_client import AgentError
 from .contracts import InvalidReference, InvalidState, VersionConflict
 from .limits import MODEL_TIMEOUT_SECONDS
+from .decision_readiness import unresolved_rule
 from .planning_poker import (CARDS, MAX_OPTIONS, TOPICS_PER_CALL, checked_ballot, checked_recommendations,
                              compare, make_topics, offline_ballot, specification_update)
 from .synthesis import _cancellation_suggestion
@@ -201,7 +202,8 @@ class DiscussionWorkflow:
                 votes = row["votes"]
                 ranked = sorted(((sum(v["option_id"] == opt["id"] for v in votes), opt)
                                  for opt in topic["options"]), key=lambda pair:pair[0], reverse=True)
-                if ranked and ranked[0][0] > len(votes)/2 and not ranked[0][1].get("needs_human"):
+                if (ranked and ranked[0][0] > len(votes)/2 and not ranked[0][1].get("needs_human")
+                        and not unresolved_rule(ranked[0][1]["text"])):
                     count, option = ranked[0]
                     choices[topic["id"]] = dict(**option, reason=f"讨论轮数已到，主理人采用 {count}/{len(votes)} 组支持的做法；工作量估算保留各组原牌。")
             if choices:
@@ -425,6 +427,10 @@ class DiscussionWorkflow:
                 id_ = row["id"]
                 if row["agreed"]:
                     option = next(o for o in row["options"] if o["id"] == row["selected"])
+                    if unresolved_rule(option["text"]):
+                        # Persisted in-flight rounds may predate candidate filtering.
+                        row.update(agreed=False, selected=None, finding="候选做法仍需澄清，不能作为规则。")
+                        continue
                     choices[id_] = dict(**option, reason=f"第 {active['number']} 轮 · {row['finding']} "
                                         + "；".join(f"{v['group_id']} 组：{v['reason']}" for v in row["votes"])[:700])
                     current_topics[id_]["resolved"] = choices[id_]

@@ -187,6 +187,116 @@ def static_site(requirement):
         r"file://|无服务端|不需要服务端|static (?:site|website|page)", text)))
 
 
+# Apply this inference only to an explicitly chosen delivery form in the
+# confirmed specification.  Do not treat the raw brief, reviewer feedback,
+# rationales, or quoted examples as a confirmed offline contract.
+_LOCAL_HTML_SCOPES = {"交付形态", "交付形式", "交付方式", "产品入口"}
+_SINGLE_HTML_PRODUCT = re.compile(
+    r"(?:双击(?:打开)?\s*(?:交付的|最终的|本地的)?|"
+    r"(?:交付|输出|提供)\s*(?:成|为)?|(?:产物|交付物|入口)(?:仅|只)?(?:是|为|[:：]))\s*"
+    r"(?:(?:单个|一个|单一|唯一|单文件)\s*(?:(?:本地|离线|静态)\s*)*"
+    r"(?:html(?:\s*(?:文件|网页|页面))?|网页文件|网页|index\.html\b)"
+    r"|index\.html\b)", re.I)
+_SERVER_DEP = (
+    r"(?:服务器|服务端|后端(?:服务|接口)?|微服务|"
+    r"https?\s*(?:服务(?:器)?|接口)|(?:rest(?:ful)?\s*)?(?<![a-z0-9_])api(?![a-z0-9_])|"
+    r"(?:启动|运行|部署|搭建|提供)\s*(?:本机|本地|远程)?\s*服务|监听\s*(?:端口|port\b))")
+_SHARED_DEP = (
+    r"(?:云(?:端|服务|数据库)|远程(?:数据库|存储)|"
+    r"(?:多台(?:电脑|设备)|不同(?:电脑|设备)|跨(?:设备|浏览器)|多人)"
+    r"[^。；;，,\n]{0,18}?(?:共享|同步|(?:看|访问)到(?:同一份|相同的?)))")
+_DEP = rf"(?:{_SERVER_DEP}|{_SHARED_DEP})"
+_DEP_ITEM = (rf"(?:(?:本机|本地|远程|外部|额外|任何)\s*)*"
+             rf"(?:{_DEP}|服务|端口|port\b|安装(?:依赖)?|联网|网络|外链|账号(?:注册|登录)?|用户登录|身份认证|登录)")
+_EXCLUDED_DEP = re.compile(
+    r"(?:无需|无须|不必|不要|禁止|没有|无|不(?:再)?(?:需要|用|使用|依赖|启动|"
+    r"运行|部署|连接|访问|调用|提供|监听|联网))\s*"
+    rf"{_DEP_ITEM}(?:\s*(?:、|或|和|以及|及)\s*{_DEP_ITEM})*", re.I)
+_ASSERTED_DEP = re.compile(_DEP, re.I)
+
+
+def _contract_text(value):
+    text = re.sub(r'(?ms)^[ \t]*[~\x60]{3}.*?^[ \t]*[~\x60]{3}[^\n]*', ' ', value or '')
+    text = re.sub(r'(?m)^[ \t]*>[^\n]*', ' ', text)
+    text = re.sub(r'“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|"[^"\n]*"', ' ', text)
+    text = re.sub(r'\x60(index\.html|file://|localstorage|indexeddb)\x60', r'\1', text, flags=re.I)
+    text = re.sub(r'\x60[^\x60\n]*\x60', ' ', text)
+    return re.sub(r'\b(?:web storage|localstorage|indexeddb|dom|file)\s+api\b', '浏览器内置接口', text,
+                  flags=re.I)
+
+
+def planning_profile_requirement(requirement, specification, *, interface=None):
+    """Choose a planning-only single-file contract from accepted delivery evidence."""
+    if interface:
+        return {"markdown": interface}
+    if specification.get("status") != "confirmed" or project_profile(requirement) not in ("web", "generic"):
+        return requirement
+    decisions = specification.get("decisions", ())
+    raw = _contract_text(_text(requirement))
+    choices = [_contract_text(d.get("choice")) for d in decisions]
+    if any(_ASSERTED_DEP.search(_EXCLUDED_DEP.sub(' ', value)) for value in (raw, *choices)):
+        return requirement
+    for decision, choice in zip(decisions, choices):
+        if (decision.get("scope") or "").strip() not in _LOCAL_HTML_SCOPES:
+            continue
+        for match in _SINGLE_HTML_PRODUCT.finditer(choice):
+            prefix = re.split(r"[。；;！？!?\n]", choice[:match.start()])[-1]
+            if re.search(r"例如|比如|示例|备选|假设|待确认|仅供参考|(?:不|禁止|不要|而非)\s*$", prefix):
+                continue
+            if any(re.search(_SERVER_DEP, m.group(), re.I) for m in _EXCLUDED_DEP.finditer(choice)):
+                return {"markdown": "交付离线单文件 HTML 网页 index.html。"
+                                    "在浏览器中直接双击通过 file:// 打开，不启动服务、不联网。"}
+    return requirement
+
+
+def static_plan_conflict(profile_requirement, tasks, *, assets=(), require_file_browser=False):
+    """Validate the persisted task shape, not just the reviewer's prose."""
+    if not static_site(profile_requirement):
+        return ""
+    entry = assets[0].casefold() if assets else None
+    writes = set()
+    owners, verifiers = [], []
+    file_scenario, node_test = "tests/file-browser.json", "tests/site.test.mjs"
+
+    def normalized(path):
+        return path.replace("\\", "/").casefold()
+
+    for task in tasks:
+        declared = {normalized(p) for p in task.get("write_paths") or ()}
+        outputs = set()
+        for output in task.get("outputs") or ():
+            if output.get("path"):
+                outputs.add(normalized(output["path"]))
+            if "web_health" in (output.get("validation") or {}).get("checks", ()):
+                return "任务登记了 HTTP 服务健康检查，与离线网页交付不一致。"
+        paths = declared | outputs
+        writes.update(paths)
+        if entry in paths:
+            owners.append((task, entry in declared & outputs))
+        if file_scenario in paths:
+            verifiers.append((task, {file_scenario, node_test} <= declared & outputs))
+        condition = task.get("completion_condition") or ""
+        positive = _EXCLUDED_DEP.sub(' ', condition)
+        if re.search(r"\bpython(?:3)?\s+-m\s+app\.main\b|以?启动服务(?:器)?[，,。；;\s]|"
+                     r"监听(?:环境变量\s*)?port\b|\bget\s+/health\b", positive, re.I):
+            return "任务仍以 HTTP 服务作为产品入口，与离线网页交付不一致。"
+    backend = next((p for p in sorted(writes) if p.startswith(("app/", "server/", "backend/"))
+                    or p.endswith((".py", ".sql")) or p in ("docs/api-contract.json", "tests/browser.json")), None)
+    if backend:
+        return f"任务含离线网页不应生成的服务端产物：{backend}。"
+    if entry == "index.html" and any(p.startswith("web/") or (
+            p != entry and not p.startswith("tests/") and p.endswith((".html", ".css", ".js", ".mjs")))
+            for p in writes):
+        return "任务仍包含额外页面、样式或脚本，与单文件入口 index.html 不一致。"
+    if entry and (len(owners) != 1 or not owners[0][1]):
+        return f"离线入口 {entry} 必须由唯一任务同时登记到写入路径与产物。"
+    if require_file_browser and (len(owners) != 1 or owners[0][0].get("phase") != "development" or
+            len(verifiers) != 1 or not verifiers[0][1] or verifiers[0][0].get("phase") != "verification" or
+            owners[0][0].get("id") not in (verifiers[0][0].get("depends_on") or ())):
+        return "缺少同版 file:// 浏览器验收：唯一验收任务必须直接依赖页面开发，并登记场景与 Node 测试。"
+    return ""
+
+
 def profile_support_issue(requirement):
     """Identify explicit required stacks that the built-in generators cannot deliver."""
     text = _text(requirement)

@@ -253,11 +253,16 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
                  "development", "develop", requirements, [], git(*assets), 600,
                  (f"以 {page} 为唯一产品入口，HTML 内联 CSS 和 JS；保存后双击通过 file:// 打开，"
                   "不启动服务、不监听端口、不请求 /health、不使用数据库或外部 CDN。")
-                 + ("只交付这一个产品文件；测试与文档不是运行依赖。" if single else "") + detail, True),
+                 + ("只交付这一个产品文件；测试与文档不是运行依赖。" if single else "") + detail
+                 + "\n岗位边界：T1 提交可实际操作的页面源码。工作包中提到的浏览器或实跑证据由独立验收节点和发布验收收集，"
+                 "并非 T1 的交付物；T1 不需要自行调用浏览器或添加测试依赖。", True),
             task("T2", "验证静态页面与用户操作", "verification", "review", requirements, ["T1"],
                  git("tests/site.test.mjs"), 300,
-                 f"用 node:test 读取 {page}，核对标题、输入框、按钮、内联脚本和用户操作结果；"
-                 "不得启动 HTTP 服务或依赖服务端入口。" + detail, True),
+                 f"用 node:test 读取 {page}，通过 node:vm 提取并实际运行页面原有的内联脚本。"
+                 "提供最小 DOM 测试替身并派发真实绑定的事件，断言确认规格中的输入、操作、状态和结果；不能只检查静态标记或在测试中重写业务。"
+                 "若规格要求 localStorage 刷新保留，两个独立页面上下文必须复用同一存储替身，验证恢复后的界面，并按规格检查错误和状态变化。"
+                 "只使用 Node 内置模块，不新增 package.json、package-lock.json、浏览器库或 HTTP 服务；"
+                 "node:vm 的行为证据不是实际浏览器证据，只有另外实跑浏览器才可记录 file:// 的浏览器验收结果。" + detail, True),
             task("T3", "整理站点使用说明", "documentation", "docs", requirements, ["T2"],
                  git("README.md"), 180, "写明双击打开方式、测试命令和验收结果。", True),
         ]

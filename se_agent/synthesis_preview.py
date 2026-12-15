@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import synthesis
+from .decision_readiness import readiness_message, unresolved_decisions
 from .agent_client import MODEL_TIMEOUT_SECONDS, AgentError, configured_agent
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -114,6 +115,11 @@ class PreviewStore:
                                            *(o["claim_id"] for o in item.get("options", []))],
                          "suggestion": "请填写人工答复；也可保留未决并交给后续环节。"}
                         for item in spec["open_items"] if item["resolution"] is None)
+        findings.extend({"code":"SPEC_UNRESOLVED_DECISIONS", "version":spec["version"], "severity":"error",
+                         "ref_id":item["decision_id"], "summary":f"{item['decision_id']} 仍未给出具体决定",
+                         "evidence_refs":[item["decision_id"],*item["open_item_ids"]],
+                         "suggestion":"编辑该项的业务规则，或退回原议题向用户澄清。"}
+                        for item in unresolved_decisions(spec))
         return findings
 
     def version(self, project_id, spec_id, version):
@@ -213,11 +219,12 @@ class PreviewStore:
             if progress:
                 for draft in pending:
                     progress(f"独立评价 {draft['id']} 组草案", MODEL_TIMEOUT_SECONDS if self.agent else 0)
+            order = {draft["id"]: index for index, draft in enumerate(project["drafts"])}
             errors = []
             if pending:
                 with ThreadPoolExecutor(max_workers=min(len(pending), 4), thread_name_prefix="review") as pool:
                     futures = {pool.submit(copy_context().run, synthesis.evaluate_draft, project["requirement"], draft,
-                                           progress=None, **self.agent): draft for draft in pending}
+                                           progress=progress, **self.agent): draft for draft in pending}
                     for future in as_completed(futures):
                         try:
                             evaluations.append(future.result())
@@ -225,10 +232,10 @@ class PreviewStore:
                             errors.append(exc)
                             continue
                         if actor == "steward":
+                            evaluations.sort(key=lambda item: order[item["draft_id"]])
                             self._save_evaluations(project, evaluations)
                         if progress:
                             progress(f"已完成 {futures[future]['id']} 组评价")
-            order = {draft["id"]: index for index, draft in enumerate(project["drafts"])}
             evaluations.sort(key=lambda item: order.get(item.get("draft_id"), len(order)))
             if actor != "steward":
                 project["evaluations"] = evaluations
@@ -303,6 +310,10 @@ class PreviewStore:
                 raise PreviewError("INVALID_STATE", "只有最新草稿可以确认。")
             synthesis.validate_proposal(project["requirement"], project["drafts"], latest,
                                         goal_only=project.get("goal_only", False))
+            findings = unresolved_decisions(latest)
+            if findings:
+                raise PreviewError("SPEC_UNRESOLVED_DECISIONS", readiness_message(findings),
+                                   decisions=findings, current_version=current)
             if latest["requirement_ref"] != {"id": project["requirement"]["id"], "version": project["requirement"]["version"]}:
                 raise PreviewError("VERSION_CONFLICT", "绑定的需求版本已变化。", current_version=current)
             latest.update(status="confirmed", confirmed_by="steward" if actor == "steward" else "lead-demo", confirmed_at=datetime.now(timezone.utc).isoformat())
@@ -322,8 +333,28 @@ class PreviewStore:
                 project["requirement"], project["drafts"], project["evaluations"], payload.get("selection"),
                 planning_notes=payload.get("poker_suggestions") if actor == "steward" else None,
                 cli_review_guidance=self._synthesis_review_guidance(project["requirement"], actor),
+                intake_answers=project.get("intake_answers"),
                 progress=progress, recover_invalid=True, **self.agent)
             content["notes_markdown"] = ""
+            if project.get("intake_answers"):
+                # Preserve the exact human answer as a real decision, even if
+                # the model drops it. Existing model decisions retain their IDs.
+                groups = [draft["id"] for draft in project["drafts"]]
+                used = {item["id"] for item in content["decisions"]}
+                for answer in project["intake_answers"]:
+                    id_ = next(f"DEC-{n:02d}" for n in range(1,len(used)+2) if f"DEC-{n:02d}" not in used)
+                    used.add(id_)
+                    refs = set(answer["requirement_ids"])
+                    content["decisions"].append(dict(id=id_, scope="用户答复 · " + answer["question"][:110],
+                        choice=answer["answer"], reason="用户在方案讨论前明确答复",
+                        requirement_ids=answer["requirement_ids"], draft_ids=groups))
+                    stamp = lambda text: text.strip().rstrip("？?。")
+                    content["open_items"] = [item for item in content["open_items"]
+                        if stamp(item["question"]) != stamp(answer["question"])
+                        or not set(item["affected_requirement_ids"]).issubset(refs)]
+                synthesis.validate_proposal(project["requirement"], project["drafts"], content)
+                content["markdown"] = synthesis.render_spec_markdown(project["requirement"], content["decisions"],
+                     content["open_items"], content["notes_markdown"])
             selection = payload["selection"]
         else:
             if not latest:

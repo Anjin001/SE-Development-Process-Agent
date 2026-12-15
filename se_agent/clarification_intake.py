@@ -1,6 +1,9 @@
 """Isolated intake control sketch. A lack of a cue never means consent to build."""
 import re
 
+
+_MAX_BLOCKERS = 3
+
 ASK_FIRST = "ask_first"
 TEXT_ONLY = "text_only"
 
@@ -16,7 +19,7 @@ _QUESTION = (
 _DRAFT = r"(?:(?:一份|一个|一版)[ \t]*)?(?:文字(?:版)?(?:草案|草稿|方案|初稿)|文档草案)"
 _DRAFT_ACTION = r"(?:先)?(?:给|给我|提供|写|写出|拟|拟定|整理|输出|出)"
 _TONE = r"(?:吧|就好|就行|即可)?"
-_ASK_HEAD = _LEAD + r"先(?:" + _QUESTION + r"|问我|问(?=再))"
+_ASK_HEAD = _LEAD + r"先(?:" + _QUESTION + r"|问我(?:你(?:拿不准|不确定)的(?:业务规则|问题|地方)?)?|问(?=再))"
 _ASK = re.compile(_ASK_HEAD + r"(?:再(?:开始)?(?:动手|开工|开发|做))?" + _TONE)
 _TEXT_AFTER_ASK = re.compile(r"再" + _DRAFT_ACTION + _DRAFT + _TONE)
 _ASK_TO_TEXT = re.compile(_ASK_HEAD + r"再" + _DRAFT_ACTION + _DRAFT + _TONE)
@@ -76,6 +79,39 @@ def _outside_quotes(text):
         index = start = end
     parts.append(clean[start:])
     return "".join(parts)
+
+
+def intake_open_items(requirement, reply, *, from_model):
+    """Convert pre-discussion questions into narrowly bound unresolved items."""
+    known = {item["id"] for item in requirement["items"]}
+    if not from_model:
+        return [dict(id="OPEN-01", question="讨论方案前，有哪一条关键业务规则还需要确认？",
+                     blocking=True, affected_requirement_ids=sorted(known), resolution=None)]
+    questions = reply.get("questions") if isinstance(reply, dict) else None
+    if not isinstance(questions, list) or len(questions) > 12:
+        raise ValueError("前置澄清须返回 questions 数组。")
+    # Only suppress thresholds for a clearly excluded *feature*, not for an
+    # otherwise required feature whose alerts happen to be disabled.
+    text = _outside_quotes(requirement["markdown"])
+    no_overdue = bool(re.search(r"(?:不搞|不要|不用|无需|不做|不设)(?:这个|任何)?(?:逾期|超期)(?:功能)?(?=[、，,；;。！？!?\r\n]|$)",text))
+    seen, items = set(), []
+    for row in questions:
+        if not isinstance(row, dict):
+            raise ValueError("单条前置澄清必须是对象。")
+        question, refs = row.get("question"), row.get("requirement_ids")
+        if (not isinstance(question, str) or not question.strip() or len(question) > 250
+                or not isinstance(refs, list) or not refs
+                or any(not isinstance(ref, str) or ref not in known for ref in refs)):
+            raise ValueError("前置澄清问题或需求来源无效。")
+        question = question.strip()
+        stamp = re.sub(r"[\s？?。]+", "", question)
+        if stamp in seen or (no_overdue and re.search(r"逾期|超期",question)
+                              and re.search(r"阈值|天数|多少天|几天|期限|何时",question)):
+            continue
+        seen.add(stamp)
+        items.append(dict(id=f"OPEN-{len(items)+1:02d}", question=question,
+                          blocking=True, affected_requirement_ids=list(dict.fromkeys(refs)), resolution=None))
+    return items[:_MAX_BLOCKERS]
 
 
 def classify_process_cue(markdown):

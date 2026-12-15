@@ -13,12 +13,34 @@ from http.client import HTTPConnection
 from .windows_build_env import build_process_env
 
 SCENARIO = "tests/browser.json"
+FILE_SCENARIO = "tests/file-browser.json"
+FILE_GUIDE = """真实浏览器验收由工作台执行：先验收 node:test，再用本机 Edge 打开候选交付树的 index.html（file://、断网、无服务器），保存实际步骤与截图。
+请写 tests/file-browser.json，只包含至少一个实际用户操作及可见结果断言。JSON 数组的操作为 click、fill、check、uncheck、select、visible、contains、hidden、reload、reopen、click_accept_dialog、click_dismiss_dialog；fill/select/contains 需 value；reload、reopen 不填 selector。
+reopen 实际退出并以同一临时浏览器资料和同一路径重新打开页面；存储写入故障的注入用例由 Node 测试单独记录，不得标成真浏览器实测。
+按确认需求覆盖主要操作和可见结果。若要求刷新或重开持久化，必须对原记录、状态或日期再次断言。只写场景和 Node 测试，不安装浏览器、不提交截图或浏览器配置，不把计划当已运行证据。"""
 GUIDE = """工作台在合并后的临时快照启动 python -m app.main，自动打开本机 Edge 首页。
 请依据真实界面编写 tests/browser.json，格式为 JSON 数组，每步一个对象 {"action":"click","selector":"CSS"}。
 可用 click、fill、check、uncheck、select（按 option value）、visible、contains、download、reload。
 除 reload 外都要 selector，fill/select/contains 另需字符串 value。download 是直接点击下载按钮并等待文件。
 实际填写、生成、验证预览内容、下载与历史回看等需求，检查真实页面变化。不要伪造执行结果。
 浏览器由工作台执行，无需自己安装、启动或模拟。"""
+
+
+def admit_file_browser(tasks):
+    """Attach an independent file:// check to the existing static verifier."""
+    from .team_plan import _repair_outputs
+
+    owners = [t for t in tasks if t["phase"] == "development" and "index.html" in t["write_paths"]]
+    if len(owners) != 1:
+        return None
+    verifiers = [t for t in tasks if t["phase"] == "verification" and owners[0]["id"] in t["depends_on"]
+                 and "tests/site.test.mjs" in t["write_paths"]]
+    if len(verifiers) != 1:
+        return None
+    verifier = verifiers[0]
+    _repair_outputs(verifier, [FILE_SCENARIO], {t["id"]:t for t in tasks})
+    verifier["completion_condition"] += "\n" + FILE_GUIDE
+    return verifier["id"]
 
 
 def browser_tasks(tasks, goal):
@@ -90,26 +112,139 @@ def probe(root, output, progress):
                 server.wait()
 
 
+class BrowserUnavailable(RuntimeError):
+    """Playwright or the configured browser is not usable on this host."""
+
+
+def file_steps(scenario):
+    if scenario.stat().st_size > 65536:
+        raise ValueError("file:// 场景超过 64 KiB")
+    steps = json.loads(scenario.read_text(encoding="utf-8-sig"))
+    if not isinstance(steps, list) or not 2 <= len(steps) <= 80:
+        raise ValueError("请按提示提供浏览器操作数组")
+    simple = {"click", "check", "uncheck", "visible", "hidden", "click_accept_dialog", "click_dismiss_dialog"}
+    valued = {"fill", "select", "contains"}
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("action"), str):
+            raise ValueError("file:// 浏览器操作必须为带 action 的对象")
+        action = step["action"]
+        if action in {"reload", "reopen"} and set(step) == {"action"}:
+            continue
+        fields = {"action", "selector", "value"} if action in valued else {"action", "selector"}
+        if (action not in simple | valued or set(step) != fields
+                or not isinstance(step.get("selector"), str) or not 1 <= len(step["selector"].strip()) <= 500
+                or (action in valued and (not isinstance(step.get("value"), str) or len(step["value"]) > 1000))):
+            raise ValueError("file:// 浏览器操作、字段或类型不受支持")
+    return steps
+
+
+def probe_file(root, output, progress):
+    """Exercise the single-file deliverable with a disposable Windows Edge profile."""
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as exc:
+        raise BrowserUnavailable("未安装 Playwright，无法完成真实 file:// 浏览器验收。") from exc
+    scenario = root / FILE_SCENARIO
+    if scenario.is_symlink() or not scenario.resolve().is_relative_to(root.resolve()):
+        raise ValueError("file:// 验收场景必须在候选工作树内")
+    steps = file_steps(scenario)
+    entry = root / "index.html"
+    if not entry.is_file() or entry.is_symlink() or entry.resolve().parent != root.resolve():
+        raise ValueError("缺少真实单文件交付入口 index.html")
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="se-file-browser-", ignore_cleanup_errors=True) as folder, sync_playwright() as pw:
+        qa = Path(folder)
+        snapshot = qa / "index.html"
+        shutil.copyfile(entry, snapshot)
+        origin = snapshot.as_uri()
+        blocked = []
+
+        def route_request(route):
+            if route.request.url == origin:
+                route.continue_()
+            else:
+                blocked.append("阻止额外请求")
+                route.abort()
+
+        def start_context():
+            try:
+                ctx = pw.chromium.launch_persistent_context(
+                    user_data_dir=qa / "profile", channel=os.getenv("SE_AGENT_BROWSER", "msedge"),
+                    headless=True, offline=True, service_workers="block", accept_downloads=False,
+                    chromium_sandbox=True)
+                ctx.route("**/*", route_request)
+                def block_socket(ws):
+                    blocked.append("阻止额外 WebSocket 请求")
+                    ws.close()
+                ctx.route_web_socket("**/*", block_socket)
+                return ctx
+            except Error as exc:
+                raise BrowserUnavailable("无法启动本机 Edge 做 file:// 浏览器验收：" + str(exc)[:450]) from exc
+
+        return _interact(start_context, origin, steps, output, progress, blocked=blocked)
+
+
 def interact(browser,origin,steps,output,progress):
-    ctx = browser.new_context(accept_downloads=True,service_workers="block")
-    ctx.route("**/*",lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
-    page=ctx.new_page()
-    page.set_default_timeout(10000)
+    def start_context():
+        ctx = browser.new_context(accept_downloads=True,service_workers="block")
+        ctx.route("**/*",lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+        return ctx
+    return _interact(start_context, origin+"/", steps, output, progress)
+
+
+def _interact(start_context, url, steps, output, progress, *, blocked=None):
+    file_mode = blocked is not None
+    ctx = None
+    page = None
+    i, step = 0, {}
     errors, trace = [], []
-    page.on("pageerror",lambda e:errors.append(str(e)))
     names={"click":"点击","fill":"填写","select":"选择","check":"勾选","uncheck":"取消勾选",
            "visible":"检查可见","contains":"核对内容","download":"下载","reload":"刷新"}
-    page.goto(origin+"/")
+    if file_mode:
+        names.update(hidden="检查不可见", reopen="真实重启浏览器",
+                     click_accept_dialog="点击并接受原生确认", click_dismiss_dialog="点击并取消原生确认")
+
+    def confirm_file_entry(p):
+        if file_mode and (blocked or p.url.split("#", 1)[0] != url):
+            raise ValueError((blocked or ["离开正式 file:// 入口"])[-1])
+
+    def new_page():
+        p = ctx.pages[0] if file_mode and ctx.pages else ctx.new_page()
+        p.set_default_timeout(8000)
+        p.on("pageerror",lambda e:errors.append(str(e)))
+        if file_mode:
+            p.on("download", lambda item: (blocked.append("不允许真实文件下载"), item.cancel()))
+            p.on("popup", lambda popup: (blocked.append("不允许额外窗口"), popup.close()))
+        p.goto(url,timeout=10000)
+        confirm_file_entry(p)
+        return p
+
     try:
+        ctx = start_context()
+        page = new_page()
         for i,step in enumerate(steps,1):
             action=step["action"]
             label=f"{i}. {names[action]} {step.get('selector','')} {step.get('value','')}"
             progress("浏览器实测 "+label)
             if action=="reload":
-                page.reload()
+                page.reload(timeout=10000)
+            elif action=="reopen":
+                ctx.close()
+                page = None
+                ctx = start_context()
+                page = new_page()
             else:
                 loc=page.locator(step["selector"])
-                if action=="download":
+                if action in ("click_accept_dialog", "click_dismiss_dialog"):
+                    seen = []
+                    def answer(dialog):
+                        seen.append(dialog.type)
+                        (dialog.accept if action == "click_accept_dialog" else dialog.dismiss)()
+                    page.once("dialog", answer)
+                    loc.click()
+                    if seen != ["confirm"]:
+                        raise ValueError("未观察到浏览器原生确认框")
+                elif action=="download":
                     with page.expect_download(timeout=20000) as event:
                         loc.click()
                     file=output/f"download-{i}.bin"
@@ -128,22 +263,36 @@ def interact(browser,origin,steps,output,progress):
                     from playwright.sync_api import expect
                     expect(loc).to_be_visible()
                     expect(loc).to_contain_text(step["value"])
-                elif action=="visible":
-                    loc.wait_for(state="visible")
+                elif action in ("visible","hidden"):
+                    loc.wait_for(state=action)
                 elif action in ("fill","select"):
                     (loc.fill if action=="fill" else loc.select_option)(step["value"])
                 else:
                     getattr(loc,action)()
+            confirm_file_entry(page)
             trace.append(label)
             if errors:
                 raise ValueError(errors[0])
+        confirm_file_entry(page)
         actions={step["action"] for step in steps}
-        if not actions.intersection({"click","download"}) or not actions.intersection({"visible","contains"}):
+        if not actions.intersection({"click","download","click_accept_dialog","click_dismiss_dialog"}) or not actions.intersection({"visible","contains"}):
             raise ValueError("缺少用户操作或可见结果检查")
-        return "\n".join(trace)
+        return ("真实本机浏览器 file://（断网）\n" if file_mode else "") + "\n".join(trace)
+    except BrowserUnavailable:
+        raise
     except Exception as exc:
-        raise RuntimeError(f"浏览器第 {i} 步 {str(step)[:180]} 失败：{str(exc)[:600]}。实际界面："+page.locator("body").inner_text()[:400]) from exc
+        try:
+            actual = page.locator("body").inner_text(timeout=1500)[:400] if page else ""
+        except Exception:
+            actual = ""
+        raise RuntimeError(f"浏览器第 {i} 步 {str(step)[:180]} 失败：{str(exc)[:600]}。实际界面："+actual) from exc
     finally:
-        page.screenshot(path=output/"last.png",full_page=True)
-        (output/"steps.json").write_text(json.dumps(trace,ensure_ascii=False),encoding="utf8")
-        ctx.close()
+        try:
+            if page is not None:
+                page.screenshot(path=output/"last.png",full_page=True,timeout=5000)
+        finally:
+            try:
+                (output/"steps.json").write_text(json.dumps(trace,ensure_ascii=False),encoding="utf8")
+            finally:
+                if ctx is not None:
+                    ctx.close()

@@ -1535,8 +1535,14 @@ class Worker:
                                  progress, checks, image=image,
                                  regression=[path for path in regression if path not in post_build],
                                  native_python=native_python, native_cli=bool(self.native_cli))
-            if self.native_cli and task["phase"]=="verification" and "tests/browser.json" in candidate_sources:
-                from .browser_probe import SCENARIO, probe
+            from .browser_probe import FILE_SCENARIO, SCENARIO
+            scenarios = {FILE_SCENARIO, SCENARIO} & candidate_sources.keys()
+            if self.native_cli and task["phase"]=="verification" and scenarios:
+                from .browser_probe import BrowserUnavailable, probe, probe_file
+                if len(scenarios) != 1:
+                    raise OutputContentError(FILE_SCENARIO, "不能混用离线 file:// 场景与服务端 HTTP 场景")
+                scenario, = scenarios
+                browser_check = probe_file if scenario == FILE_SCENARIO else probe
                 output = Path(self.native_cli.database_path).with_suffix(".browser") / re.sub(
                     r"[^a-zA-Z0-9_.-]", "_", request["attempt_id"])
                 target = ("task",request["run_id"],task["id"])
@@ -1545,12 +1551,15 @@ class Worker:
                     self.native_cli._record(target,"status",message)
                 try:
                     browser_progress("启动独立浏览器，检查合并后的网页")
-                    result = probe(workspace.path,output,browser_progress)
+                    result = browser_check(workspace.path,output,browser_progress)
+                except BrowserUnavailable as exc:
+                    browser_progress("浏览器验收环境受阻："+str(exc)[:650])
+                    self._record_check(evidence("browser", scenario, "blocked", str(exc)[:1500]),checks)
                 except Exception as exc:
                     browser_progress("浏览器验收失败："+str(exc)[:650])
-                    self._record_check(evidence("browser", SCENARIO, "failed", str(exc)[:1500]),checks)
+                    self._record_check(evidence("browser", scenario, "failed", str(exc)[:1500]),checks)
                 browser_progress("浏览器验收通过，记录保存在 "+str(output))
-                checks.append(evidence("browser", SCENARIO, "passed", result[:2400]))
+                checks.append(evidence("browser", scenario, "passed", result[:2400]))
             reuse_merged_tree = request.get("git_workflow") and commits and task["phase"] in ("integration","verification")
             revision_options = ({"allow_unchanged":True} if (request.get("revision_source") or reuse_merged_tree)
                                 and all(path in existing for path in candidate_sources) else {})
@@ -1805,9 +1814,11 @@ class Worker:
         from .agent_client import AgentError
         from .codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
         from .harness import acceptance_commands
-        from .browser_probe import GUIDE
+        from .browser_probe import FILE_GUIDE, FILE_SCENARIO, GUIDE, SCENARIO
 
         commands = acceptance_commands(task)
+        paths = task.get("write_paths", [])
+        browser_guide = FILE_GUIDE if FILE_SCENARIO in paths else GUIDE if SCENARIO in paths else None
         runtime = {"platform":sys.platform, "python":sys.version.split()[0]}
         if "pdf" in str(task).lower():
             from importlib.metadata import PackageNotFoundError, version
@@ -1819,7 +1830,7 @@ class Worker:
                     continue
         prompt = json.dumps({
             "workbench_test_runtime":runtime,
-            "browser_scenario_guide": GUIDE if "tests/browser.json" in task.get("write_paths",[]) else None,
+            "browser_scenario_guide": browser_guide,
             "role": "开发 Worker",
             "retry_strategy": ("重复失败，请对照实测证据检查测试前提、实现和运行环境，改用不同方案。不要删减验收。"
                                if context.get("repair_context") else None),

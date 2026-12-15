@@ -13,7 +13,7 @@ from threading import Condition, Event, Timer
 from time import monotonic
 from uuid import uuid4
 
-from .agent_client import AgentConfigurationError, AgentError, _INSTRUCTIONS
+from .agent_client import AgentConfigurationError, AgentError, EvaluationFormatError, _INSTRUCTIONS
 
 _scope = ContextVar("workbench_cli_node", default=None)
 _preview = ContextVar("codebuddy_preview", default=None)
@@ -490,7 +490,7 @@ class CodeBuddy:
         try:
             answer = run_codebuddy_review(lambda: self._call_json(stage, context))
         except ValueError as exc:
-            raise AgentError(str(exc)) from exc
+            raise EvaluationFormatError("CodeBuddy 评审缺少有效评分列表。") from exc
         target = _scope.get()
         if target:
             self._record(target, "status", "AutoGen 已完成 CodeBuddy 评审结果的结构校验与交接。")
@@ -518,6 +518,31 @@ class CodeBuddy:
                   "严格按要求返回一个 JSON 对象，勿添加 Markdown 或其他文字。\n"
                   + instruction + "\n\n当前输入：\n" + json.dumps(context, ensure_ascii=False))
         text = self.run(prompt, workdir=workdir)
+        if stage == "evaluate":
+            # No narrative, quote repair or object extraction for a scorecard.
+            # Reject duplicates and non-standard NaN/Infinity as invalid JSON.
+            def unique_pairs(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("Duplicate JSON key")
+                    result[key] = value
+                return result
+
+            def invalid_constant(value):
+                raise ValueError("Invalid JSON constant")
+
+            try:
+                answer = json.loads(text, object_pairs_hook=unique_pairs, parse_constant=invalid_constant)
+                if not isinstance(answer, dict):
+                    raise ValueError("Expected a JSON object")
+                return answer
+            except json.JSONDecodeError as exc:
+                raise EvaluationFormatError(
+                    f"CodeBuddy 评审最终答复不是有效的 JSON 对象（第 {exc.lineno} 行，第 {exc.colno} 列）。"
+                ) from exc
+            except (ValueError, RecursionError) as exc:
+                raise EvaluationFormatError("CodeBuddy 评审最终答复不是有效的 JSON 对象。") from exc
         try:
             cleaned = text.strip()
             try:

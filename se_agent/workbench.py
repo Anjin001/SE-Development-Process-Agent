@@ -564,6 +564,7 @@ class Handler(WorkbenchHandler):
                         raise InvalidState("请先交接当前确认版规格并保存任务计划")
                     if body.get("plan_ref") != dict(id=plan["plan"]["id"], version=plan["plan"]["version"]):
                         raise InvalidState("请刷新最新计划后启动")
+                    workspace.plans.require_compatible_tasks(review, plan["plan"]["tasks"])
                     if body.get("mode", "manual") not in ("manual", "auto"):
                         raise InvalidReference("运行模式应为 manual 或 auto")
                     if workspace.delivery.target(project_id)["repo"] and not plan["plan"]["base_commit"]:

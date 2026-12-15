@@ -66,6 +66,13 @@ def run_codebuddy_review(review):
     from autogen_agentchat.base import Response
     from autogen_agentchat.messages import TextMessage
     from autogen_agentchat.teams import RoundRobinGroupChat
+    from .agent_client import AgentError
+
+    # AutoGen can replace callback exceptions with RuntimeError/envelopes.
+    # Keep the original typed failure outside the messages; this status text
+    # can finish the handoff but can never be read as a scorecard.
+    failures = []
+    stopped = "评审未完成。"
 
     class ReviewAgent(BaseChatAgent):
         def __init__(self, name, description, handler):
@@ -77,7 +84,13 @@ def run_codebuddy_review(review):
             return (TextMessage,)
 
         async def on_messages(self, messages, cancellation_token):
-            answer = await asyncio.to_thread(self.handler, messages[-1].content)
+            if failures:
+                return Response(chat_message=TextMessage(source=self.name, content=stopped))
+            try:
+                answer = await asyncio.to_thread(self.handler, messages[-1].content)
+            except (AgentError, ValueError) as error:
+                failures.append(error)
+                answer = stopped
             return Response(chat_message=TextMessage(source=self.name, content=answer))
 
         async def on_reset(self, cancellation_token):
@@ -96,4 +109,6 @@ def run_codebuddy_review(review):
         ReviewAgent("review_validator", "核验评分结构并交回编排器", validate),
     ]
     result = asyncio.run(RoundRobinGroupChat(reviewers, max_turns=2).run(task="评审当前草案并核对评分格式。"))
+    if failures:
+        raise failures[0]
     return json.loads(result.messages[-1].content)

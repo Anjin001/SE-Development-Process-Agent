@@ -211,10 +211,10 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   reuseDraft.classList.add('sw-clarify-secondary');
   const clarifyConfirm=action('确认方案',async()=>{
     const state=clarificationState(selected);
-    if(!state?.ready || !state.ref || !answerDetails.open || answeredKey!==referenceKey(state) ||
-       !answerList.querySelector('[data-clarify-answer]'))return focusClarification();
+    if(!state?.ready || !state.ref || (!state.noQuestions && (!answerDetails.open ||
+       answeredKey!==referenceKey(state) || !answerList.querySelector('[data-clarify-answer]'))))return focusClarification();
     if(editFor || previewOf(state))return clarifyMessage('请先核对或取消正在修改的答复。');
-    const words=state.textOnly?'接受这版文字草案':'确认方案';
+    const words=state.textOnly?'接受这版文字草案':state.preGroups?'确认澄清，进入讨论':'确认方案';
     if(state.textId && !textDraft.open)return focusClarification();
     const reply=await send(words,state.textOnly?'accept_text_draft':'continue',false,
       state.textId?{text_draft_id:state.textId}:null,true);
@@ -366,8 +366,9 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     const ref=job.confirmation;
     const mode=job.clarification.interpretation;
     const interpretation=mode==='manual'||mode==='project'?mode:null;
-    return {job,question,interpretation,textOnly:job.clarification.scope==='text_only',
-      accepted:job.clarification.text_draft_accepted===true,
+    const preGroups=job.clarification.pre_groups===true;
+    return {job,question,interpretation,preGroups,noQuestions:preGroups && job.clarification.items?.length===0,
+      textOnly:job.clarification.scope==='text_only', accepted:job.clarification.text_draft_accepted===true,
       textId:typeof job.clarification.text_draft_id==='string'?job.clarification.text_draft_id:null,ready:job.clarification.ready===true && !question,ref:ref?.gate==='spec' &&
       ref.project_id===job.project_id && typeof ref.id==='string' && Number.isInteger(ref.version) ? ref : null};
   }
@@ -663,9 +664,9 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       textStatus==='summary'?'这是现有摘要，可直接核对接受，也可以选择先整理。它不是完整排程或软件交付。\n\n':'';
     showText(textDraftBody,textDraft.hidden?'':fallback+state.job.clarification.text_draft);
     clarifyConfirm.hidden=!state.ready || state.accepted;
-    clarifyConfirm.disabled=busy || savingGates || refreshFailed || !state.ref || !answerDetails.open || !!editFor || !!previewOf(state) ||
-      answeredKey!==key || !answerList.querySelector('[data-clarify-answer]');
-    if(state.ready)showText(clarifyConfirm,state.textOnly?'接受文字草案':'确认方案 · 开始编排');
+    clarifyConfirm.disabled=busy || savingGates || refreshFailed || !state.ref || !!editFor || !!previewOf(state) ||
+      (!state.noQuestions && (!answerDetails.open || answeredKey!==key || !answerList.querySelector('[data-clarify-answer]')));
+    if(state.ready)showText(clarifyConfirm,state.textOnly?'接受文字草案':state.preGroups?'确认澄清 · 进入讨论':'确认方案 · 开始编排');
     compose.hidden=state.ready;
     const count=state.job.clarification.questions?.length || 0;
     const preview=previewOf(state);
@@ -687,9 +688,9 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     defer.disabled=busy || savingGates || refreshFailed || !state.ref;
     const checkingEdit=!!preview && !state.ready && !state.question && count===0;
     showText(clarifyLabel,checkingEdit?'修改待核对':state.ready?'澄清完成':count?'还有 '+count+' 项待答':'等待读取问题');
-    showText(clarifyQuestion,checkingEdit?'核对答复修改':state.ready?'核对已保存的答复':state.question?.question || '正在读取当前问题');
+    showText(clarifyQuestion,checkingEdit?'核对答复修改':state.ready?(state.noQuestions?'没有必须先确认的业务问题':'核对已保存的答复'):state.question?.question || '正在读取当前问题');
     showText(clarifyHint,checkingEdit?'旧答仍然有效；保存这条答复后才更新方案。':state.ready && editFor?'请先核对或取消正在修改的答复，再确认方案。':state.textOnly?(state.accepted?'文字草案已接受；没有编排或开发。':
-      '本轮只记录文字草案。任何文字确认都不会开工。'):state.ready?(answerDetails.open?'核对后可进入任务编排；仍遵守开工检查点。':'打开下方答复逐项核对。确认后只进入任务编排。'):'直接用自己的话回答。未答完并确认前，不会开发。');
+      '本轮只记录文字草案。任何文字确认都不会开工。'):state.ready?(state.preGroups?'确认后进入方案讨论，不会直接编排或开工。':answerDetails.open?'核对后可进入任务编排；仍遵守开工检查点。':'打开下方答复逐项核对。确认后只进入任务编排。'):'直接用自己的话回答。未答完并确认前，不会开发。');
     const stale=!!input.value.trim() && !answerDraftCurrent(state);
     const manual=state.interpretation==='manual';
     manualAnswer.hidden=!manual || state.ready || !state.question || !!state.job.clarification.pending_answer;
@@ -703,7 +704,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     reuseDraft.disabled=busy || savingGates || !state.ref;
     const hadAnswers=state.job.clarification.items?.some(v=>v?.answer ?? v?.resolution) ||
       state.job.events?.some(e=>e.title==='已保存人工答复');
-    answerDetails.hidden=!(state.ready || hadAnswers || answeredKey===key && answerList.querySelector('[data-clarify-answer]'));
+    answerDetails.hidden=state.noQuestions || !(state.ready || hadAnswers || answeredKey===key && answerList.querySelector('[data-clarify-answer]'));
     if(answeredKey && answeredKey!==key){answeredKey='';answerList.replaceChildren(small('答复版本已更新，正在重读…'));}
     const retainedEditors=editorDrafts.get(state.job.id);
     if(retainedEditors?.has(key) && answeredKey!==key && !answerDetails.hidden)answerDetails.open=true;
@@ -1731,7 +1732,11 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       jobFingerprint=fingerprint;
       queueMicrotask(()=>onJobChange?.());
     }
-    const index=s?phases.findIndex(([key])=>key===s.stage):-1;
+    const earlyIntake=clarification?.preGroups || s?.stage==='intake' ||
+      s?.events?.some(e=>e.title==='前置澄清已核对，未确认后续方案或开工');
+    const visiblePhases=earlyIntake?[['intake','前置澄清'],...phases]:phases;
+    const activePhase=clarification?.preGroups?'intake':s?.stage;
+    const index=s?visiblePhases.findIndex(([key])=>key===activePhase):-1;
     const firstMessage=s?.messages?.find(message=>message.role==='user')?.text || '';
     const projectName=firstMessage.match(/^#{1,3}\s+([^\n]+)/)?.[1].trim() ||
       s?.title || history.find(item=>item.id===s?.id)?.title || firstMessage.split('\n')[0].trim();
@@ -1748,7 +1753,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       overviewKey=nextOverviewKey;
       const strip=el('ol');
       strip.setAttribute('aria-label','项目流程');
-      phases.forEach(([key,label],phaseIndex)=>{
+      visiblePhases.forEach(([key,label],phaseIndex)=>{
         const phase=el('li');
         if(s?.id && (s.execution_backend || executionBackend?.())==='codebuddy' && window.openWorkflowCliNode){
           const node=el('button',label,'hover:underline focus:underline text-inherit');
@@ -1757,7 +1762,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
           node.onclick=()=>openNodeActivity(key);
           phase.append(node);
         } else phase.textContent=label;
-        if(key===s?.stage && s.status!=='completed'){
+        if(key===activePhase && s.status!=='completed'){
           phase.dataset.state=s.status;
           phase.setAttribute('aria-current','step');
         }else if(s?.status==='completed' || phaseIndex<index){
@@ -1783,7 +1788,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     const current=clarification?.textOnly?(clarification.accepted?'文字草案已接受 · 不开工':
       clarificationCount?'文字草案 · 还有 '+clarificationCount+' 项待确认':'只核对文字草案 · 不开工') :
       clarificationCount ? '开工前澄清 · 还有 '+clarificationCount+' 项待确认' :
-      s?.clarification?.ready ? '澄清已答完 · 待确认方案' :
+      s?.clarification?.ready ? (clarification?.preGroups?'前置澄清 · 等你确认进入讨论':'澄清已答完 · 待确认方案') :
       s?.waiting_for_verification ? '等待人工验收 · '+s.waiting_for_verification :
       s?.waiting_for_dispatch ? '等待手动派发' :
       pendingRealPlan ? '本版工作流待确认 · 尚未开工' :

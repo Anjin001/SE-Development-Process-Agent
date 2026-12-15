@@ -132,7 +132,9 @@ class PreviewStore:
     def version_handoff(self, project_id, spec_id, version):
         spec = self.version(project_id, spec_id, version)
         project = self.get(project_id)
-        return deepcopy({"requirement": project["requirement"], **project["version_sources"][version],
+        requirement_version = spec["requirement_ref"]["version"]
+        requirement = (project.get("requirement_history") or {}).get(str(requirement_version), project["requirement"])
+        return deepcopy({"requirement": requirement, **project["version_sources"][version],
                          "specification": spec, "review_records":
                              [record for record in project["review_records"] if record["version"] <= version]})
 
@@ -329,13 +331,20 @@ class PreviewStore:
         elif action == "propose":
             if progress:
                 progress("比较各组方案并生成综合草稿", MODEL_TIMEOUT_SECONDS if self.agent else 0)
+            context = payload.get("iteration_context") if actor == "steward" else None
+            if context != project.get("iteration_context"):
+                context = None
             content = synthesis.propose_spec(
                 project["requirement"], project["drafts"], project["evaluations"], payload.get("selection"),
                 planning_notes=payload.get("poker_suggestions") if actor == "steward" else None,
                 cli_review_guidance=self._synthesis_review_guidance(project["requirement"], actor),
                 intake_answers=project.get("intake_answers"),
+                iteration_context=context,
                 progress=progress, recover_invalid=True, **self.agent)
-            content["notes_markdown"] = ""
+            content["notes_markdown"] = (f"沿用已交付方案 v{context['base_version']} 中未被本轮更改的规则。"
+                "本轮明确的修改和新保存的用户答复优先；未修改的验收仍须通过。" if context else "")
+            if context and not project.get("intake_answers"):
+                content["markdown"] += "\n\n## 迭代范围\n\n" + content["notes_markdown"]
             if project.get("intake_answers"):
                 # Preserve the exact human answer as a real decision, even if
                 # the model drops it. Existing model decisions retain their IDs.

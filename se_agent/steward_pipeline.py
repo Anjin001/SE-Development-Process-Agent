@@ -19,6 +19,9 @@ from .agent_client import AgentConfigurationError, AgentError, ChatAgent, Transi
 from .request_metrics import observe_requests
 from .artifact_review import ReviewEvidenceError, review_candidate
 from .browser_probe import FILE_SCENARIO, admit_file_browser
+from .cli_delivery_contract import cli_contract, cli_plan_conflict
+from .cli_invocation import paired_cli_invocation_issue, paired_cli_review_context
+from .cli_work_partition import SPLIT_REPLY, alternative_modules, partition_hint
 from .candidate_checks import test_paths
 from .execution_context import context_refs
 from .plan_rules import task_validation
@@ -407,6 +410,11 @@ def resolve_spec(review, agent, guidance=""):
     return dict(markdown=spec["markdown"], decisions=decisions, open_items=items,
                 expected_version=spec["version"],
                 notes_markdown=(spec.get("notes_markdown", "") + "\n\n主理人代为处理本轮未决选择；每项决定保留来源和理由。").strip())
+
+
+def _plan_delivery_conflict(profile_requirement, specification, tasks, *, assets=(), require_file_browser=False):
+    return (static_plan_conflict(profile_requirement, tasks, assets=assets, require_file_browser=require_file_browser)
+            or (cli_plan_conflict(specification, tasks) if project_profile(profile_requirement) == "cli" else ""))
 
 
 def _needs_file_browser(assets, agent, *, real):
@@ -932,6 +940,8 @@ class StewardPipeline:
                    if row.get("rerace") or row.get("intake_stage") == "answered" else
                    build_snapshot(row["markdown"], "REQ-" + key[:8], row["phase"]))
         inputs = {**req, "confirmed_intake_answers": row["intake_answers"]} if req and row.get("intake_answers") else req
+        if inputs and row.get("revision_intake"):
+            inputs = {**inputs, "iteration_context": row["revision_intake"]}
         if stage == "intake":
             self._begin_intake_clarification(row, agent)
         elif stage == "goal":
@@ -983,6 +993,8 @@ class StewardPipeline:
             with self.review_lock:
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
                 payload = {"selection":"merge", "expected_version":review["latest_version"]}
+                if row.get("revision_intake"):
+                    payload["iteration_context"] = row["revision_intake"]
                 if cfg.get("discussion_mode") == "poker":
                     with self.db._lock:
                         notes = self._read(key).get("discussion", {}).get("notes", [])
@@ -1068,12 +1080,26 @@ class StewardPipeline:
                 interface = (row.get("spec_return") or {}).get("interface")
                 effective = planning_profile_requirement(review["requirement"], spec, interface=interface)
                 assets = static_page_assets(effective) if static_site(effective) else ()
-                conflict = static_plan_conflict(effective, plan["tasks"], assets=assets,
+                conflict = _plan_delivery_conflict(effective, spec, plan["tasks"], assets=assets,
                     require_file_browser=_needs_file_browser(assets, agent, real=bool(plan["base_commit"])))
                 if conflict:
-                    self._event(key, "当前离线规格与旧计划不兼容，先重新编排", conflict)
+                    self._event(key, "当前交付规格与旧计划不兼容，先重新编排", conflict)
                     forward("plan", plan_checkpoint=None,
                             accepted=[gate for gate in row["accepted"] if gate != "plan"])
+                    return
+                invocation = (paired_cli_invocation_issue(spec, plan["tasks"])
+                              if project_profile(effective) == "cli" and plan["base_commit"] else "")
+                if invocation:
+                    if not (agent and plan["base_commit"]):
+                        raise InvalidState(invocation, failure_code="CLI_INVOCATION_INCOMPLETE")
+                    ref = {k:plan[k] for k in ("id","version")}
+                    self._event(key, "开工前先核对双输入命令", invocation)
+                    new_settings = options({"gates":list(dict.fromkeys([*row["settings"]["gates"],"plan"]))},row["settings"])
+                    forward("plan", settings=new_settings,
+                        plan_checkpoint=dict(spec_version=spec["version"], source_plan=ref, tasks=plan["tasks"],
+                                             feedback=invocation, require_change=True, paired_cli_only=True),
+                        accepted=[gate for gate in row["accepted"] if gate!="plan"],
+                        confirmed_versions={k:v for k,v in (row.get("confirmed_versions") or {}).items() if k!="plan"})
                     return
                 if self._gate(row, "plan", required=bool(row.get("qa_fresh_return_requires_plan_gate"))):
                     return
@@ -1174,37 +1200,78 @@ class StewardPipeline:
             self._message(key, "steward", "本轮已经交付。"+mode+" 可以告诉我要改哪里，我会创建下一轮。")
             return
 
+    @staticmethod
+    def _intake_goal_decisions(requirement):
+        return [dict(id=f"DEC-{n:02d}", scope=item["title"], choice=goal_text(item["text"]),
+                     reason="用户目标摘录，尚未形成讨论后的方案", requirement_ids=[item["id"]], draft_ids=[])
+                for n,item in enumerate(requirement["items"],1)]
+
     def _begin_intake_clarification(self, row, agent):
         key = row["id"]
-        requirement = build_snapshot(row["markdown"], "REQ-" + key[:8], row["phase"])
+        revision = row.get("revision_intake")
+        if revision:
+            with self.review_lock:
+                base_review = self.workspace.reviews.snapshot(self.workspace.reviews.get(row["project_id"]))
+            requirement = base_review["requirement"]
+            spec = base_review["specification"]
+        else:
+            requirement = build_snapshot(row["markdown"], "REQ-" + key[:8], row["phase"])
         self._event(key, "先识别需要用户确认的业务问题，尚未分组", timeout=MODEL_TIMEOUT_SECONDS if agent else 0)
-        response = self._agent_stage(agent, "steward_intake_questions", dict(requirement=requirement)) if agent else None
+        context = dict(requirement=requirement)
+        if revision:
+            context["iteration_context"] = revision
+        response = self._agent_stage(agent, "steward_intake_questions", context) if agent else None
         try:
+            if (revision and agent and isinstance(response,dict) and isinstance(response.get("questions"),list)
+                    and len(response["questions"]) <= 12):
+                known = {item["id"] for item in requirement["items"]}
+                new_refs = set(revision["delta_requirement_ids"])
+                def belongs(item):
+                    refs = item.get("requirement_ids") if isinstance(item,dict) else None
+                    if not isinstance(refs,list) or not refs or not all(isinstance(ref,str) for ref in refs):
+                        return True  # Preserve invalid data for normal shape checking.
+                    return bool(set(refs) - known or new_refs.intersection(refs))
+                response = dict(questions=[item for item in response["questions"] if belongs(item)])
             opened = intake_open_items(requirement, response, from_model=bool(agent))
+            if revision and not agent and opened:
+                opened[0]["affected_requirement_ids"] = revision["delta_requirement_ids"]
+                opened[0]["question"] = "本轮新增或修改的行为，有哪一条关键规则需要先确认？"
         except ValueError as exc:
             raise AgentError(str(exc)) from exc
-        decisions = [dict(id=f"DEC-{n:02d}", scope=item["title"], choice=goal_text(item["text"]),
-                          reason="原需求摘录，尚未形成讨论后的方案",
-                          requirement_ids=[item["id"]], draft_ids=[])
-                     for n,item in enumerate(requirement["items"],1)]
+        decisions = self._intake_goal_decisions(requirement)
         with self.review_lock, self.db.tx():
             current = self._read(key)
             if current["status"] != "running" or current["stage"] != "intake":
                 return
-            project = self.workspace.reviews.create(dict(requirement=requirement, drafts=[]),
-                                                    goal_only=True, clarification_job=key)
-            pid = project["id"]
+            if revision:
+                pid = row["project_id"]
+                prior = deepcopy(self.workspace.reviews.get(pid))
+            else:
+                project = self.workspace.reviews.create(dict(requirement=requirement, drafts=[]),
+                                                        goal_only=True, clarification_job=key)
+                pid = project["id"]
+                prior = None
             try:
-                spec = self.workspace.reviews.clarification_change(pid, key, "publish-intake", dict(
-                    expected_version=0, decisions=decisions, open_items=opened, notes_markdown="",
-                    markdown=requirement["markdown"]))["specification"]
+                if revision:
+                    if not spec or spec["requirement_ref"]["version"] != requirement["version"]:
+                        raise InvalidState("本轮需求草稿已变化，请重新核对。")
+                    if opened:
+                        spec = self.workspace.reviews.clarification_change(pid,key,"save",dict(
+                            **{**spec,"open_items":opened},expected_version=spec["version"]))["specification"]
+                else:
+                    spec = self.workspace.reviews.clarification_change(pid, key, "publish-intake", dict(
+                        expected_version=0, decisions=decisions, open_items=opened, notes_markdown="",
+                        markdown=requirement["markdown"]))["specification"]
                 note = self._clarification_notice(spec, pre_groups=True)
                 self._update(key, stage="confirm", status="gate", gate="spec", project_id=pid, timeout=0,
                              summary=self._summary(spec), activity="等你核对前置澄清，尚未分组")
                 self._event(key, "自动处理已停在人工澄清", note)
                 self._message(key, "steward", note)
             except BaseException:
-                self.workspace.reviews.projects.pop(pid, None)
+                if prior is None:
+                    self.workspace.reviews.projects.pop(pid, None)
+                else:
+                    self.workspace.reviews.projects[pid] = prior
                 raise
 
     @staticmethod
@@ -2022,6 +2089,9 @@ class StewardPipeline:
                 raise InvalidState("请先暂停当前流程，等正在运行的任务收尾后再修改方案。")
             project = self.workspace.project(row["project_id"])
             run = project["run"]
+            asks_first = deadline is None and classify_process_cue(message) == ASK_FIRST
+            if asks_first and run and run["state"] == "active":
+                raise InvalidState("本项目已有活动运行，暂不能另起带前置澄清的下一轮。")
             if run and run["state"] == "active":
                 if any(task["state"] == "running" for task in run["tasks"].values()):
                     raise InvalidState("还有任务正在收尾。请等到任务停止后再提交修改。")
@@ -2045,9 +2115,13 @@ class StewardPipeline:
             if release_run and release_commit:
                 feedback["source_run"] = release_run
             settings = row["settings"]
+            if asks_first:
+                return self._begin_revision_ask_first(row, project, message, feedback=feedback,
+                    release_run=release_run, release_commit=release_commit)
             if not settings.get("goal_only") and not follow_gates and deadline is None:
                 settings = options({"gates": list(dict.fromkeys([*settings["gates"], "spec", "plan"]))},settings)
             self._update(key, stage="decisions", status="running", gate=None, error=None, failure=None,
+                         revision_intake=None, intake_stage=None, clarification_hold=False, clarification_scope=None,
                          spec_return=feedback, settings=settings, accepted=[], run_id=None, delivery=None, next_iteration_at=None,
                          phase=row["phase"] + (row["status"] == "completed"),
                          returned_plan=None,
@@ -2057,6 +2131,67 @@ class StewardPipeline:
                          activity="正在根据你的要求修订当前项目方案", timeout=0)
             self._message(key, "steward", f"从交付版本继续，下一轮目标：{message}" if deadline is not None
                           else f"已收到修改。我会从本项目方案 v{spec['version']} 继续。")
+        self._spawn(key)
+        return self.public(key)
+
+    def _begin_revision_ask_first(self, row, project, request, *, feedback, release_run, release_commit):
+        key, pid = row["id"], row["project_id"]
+        base = project["review"]["specification"]
+        if row["status"] != "completed" or not base or base["status"] != "confirmed":
+            raise InvalidState("请从已交付的这一轮发起需要前置澄清的下一版。")
+        if project["target"]["repo"]:
+            verifier = self.db.verifier_for(pid)
+            if not (release_run and release_commit and verifier and verifier.exists(release_commit)):
+                raise InvalidState("暂时找不到已交付的父运行和提交，未开始新一轮。")
+        if release_run:
+            ref = self.workspace.run(pid, release_run)["plan_ref"]
+            plan = self.db.get_plan(pid, ref["id"], ref["version"])["plan"]
+            anchor = plan["spec_ref"]
+            base = self.workspace.reviews.version(pid, anchor["id"], anchor["version"])
+            if base["status"] != "confirmed":
+                raise InvalidState("交付所绑定的规格并未确认，未开始下一版。")
+            feedback.update(source_plan=ref, source_version=base["version"], spec_id=base["id"])
+        current = project["review"]["requirement"]
+        markdown = current["markdown"] + "\n\n## 本轮新增或覆盖的要求\n\n" + request
+        if len(markdown.encode("utf-8")) > MAX_INPUT_BYTES:
+            raise InvalidReference("迭代需求超过 1 MB（UTF-8），请简化本轮修改。")
+        requirement = build_snapshot(markdown, current["id"], current["version"] + 1)
+        if requirement["items"][:len(current["items"])] != current["items"]:
+            raise InvalidState("上一版需求无法原样继承，已保留交付记录。")
+        delta = [item["id"] for item in requirement["items"][len(current["items"]):]]
+        if not delta:
+            raise InvalidReference("请先写出本轮想改的内容，再说明需要先澄清。")
+        context = dict(base_version=base["version"], base_run=release_run, delta_requirement_ids=delta,
+            request=request, base_decisions=[{k:d[k] for k in ("id","scope","choice","requirement_ids")}
+                                            for d in base["decisions"]])
+        cfg = options({"gates":list(dict.fromkeys([*row["settings"]["gates"],"spec","plan"])),
+                       "goal_only":False,"discussion_mode":"poker"},row["settings"])
+        archive = row.get("discussion_archive") or []
+        if row.get("discussion"):
+            archive = [*archive,row["discussion"]]
+        prior = deepcopy(self.workspace.reviews.get(pid))
+        try:
+            draft = self.workspace.reviews.begin_revision_intake(pid, key, requirement, context,
+                self._intake_goal_decisions(requirement))["specification"]
+            self._update(key, stage="intake", status="running", gate=None, error=None, failure=None,
+                         settings=cfg, phase=row["phase"]+1, markdown=markdown,
+                         spec_return={**feedback,"version":draft["version"],"pending":False},
+                         clarification_hold=True, clarification_scope=ASK_FIRST, intake_stage="pending",
+                         revision_intake=context, intake_answers=[], clarification_deferred=[],
+                         clarification_pending_answer=None, clarification_exchange=None,
+                         accepted=[], confirmed_versions={}, reviewed_plan=None,
+                         run_id=None, delivery=None, next_iteration_at=None, returned_plan=None, plan_checkpoint=None,
+                         revision_base_commit=release_commit, revision_base_run=release_run, summary=self._summary(draft),
+                         discussion=None, discussion_archive=archive, groups=[], drafts={}, race_progress={},
+                         retries={}, stage_retries={}, verification_reviews={}, recovery_replans=0, manual_debug=False,
+                         windows_build_signature=None, windows_build_commit=None, manual_verification=None,
+                         activity="从已交付版本继续：先澄清本轮改动", timeout=0)
+            self._event(key,"从已交付版本继续，先澄清本轮改动",f"保留已有交付，父规格 v{base['version']}。")
+            self._message(key,"steward","我会先问这次改动中仍需要你决定的规则，之前已确认且没改的不用重答。"
+                          "答完后重新分组讨论，方案和开工分别确认。")
+        except BaseException:
+            self.workspace.reviews.projects[pid] = prior
+            raise
         self._spawn(key)
         return self.public(key)
 
@@ -2437,11 +2572,11 @@ class StewardPipeline:
                 static_only = static_site(profile_requirement)
                 static_assets = static_page_assets(profile_requirement) if static_only else ()
                 if source_plan:
-                    previous_issue = static_plan_conflict(profile_requirement, checkpoint["tasks"], assets=static_assets,
+                    previous_issue = _plan_delivery_conflict(profile_requirement, review["specification"], checkpoint["tasks"], assets=static_assets,
                         require_file_browser=_needs_file_browser(static_assets, agent, real=bool(data["target"]["repo"])))
                     if previous_issue:
-                        raise InvalidState(previous_issue + " 请按当前确认的离线规格重新编排。",
-                                           failure_code="STATIC_REPLAN_REQUIRED")
+                        raise InvalidState(previous_issue + " 请按当前确认的交付合同重新编排。",
+                                           failure_code="CLI_REPLAN_REQUIRED" if profile == "cli" else "STATIC_REPLAN_REQUIRED")
                 if profile == "desktop":
                     issue = desktop_toolkit_conflict(review["specification"]["decisions"])
                     if issue:
@@ -2501,12 +2636,12 @@ class StewardPipeline:
         if checkpoint and not source_plan:
             export_format = exam_export_format(review["requirement"], review["specification"]["decisions"])
             checkpoint_tasks = checkpoint["tasks"]
-            reason = static_plan_conflict(profile_requirement, checkpoint_tasks, assets=static_assets,
+            reason = _plan_delivery_conflict(profile_requirement, review["specification"], checkpoint_tasks, assets=static_assets,
                                          require_file_browser=needs_file_browser)
             if reason:
                 checkpoint = None
                 self._update(key, plan_checkpoint=None)
-                self._event(key, "离线静态检查点不兼容，重新编排", reason)
+                self._event(key, "交付合同检查点不兼容，重新编排", reason)
             if export_format and (
                 any(task["phase"] == "integration" and task["write_paths"] == ["docs/build.md"]
                     for task in checkpoint_tasks)
@@ -2519,14 +2654,15 @@ class StewardPipeline:
         if returned and returned["spec_version"] >= spec_version:
             returned = None
         if returned:
-            reason = static_plan_conflict(profile_requirement, returned["tasks"], assets=static_assets,
+            reason = _plan_delivery_conflict(profile_requirement, review["specification"], returned["tasks"], assets=static_assets,
                                          require_file_browser=needs_file_browser)
             if reason:
                 returned = None
-                self._event(key, "不沿用与确认版离线交付冲突的旧任务", reason)
+                self._event(key, "不沿用与确认版交付合同冲突的旧任务", reason)
         minimum_modules = 1 if scoped or static_only else min(len(modules),4)
         requirements_text = "\n".join(r["text"] for r in requirements)
         proposed_tasks = None
+        typed_split = False
         if returned and not checkpoint:
             proposed_tasks = self._rebind_returned_tasks(returned["tasks"], review["specification"])
             self._event(key, "沿用上一版任务和依赖，核对新版方案",
@@ -2550,7 +2686,17 @@ class StewardPipeline:
                     "使用 file_paths 指明模块产物与自测文件，明确双方交互样例，允许独立分支用样例开发。"
                     "工作台另行追加集成 app/main.py 和 web/index.html、浏览器验收及文档，模块不要重复声明这些文件。"
                     "前端模块交付 web 下独立脚本和样式，由集成页加载。后端复用已有能力，以本机 Python 运行。")
+            split_hint = None
             if profile == "cli":
+                policy = cli_contract(review["specification"])
+                context["cli_contract"] = policy.context()
+                if policy.path_roles and not policy.windows_exe:
+                    context["guidance"] += " 本轮使用确认规格明示的两个分别有角色的文件路径；正式验收保持两份文件各自哈希和目录，" \
+                                           "不新增 EXE、安装器、SE_AGENT_TEST_EXE、输出文件或标准输入替代入口。"
+                if not scoped and not linux_qa_active() and cfg["parallel"] != 1:
+                    split_hint = partition_hint(review["specification"],policy)
+                    if split_hint:
+                        context["cli_work_partition"] = split_hint
                 context["guidance"] += ("只规划独立开发模块及各自的单测。工作台随后自动追加命令行入口 app/cli.py、"
                     "合并复验 tests/test_cli.py 和 README.md，请勿在模块中重复安排这些文件。"
                     "按已有代码识别能独立开发、分别自测的改动，用样例输入解除不必要的串行依赖。"
@@ -2575,8 +2721,40 @@ class StewardPipeline:
             context["project_guidance"] = self._project_guidance(key, pid, "plan", requirements_text, "execution")
             try:
                 proposed = self._agent_stage(agent, "steward_plan", context)
-                validated = validate_modules(proposed.get("modules"), requirements, minimum_modules, static_only=static_only)
+                validated = validate_modules(proposed.get("modules"), requirements, minimum_modules,
+                                             static_only=static_only, cli=profile == "cli")
                 proposed_tasks = team_tasks(planning_review, validated, minimum=scoped, profile_requirement=profile_requirement)
+                if split_hint and len(validated) == 1:
+                    with self.db.tx():
+                        current = self._read(key)
+                        ticket = (current["status"] == "running" and current["stage"] == "plan"
+                                  and current.get("cli_partition_attempted") != spec_version)
+                        if ticket:
+                            current["cli_partition_attempted"] = spec_version
+                            self._save(current)
+                    if ticket:
+                        self._event(key, "仅一次复核是否有独立的 CLI 业务分工",
+                                    "初案只有一个业务责任人；按已确认的输入与比对检查能否各自单测。",
+                                    MODEL_TIMEOUT_SECONDS)
+                        try:
+                            second = self._agent_stage(agent, "steward_plan", dict(context,
+                                review_feedback=SPLIT_REPLY,
+                                previous_module=dict(slug=validated[0]["slug"], scope=validated[0]["scope"])))
+                            def check(value):
+                                return validate_modules(value,requirements,minimum_modules,cli=True)
+                            split = alternative_modules(second, check, split_hint)
+                            staged = team_tasks(planning_review, split, minimum=scoped,
+                                                profile_requirement=profile_requirement)
+                            conflict = cli_plan_conflict(review["specification"], staged)
+                            if conflict:
+                                raise ValueError(conflict)
+                        except (AgentError, TypeError, ValueError, AttributeError) as exc:
+                            self._event(key, "未证明两块业务可独立开发，保留一个责任人", str(exc)[:300])
+                        else:
+                            proposed_tasks = staged
+                            typed_split = True
+                            self._event(key, "分开输入校验与纯业务核对，仍待计划复核",
+                                        "两块代码与单测分别有所有者，正式入口必须等两者；不是实跑并行证据。")
                 if static_only:
                     self._event(key, "已采用模型的离线前端工作包",
                                 f"{len(validated)} 个逻辑工作包；单一入口只保留一个写入者。")
@@ -2595,10 +2773,10 @@ class StewardPipeline:
                                    and FILE_SCENARIO in t["write_paths"]), None)
         if needs_file_browser and not file_browser_owner and not checkpoint and not returned:
             file_browser_owner = admit_file_browser(tasks)
-        conflict = static_plan_conflict(profile_requirement, tasks, assets=static_assets,
+        conflict = _plan_delivery_conflict(profile_requirement, review["specification"], tasks, assets=static_assets,
                                         require_file_browser=needs_file_browser)
         if conflict:
-            raise InvalidState(conflict, failure_code="STATIC_REPLAN_REQUIRED")
+            raise InvalidState(conflict, failure_code="CLI_REPLAN_REQUIRED" if profile == "cli" else "STATIC_REPLAN_REQUIRED")
         require_qa_cli_plan(tasks, planning_review, profile=profile,
                             generated=bool(agent and target["repo"] and (checkpoint or returned or proposed_tasks)))
         parallel = plan["max_parallel"] if source_plan else (
@@ -2606,6 +2784,17 @@ class StewardPipeline:
         if checkpoint and checkpoint.get("require_change") and not (agent and target["repo"]):
             raise InvalidState("自动重编排需要可用的规划模型和项目仓库，已保留实跑诊断与计划草稿。",
                                failure_code="REPLAN_MODEL_UNAVAILABLE")
+        invocation = (paired_cli_invocation_issue(review["specification"], tasks)
+                      if profile == "cli" and plan["base_commit"] else "")
+        paired_cli_only = bool(invocation or (checkpoint or {}).get("paired_cli_only"))
+        if invocation and not (agent and target["repo"]):
+            raise InvalidState(invocation, failure_code="CLI_INVOCATION_INCOMPLETE")
+        if paired_cli_only:
+            cfg = options({"gates":list(dict.fromkeys([*cfg["gates"],"plan"]))},cfg)
+            with self.db.tx():
+                gate_row = self._read(key)
+                self._update(key, settings=cfg, accepted=[g for g in gate_row["accepted"] if g!="plan"],
+                             confirmed_versions={k:v for k,v in (gate_row.get("confirmed_versions") or {}).items() if k!="plan"})
         if agent and target["repo"]:
             review_input = dict(task={"title": "开工前复核任务编排",
                                       "completion_condition": f"逐条核对 {profile} 项目的业务入口、真实依赖和交付目标。"
@@ -2616,6 +2805,19 @@ class StewardPipeline:
                                 baseline_assets=font_assets, previous_spec_review=previous_issue,
                                 specification_notes=review["specification"].get("notes_markdown", ""),
                                 repository=self._repo_brief(pid, target))
+            if profile == "cli":
+                policy = cli_contract(review["specification"])
+                review_input["cli_contract"] = policy.context()
+                if call_contract := paired_cli_review_context(review["specification"]):
+                    review_input["paired_cli_invocation"] = call_contract
+                if policy.path_roles and not policy.windows_exe:
+                    review_input["task"]["completion_condition"] += (
+                        " 两个文件角色应分别清晰保留，验收逐一断言原文件哈希及输入和运行目录；"
+                        "按正式源码命令行验收，不新增 EXE、安装器或二进制测试挂钩。")
+                if typed_split:
+                    review_input["task"]["completion_condition"] += (
+                        " 本计划采用两份不共享写入的业务源码；输入校验只读两种路径，核对仅消费已验记录。"
+                        "两块分别从固定数据单测，真实入口连接两块，复核阶段不撤掉该边界。")
             if static_only:
                 review_input["delivery_contract"] = dict(entry=static_assets[0], runtime="file://",
                     server=False, scope="已确认的离线交付；不需要服务、端口、健康检查或后端任务。")
@@ -2648,7 +2850,7 @@ class StewardPipeline:
                     "revised_decisions": (job.get("spec_return") or {}).get("changes", []),
                     "instruction": "按用户目标核对原工作包。保留无关工作，不把历史实现建议当成新的产品约束。",
                 }
-            feedback = checkpoint.get("feedback", "") if checkpoint else ""
+            feedback = invocation or ((checkpoint or {}).get("feedback") or "")
             repair_error = ""
             require_change = bool(checkpoint and checkpoint.get("require_change"))
             for round_ in range(4):
@@ -2657,7 +2859,8 @@ class StewardPipeline:
                 if source_plan and not self._review_source_current(key, pid, source_plan):
                     return
                 self._update(key, plan_checkpoint=dict(spec_version=spec_version, source_plan=source_plan,
-                                                       tasks=tasks, feedback=feedback, require_change=require_change))
+                                                       tasks=tasks, feedback=feedback, require_change=require_change,
+                                                       paired_cli_only=paired_cli_only))
                 if feedback:
                     self._event(key, f"按退回意见修复已有任务 · 第 {round_+1} 次", feedback, MODEL_TIMEOUT_SECONDS)
                     guidance = self._project_guidance(key, pid, "plan", requirements_text + "\n" + feedback, "execution")
@@ -2668,11 +2871,31 @@ class StewardPipeline:
                         repaired = repair_tasks(tasks, correction)
                         if scoped:
                             repaired = boundary_tasks(repaired)
+                        if paired_cli_only:
+                            originals = {t["id"]:t for t in tasks}
+                            for t in repaired:
+                                orig = originals[t["id"]]
+                                editable = (orig["phase"] == "integration" and "app/cli.py" in orig["write_paths"]
+                                            or orig["phase"] == "verification" and "tests/test_cli.py" in orig["write_paths"])
+                                if ((not editable and t != orig) or (editable and
+                                      {k:v for k,v in t.items() if k!="completion_condition"} !=
+                                      {k:v for k,v in orig.items() if k!="completion_condition"})):
+                                    raise ValueError("本次只修正入口/验收命令与帮助说明，不改变现有任务、路径或依赖")
+                            paired_error = paired_cli_invocation_issue(review["specification"], repaired)
+                            if paired_error:
+                                raise ValueError(paired_error)
+                        if typed_split:
+                            owners = {t["id"]:(set(t["write_paths"]),tuple(t["depends_on"]))
+                                      for t in tasks if t["phase"]=="development"}
+                            updated = {t["id"]:(set(t["write_paths"]),tuple(t["depends_on"]))
+                                       for t in repaired if t["phase"]=="development"}
+                            if owners != updated:
+                                raise ValueError("保留两份独立业务源码、各自单测和已复核的并行边界")
                         if file_browser_owner and not any(t["id"] == file_browser_owner
                                 and FILE_SCENARIO in t["write_paths"] and "tests/site.test.mjs" in t["write_paths"]
                                 and FILE_SCENARIO in {o["path"] for o in t["outputs"]} for t in repaired):
                             raise ValueError(f"{file_browser_owner} 必须保留已接入的 file:// 验收脚本和 Node 测试")
-                        static_error = static_plan_conflict(profile_requirement, repaired, assets=static_assets,
+                        static_error = _plan_delivery_conflict(profile_requirement, review["specification"], repaired, assets=static_assets,
                                          require_file_browser=needs_file_browser)
                         if static_error:
                             raise ValueError(static_error)
@@ -2686,7 +2909,7 @@ class StewardPipeline:
                     repair_error = ""
                     require_change = False
                     self._update(key, plan_checkpoint=dict(spec_version=spec_version, source_plan=source_plan,
-                                                           tasks=tasks, feedback=""))
+                                                           tasks=tasks, feedback="", paired_cli_only=paired_cli_only))
                 self._event(key, "复核任务覆盖、接口责任与验收依赖", timeout=MODEL_TIMEOUT_SECONDS)
                 verdict = self._agent_stage(agent, "steward_review", dict(review_input,tasks=tasks,
                     minimum_delivery=scope if scoped else None,
@@ -2702,6 +2925,9 @@ class StewardPipeline:
                 if verdict["approved"]:
                     self._event(key, "计划复核通过", reason)
                     break
+                if verdict.get("return_to") == "specification" and paired_cli_only:
+                    raise InvalidState("本次只核对调用命令，未修改确认规格。独立复核要求另行核对：" + reason,
+                                       failure_code="CLI_INVOCATION_REVIEW_REQUIRED")
                 if verdict.get("return_to") == "specification" and not cfg.get("goal_only"):
                     if not isinstance(verdict.get("reason"), str) or not verdict["reason"].strip():
                         feedback = ""
@@ -2717,7 +2943,8 @@ class StewardPipeline:
                 if source_plan and not self._review_source_current(key, pid, source_plan):
                     return
                 self._update(key, plan_checkpoint=dict(spec_version=spec_version, source_plan=source_plan,
-                                                       tasks=tasks, feedback=feedback, require_change=require_change))
+                                                       tasks=tasks, feedback=feedback, require_change=require_change,
+                                                       paired_cli_only=paired_cli_only))
                 detail = f"自动修复仍有问题：{repair_error}。最近的复核意见：{feedback}" if repair_error else feedback or reason
                 raise InvalidState(f"计划复核达到上限，已保留最新草稿：{detail}")
         if self._current_status(key) != "running":
@@ -2734,7 +2961,8 @@ class StewardPipeline:
                 self._update(key, stage="confirm", plan_checkpoint=None,
                              accepted=[gate for gate in current["accepted"] if gate != "plan"])
                 return
-            self.workspace.plans.require_compatible_tasks(review, tasks, profile_requirement=profile_requirement)
+            self.workspace.plans.require_compatible_tasks(review, tasks, profile_requirement=profile_requirement,
+                                                          require_invocation=bool(plan["base_commit"]))
             require_qa_cli_plan(tasks, {"specification": spec}, profile=profile)
             if not source_plan or tasks != plan["tasks"]:
                 saved = self.workspace.plans.save(review, plan["version"], tasks, parallel,
@@ -3584,15 +3812,28 @@ class StewardPipeline:
                     if run["state"]=="active":
                         self.db.stop_run(run["id"])
                 cfg = options({"gates":list(dict.fromkeys([*row["settings"]["gates"],"plan"]))},row["settings"])
+                invocation_checkpoint = None
+                if (intent=="replan" and row["status"]=="gate" and row["stage"]=="start" and row["gate"]=="plan"
+                        and not row["run_id"] and project_profile(project["review"]["requirement"])=="cli"):
+                    latest = self.workspace.plans.latest(row["project_id"])
+                    plan = latest["plan"] if latest else None
+                    if plan and plan["base_commit"] and plan["spec_ref"]=={k:spec[k] for k in ("id","version")}:
+                        invocation = paired_cli_invocation_issue(spec, plan["tasks"])
+                        if invocation:
+                            invocation_checkpoint=dict(spec_version=spec["version"],
+                                source_plan={k:plan[k] for k in ("id","version")}, tasks=plan["tasks"],
+                                feedback=invocation, require_change=True, paired_cli_only=True)
+                            self._event(key,"只复核当前双输入命令，保留规格及任务边界",invocation)
                 self._update(key,settings=cfg,stage="plan",status="running",run_id=None,retries={},
                               revision_base_commit=base_commit,revision_base_run=base_run,
                              verification_reviews={}, windows_build_signature=None, windows_build_commit=None,
                              manual_verification=None,
-                             manual_debug=intent=="replan_manual", gate=None, plan_checkpoint=None, returned_plan=None,
+                             manual_debug=intent=="replan_manual", gate=None, plan_checkpoint=invocation_checkpoint, returned_plan=None,
                              accepted=[g for g in row["accepted"] if g=="spec"],error=None,delivery=None,
                              failure=None,next_iteration_at=None)
             note = "开工后到工作台点「单步派发」，有待审产物时可批准或退回。" if intent=="replan_manual" else ""
-            self._message(key,"steward","从已确认的方案重新编排，保留历史运行。新计划会先停在开工前。"+note)
+            self._message(key,"steward",("只复核当前计划的入口命令，保留业务任务和确认规格；新版本仍需单独确认开工。"
+                          if invocation_checkpoint else "从已确认的方案重新编排，保留历史运行。新计划会先停在开工前。"+note))
             self._spawn(key)
             return self.public(key)
         if intent == "revise" and row["status"] == "gate" and (row.get("spec_return") or {}).get("question"):

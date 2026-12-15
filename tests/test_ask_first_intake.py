@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 import time
 from importlib.util import find_spec
 from threading import RLock, Thread
@@ -6,9 +8,10 @@ from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from urllib.request import Request, urlopen
 
-from se_agent.clarification_intake import ASK_FIRST, classify_process_cue, intake_open_items
+from se_agent.clarification_intake import ASK_FIRST, TEXT_ONLY, classify_process_cue, intake_open_items
 from se_agent.contracts import InvalidState
 from se_agent.intake import build_snapshot
+from se_agent.project_profile import project_profile
 from se_agent.steward_pipeline import StewardPipeline
 from se_agent.store import Store
 from se_agent.synthesis_preview import PreviewError
@@ -17,12 +20,37 @@ from se_agent.worker import Worker
 from se_agent.workspace import ProjectReviews, Workspace
 
 
+CSV_BRIEF = ("社团的报名表经常有人重复填，我想要个命令行小工具，输入一份 CSV 看哪些是重复报名，并按活动看看人数。"
+             "别修改原表，拿不准的先问我。")
+
+
 class IntakeQuestionsTest(TestCase):
     def test_direct_uncertainty_phrase_but_not_reported_or_conditional_phrase(self):
         self.assertEqual(classify_process_cue("先问我你拿不准的，再开始做。"), ASK_FIRST)
         self.assertEqual(classify_process_cue("请先问我你不确定的业务规则，再动手。"), ASK_FIRST)
         self.assertIsNone(classify_process_cue("旧方案要求：先问我你拿不准的，再开始做。"))
         self.assertIsNone(classify_process_cue("先问我你拿不准的，再开始做吗？"))
+
+    def test_qualifier_first_requires_a_direct_instruction_to_ask_me(self):
+        positives = (
+            CSV_BRIEF, "有不清楚的先问我。", "本轮请你拿不准的规则先问我，再开工。",
+            "麻烦有不确定的地方先向我确认。", "拿不准的先问我吧。",
+            "拿不准的，先问我。",
+        )
+        negatives = (
+            "命令行界面显示“拿不准的先问我”。", "客户说：拿不准的先问我。",
+            "假设客户在场，拿不准的先问我。", "如果这只是示例，拿不准的先问我。",
+            "有不清楚的不要先问我。", "不用拿不准的先问我。",
+            "不清楚的先问客服。", "有不清楚的先问。", "拿不准的先问我吗？",
+            "> 拿不准的先问我。", "```text\n拿不准的先问我。\n```",
+        )
+        for text in positives:
+            with self.subTest(text=text):
+                self.assertEqual(classify_process_cue(text), ASK_FIRST)
+        for text in negatives:
+            with self.subTest(text=text):
+                self.assertIsNone(classify_process_cue(text))
+        self.assertEqual(classify_process_cue("拿不准的先问我，再给一份文字草案。"), TEXT_ONLY)
 
     def test_caps_and_deduplicates_and_respects_excluded_overdue(self):
         requirement=build_snapshot("# 借阅\n- 做资料借还记录，不搞逾期。", "REQ", 1)
@@ -55,6 +83,14 @@ class AskFirstPipelineTest(TestCase):
     def tearDown(self):
         self.workspace.dispatch.close()
         self.store.close()
+
+    def test_independent_http_product_is_not_forced_into_intake(self):
+        text = "做一套需要登录的共享 HTTP 后端系统，用数据库持久化。页面显示‘拿不准的先问我’。"
+        with patch.object(self.pipeline, "_spawn"):
+            actual = self.pipeline.start(text, {"mode":"mock","gates":["spec","plan"]})
+        self.assertEqual(actual["stage"], "groups")
+        self.assertEqual(project_profile({"markdown":actual["markdown"]}), "service")
+        self.assertIsNone(self.pipeline._read(actual["id"])["clarification_scope"])
 
     def test_answer_gate_precedes_groups_then_actual_poker_and_separate_gates(self):
         history=[]
@@ -128,6 +164,70 @@ class AskFirstPipelineTest(TestCase):
 
 @skipUnless(find_spec("playwright"),"requires Playwright and Edge")
 class AskFirstWorkbenchBrowserTest(TestCase):
+    def test_runtime_csv_brief_uses_visible_entry_and_asks_only_fixed_missing_rule(self):
+        from playwright.sync_api import sync_playwright
+        server=make_server(0,db=":memory:",worker=Worker(mode="mock"))
+        calls=[]
+        expected="怎样判断两条报名重复，是同一个活动的同一人，还是同一个人报名任何活动都算重复？"
+        def fixture(stage, context):
+            calls.append((stage,context))
+            if stage == "steward_intake_questions":
+                return {"questions":[{"question":expected,"requirement_ids":["REQ-01"]}]}
+            raise AssertionError(f"unexpected model stage in pre-intake fixture: {stage}")
+        server.steward.agent=lambda:fixture
+        loop=Thread(target=server.serve_forever,daemon=True)
+        loop.start()
+        link=f"http://127.0.0.1:{server.server_port}"
+        def close():
+            server.shutdown()
+            loop.join(timeout=5)
+            server.workspace.dispatch.close()
+            server.server_close()
+            server.workspace.database.close()
+        self.addCleanup(close)
+        out=os.getenv("SE_AGENT_R287_EVIDENCE")
+        if out:
+            out=Path(out)
+        with sync_playwright() as w:
+            browser=w.chromium.launch(channel="msedge",headless=True,chromium_sandbox=True)
+            page=browser.new_page(viewport={"width":1440,"height":900})
+            page.route("**/*",lambda route: route.continue_() if route.request.url.startswith(link+"/") else route.abort())
+            page.goto(link+"/?new=1")
+            region=page.get_by_role("region",name="主理人工作区")
+            region.locator("textarea:visible").first.fill(CSV_BRIEF)
+            send=region.get_by_role("button",name="发送给主理人",exact=True).filter(visible=True)
+            if out:
+                page.screenshot(path=out/"01-工作台填写原始CSV需求.png")
+            with page.expect_response(lambda r:r.url==link+"/workspace/steward" and r.request.method=="POST") as rec:
+                send.click(timeout=10000)
+            response=rec.value
+            self.assertTrue(response.ok)
+            self.assertEqual(response.request.post_data_json["markdown"], CSV_BRIEF)
+            started=response.json()
+            self.assertIn(started["stage"], ("intake","confirm"))
+            msg=page.get_by_text(expected,exact=True).filter(visible=True).first
+            msg.wait_for(timeout=12000)
+            with urlopen(link+"/workspace/steward/"+started["id"],timeout=5) as resp:
+                gate=json.load(resp)
+            self.assertEqual(gate["gate"], "spec")
+            self.assertTrue(gate["clarification"]["pre_groups"])
+            self.assertFalse(gate["clarification"]["ready"])
+            self.assertEqual([q["question"] for q in gate["clarification"]["items"]], [expected])
+            self.assertEqual(gate["groups"], [])
+            self.assertIsNone(gate["run_id"])
+            self.assertTrue(any(e["stage"]=="intake" and "尚未分组" in e["title"] for e in gate["events"]))
+            self.assertEqual([stage for stage,_ in calls], ["steward_intake_questions"])
+            brief=calls[0][1]["requirement"]["markdown"]
+            self.assertEqual(brief, CSV_BRIEF)
+            self.assertEqual(project_profile({"markdown":brief}), "cli")
+            if out:
+                page.screenshot(path=out/"02-只问重复规则-尚未分组.png")
+                evidence={"fixture_only":True,"raw_brief":brief,"profile":"cli","first_model_stage":calls[0][0],
+                          "http":response.status,"intake_event":next(e["title"] for e in gate["events"] if e["stage"]=="intake" and "尚未分组" in e["title"]),
+                          "questions":[expected],"group_count":len(gate["groups"]),"run_id":gate["run_id"],"gate":gate["gate"]}
+                (out/"R287-工作台证据.json").write_text(json.dumps(evidence,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+            browser.close()
+
     def test_runtime_no_questions_has_a_real_continue_button(self):
         from playwright.sync_api import sync_playwright
         server=make_server(0,db=":memory:",worker=Worker(mode="mock"))
@@ -147,7 +247,8 @@ class AskFirstWorkbenchBrowserTest(TestCase):
             with urlopen(req,timeout=10) as response:
                 return json.load(response)
         try:
-            new=local("/workspace/steward",{"markdown":"做一个离线静态温度换算页。先问我，再动手。",
+            new=local("/workspace/steward",{"markdown":("做一个命令行 CSV 查重工具，使用活动名和邮箱识别重复，只统计各活动的唯一人数。"
+                                                     "CSV 必须只读，不生成也不修改表格。有不清楚的先问我。"),
                                           "settings":{"mode":"mock","gates":["spec","plan"],"discussion_mode":"classic"}})
             stage=f"/workspace/steward/{new['id']}"
             limit=time.monotonic()+12

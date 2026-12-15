@@ -20,6 +20,8 @@ from uuid import uuid4
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound, VersionConflict
 from .planner import decompose_tasks
 from .team_plan import fallback_modules, profile_support_issue, project_profile, required_desktop_outputs, static_page_assets
+from .cli_delivery_contract import cli_plan_conflict
+from .cli_invocation import paired_cli_invocation_issue
 from .project_profile import planning_profile_requirement, static_plan_conflict
 from .linux_bwrap_contract import active as linux_qa_active, render_plan_markdown, team_tasks
 from .synthesis_preview import PreviewError, PreviewStore
@@ -96,6 +98,33 @@ class ProjectReviews(PreviewStore):
                 project.pop("evaluation_checkpoint", None)
             else:
                 project["evaluation_checkpoint"] = checkpoint
+            raise
+
+    def begin_revision_intake(self, project_id, job_id, requirement, context, decisions):
+        """Create an intake draft beside the immutable project/release history."""
+        project = self.get(project_id)
+        if project.get("clarification_job"):
+            raise InvalidState("本项目已有前置澄清，请在原对话继续。")
+        original = deepcopy(project)
+        expected = project["versions"][-1]["version"]
+        old = project["requirement"]
+        if requirement["id"] != old["id"] or requirement["version"] != old["version"] + 1:
+            raise InvalidState("迭代需求版本已变化，请从交付版本重新打开。")
+        try:
+            with self.database.tx():
+                project.setdefault("requirement_history", {})[str(old["version"])] = deepcopy(old)
+                project.update(requirement=deepcopy(requirement), drafts=[], evaluations=[], goal_only=True,
+                               round=project["round"] + 1, clarification_job=job_id,
+                               iteration_context=deepcopy(context))
+                project.pop("evaluation_checkpoint", None)
+                project.pop("intake_answers", None)
+                return self.clarification_change(project_id, job_id, "publish-intake", dict(
+                    expected_version=expected, decisions=decisions, open_items=[],
+                    notes_markdown=(f"基于已交付方案 v{context['base_version']}。"
+                                    "保留未修改的行为；本轮新增或覆盖的规则以新的用户答复和规格确认为准。"),
+                    markdown=requirement["markdown"]))
+        except BaseException:
+            self.projects[project_id] = original
             raise
 
     def clarification_change(self, project_id, job_id, action, payload):
@@ -203,7 +232,9 @@ class ProjectPlans:
             if latest and latest["plan"]["spec_ref"] == ref:
                 stale_static = static_plan_conflict(profile_requirement, latest["plan"]["tasks"],
                                                    assets=static_page_assets(profile_requirement))
-                if not stale_static:
+                stale_cli = (cli_plan_conflict(spec, latest["plan"]["tasks"])
+                             if project_profile(profile_requirement) == "cli" else "")
+                if not (stale_static or stale_cli):
                     return latest
             db.execute("INSERT OR IGNORE INTO requirements VALUES (?,?,?,?)",
                        (project_id, requirement["version"], requirement["markdown"], self.database.now().isoformat()))
@@ -230,13 +261,20 @@ class ProjectPlans:
             plan = self.database.create_plan(project_id, adapted, baseline, 2, tasks)
             return self.response(project_id, plan["id"], plan["version"])
 
-    def require_compatible_tasks(self, review, tasks, *, profile_requirement=None):
+    def require_compatible_tasks(self, review, tasks, *, profile_requirement=None, require_invocation=True):
         if profile_requirement is None:
             profile_requirement = planning_profile_requirement(review["requirement"], review["specification"])
         problem = static_plan_conflict(profile_requirement, tasks, assets=static_page_assets(profile_requirement))
         if problem:
             raise InvalidState(problem + " 请按当前确认的离线规格重新编排。",
                                failure_code="STATIC_REPLAN_REQUIRED")
+        if project_profile(profile_requirement) == "cli":
+            problem = cli_plan_conflict(review["specification"], tasks)
+            if problem:
+                raise InvalidState(problem + " 请按当前确认的命令行规格重新编排。", failure_code="CLI_REPLAN_REQUIRED")
+            invocation = paired_cli_invocation_issue(review["specification"], tasks) if require_invocation else ""
+            if invocation:
+                raise InvalidState(invocation, failure_code="CLI_INVOCATION_INCOMPLETE")
 
     def save(self, review, expected_version, tasks, max_parallel=None, *, preserve_scope=True):
         latest = self.latest(review["id"])

@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from se_agent.browser_probe import BrowserUnavailable, FILE_SCENARIO, admit_file_browser, file_steps, probe_file
+from se_agent.browser_probe import (BrowserUnavailable, FILE_GUIDE, FILE_SCENARIO, FILE_STEPS_MAX,
+                                    FILE_STEPS_MIN, admit_file_browser, file_steps, probe_file)
 from se_agent.intake import build_snapshot
 from se_agent.team_plan import team_tasks
 
@@ -21,6 +22,9 @@ class FileBrowserPlanTest(unittest.TestCase):
         self.assertEqual(tasks[1]["depends_on"], ["T1"])
         self.assertEqual(tasks[2]["depends_on"], ["T2"])
         self.assertIn("由工作台执行", tasks[1]["completion_condition"])
+        self.assertIn(FILE_GUIDE, tasks[1]["completion_condition"])
+        self.assertIn(f"{FILE_STEPS_MIN}–{FILE_STEPS_MAX} 步", FILE_GUIDE)
+        self.assertIn("Node 结果不能代替真实 Edge 证据", FILE_GUIDE)
         self.assertIn("node:vm 的行为证据不是实际浏览器证据", tasks[1]["completion_condition"])
 
     def test_no_file_scenario_for_server_or_multipart_website(self):
@@ -28,6 +32,43 @@ class FileBrowserPlanTest(unittest.TestCase):
             req = build_snapshot("# 页面\n- "+goal,"REQ",1)
             tasks = team_tasks({"requirement":req,"specification":{"open_items":[],"decisions":[]}}, [])
             self.assertIsNone(admit_file_browser(tasks))
+
+    def test_inclusive_step_budget_and_explicit_preflight_failure(self):
+        click = {"action":"click", "selector":"button"}
+        assertion = {"action":"visible", "selector":"output"}
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertEqual((FILE_STEPS_MIN, FILE_STEPS_MAX), (2, 80))
+            scenario = root / FILE_SCENARIO
+            scenario.parent.mkdir()
+            for count in (2, 80, 1, 81, 139):
+                steps = [click] + [assertion] * (count - 1)
+                with self.subTest(count=count):
+                    scenario.write_text(json.dumps(steps), encoding="utf-8")
+                    if count in (2, 80):
+                        self.assertEqual(file_steps(scenario), steps)
+                    else:
+                        progress = []
+                        with self.assertRaisesRegex(ValueError, f"有 {count} 步.*最多 80 步.*未启动 Edge.*不能代替"):
+                            probe_file(root, root / "evidence", progress.append)
+                        self.assertEqual(progress, [])
+                        self.assertFalse((root / "evidence").exists())
+
+    def test_scripts_without_click_or_visible_check_are_rejected_before_edge(self):
+        for steps in (
+            [{"action":"reload"}, {"action":"visible", "selector":"#result"}],
+            [{"action":"click", "selector":"button"}, {"action":"hidden", "selector":"#result"}],
+        ):
+            with self.subTest(steps=steps), TemporaryDirectory() as folder:
+                root = Path(folder)
+                scenario = root / FILE_SCENARIO
+                scenario.parent.mkdir()
+                scenario.write_text(json.dumps(steps), encoding="utf-8")
+                progress = []
+                with self.assertRaisesRegex(ValueError, "缺少点击操作或可见结果断言；未启动 Edge"):
+                    probe_file(root, root / "evidence", progress.append)
+                self.assertEqual(progress, [])
+                self.assertFalse((root / "evidence").exists())
 
     def test_reject_unknown_or_executable_operations_and_invalid_fields(self):
         malformed = [

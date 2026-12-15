@@ -19,7 +19,12 @@ _QUESTION = (
 _DRAFT = r"(?:(?:一份|一个|一版)[ \t]*)?(?:文字(?:版)?(?:草案|草稿|方案|初稿)|文档草案)"
 _DRAFT_ACTION = r"(?:先)?(?:给|给我|提供|写|写出|拟|拟定|整理|输出|出)"
 _TONE = r"(?:吧|就好|就行|即可)?"
-_ASK_HEAD = _LEAD + r"先(?:" + _QUESTION + r"|问我(?:你(?:拿不准|不确定)的(?:业务规则|问题|地方)?)?|问(?=再))"
+_IMPERATIVE_ASK_HEAD = _LEAD + r"先(?:" + _QUESTION + r"|问我(?:你(?:拿不准|不确定)的(?:业务规则|问题|地方)?)?|问(?=再))"
+# Colloquial direct orders can name the uncertainty before "ask me".
+# Keep the qualifier finite and require an explicit first-person target.
+_UNCERTAIN = r"(?:有)?(?:你(?:们)?)?(?:拿不准|不清楚|不确定)的(?:业务规则|规则|问题|地方|要求)?"
+_QUALIFIED_ASK_HEAD = _LEAD + _UNCERTAIN + r"[ \t]*(?:" + _POLITE + r")?先(?:问我|向我确认)"
+_ASK_HEAD = rf"(?:{_IMPERATIVE_ASK_HEAD}|{_QUALIFIED_ASK_HEAD})"
 _ASK = re.compile(_ASK_HEAD + r"(?:再(?:开始)?(?:动手|开工|开发|做))?" + _TONE)
 _TEXT_AFTER_ASK = re.compile(r"再" + _DRAFT_ACTION + _DRAFT + _TONE)
 _ASK_TO_TEXT = re.compile(_ASK_HEAD + r"再" + _DRAFT_ACTION + _DRAFT + _TONE)

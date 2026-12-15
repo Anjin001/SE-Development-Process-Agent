@@ -1,6 +1,8 @@
 """Turn a confirmed requirement into a handoff, parallel work packages and delivery."""
 import re
 
+from .cli_delivery_contract import cli_conditions, cli_contract
+
 from .plan_rules import _find_cycle, overlaps
 from .project_profile import (
     exam_export_format, interface_text, is_windows_desktop, profile_support_issue, project_profile,
@@ -46,7 +48,7 @@ def fallback_modules(requirements, *, minimum=False):
     return modules
 
 
-def validate_modules(value, requirements, minimum, *, static_only=False):
+def validate_modules(value, requirements, minimum, *, static_only=False, cli=False):
     known = {r["id"] for r in requirements}
     if not isinstance(value,list) or not minimum <= len(value) <= 12:
         raise ValueError("模块数量不符合拆分目标")
@@ -72,7 +74,9 @@ def validate_modules(value, requirements, minimum, *, static_only=False):
                 not isinstance(key, str) or key == slug or not isinstance(reason, str) or not reason.strip()
                 for key, reason in inputs.items())):
             raise ValueError(f"{slug} 的前置产物引用无效")
-        modules.append(dict(slug=slug,title=title.strip()[:120],scope=scope.strip()[:650],
+        if cli and len(scope.strip()) > 2400:
+            raise ValueError(f"{slug} 的命令行工作包职责超出可复核长度，不截断验收要求")
+        modules.append(dict(slug=slug,title=title.strip()[:120],scope=scope.strip() if cli else scope.strip()[:650],
                             requirement_ids=list(dict.fromkeys(refs)),kind=kind,minutes=minutes,
                             inputs_from={key: reason.strip()[:250] for key, reason in inputs.items()},
                             extra_output_paths=extra_paths, file_paths=module.get("file_paths", [])))
@@ -99,6 +103,17 @@ def validate_modules(value, requirements, minimum, *, static_only=False):
         selection = {"id": module["slug"], "write_paths": [], "outputs": []}
         _repair_outputs(selection, module["file_paths"], {selection["id"]: selection})
         module["file_paths"] = [item["path"] for item in selection["outputs"]]
+    if cli:
+        seen_paths = {"app/cli.py", "tests/test_cli.py", "readme.md"}
+        for module in modules:
+            chosen = module["file_paths"] or [f"app/features/{module['slug']}.py",
+                                             f"tests/test_feature_{module['slug']}.py"]
+            for path in (*chosen, *module["extra_output_paths"]):
+                key = path.casefold()
+                if (not re.fullmatch(r"(?:app/(?:[^/]+/)*[^/]+\.py|tests/(?:[^/]+/)*test_[^/]+\.py)", key)
+                        or key in seen_paths):
+                    raise ValueError(f"CLI 模块产物重复、占用工作台保留入口或并非 Python 模块/单测：{path}")
+                seen_paths.add(key)
     return modules
 
 
@@ -290,7 +305,7 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
     web_team = profile in ("web", "service") or (
         profile == "generic" and any(m["kind"] == "web" for m in modules))
     if not web_team:
-        tasks = _application_tasks(profile, windows_exe, requirements, modules, task, git)
+        tasks = _application_tasks(profile, windows_exe, requirements, modules, task, git, spec)
         return _apply_module_outputs(tasks, modules, first_task=1)
 
     owner_notes = "；".join(f"{m['slug']}：{m['scope']}" for m in modules)
@@ -388,7 +403,7 @@ def _apply_module_outputs(tasks, modules, first_task):
     return tasks
 
 
-def _application_tasks(profile, windows_exe, requirements, modules, task, git):
+def _application_tasks(profile, windows_exe, requirements, modules, task, git, specification):
     """Use the package's public surface to choose the integration and acceptance work."""
     tasks = []
     by_slug = {m["slug"]: f"T{i}" for i, m in enumerate(modules, 1)}
@@ -416,12 +431,11 @@ def _application_tasks(profile, windows_exe, requirements, modules, task, git):
         test_path = "tests/test_desktop.py"
         test_condition = "用 unittest 执行入口的自测并核对结果，覆盖 GUI 操作和用户要求保存的真实文件。"
     elif profile == "cli":
+        policy = cli_contract(specification)
+        entry_condition, test_condition = cli_conditions(policy)
         entry = append("组装命令行入口", "integration", "integrate", deps, ["app/cli.py"],
-                       "用 python -m app.cli 运行。--help 成功退出并显示帮助。"
-                       "通过参数或标准输入执行业务，将结果写到标准输出或约定文件，错误输入返回非零退出码。",
-                       ["cli_help"])
+                       entry_condition, [] if policy.deny_help else ["cli_help"])
         test_path = "tests/test_cli.py"
-        test_condition = "用 unittest 以子进程运行 python -m app.cli，检查有效示例的输出、错误参数的退出码和要求的输出文件。"
     elif profile == "library":
         entry = append("发布可导入的公共接口", "integration", "integrate", deps, ["app/__init__.py"],
                        "在包入口导出已实现的函数或类型。import app 可直接完成，不启动服务或等待输入。",

@@ -328,7 +328,7 @@ def evaluate_draft(requirement, draft, *, agent=mock_agent, progress=None):
                          last_error.path, last_error.code) from last_error
 
 
-def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False, cli_review_guidance=None, intake_answers=None):
+def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False, cli_review_guidance=None, intake_answers=None, iteration_context=None):
     """Return content only; the calling service owns identity and confirmation."""
     validate_handoff(requirement, drafts)
     group_ids = {d["id"] for d in drafts}
@@ -344,6 +344,11 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
     context = {"requirement": requirement, "drafts": drafts, "evaluations": evaluations, "selection": selection}
     if planning_notes is not None:
         context["poker_suggestions"] = planning_notes
+    if iteration_context:
+        context["iteration_context"] = iteration_context
+        context["iteration_constraint"] = ("这是从已交付版本做的增量，不是从零重做。"
+            "先识别本轮明确新增、修改或删除的规则，再保留未改变的已确认行为与验收；"
+            "本轮明确覆盖的规则和本轮已保存的人类答复优先，不把旧规则与替代的新规则并列为有效要求。")
     if intake_answers:
         context["confirmed_intake_answers"] = intake_answers
         context["intake_constraint"] = "这些是逐项保存并确认的用户业务规则，不可覆盖、否定或重新作为讨论备选。"

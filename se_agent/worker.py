@@ -1550,7 +1550,8 @@ class Worker:
                     progress(message)
                     self.native_cli._record(target,"status",message)
                 try:
-                    browser_progress("启动独立浏览器，检查合并后的网页")
+                    browser_progress("预检离线浏览器场景（尚未启动 Edge）" if scenario == FILE_SCENARIO
+                                     else "启动独立浏览器，检查合并后的网页")
                     result = browser_check(workspace.path,output,browser_progress)
                 except BrowserUnavailable as exc:
                     browser_progress("浏览器验收环境受阻："+str(exc)[:650])

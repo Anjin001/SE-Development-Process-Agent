@@ -14,10 +14,20 @@ from .windows_build_env import build_process_env
 
 SCENARIO = "tests/browser.json"
 FILE_SCENARIO = "tests/file-browser.json"
-FILE_GUIDE = """真实浏览器验收由工作台执行：先验收 node:test，再用本机 Edge 打开候选交付树的 index.html（file://、断网、无服务器），保存实际步骤与截图。
-请写 tests/file-browser.json，只包含至少一个实际用户操作及可见结果断言。JSON 数组的操作为 click、fill、check、uncheck、select、visible、contains、hidden、reload、reopen、click_accept_dialog、click_dismiss_dialog；fill/select/contains 需 value；reload、reopen 不填 selector。
-reopen 实际退出并以同一临时浏览器资料和同一路径重新打开页面；存储写入故障的注入用例由 Node 测试单独记录，不得标成真浏览器实测。
-按确认需求覆盖主要操作和可见结果。若要求刷新或重开持久化，必须对原记录、状态或日期再次断言。只写场景和 Node 测试，不安装浏览器、不提交截图或浏览器配置，不把计划当已运行证据。"""
+FILE_STEPS_MIN = 2
+FILE_STEPS_MAX = 80
+FILE_MAX_BYTES = 64 * 1024
+FILE_EDGE_SCOPE = (
+    "Edge 保留主要用户路径和关键可见断言；若要求刷新或重开持久化，必须核对原记录及其状态。"
+    "在 tests/site.test.mjs 中补充重复输入组合、纯逻辑边界和存储故障注入，Node 结果不能代替真实 Edge 证据。"
+    "若必须实测的用户路径无法在预算内覆盖，请报告缺口，不要删除必要断言或声称通过。"
+)
+FILE_GUIDE = f"""真实浏览器验收由工作台执行：先验收 node:test，再用本机 Edge 打开候选交付树的 index.html（file://、断网、无服务器），保存实际步骤与截图。
+请写 {FILE_SCENARIO}：一个 {FILE_STEPS_MIN}–{FILE_STEPS_MAX} 步的 JSON 数组（含端点），文件不超过 {FILE_MAX_BYTES // 1024} KiB。每个用户操作和每个断言分别计一步，写完先核对总步数。
+至少包含一次点击（含原生确认）和一次 visible 或 contains 可见结果断言。支持 click、fill、check、uncheck、select、visible、contains、hidden、reload、reopen、click_accept_dialog、click_dismiss_dialog；fill/select/contains 需字符串 value；reload、reopen 不填 selector。
+reopen 实际退出并以同一临时浏览器资料和同一路径重新打开页面。
+{FILE_EDGE_SCOPE}
+只写场景和 Node 测试，不安装浏览器、不提交截图或浏览器配置，不把计划当已运行证据。"""
 GUIDE = """工作台在合并后的临时快照启动 python -m app.main，自动打开本机 Edge 首页。
 请依据真实界面编写 tests/browser.json，格式为 JSON 数组，每步一个对象 {"action":"click","selector":"CSS"}。
 可用 click、fill、check、uncheck、select（按 option value）、visible、contains、download、reload。
@@ -117,11 +127,20 @@ class BrowserUnavailable(RuntimeError):
 
 
 def file_steps(scenario):
-    if scenario.stat().st_size > 65536:
-        raise ValueError("file:// 场景超过 64 KiB")
-    steps = json.loads(scenario.read_text(encoding="utf-8-sig"))
-    if not isinstance(steps, list) or not 2 <= len(steps) <= 80:
-        raise ValueError("请按提示提供浏览器操作数组")
+    size = scenario.stat().st_size
+    if size > FILE_MAX_BYTES:
+        raise ValueError(f"{FILE_SCENARIO} 有 {size} 字节，上限 {FILE_MAX_BYTES // 1024} KiB；"
+                         "未启动 Edge。" + FILE_EDGE_SCOPE)
+    try:
+        steps = json.loads(scenario.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{FILE_SCENARIO} 必须是 UTF-8 JSON 数组；未启动 Edge。") from exc
+    if not isinstance(steps, list):
+        raise ValueError(f"{FILE_SCENARIO} 必须是 {FILE_STEPS_MIN}–{FILE_STEPS_MAX} 步的操作数组；未启动 Edge。")
+    if not FILE_STEPS_MIN <= len(steps) <= FILE_STEPS_MAX:
+        raise ValueError(f"{FILE_SCENARIO} 有 {len(steps)} 步，要求 {FILE_STEPS_MIN}–{FILE_STEPS_MAX} 步"
+                         f"（最多 {FILE_STEPS_MAX} 步）；未启动 Edge、未执行任何浏览器步骤。"
+                         + FILE_EDGE_SCOPE)
     simple = {"click", "check", "uncheck", "visible", "hidden", "click_accept_dialog", "click_dismiss_dialog"}
     valued = {"fill", "select", "contains"}
     for step in steps:
@@ -135,15 +154,14 @@ def file_steps(scenario):
                 or not isinstance(step.get("selector"), str) or not 1 <= len(step["selector"].strip()) <= 500
                 or (action in valued and (not isinstance(step.get("value"), str) or len(step["value"]) > 1000))):
             raise ValueError("file:// 浏览器操作、字段或类型不受支持")
+    actions = {step["action"] for step in steps}
+    if not actions.intersection({"click", "click_accept_dialog", "click_dismiss_dialog"}) or not actions.intersection({"visible", "contains"}):
+        raise ValueError(f"{FILE_SCENARIO} 缺少点击操作或可见结果断言；未启动 Edge。")
     return steps
 
 
 def probe_file(root, output, progress):
     """Exercise the single-file deliverable with a disposable Windows Edge profile."""
-    try:
-        from playwright.sync_api import Error, sync_playwright
-    except ImportError as exc:
-        raise BrowserUnavailable("未安装 Playwright，无法完成真实 file:// 浏览器验收。") from exc
     scenario = root / FILE_SCENARIO
     if scenario.is_symlink() or not scenario.resolve().is_relative_to(root.resolve()):
         raise ValueError("file:// 验收场景必须在候选工作树内")
@@ -151,6 +169,11 @@ def probe_file(root, output, progress):
     entry = root / "index.html"
     if not entry.is_file() or entry.is_symlink() or entry.resolve().parent != root.resolve():
         raise ValueError("缺少真实单文件交付入口 index.html")
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as exc:
+        raise BrowserUnavailable("未安装 Playwright，无法完成真实 file:// 浏览器验收。") from exc
+    progress(f"离线场景预检通过：{len(steps)} 步（上限 {FILE_STEPS_MAX}）；准备启动独立本机 Edge。")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="se-file-browser-", ignore_cleanup_errors=True) as folder, sync_playwright() as pw:
         qa = Path(folder)

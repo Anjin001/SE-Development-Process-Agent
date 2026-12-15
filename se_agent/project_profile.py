@@ -208,11 +208,55 @@ _SHARED_DEP = (
 _DEP = rf"(?:{_SERVER_DEP}|{_SHARED_DEP})"
 _DEP_ITEM = (rf"(?:(?:本机|本地|远程|外部|额外|任何)\s*)*"
              rf"(?:{_DEP}|服务|端口|port\b|安装(?:依赖)?|联网|网络|外链|账号(?:注册|登录)?|用户登录|身份认证|登录)")
-_EXCLUDED_DEP = re.compile(
+_DENIAL_HEAD = (
     r"(?:无需|无须|不必|不要|禁止|没有|无|不(?:再)?(?:需要|用|使用|依赖|启动|"
-    r"运行|部署|连接|访问|调用|提供|监听|联网))\s*"
-    rf"{_DEP_ITEM}(?:\s*(?:、|或|和|以及|及)\s*{_DEP_ITEM})*", re.I)
+    r"运行|部署|连接|访问|调用|提供|监听|联网|引入|增加|新增|接入))")
+_EXCLUDED_DEP = re.compile(
+    rf"{_DENIAL_HEAD}\s*{_DEP_ITEM}(?:\s*(?:、|或|和|以及|及)\s*{_DEP_ITEM})*", re.I)
 _ASSERTED_DEP = re.compile(_DEP, re.I)
+_COORDINATE = re.compile(r"、|或者|或|以及|和|与|及")
+_LIST_DENIAL = re.compile(
+    r"(?:无需|无须|不必|不要|禁止|不(?:再)?(?:引入|增加|新增|接入|需要|用|使用|依赖|提供))\s*")
+_POSITIVE_COMPLEMENT = re.compile(r"(?:是|为|仍是)(?:本轮|首版|此次)?(?:的)?(?:必需|必做|必备|明确要求)")
+_SCOPE_STOP = re.compile(
+    rf"[\r\n。！？!?；;，,：:]|但(?:是)?|不过|然而|而是|否则|{_POSITIVE_COMPLEMENT.pattern}|"
+    r"(?:(?:并(?:且)?|且|同时|另外|也|仍|还|另)?(?:必须|务必|需要|应当)|"
+    r"(?:仍|还|另)(?:需|须|要)|(?:并(?:且)?|且|同时|另外|也|还|仍)(?:提供|支持|接入|启用|使用|实现)|"
+    r"(?<!不)要(?:提供|支持|接入|启用|使用|实现))")
+
+
+def _excluded_dependency_spans(value):
+    # Keep specific exclusions.  Do not erase a last listed item immediately
+    # restated as mandatory or a match that crosses an affirmative restart.
+    for match in _EXCLUDED_DEP.finditer(value):
+        head = re.match(_DENIAL_HEAD, match.group(), re.I)
+        start, end = match.span()
+        if _SCOPE_STOP.search(value, start + head.end(), end):
+            continue
+        if _POSITIVE_COMPLEMENT.match(value, end):
+            joints = list(_COORDINATE.finditer(value, start, end))
+            end = joints[-1].start() if joints else start
+        if end > start:
+            yield start, end
+    # A single negation can govern a short coordinated clause that also
+    # contains neutral items (for example a manual import/export step).
+    for marker in _LIST_DENIAL.finditer(value):
+        start = marker.end()
+        stop = _SCOPE_STOP.search(value, start)
+        end = stop.start() if stop else len(value)
+        parts = _COORDINATE.split(value[start:end])
+        if not (2 <= len(parts) <= 12 and all(0 < len(part.strip()) <= 40 for part in parts)):
+            continue
+        if _POSITIVE_COMPLEMENT.match(value, end):
+            end -= len(parts[-1])
+        yield start, end
+
+
+def _without_excluded_dependencies(value):
+    visible = list(value)
+    for start, end in _excluded_dependency_spans(value):
+        visible[start:end] = " " * (end - start)
+    return "".join(visible)
 
 
 def _contract_text(value):
@@ -234,7 +278,7 @@ def planning_profile_requirement(requirement, specification, *, interface=None):
     decisions = specification.get("decisions", ())
     raw = _contract_text(_text(requirement))
     choices = [_contract_text(d.get("choice")) for d in decisions]
-    if any(_ASSERTED_DEP.search(_EXCLUDED_DEP.sub(' ', value)) for value in (raw, *choices)):
+    if any(_ASSERTED_DEP.search(_without_excluded_dependencies(value)) for value in (raw, *choices)):
         return requirement
     for decision, choice in zip(decisions, choices):
         if (decision.get("scope") or "").strip() not in _LOCAL_HTML_SCOPES:
@@ -243,7 +287,8 @@ def planning_profile_requirement(requirement, specification, *, interface=None):
             prefix = re.split(r"[。；;！？!?\n]", choice[:match.start()])[-1]
             if re.search(r"例如|比如|示例|备选|假设|待确认|仅供参考|(?:不|禁止|不要|而非)\s*$", prefix):
                 continue
-            if any(re.search(_SERVER_DEP, m.group(), re.I) for m in _EXCLUDED_DEP.finditer(choice)):
+            if any(re.search(_SERVER_DEP, choice[start:end], re.I)
+                   for start, end in _excluded_dependency_spans(choice)):
                 return {"markdown": "交付离线单文件 HTML 网页 index.html。"
                                     "在浏览器中直接双击通过 file:// 打开，不启动服务、不联网。"}
     return requirement
@@ -276,7 +321,7 @@ def static_plan_conflict(profile_requirement, tasks, *, assets=(), require_file_
         if file_scenario in paths:
             verifiers.append((task, {file_scenario, node_test} <= declared & outputs))
         condition = task.get("completion_condition") or ""
-        positive = _EXCLUDED_DEP.sub(' ', condition)
+        positive = _without_excluded_dependencies(condition)
         if re.search(r"\bpython(?:3)?\s+-m\s+app\.main\b|以?启动服务(?:器)?[，,。；;\s]|"
                      r"监听(?:环境变量\s*)?port\b|\bget\s+/health\b", positive, re.I):
             return "任务仍以 HTTP 服务作为产品入口，与离线网页交付不一致。"

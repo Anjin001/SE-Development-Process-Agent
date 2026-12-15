@@ -10,20 +10,71 @@ import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Timer
+from time import monotonic
+from uuid import uuid4
 
 from .agent_client import AgentConfigurationError, AgentError, _INSTRUCTIONS
 
 _scope = ContextVar("workbench_cli_node", default=None)
+_preview = ContextVar("codebuddy_preview", default=None)
+_project = ContextVar("workbench_cli_project", default=None)
 ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 SESSION = re.compile(r"[a-f0-9-]{20,64}", re.I)
+CLI_TIMEOUT_SECONDS = 600
+CLI_QUIET_SECONDS = 90
+
+
+class CodeBuddyRecoveryRequired(AgentError):
+    """The call stopped without a result; keep candidates and wait for deliberate retry."""
+
+
+def _stop_owned_cli(process, executable):
+    if process.poll() is not None:
+        return
+    if os.name == "nt" and Path(executable).name.lower() == "cmd.exe":
+        tool = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+        try:
+            # Only this still-live Popen PID, never all shells or Node processes.
+            subprocess.run([str(tool), "/PID", str(process.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if process.poll() is None:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+
+
+
+def _cli_control_response(event):
+    request_id = event.get("request_id")
+    if not isinstance(request_id, str) or not ID.fullmatch(request_id):
+        raise AgentError("CodeBuddy sent a permission/control request without a valid request ID.")
+    request = event.get("request")
+    response = dict(request_id=request_id)
+    if isinstance(request, dict) and request.get("subtype") == "can_use_tool":
+        token = request.get("tool_use_id")
+        response.update(subtype="success", response={
+            "allowed": False,
+            "reason": "This workbench does not grant interactive tool permissions. "
+                      "Use only the configured file tools. The workbench runs its validation commands.",
+            "tool_use_id": token if isinstance(token, str) else "",
+        })
+    else:
+        response.update(subtype="error", error="Unsupported CodeBuddy control request")
+    return dict(type="control_response", response=response)
 
 
 @contextmanager
-def cli_node(scope, owner, node):
+def cli_node(scope, owner, node, *, project_id=None):
     token = _scope.set((scope, str(owner), str(node)))
+    project_token = _project.set(project_id)
     try:
         yield
     finally:
+        _project.reset(project_token)
         _scope.reset(token)
 
 
@@ -34,7 +85,7 @@ def find_codebuddy():
         if binary.is_file():
             return binary
         raise AgentConfigurationError("指定的 CodeBuddy CLI 不存在。")
-    for name in ("buddycn.cmd", "codebuddy", "cbc"):
+    for name in ("codebuddy", "cbc", "buddycn.cmd"):
         found = which(name)
         if found:
             return Path(found).resolve()
@@ -54,6 +105,10 @@ class CodeBuddy:
         self.database_path = str(database_path)
         self.condition = Condition()
         self.active = {}
+        self._catalog = None
+        self._query("CREATE TABLE IF NOT EXISTS cli_preferences(id INTEGER PRIMARY KEY, model TEXT, effort TEXT)")
+        rows = self._query("SELECT model,effort FROM cli_preferences WHERE id=1")
+        self.selection = rows[0] if rows else ("", "")
         self._query("""CREATE TABLE IF NOT EXISTS node_events(
             seq INTEGER PRIMARY KEY, scope TEXT NOT NULL, owner TEXT NOT NULL, node TEXT NOT NULL,
             kind TEXT NOT NULL, body TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -93,7 +148,7 @@ class CodeBuddy:
             events.append(dict(seq=seq, kind=kind, body=item, time=stamp))
         return dict(events=events, more=len(rows)>50)
 
-    def events(self, target, after=0, parent=None):
+    def events(self, target, after=0, parent=None, *, project_id=None):
         self._validate(target)
         events = self._query(
             "SELECT seq,node,kind,body,stamp FROM node_events WHERE scope=? AND owner=? AND node=? "
@@ -103,9 +158,18 @@ class CodeBuddy:
         rows = self._query(
             "SELECT DISTINCT node FROM node_events WHERE scope=? AND owner=? AND substr(node,1,?)=? ORDER BY node",
             (*target[:2], len(parent)+1, parent+":"))
+        recovery = self._recovery_pending(target, project_id)
         with self.condition:
             state = self.active.get(target)
-            return {"children": [entry[0] for entry in rows], "events": [{"seq": seq, "node": node, "kind": kind, "body": json.loads(body), "time": stamp}
+            scoped = bool(state and project_id and state.get("project_id") == project_id)
+            stoppable = scoped and target[0] == "task" and state.get("stop_process") and not state["interrupted"].is_set()
+            quiet = int(max(0, monotonic() - state["last_activity"])) if state else 0
+            return {"stop_token": state["call_token"] if stoppable else None,
+                    "stop_pending": scoped and state["interrupted"].is_set(),
+                    "quiet_seconds": quiet,
+                    "quiet_warning": bool(state and not state.get("waiting") and quiet >= CLI_QUIET_SECONDS),
+                    "recovery_pending": recovery and not state,
+                    "children": [entry[0] for entry in rows], "events": [{"seq": seq, "node": node, "kind": kind, "body": json.loads(body), "time": stamp}
                                for seq, node, kind, body, stamp in events],
                     "active": bool(state), "waiting": bool(state and state["waiting"]),
                     "pending_takeover": bool(state and state["pause"] and not state["waiting"]),
@@ -118,14 +182,39 @@ class CodeBuddy:
         ):
             raise ValueError("节点地址无效。")
 
-    def control(self, target, action, message=None):
+    def _recovery_pending(self, target, project_id):
+        if target[0] != "task" or not isinstance(project_id, str) or not ID.fullmatch(project_id):
+            return False
+        rows = self._query(
+            "SELECT json_extract(body,'$.status') FROM node_events WHERE scope=? AND owner=? AND node=? "
+            "AND kind='recovery' AND json_extract(body,'$.project_id')=? ORDER BY seq DESC LIMIT 1",
+            (*target, project_id))
+        return bool(rows and rows[0][0] == "pending")
+
+    def control(self, target, action, message=None, *, project_id=None, call_token=None):
         self._validate(target)
+        stop = None
         with self.condition:
             state = self.active.get(target)
             if action == "note":
                 if not isinstance(message, str) or not message.strip() or len(message) > 12000:
                     raise ValueError("请输入有效的节点要求。")
-                self._record(target, "human", {"action": "note", "text": message.strip()})
+                if project_id and target[0] == "task" and not (
+                        (state and state.get("project_id") == project_id) or
+                        (not state and self._recovery_pending(target, project_id))):
+                    raise ValueError("This task is not active or waiting for recovery in this project.")
+                note = {"action": "note", "text": message.strip()}
+                if project_id:
+                    note["project_id"] = project_id
+                self._record(target, "human", note)
+            elif action == "stop_call":
+                if (target[0] != "task" or not project_id or not state or state.get("project_id") != project_id
+                        or not call_token or call_token != state.get("call_token") or not state.get("stop_process")
+                        or state["interrupted"].is_set()):
+                    raise ValueError("The active call changed or does not belong to this project. Refresh and try again.")
+                stop = state["stop_process"]
+                state["interrupted"].set()
+                self._record(target, "human", {"action":"stop_call","text":"已请求停止本次 CLI 调用，不自动重试。","project_id":project_id})
             elif not state:
                 raise ValueError("节点当前没有运行中的 CLI 调用。")
             elif action == "takeover":
@@ -138,13 +227,42 @@ class CodeBuddy:
                 self.condition.notify_all()
             else:
                 raise ValueError("当前节点还未停稳。")
-        return self.events(target)
+        if stop:
+            stop()
+        return self.events(target, project_id=project_id)
 
     def _notes(self, target):
         nodes = (target[2], target[2].split(":", 1)[0])
         rows = self._query("SELECT seq,body FROM node_events WHERE scope=? AND owner=? AND node IN (?,?) "
                            "AND kind='human' ORDER BY seq DESC LIMIT 30", (*target[:2], *nodes))
-        return [(seq, item["text"]) for seq, raw in reversed(rows) if (item := json.loads(raw))["action"] == "note"]
+        project_id = _project.get()
+        return [(seq, item["text"]) for seq, raw in reversed(rows)
+                if (item := json.loads(raw))["action"] == "note" and
+                (not item.get("project_id") or item["project_id"] == project_id)]
+
+    def catalog(self, refresh=False):
+        from .codebuddy_models import discover
+        if refresh or self._catalog is None:
+            self._catalog = discover(self.executable)
+        return self._catalog
+
+    def configure(self, action, model, effort):
+        if model or effort:
+            match = next((m for m in self.catalog()["models"] if m["id"] == model), None)
+            if not match or (effort and effort not in match["levels"]):
+                raise AgentConfigurationError("该模型或思考深度不可用，请刷新模型列表。")
+        if action == "test":
+            token = _preview.set((model, effort))
+            try:
+                return {"ok": self("connection_probe", {}).get("ok") is True}
+            finally:
+                _preview.reset(token)
+        if action != "save":
+            raise AgentConfigurationError("未知的 CodeBuddy 设置操作。")
+        with self.condition:
+            self._query("INSERT OR REPLACE INTO cli_preferences VALUES(1,?,?)", (model, effort))
+            self.selection = (model, effort)
+        return dict(model=model, effort=effort)
 
     def _arguments(self, *, mode, session=None, permissions=()):
         executable = str(self.executable)
@@ -157,15 +275,39 @@ class CodeBuddy:
                 args = [str(desktop), str(entry)]
                 executable = str(desktop)
             args.extend(["--cli", "--"])
-        args.extend(["-p", "--agent-mode", mode, "--input-format", "stream-json", "--output-format", "stream-json"])
+            args.extend(["-p", "--agent-mode", mode])
+        else:
+            args.extend(["-p", "--verbose"])
+            model, effort = _preview.get() or self.selection
+            if model:
+                args.extend(["--model", model])
+            if effort:
+                args.extend(["--effort", effort])
+            if mode == "ask":
+                # Standalone CodeBuddy Code has no --agent-mode. Keep review read-only.
+                args.extend(["--permission-mode", "default", "--tools", "Read,Glob,Grep",
+                             "--disallowedTools", "Write,Edit,NotebookEdit,Bash,PowerShell,Agent"])
+            elif mode == "craft":
+                args.extend(["--tools", "Read,Glob,Grep,Write,Edit",
+                             "--disallowedTools", "Bash,PowerShell,Agent,NotebookEdit"])
+            else:
+                raise AgentConfigurationError("未知的 CodeBuddy 运行模式。")
+        args.extend(["--input-format", "stream-json", "--output-format", "stream-json"])
         if session:
             if not SESSION.fullmatch(session):
                 raise AgentError("CodeBuddy 返回了无法恢复的会话编号。")
             args.extend(["--resume", session])
-        if permissions:
-            args.extend(["--allowedTools", ",".join(permissions)])
         if mode == "craft":
             args.extend(["--permission-mode", "acceptEdits"])
+        # For the installed npm shim, own Node directly; killing cmd.exe alone
+        # can leave its descendant alive and holding the stream open.
+        shim = Path(self.executable)
+        entry = shim.parent.parent / "@tencent-ai/codebuddy-code/bin/codebuddy"
+        if shim.suffix.lower() == ".cmd" and shim.parent.name == ".bin" and entry.is_file():
+            node = which("node")
+            if not node:
+                raise AgentConfigurationError("Node.js is required for the CodeBuddy npm CLI.")
+            return [node, str(entry), *args[1:]], node
         if Path(executable).suffix.lower() in {".cmd", ".bat"}:
             if any(re.search(r'[%!&|<>^"\r\n]', item) for item in args):
                 raise AgentConfigurationError("批处理 CLI 路径或参数包含不支持的字符。")
@@ -176,6 +318,8 @@ class CodeBuddy:
     def _execute(self, workdir, prompt, on_event, *, mode, session, permissions):
         command, executable = self._arguments(mode=mode, session=session, permissions=permissions)
         final = None
+        target = _scope.get()
+        in_flight = None
         env = dict(os.environ)
         env.pop("SE_AGENT_API_KEY", None)
         if Path(executable).name.lower() == "codebuddy cn.exe":
@@ -186,56 +330,107 @@ class CodeBuddy:
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                   encoding="utf-8", errors="replace") as process:
                 expired = Event()
+                def stop_only_this_call():
+                    _stop_owned_cli(process, executable)
+
+                if target:
+                    with self.condition:
+                        in_flight = self.active.get(target)
+                        if in_flight:
+                            in_flight.update(stop_process=stop_only_this_call, call_token=uuid4().hex,
+                                             last_activity=monotonic())
 
                 def expire():
                     if process.poll() is None:
                         expired.set()
-                        process.kill()
+                        stop_only_this_call()
 
-                timer = Timer(600, expire)
+                timer = Timer(CLI_TIMEOUT_SECONDS, expire)
                 timer.daemon = True
                 timer.start()
                 try:
                     process.stdin.write(json.dumps({"type": "user", "message": {
                         "role": "user", "content": prompt}}, ensure_ascii=False) + "\n")
-                    process.stdin.close()
+                    process.stdin.flush()
+                    answered = set()
                     for line in process.stdout:
                         try:
                             event = json.loads(line)
                         except ValueError:
                             on_event("diagnostic", line.rstrip())
                             continue
-                        if isinstance(event, dict):
+                        if not isinstance(event, dict):
+                            continue
+                        kind = event.get("type")
+                        if kind == "control_request":
+                            response = _cli_control_response(event)
+                            request_id = response["response"]["request_id"]
+                            if request_id in answered:
+                                raise AgentError("CodeBuddy repeated a control request ID.")
+                            if process.stdin.closed:
+                                raise AgentError("CodeBuddy requested permission after the result.")
+                            process.stdin.write(json.dumps(response) + "\n")
+                            process.stdin.flush()
+                            answered.add(request_id)
                             on_event("cli", event)
-                            if event.get("type") == "result":
+                            on_event("status", "CodeBuddy control request declined; no extra permission granted.")
+                        else:
+                            if kind == "result":
                                 final = event
+                                if in_flight:
+                                    with self.condition:
+                                        in_flight.update(stop_process=None,call_token=None)
+                                if not process.stdin.closed:
+                                    process.stdin.close()
+                            on_event("cli", event)
                     code = process.wait()
                 finally:
                     timer.cancel()
+                    if in_flight:
+                        with self.condition:
+                            in_flight.update(stop_process=None,call_token=None)
                     if process.poll() is None:
-                        process.kill()
+                        stop_only_this_call()
         except OSError as exc:
-            raise AgentError("无法启动 CodeBuddy CLI：" + str(exc)) from exc
+            if not (in_flight and in_flight["interrupted"].is_set()) and not (
+                    "expired" in locals() and expired.is_set()):
+                raise AgentError("无法启动或读取 CodeBuddy CLI：" + str(exc)) from exc
+        if in_flight and in_flight["interrupted"].is_set():
+            raise CodeBuddyRecoveryRequired("已人工停止这个 CLI 调用。候选文件与记录保留，请补充要求后从当前节点重试。")
         if expired.is_set():
-            raise AgentError("CodeBuddy 单次调用超过 600 秒，已终止。请优先完成改动，命令被拒后交由工作台复验。")
+            raise CodeBuddyRecoveryRequired("CodeBuddy 调用超过时限，已停止本次调用。请核对记录后从当前节点重试。")
         if code or not final or final.get("is_error"):
-            outcome = (final or {}).get("result", "")
-            raise AgentError(f"CodeBuddy 执行未完成（退出码 {code}）。{str(outcome)[:400]}")
+            raise AgentError(self._failure_message(code, final))
         return str(final.get("result", "")), final.get("session_id")
+
+    @staticmethod
+    def _failure_message(code, final):
+        event = final or {}
+        errors = event.get("errors")
+        detail = event.get("result") or (errors[0] if isinstance(errors, list) and errors else "")
+        if "authentication required" in str(detail).lower():
+            return "CodeBuddy CLI 尚未登录，请在本机运行 codebuddy，输入 /login 完成授权后重试。"
+        if not detail and not final:
+            detail = "未收到 stream-json 的 result 事件，请检查 CLI 路径和参数兼容性。"
+        return f"CodeBuddy 执行未完成（退出码 {code}）。{str(detail)[:400]}"
 
     def run(self, prompt, *, workdir=None, mode="ask", permissions=(), progress=None):
         target = _scope.get()
+        project_id = _project.get()
         if target:
             with self.condition:
                 if target in self.active:
                     raise AgentError("该节点已有 CLI 正在执行。")
                 state = self.active[target] = {"pause": False, "waiting": False, "recheck": False,
-                                                "workspace": str(workdir) if workdir else None}
+                    "workspace":str(workdir) if workdir else None, "project_id":project_id, "last_activity":monotonic(),
+                    "stop_process":None, "call_token":None, "interrupted":Event()}
         session = None
         initial = prompt
 
         def on_event(kind, data):
             if target:
+                with self.condition:
+                    state["last_activity"] = monotonic()
                 self._record(target, kind, data)
             if progress and kind == "cli" and isinstance(data, dict):
                 for item in (data.get("message") or {}).get("content", []):
@@ -243,6 +438,8 @@ class CodeBuddy:
                         progress("CodeBuddy 调用工具 " + str(item.get("name")))
 
         try:
+            if target and self._recovery_pending(target, project_id):
+                self._record(target, "recovery", {"status":"retrying","project_id":project_id,"text":"人工作业恢复，保留之前的记录。"})
             with TemporaryDirectory(prefix="se-agent-codebuddy-") as empty:
                 while True:
                     notes = self._notes(target) if target else []
@@ -266,6 +463,10 @@ class CodeBuddy:
                         if not again:
                             return result
                         self._record(target, "status", "继续当前 CLI 会话，纳入人工补充和工作区变更。")
+        except CodeBuddyRecoveryRequired as error:
+            if target and target[0] == "task" and project_id:
+                self._record(target, "recovery", {"status":"pending","project_id":project_id,"text":str(error)})
+            raise
         finally:
             if target:
                 with self.condition:

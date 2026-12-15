@@ -18,8 +18,9 @@ import threading
 from uuid import uuid4
 
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound, VersionConflict
-from .planner import decompose_tasks, render_plan_markdown
-from .team_plan import fallback_modules, profile_support_issue, project_profile, required_desktop_outputs, team_tasks
+from .planner import decompose_tasks
+from .team_plan import fallback_modules, profile_support_issue, project_profile, required_desktop_outputs
+from .linux_bwrap_contract import active as linux_qa_active, render_plan_markdown, team_tasks
 from .synthesis_preview import PreviewError, PreviewStore
 from .worker import Worker, build_worker
 from .workspace_experience import Progress, ProjectDelivery
@@ -38,15 +39,33 @@ class ProjectReviews(PreviewStore):
             project["version_sources"] = {int(key): value for key, value in project["version_sources"].items()}
             self.projects[row["id"]] = project
 
+    def _synthesis_review_guidance(self, requirement, actor):
+        if (actor != "steward" or not linux_qa_active()
+                or project_profile(requirement) != "cli" or profile_support_issue(requirement)):
+            return None
+        return (
+            "仅为隔离 Linux CLI 的草案审查提示，不是用户、参赛组或审批意见。"
+            "原文明确唯一生产输入通道时，将该通道单列为一条决定，尽量逐字保留原文中的参数个数、读取时机、行数和退出条件；"
+            "不要将测试输入、帮助入口或另一个通道混写为生产输入规则。输入仍不明确时保留待决并提问，不替用户默认选择或确认。"
+            "原始规格来源与事实必须不变。只有原文明确无参、标准输入一行、回车后计算退出且无须关闭输入流时，"
+            "才可将该条 choice 写为：无参数启动，从标准输入读取一行业务数据。按回车即计算并退出，不等输入流关闭。"
+            "这里的「业务数据」只是说明原来那一行承载的内容；缺少任一要素或另有约束时，请保留原义、不猜测、不新增义务。"
+            "另列验收示例：每个例子都独立新启动一次正式入口，分别写明实际输入、预期退出及标准输出；"
+            "非法值只报错、没有正常结果时明确写明。多条示例不是同一次运行的补录。"
+            "这些是未来验收预期，不代表已经执行、批准或开工。"
+        )
+
     def _persist(self, project_id):
         with self.database.tx() as db:
             db.execute("INSERT INTO workspace_reviews VALUES (?,?) "
                        "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                        (project_id, json.dumps(self.projects[project_id], ensure_ascii=False)))
 
-    def create(self, payload, *, goal_only=False):
+    def create(self, payload, *, goal_only=False, clarification_job=None):
         result = super().create(payload, goal_only=goal_only)
         project_id = result["id"]
+        if clarification_job is not None:
+            self.projects[project_id]["clarification_job"] = clarification_job
         try:
             with self.database.tx():
                 self.database.create_project(project_id)
@@ -78,7 +97,35 @@ class ProjectReviews(PreviewStore):
                 project["evaluation_checkpoint"] = checkpoint
             raise
 
+    def clarification_change(self, project_id, job_id, action, payload):
+        """The owning steward is the only writer while human answers are pending."""
+        project = self.get(project_id)
+        if project.get("clarification_job") != job_id or action not in ("save", "confirm"):
+            raise InvalidState("当前项目不接受这次澄清写入。")
+        if action == "confirm" and (not project["versions"][-1]["open_items"] or any(
+                item["resolution"] is None for item in project["versions"][-1]["open_items"])):
+            raise InvalidState("仍有待确认问题，不能发布方案。")
+        original = deepcopy(project)
+        try:
+            with self.database.tx():
+                result = self._change(project_id, action, payload, None, "human")
+                if action == "confirm":
+                    project.pop("clarification_job", None)
+                    self._persist(project_id)
+            return result
+        except Exception:
+            self.projects[project_id] = original
+            raise
+
     def change(self, project_id, action, payload, progress=None, actor="human"):
+        project = self.get(project_id)
+        if project.get("clarification_job") and action in (
+                "update-drafts", "propose", "save", "confirm", "publish-goal", "inherit-version", "product-goals"
+        ) and not (action == "propose" and actor == "steward" and not project["versions"]):
+            raise PreviewError("INVALID_STATE", "先在原主理人对话中逐项答复，再确认方案。")
+        return self._change(project_id, action, payload, progress, actor)
+
+    def _change(self, project_id, action, payload, progress, actor):
         if action == "evaluate" and actor == "steward":
             return super().change(project_id, action, payload, progress=progress, actor=actor)
         previous = deepcopy(self.get(project_id))
@@ -220,10 +267,14 @@ class ProjectPlans:
         return self.response(review["id"], saved["plan"]["id"], saved["plan"]["version"])
 
 
+class DispatchStartupError(OSError):
+    """The background dispatcher could not be started."""
+
+
 class Dispatch:
     """Claim under the database lock, run workers concurrently, submit atomically."""
 
-    def __init__(self, database, worker=None):
+    def __init__(self, database, worker=None, *, autostart=True):
         self.database = database
         self.worker = worker or build_worker()
         self.delivery = None
@@ -240,8 +291,18 @@ class Dispatch:
             database.expire_leases(force=True)
         except (DomainError, RuntimeError):
             pass
-        self.loop = threading.Thread(target=self._automatic, daemon=True)
-        self.loop.start()
+        self.loop = None
+        if autostart:
+            self.start()
+
+    def start(self):
+        if self.loop is None and not self.stop.is_set():
+            loop = threading.Thread(target=self._automatic, daemon=True)
+            try:
+                loop.start()
+            except RuntimeError as exc:
+                raise DispatchStartupError("无法启动后台派发线程。请关闭不用的进程后再试；如果问题持续，请保留原数据并检查运行环境。") from exc
+            self.loop = loop
 
     def _automatic(self):
         while not self.stop.wait(0.3):
@@ -341,11 +402,12 @@ class Dispatch:
 
     def close(self):
         self.stop.set()
-        self.loop.join(timeout=2)
+        if self.loop is not None:
+            self.loop.join(timeout=2)
 
 
 class Workspace:
-    def __init__(self, database, reviews, worker=None):
+    def __init__(self, database, reviews, worker=None, *, start_dispatch=True):
         self.database = database
         initialize_metrics(database.db)
         initialize_checkpoints(database.db)
@@ -358,9 +420,11 @@ class Workspace:
             project_id TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
             PRIMARY KEY(project_id, id))""")
         self.runtime_memory = database.runtime_memory = RuntimeMemory(database)
-        self.dispatch = Dispatch(database, worker)
+        self.dispatch = Dispatch(database, worker, autostart=False)
         self.dispatch.delivery = self.delivery
         self.dispatch.execution_context = self.worker_context
+        if start_dispatch:
+            self.dispatch.start()
 
     def projects(self):
         return [{"id": p["id"], "title": p["requirement"]["items"][0]["title"],

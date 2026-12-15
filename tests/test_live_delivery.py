@@ -37,6 +37,12 @@ def project_model(stage, context):
     if stage == "steward_decisions":
         return {"decisions":[{"id":item["id"], "choice":"保留需求中已给出的默认值。",
                               "reason":"按已明确的要求交付。"} for item in context["issues"]]}
+    if stage == "steward_plan":
+        return {"modules": [
+            {"slug": f"feature_{number}", "title": item["title"], "scope": item["text"],
+             "requirement_ids": [item["id"]], "kind": "service"}
+            for number, item in enumerate(context["requirements"], 1)
+        ]}
     if stage == "spec_repair":
         decision = next(item for item in context["specification"]["decisions"]
                         if item["requirement_ids"] == ["REQ-01"])

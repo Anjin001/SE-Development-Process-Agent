@@ -3,7 +3,7 @@ import re
 
 from .plan_rules import _find_cycle, overlaps
 from .project_profile import (
-    exam_export_format, is_windows_desktop, profile_support_issue, project_profile,
+    exam_export_format, interface_text, is_windows_desktop, profile_support_issue, project_profile,
     requires_windows_exe, static_site,
 )
 
@@ -38,7 +38,7 @@ def fallback_modules(requirements, *, minimum=False):
         if item["id"] not in covered:
             modules.append(dict(slug=f"feature_{index}",title=item["title"],scope=item["text"],
                                 requirement_ids=[item["id"]],kind="service"))
-    app_refs = [r["id"] for r in requirements if re.search("应用|页面|工作台|网站|界面|网页",r["text"])]
+    app_refs = [r["id"] for r in requirements if re.search("应用|页面|工作台|网站|界面|网页", interface_text(r["text"]))]
     simple_path = minimum and len(modules) == 1 and len(requirements) == 1 and not covered
     if app_refs and modules and not simple_path:
         modules.append(dict(slug="client",title="用户界面与业务串联",kind="web",requirement_ids=app_refs,
@@ -46,7 +46,7 @@ def fallback_modules(requirements, *, minimum=False):
     return modules
 
 
-def validate_modules(value, requirements, minimum):
+def validate_modules(value, requirements, minimum, *, static_only=False):
     known = {r["id"] for r in requirements}
     if not isinstance(value,list) or not minimum <= len(value) <= 12:
         raise ValueError("模块数量不符合拆分目标")
@@ -76,8 +76,12 @@ def validate_modules(value, requirements, minimum):
                             requirement_ids=list(dict.fromkeys(refs)),kind=kind,minutes=minutes,
                             inputs_from={key: reason.strip()[:250] for key, reason in inputs.items()},
                             extra_output_paths=extra_paths, file_paths=module.get("file_paths", [])))
-    if covered != known or not any(m["kind"]=="service" for m in modules):
-        raise ValueError("模块未完整覆盖需求或缺少服务端工作包")
+    if covered != known:
+        raise ValueError("模块未覆盖需求：" + "、".join(sorted(known - covered)))
+    if static_only and any(m["kind"] != "web" for m in modules):
+        raise ValueError("纯离线网页的工作包不能引入服务端。")
+    if not static_only and not any(m["kind"]=="service" for m in modules):
+        raise ValueError("缺少服务端工作包")
     for module in modules:
         missing = set(module["inputs_from"]) - slugs
         if missing:
@@ -155,6 +159,13 @@ def system_font_decisions(decisions):
     return result, changed
 
 
+def static_page_assets(requirement):
+    text = (requirement.get("markdown") or "\n".join(
+        item.get("text", "") for item in requirement.get("items", []))).casefold()
+    single = re.search(r"单文件|单个?\s*index\.html|只交付.{0,20}index\.html", text)
+    return ("index.html",) if single else ("web/index.html", "web/view.css", "web/view.mjs")
+
+
 def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
     spec = review["specification"]
     requirement = review["requirement"]
@@ -226,22 +237,27 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
                 for number, (title, phase, role, depends, paths, completion) in enumerate(desktop, 1)]
 
     if static_site(profile_requirement):
-        requirement_text = (profile_requirement.get("markdown") or "\n".join(
-            item.get("text", "") for item in profile_requirement.get("items", []))).casefold()
-        single = bool(re.search(r"单文件|单个?\s*index\.html|只交付.{0,20}index\.html",
-                                requirement_text))
-        page = "index.html" if single else "web/index.html"
-        assets = [page] if single else [page, "web/view.css", "web/view.mjs"]
+        assets = static_page_assets(profile_requirement)
+        page = assets[0]
+        single = page == "index.html"
+        # Logical client responsibilities are reviewable, but all parts of a
+        # single file must still have exactly one writer.
+        client_modules = modules if modules and all(m["kind"] == "web" for m in modules) else []
+        responsibility = "；".join(
+            f"{m['title']}（{'、'.join(m['requirement_ids'])}）：{m['scope']}"
+            for m in client_modules
+        )[:1400]
+        detail = "\n前端工作包（同一入口统一实现和验收）："+responsibility if responsibility else ""
         return [
             task("T1", "实现单文件静态页面" if single else "实现静态页面与交互",
                  "development", "develop", requirements, [], git(*assets), 600,
                  (f"以 {page} 为唯一产品入口，HTML 内联 CSS 和 JS；保存后双击通过 file:// 打开，"
                   "不启动服务、不监听端口、不请求 /health、不使用数据库或外部 CDN。")
-                 + ("只交付这一个产品文件；测试与文档不是运行依赖。" if single else ""), True),
+                 + ("只交付这一个产品文件；测试与文档不是运行依赖。" if single else "") + detail, True),
             task("T2", "验证静态页面与用户操作", "verification", "review", requirements, ["T1"],
                  git("tests/site.test.mjs"), 300,
                  f"用 node:test 读取 {page}，核对标题、输入框、按钮、内联脚本和用户操作结果；"
-                 "不得启动 HTTP 服务或依赖服务端入口。", True),
+                 "不得启动 HTTP 服务或依赖服务端入口。" + detail, True),
             task("T3", "整理站点使用说明", "documentation", "docs", requirements, ["T2"],
                  git("README.md"), 180, "写明双击打开方式、测试命令和验收结果。", True),
         ]

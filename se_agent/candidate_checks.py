@@ -122,7 +122,26 @@ def pending_python_test_input(source, owners, workspace):
     return None
 
 
+def _container_tests_offline():
+    return os.environ.get("SE_AGENT_TEST_OFFLINE", "").strip() == "1"
+
+
+def _offline_image_problem(description, stderr=""):
+    return _docker_image_error(
+        stderr, f"容器验收仅使用本地镜像（SE_AGENT_TEST_OFFLINE=1）：{description}。"
+                "请预先准备或配置可核验的本地镜像，再重试。未自动下载或构建。")
+
+
+def _explicit_test_backend():
+    return os.environ.get("SE_AGENT_TEST_BACKEND", "").strip()
+
+
 def inspect_image(runtimes=("python",), *, project_id=None, progress=None):
+    backend = _explicit_test_backend()
+    if backend:
+        from .linux_bwrap_integration import inspect_backend
+        return inspect_backend(backend, runtimes)
+    offline = _container_tests_offline()
     runtime = "-".join(sorted(set(runtimes)))
     runtime_key = runtime.upper().replace("-", "_")
     override = os.environ.get(f"SE_AGENT_TEST_IMAGE_{runtime_key}", "").strip()
@@ -152,15 +171,18 @@ def inspect_image(runtimes=("python",), *, project_id=None, progress=None):
             if not image:
                 image = DEFAULT_RUNTIME_IMAGES.get(runtime)
                 if not image:
+                    if offline:
+                        return None, _offline_image_problem(f"没有可核验的 {runtime} 本地测试镜像")
                     return None, f"工作台找不到适用于 {runtime} 的本地测试镜像，测试尚未运行。"
-                if progress:
-                    progress(f"正在准备 {runtime} 测试容器", 180)
-                try:
-                    pulled = _docker_call([_docker_cli(), "image", "pull", image], timeout=180)
-                except subprocess.TimeoutExpired:
-                    return None, f"下载基础测试镜像 {image} 超时，请检查镜像仓库连接后从本任务继续。"
-                if pulled.returncode:
-                    return None, _docker_image_error(pulled.stderr, f"下载基础测试镜像 {image} 失败。")
+                if not offline:
+                    if progress:
+                        progress(f"正在准备 {runtime} 测试容器", 180)
+                    try:
+                        pulled = _docker_call([_docker_cli(), "image", "pull", image], timeout=180)
+                    except subprocess.TimeoutExpired:
+                        return None, f"下载基础测试镜像 {image} 超时，请检查镜像仓库连接后从本任务继续。"
+                    if pulled.returncode:
+                        return None, _docker_image_error(pulled.stderr, f"下载基础测试镜像 {image} 失败。")
         result = _docker_images("inspect", "--format", "{{.Id}}", "--", image)
     except FileNotFoundError:
         return None, "工作台找不到 Docker 命令，集成测试尚未运行。"
@@ -170,6 +192,8 @@ def inspect_image(runtimes=("python",), *, project_id=None, progress=None):
         return None, f"工作台无法调用 Docker：{exc}"
     image_id = result.stdout.strip()
     if result.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+        if offline:
+            return None, _offline_image_problem(f"缺少或无法核验本地测试镜像 {image}", result.stderr)
         return None, _docker_image_error(result.stderr, f"无法读取本地测试镜像 {image}。")
     return image_id, ""
 
@@ -215,6 +239,8 @@ _font_setup_lock = Lock()
 
 def prepare_cjk_image(image, progress):
     """Add verified CJK font coverage to an isolated test image."""
+    if _explicit_test_backend() or image == "linux-bubblewrap-local":
+        return None, "专用 Linux 验收桥不安装字体，也不调用 Docker。"
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image or ""):
         return None, "缺少已验证的基础测试镜像。"
     digest = image.split(":")[1]
@@ -225,6 +251,8 @@ def prepare_cjk_image(image, progress):
             existing = _docker_images("inspect", "--format", "{{.Id}}", "--", target)
             if existing.returncode == 0 and re.fullmatch(r"sha256:[0-9a-f]{64}", existing.stdout.strip()):
                 return existing.stdout.strip(), ""
+            if _container_tests_offline():
+                return None, _offline_image_problem("缺少或无法核验已准备的中文字体测试镜像", existing.stderr)
             progress("正在为测试容器配置中文字体并验证字形", 240)
             tag = _docker_images("tag", image, base)
             if tag.returncode:
@@ -259,6 +287,8 @@ _PACKAGE_SPEC = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:\[[A-Za-z0-9_,.-]+\])?
 
 def prepare_python_dependency_image(workspace, image, progress):
     """Build from a package list only. The project and test code stay out of the build context."""
+    if _explicit_test_backend() or image == "linux-bubblewrap-local":
+        return None, "专用 Linux 验收桥仅限已支持的标准库模块，不下载依赖或调用 Docker。"
     manifest = workspace / "requirements.txt"
     if not manifest.is_file() or manifest.is_symlink() or not manifest.resolve().is_relative_to(workspace.resolve()):
         return None, "当前候选产物没有可用的 requirements.txt。"
@@ -279,6 +309,8 @@ def prepare_python_dependency_image(workspace, image, progress):
             existing = _docker_images("inspect", "--format", "{{.Id}}", "--", target)
             if existing.returncode == 0 and re.fullmatch(r"sha256:[0-9a-f]{64}", existing.stdout.strip()):
                 return existing.stdout.strip(), ""
+            if _container_tests_offline():
+                return None, _offline_image_problem("缺少或无法核验已准备的 Python 依赖测试镜像", existing.stderr)
             progress("正在为本次验证配置项目声明的 Python 依赖", 240)
             tag = _docker_images("tag", image, base)
             if tag.returncode:
@@ -326,6 +358,32 @@ def check_with_environment_repair(workspace, image, kind, path, command, progres
 
 
 def run_check(workspace, image, kind, path, command):
+    backend = _explicit_test_backend()
+    if backend or image == "linux-bubblewrap-local":
+        from .linux_bwrap_integration import run_backend
+        return run_backend(backend, workspace, image, kind, path, command,
+                           evidence=evidence, observed_passed_tests=_observed_passed_tests)
+    display = command if kind != "web_health" else [command[0], path, "HTTP health check"]
+    metadata = {"image": image, "command": display}
+    offline = _container_tests_offline()
+    if offline:
+        # A direct caller can supply a tag rather than the ID from inspect_image.
+        if not isinstance(image, str) or not image or image.startswith("-"):
+            return evidence(kind, path, "blocked", _offline_image_problem("未指定有效的本地测试镜像"), **metadata)
+        try:
+            cached = _docker_images("inspect", "--format", "{{.Id}}", "--", image)
+        except FileNotFoundError:
+            return evidence(kind, path, "blocked", "工作台找不到 Docker 命令，集成测试尚未运行。", **metadata)
+        except subprocess.TimeoutExpired:
+            return evidence(kind, path, "blocked", "Docker 引擎在 15 秒内没有回应，测试尚未运行。", **metadata)
+        except OSError as exc:
+            return evidence(kind, path, "blocked", f"工作台无法调用 Docker：{exc}", **metadata)
+        local_id = cached.stdout.strip()
+        if cached.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", local_id):
+            problem = _offline_image_problem(f"缺少或无法核验本地测试镜像 {image}", cached.stderr)
+            return evidence(kind, path, "blocked", problem, **metadata)
+        image = metadata["image"] = local_id
+
     name = "se-agent-test-" + uuid4().hex
     docker = _docker_cli()
     args = [docker, "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
@@ -333,8 +391,6 @@ def run_check(workspace, image, kind, path, command):
             "no-new-privileges", "--pids-limit", "64", "--memory", "512m", "--cpus", "1",
             "--mount", f"type=bind,source={workspace.resolve()},target=/work,readonly",
             "-w", "/work", "--entrypoint", command[0], image, *command[1:]]
-    display = command if kind != "web_health" else [command[0], path, "HTTP health check"]
-    metadata = {"image": image, "command": display}
     try:
         result = _docker_call(args, timeout=60)
     except subprocess.TimeoutExpired:
@@ -352,21 +408,40 @@ def run_check(workspace, image, kind, path, command):
         detail += "\n" + "\n".join(f"No module named '{name}'" for name in missing[:8])
     if result.returncode in (125, 126, 127):
         status = "blocked"
-        detail = f"请确认测试容器可以运行 {command[0]}。{detail}"
+        if offline and result.returncode == 125 and re.search(
+                r"no such image|unable to find image", result.stderr, re.I):
+            detail = _offline_image_problem(f"本地测试镜像 {image} 在验证前已不可用", detail)
+        else:
+            detail = f"请确认测试容器可以运行 {command[0]}。{detail}"
     elif result.returncode:
         status = "failed"
     elif kind == "cli_help" and not result.stdout.strip():
         status, detail = "failed", "--help 成功退出但没有输出帮助正文。"
-    elif kind == "unit_tests" and not _observed_passed_tests(command[0], log):
-        status, detail = "failed", "没有观测到实际通过的测试用例。" + detail
+    elif kind == "unit_tests" and not _observed_passed_tests(command[0], log, path):
+        hint = "请用 node:test 注册 test(...) 并执行断言；只加载文件不算用例。" if command[0] == "node" else ""
+        status, detail = "failed", "没有观测到实际通过的测试用例。" + hint + detail
     else:
         status, detail = "passed", detail or "命令正常退出"
     return evidence(kind, path, status, detail, exit_code=result.returncode, **metadata)
 
 
-def _observed_passed_tests(runtime, log):
+def _observed_passed_tests(runtime, log, path=None):
     if runtime != "python":
-        return bool(re.search(r"(?m)^\s*#?\s*(?:ℹ\s*)?pass [1-9]\d*\s*$", log))
+        summary = re.search(r"(?m)^\s*#?\s*(?:ℹ\s*)?pass ([1-9]\d*)\s*$", log)
+        if not summary:
+            return False
+        # Node 22 emits one passing TAP row for a test file that registers
+        # no tests. A successful import is not evidence of a passing case.
+        titles = re.findall(r"(?m)^# Subtest: ([^\r\n]+)\r?\nok \d+ - \1\r?$", log)
+        suffix = "/" + str(path).replace("\\", "/").removeprefix("./")
+        # Compare only paired TAP titles. Node escapes literal backslashes and
+        # hashes in those titles (including Windows file paths), not in path.
+        def file_title(name):
+            return re.sub(r"\\([\\#])", r"\1", name).replace("\\", "/")
+
+        file_loads = sum(("/" + file_title(name)).endswith(suffix)
+                         for name in titles) if path else 0
+        return int(summary[1]) > file_loads
     if re.search(r"(?m)^\s*(?:=+ )?[1-9]\d* passed(?:[, ]|$)", log):
         return True
     run = re.search(r"\bRan ([1-9]\d*) tests?\b", log)

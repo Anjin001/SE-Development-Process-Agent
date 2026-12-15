@@ -112,11 +112,14 @@ class CliWorkbench:
                     "SELECT state FROM runs ORDER BY rowid DESC")]}
 
     def detail(self, key, after=0):
-        run = self._load(key)
+        # Snapshot persisted progress together with the in-process busy flag.
+        # A completing recheck saves and clears the flag under the same lock.
+        with self.lock:
+            run = self._load(key)
+            run["busy"] = key in self.alive
         rows = self._query("SELECT seq,node,kind,text,time FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 500",
                            (key, after))
         run["events"] = [dict(zip(("seq", "node", "kind", "text", "time"), row)) for row in rows]
-        run["busy"] = key in self.alive
         check = run.get("release_check")
         if check and check["status"] == "running" and not run["busy"]:
             check.update(status="failed", message="上次复验中断，可以重新运行。")

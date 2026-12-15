@@ -122,17 +122,25 @@ def _acceptance_commands(task):
             commands.append(f"python -m unittest discover -s {parent} -p {name}")
         else:
             commands.append(f"node --test {path}")
-    stack = _task_stack(task)
-    if not commands and stack == "node":
-        commands.append("npm test")
     return list(dict.fromkeys(commands))
+
+
+def _root_npm_files(tasks):
+    # A script suffix indicates a runtime, not an npm project. Consider only
+    # files explicitly planned at the repository root, not samples or docs.
+    found = set()
+    for task in tasks:
+        for out in task.get("outputs", []):
+            if out.get("kind") == "git_commit":
+                name = re.sub(r"^(?:\./+)+", "", out.get("path") or "")
+                if name in ("package.json", "package-lock.json"):
+                    found.add(name)
+    return found
 
 
 def _setup_commands(task):
     paths = _task_paths(task)
     stack = _task_stack(task)
-    if stack == "node":
-        return ["npm ci" if any(path.endswith("package-lock.json") for path in paths) else "npm install"]
     if stack == "python":
         if any(path.endswith("requirements.txt") for path in paths):
             return ["python -m pip install -r requirements.txt"]
@@ -145,13 +153,19 @@ def _fixture_paths(task):
             if any(part in {"fixtures", "testdata", "test_data"} for part in path.split("/"))]
 
 
-def _run_steps_text(task):
+def _run_steps_text(task, npm_files=frozenset()):
     stack = _task_stack(task)
+    npm_project = stack == "node" and "package.json" in npm_files
     setup = _setup_commands(task)
     commands = _acceptance_commands(task)
     steps = []
-    if setup:
+    if npm_project:
+        install = "npm ci" if "package-lock.json" in npm_files else "npm install"
+        steps.append(f"准备依赖：仅在根清单已生成且此任务需要安装依赖时，使用 `{install}`。")
+    elif setup:
         steps.append("准备依赖：" + "；".join(f"`{command}`" for command in setup))
+    elif stack == "node":
+        steps.append("准备环境：按任务说明确认静态入口或 Node.js 测试环境；没有计划的根依赖清单，不假定 npm 工作流。")
     else:
         steps.append("准备依赖：按任务说明安装当前技术栈依赖。")
     if commands:
@@ -160,8 +174,10 @@ def _run_steps_text(task):
     else:
         steps.append("按验收条件逐条操作，记录实际输入、输出和截图。")
         steps.append("预期：每条验收条件都能观察到对应结果，失败时保留日志并修正后重跑。")
-    if stack == "node":
-        steps.append("如需启动真实入口，使用 `npm start`，再访问任务约定的本地地址。")
+    if npm_project:
+        if not commands:
+            steps.append("可选 npm 验收：仅在根 package.json 配置 scripts.test 时可用 `npm test`，不是实跑记录。")
+        steps.append("如需启动入口，仅在根 package.json 配置 scripts.start 时使用 `npm start`。")
     elif stack == "python":
         steps.append("如需启动真实入口，使用任务约定的 `python ...` 命令，再检查实际输出。")
     steps.append("把命令输出、测试数据和关键截图留在任务记录中，供复核节点核对。")
@@ -173,6 +189,7 @@ def render_plan_markdown(snapshot, requirements=()):
     from .schedule import schedule_plan
 
     tasks = snapshot["tasks"]
+    npm_files = _root_npm_files(tasks)
     titles = {task["id"]: task["title"] for task in tasks}
     requirement_titles = {item["id"]: item["title"] for item in requirements}
     lines = ["# 任务计划", "", f"计划 {snapshot['id']} v{snapshot['version']} · 最多同时执行 {snapshot['max_parallel']} 项任务", ""]
@@ -254,7 +271,7 @@ def render_plan_markdown(snapshot, requirements=()):
             else:
                 lines.append("  - 未单列数据文件；按验收条件准备最小输入，并记录在任务记录中。")
             lines.append("- **操作步骤**")
-            lines.extend(f"  {number}. {step}" for number, step in enumerate(_run_steps_text(task), 1))
+            lines.extend(f"  {number}. {step}" for number, step in enumerate(_run_steps_text(task, npm_files), 1))
             lines.append("- **工具权限**")
             lines.append("  - 可读写当前工作区、运行 shell 命令、访问网络并使用 Docker；Agent 可自行安装依赖。")
             if task.get("phase") == "integration":

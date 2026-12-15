@@ -2,11 +2,15 @@
 from .limits import MAX_JSON_BODY_BYTES, public_limits
 
 import argparse
+from contextlib import ExitStack, contextmanager
+import errno
 from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -22,8 +26,8 @@ from .contracts import DomainError, InvalidReference, InvalidState, NotFound
 from .gitcheck import CommitVerifier
 from .store import Store
 from .synthesis_preview import PreviewError
-from .workbench_preview import WorkbenchHandler, PROTOTYPES, PAGES
-from .workspace import ProjectReviews, Workspace
+from .workbench_preview import WorkbenchHandler, PROTOTYPES, PAGES, WORKBENCH_SKIN
+from .workspace import DispatchStartupError, ProjectReviews, Workspace
 from .workspace_experience import Progress, help_answer
 from .steward_pipeline import DEFAULT_RACE_PARALLEL, StewardPipeline
 from .agent_client import MODEL_TIMEOUT_SECONDS, AgentError, ChatAgent, configured_agent
@@ -112,8 +116,8 @@ class Handler(WorkbenchHandler):
                   "/workflow-cli-node.js": "text/javascript",
                   "/workspace-link.js": "text/javascript", "/steward-link.js": "text/javascript",
                   "/discussion-link.js": "text/javascript", "/project-conversations.js": "text/javascript",
-                  "/discussion.css": "text/css"}
-        if path in assets and self.command == "GET":
+                  "/discussion.css": "text/css", **WORKBENCH_SKIN}
+        if path in assets and self.command == "GET" and (PROTOTYPES / path[1:]).is_file():
             self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), assets[path] + "; charset=utf-8")
             return
         if path == "/workspace/steward" or path.startswith("/workspace/steward/"):
@@ -152,6 +156,7 @@ class Handler(WorkbenchHandler):
             with self.server.review_lock:
                 try:
                     body = self.body()
+                    self._guard_text_only_project(body.get("review_id"))
                     review = self.server.store.snapshot(self.server.store.get(body.get("review_id")))
                     if path == "/preview/plans/edit":
                         result = self.server.workspace.plans.save(
@@ -271,12 +276,12 @@ class Handler(WorkbenchHandler):
                 if data.get("view") == "conversation":
                     self.respond(200, runtime.conversation(target, after))
                 else:
-                    self.respond(200, runtime.events(target, after, data.get("parent")))
+                    self.respond(200, runtime.events(target, after, data.get("parent"), project_id=data.get("project_id")))
             elif self.command == "POST":
                 self.require_local_json()
                 data = self.body()
                 target = tuple(data.get(key) for key in ("scope", "owner", "node"))
-                self.respond(200, runtime.control(target, data.get("action"), data.get("message")))
+                self.respond(200, runtime.control(target, data.get("action"), data.get("message"), project_id=data.get("project_id"), call_token=data.get("call_token")))
             else:
                 self.respond(405, {"message": "不支持此操作。"})
         except (ValueError, OSError, AgentError) as error:
@@ -343,8 +348,61 @@ class Handler(WorkbenchHandler):
         else:
             self.respond(400, {"error": dict(code="INVALID_REQUEST", message=str(exc), details={})})
 
+    def _guard_text_only_project(self, project_id):
+        if self.command in ("GET", "HEAD", "OPTIONS"):
+            return
+        workspace = self.server.workspace
+        with workspace.database._lock:
+            review = workspace.reviews.projects.get(project_id, {})
+            key = review.get("clarification_job")
+            if key and self.server.steward._read(key).get("clarification_scope") == "text_only":
+                raise InvalidState("此项目仅有文字草案；如需开发，请另行创建获明确授权的软件任务。")
+
+    def qa_plan_review_available(self):
+        port = self.server.server_port
+        local = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        return (self.command == "GET" and getattr(self.server, "qa_plan_review_db", None) is not None
+                and self.client_address[0] == "127.0.0.1" and self.headers.get("Host") in local
+                and self.headers.get("Origin") in ({None} | {f"http://{v}" for v in local}))
+
     def steward_route(self, path):
         pipeline = self.server.steward
+        if path.endswith("/qa-plan-review-status"):
+            match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/qa-plan-review-status", path)
+            if not match or not self.qa_plan_review_available():
+                self.respond(404, {"state": "not_available"})
+                return
+            from .qa_cli_plan_frontcheck import review_status
+            import sqlite3
+            try:
+                raw_query = urlsplit(self.path).query
+                if not 0 < len(raw_query) <= 512:
+                    self.respond(400, {"state": "invalid_scope"})
+                    return
+                status, data = review_status(self.server.qa_plan_review_db, match[1],
+                    parse_qs(raw_query, keep_blank_values=True, max_num_fields=4, strict_parsing=True))
+            except ValueError:
+                self.respond(400, {"state": "invalid_scope"})
+                return
+            except (OSError, KeyError, TypeError, sqlite3.Error):
+                self.respond(503, {"state": "not_available"})
+                return
+            self.respond(status, data)
+            return
+        preference = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/input-preference", path)
+        if preference and self.command in ("GET", "POST"):
+            try:
+                from .cli_input_preferences import handle
+                payload = None
+                if self.command == "POST":
+                    self.require_local_json()
+                    payload = self.body()
+                    if not isinstance(payload, dict):
+                        raise ValueError("输入偏好必须是 JSON 对象。")
+                self.respond(200, handle(pipeline.db, preference[1], payload))
+            except (DomainError, ValueError, KeyError, TypeError, OSError) as exc:
+                self.problem(exc)
+            return
         try:
             if self.command == "POST":
                 self.require_local_json()
@@ -357,6 +415,10 @@ class Handler(WorkbenchHandler):
                 match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|locations|discussion|task-repair)", path)
                 if match:
                     key, action = match.groups()
+                    if action != "chat":
+                        with pipeline.db._lock:
+                            if pipeline._read(key).get("clarification_scope") == "text_only":
+                                raise InvalidState("此对话仅处理文字草案。")
                     if action == "chat":
                         self.respond(200, pipeline.chat(key, payload.get("message"), payload.get("command"),
                                                         payload.get("settings"), payload.get("confirmation")))
@@ -391,6 +453,8 @@ class Handler(WorkbenchHandler):
                 self.respond(200, self.model_settings(body))
                 return
             if path.startswith("/api/v2/"):
+                if project_route := re.match(r"^/api/v2/projects/([^/]+)(?:/|$)", path):
+                    self._guard_text_only_project(project_route[1])
                 with workspace.database.tx():
                     status, result = self.server.router.handle(
                         self.command, path, body, dict(self.headers),
@@ -402,12 +466,16 @@ class Handler(WorkbenchHandler):
                 self.respond(200, {"markdown": (PROTOTYPES.parent / "docs" / filename).read_text(encoding="utf-8")})
                 return
             if path == "/workspace/config" and self.command == "GET":
-                self.respond(200, dict(self.model_details(), projects=workspace.projects(), limits=public_limits()))
+                config = dict(self.model_details(), projects=workspace.projects(), limits=public_limits())
+                if self.qa_plan_review_available():
+                    config["qa_plan_review_status_enabled"] = True
+                self.respond(200, config)
                 return
             match = PROJECT.fullmatch(path)
             if not match:
                 raise NotFound("接口不存在")
             project_id, suffix = match.groups()
+            self._guard_text_only_project(project_id)
             workspace.reviews.get(project_id)
             coordination = re.fullmatch(r"runs/([^/]+)/coordination",suffix or "")
             if coordination and self.command == "GET":
@@ -543,6 +611,7 @@ class Handler(WorkbenchHandler):
                     router=worker.router.describe(), discussion_mode="model" if agent else "mock",
                     saved_settings_unavailable=self.server.saved_settings_unavailable,
                     execution_backend="codebuddy" if self.server.codebuddy else "api",
+                    cli_selection=self.server.codebuddy.selection if self.server.codebuddy else None,
                     base_url=agent.base_url if agent else os.environ.get("SE_AGENT_SETUP_BASE_URL", ""),
                     discussion_model=agent.model if agent else os.environ.get("SE_AGENT_SETUP_DISCUSSION_MODEL", ""),
                     key_set=bool(agent and agent.api_key),
@@ -563,9 +632,14 @@ class Handler(WorkbenchHandler):
             return self.model_details()
         self.require_local_json()
         if self.server.codebuddy:
-            if body.get("action") == "test":
-                return {"ok": self.server.codebuddy("connection_probe", {}).get("ok") is True}
-            raise InvalidState("当前主流程使用启动时配置的 CodeBuddy CLI。")
+            cli = self.server.codebuddy
+            if body.get("action") == "catalog":
+                return dict(cli.catalog(body.get("refresh") is True), selection=cli.selection)
+            if body.get("action") == "test" and "model" not in body:
+                return {"ok": cli("connection_probe", {}).get("ok") is True}
+            if not all(isinstance(body.get(k), str) for k in ("model", "effort")):
+                raise InvalidState("请选择 CodeBuddy 模型和思考深度。")
+            return cli.configure(body.get("action"), body["model"], body["effort"])
         action = body.get("action")
         if action == "restore":
             if self.server.model_settings_path is not None:
@@ -640,58 +714,188 @@ def apply_model_settings(server, settings, *, persist=False):
     server.store.agent = {"agent": agent}
 
 
-def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebuddy=False):
-    if db != ":memory:":
-        Path(db).resolve().parent.mkdir(parents=True, exist_ok=True)
-    repo = os.environ.get("SE_AGENT_REPO")
-    database = Store(db, verifier=CommitVerifier(repo) if repo else None)
-    try:
-        server = LocalWorkbenchServer(("127.0.0.1", port), Handler)
-    except OSError:
-        database.close()
-        raise
-    server.codebuddy = None
+def check_codebuddy_startup(db):
+    if db == ":memory:":
+        raise ValueError("CodeBuddy 主流程需要可持久化的工作台数据库。请用 --db 指定文件路径。")
+    from importlib.util import find_spec
+    if any(find_spec(package) is None for package in ("langgraph", "autogen_agentchat")):
+        raise AgentError("CodeBuddy 主流程需要 LangGraph 和 AutoGen。请安装 requirements-workbench.txt，或不加 --codebuddy 启动普通工作台。")
+
+
+def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebuddy=False,
+                clarification_model_review=False, text_draft_model=False,
+                clarification_review_timeout=12):
+    if type(clarification_review_timeout) is not int or not 12 <= clarification_review_timeout <= 60:
+        raise ValueError("澄清核对等待时间须为 12–60 秒（整数）。")
+    if clarification_review_timeout != 12 and not clarification_model_review:
+        raise ValueError("先启用澄清模型核对，才能调整该核对的等待时间。")
     if codebuddy:
-        from importlib.util import find_spec
-        if any(find_spec(package) is None for package in ("langgraph", "autogen_agentchat")):
-            raise AgentError("CodeBuddy 主流程需要 LangGraph 和 AutoGen。请安装 requirements-workbench.txt。")
-        if db == ":memory:":
-            raise ValueError("CodeBuddy 主流程需要可持久化的工作台数据库。")
-        db_path = Path(db).resolve()
-        server.codebuddy = CodeBuddy(db_path.with_name(db_path.stem + "-node-cli.sqlite3"))
-    server.agent = server.codebuddy or configured_agent()
-    if server.codebuddy and worker is None:
-        worker = Worker(native_cli=server.codebuddy)
-    server.store = ProjectReviews(database, server.agent)
-    server.workspace = Workspace(database, server.store, worker)
-    server.startup_models = (server.agent, server.workspace.dispatch.worker)
-    server.model_settings_path = local_model_settings.settings_path(db)
-    server.saved_settings_unavailable = False
-    try:
-        saved = None if server.codebuddy else local_model_settings.load(server.model_settings_path)
-        if saved is not None:
-            apply_model_settings(server, saved)
-    except (OSError, ValueError, KeyError, TypeError):
-        server.saved_settings_unavailable = True
-    server.router = Router(database, actor_id=server.workspace.actor)
-    server.review_lock = RLock()
-    server.progress = Progress()
-    server.cli_workbench = CliWorkbench(Path(db).resolve().parent / (Path(db).stem + "-cli-runs"))
-    server.steward = StewardPipeline(server.workspace, lambda: server.agent, server.review_lock)
-    server.pages = {path: (PROTOTYPES / filename).read_bytes() for path, filename in PAGES.items()
-                    if path != "/"}
+        check_codebuddy_startup(db)
+    # Reserve the listener before opening or initializing a database. Keep this
+    # same listener for the server so a second bind cannot race the first.
+    with ExitStack() as startup:
+        server = LocalWorkbenchServer(("127.0.0.1", port), Handler)
+        startup.callback(server.server_close)
+        if db != ":memory:":
+            Path(db).resolve().parent.mkdir(parents=True, exist_ok=True)
+        repo = os.environ.get("SE_AGENT_REPO")
+        database = Store(db, verifier=CommitVerifier(repo) if repo else None)
+        startup.callback(database.close)
+        from .linux_bwrap_contract import active as qa_backend_active
+        server.qa_plan_review_db = (Path(db).resolve() if db != ":memory:" and
+            os.environ.get("SE_AGENT_QA_PLAN_REVIEW_STATUS") == "1" and qa_backend_active() else None)
+        server.codebuddy = None
+        if codebuddy:
+            db_path = Path(db).resolve()
+            server.codebuddy = CodeBuddy(db_path.with_name(db_path.stem + "-node-cli.sqlite3"))
+        server.agent = server.codebuddy or configured_agent()
+        if server.codebuddy and worker is None:
+            worker = Worker(native_cli=server.codebuddy)
+        server.store = ProjectReviews(database, server.agent)
+        # Recover interrupted projects before any automatic claim can run.
+        server.workspace = Workspace(database, server.store, worker, start_dispatch=False)
+        startup.callback(server.workspace.dispatch.close)
+        server.startup_models = (server.agent, server.workspace.dispatch.worker)
+        server.model_settings_path = local_model_settings.settings_path(db)
+        server.saved_settings_unavailable = False
+        try:
+            saved = None if server.codebuddy else local_model_settings.load(server.model_settings_path)
+            if saved is not None:
+                apply_model_settings(server, saved)
+        except (OSError, ValueError, KeyError, TypeError):
+            server.saved_settings_unavailable = True
+        server.router = Router(database, actor_id=server.workspace.actor)
+        server.review_lock = RLock()
+        server.progress = Progress()
+        server.cli_workbench = CliWorkbench(Path(db).resolve().parent / (Path(db).stem + "-cli-runs"))
+        def clarification_judge(question, reply):
+            current = server.agent
+            if type(current) is not ChatAgent:
+                raise AgentError("当前工作台没有已配置的项目 API 供澄清核对。")
+            return current.judge_clarification(question, reply, timeout=clarification_review_timeout)
+        server.steward = StewardPipeline(server.workspace, lambda: server.agent, server.review_lock,
+                                         clarification_judge=clarification_judge if clarification_model_review else None)
+        if text_draft_model:
+            def order_draft(answers):
+                current = server.agent
+                if type(current) is not ChatAgent:
+                    raise AgentError("当前未配置可整理文字草案的项目模型。")
+                return current.order_text_draft(answers)
+            server.steward.text_draft_orderer = order_draft
+        server.pages = {path: (PROTOTYPES / filename).read_bytes() for path, filename in PAGES.items()
+                        if path != "/"}
+        server.workspace.dispatch.start()
+        startup.pop_all()
     return server
 
 
+class SourceDatabaseInUse(RuntimeError):
+    pass
+
+
+@contextmanager
+def source_database_lock(db):
+    """Hold the same local database lock for the lifetime of a source CLI instance."""
+    if db == ":memory:":
+        yield
+        return
+    try:
+        try:
+            database = Path(db).resolve()
+        except RuntimeError as error:
+            raise SourceDatabaseInUse("无法解析 --db 的路径。请检查路径并选择可写位置。") from error
+        try:
+            target_mode = database.stat().st_mode
+        except FileNotFoundError:
+            target_mode = None
+        if target_mode is not None and not stat.S_ISREG(target_mode):
+            raise SourceDatabaseInUse("--db 必须指定数据库文件，不能指向文件夹或特殊文件。请选择另一个文件路径，原位置无需删除。")
+        database.parent.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, NotADirectoryError) as error:
+        raise SourceDatabaseInUse("--db 的上级路径不是文件夹。请选择一个可写的文件夹来保存数据库，原文件无需删除。") from error
+    except OSError as error:
+        raise SourceDatabaseInUse("无法使用 --db 指定的数据位置。请检查路径并选择可写位置。") from error
+    # Match the Windows portable launcher's lock for its default database.
+    lock_name = ("workbench.lock" if os.name == "nt" and database.name.casefold() == "workbench.sqlite3"
+                  else database.name + ".instance.lock")
+    try:
+        handle = (database.parent / lock_name).open("a+b")
+    except OSError as error:
+        raise SourceDatabaseInUse("无法打开数据目录的启动锁。请检查目录权限或用 --db 选择可写位置。") from error
+    with handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise SourceDatabaseInUse("无法获取数据目录的启动锁。请检查目录并重试。") from error
+            raise SourceDatabaseInUse(
+                "此数据库已由另一个工作台占用。请先关闭旧实例，或用 --db 指定另一个数据库。"
+            ) from error
+        # A source CLI is not a reusable verified portable instance. While it holds
+        # the Windows lock, no prior portable instance port/fingerprint remains valid.
+        if os.name == "nt" and lock_name == "workbench.lock":
+            handle.seek(0)
+            handle.truncate(0)
+            handle.write(b" ")
+            handle.flush()
+        yield
+        # The OS drops this lock on close, including after an unexpected exit.
+        # Never unlink the lock file: another opener may already hold its inode.
+
+
 def main():
-    load_env()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8008)
-    parser.add_argument("--db", default="data/workbench.sqlite3")
+    parser.add_argument("--open-browser", action="store_true", help="服务启动成功后打开本机工作台")
+    parser.add_argument("--db", default="data/workbench.sqlite3", help="工作台数据库；运行多个实例时为每个实例指定独立文件")
     parser.add_argument("--codebuddy", action="store_true", help="使用本机 CodeBuddy 执行主流程")
+    parser.add_argument("--clarification-model-review", action="store_true",
+                        help="主动允许向已配置项目 API 发送当前澄清问题和原答，仅核对拟答，不会自动保存")
+    parser.add_argument("--clarification-review-timeout", type=int, default=12, metavar="SECONDS",
+                        help="已启用澄清模型核对时，可调整该核对的等待时间（默认 12 秒，最多 60 秒）")
+    parser.add_argument("--text-draft-model", action="store_true",
+                        help="允许按按钮向已配置项目 API 发送本轮已保存问答，只排序，不生成事实或开工")
     args = parser.parse_args()
+    if not 0 <= args.port <= 65535:
+        parser.error("端口须为 0–65535；0 表示自动选择可用端口。")
+    if not 12 <= args.clarification_review_timeout <= 60:
+        parser.error("澄清核对等待时间须为 12–60 秒。")
+    if args.clarification_review_timeout != 12 and not args.clarification_model_review:
+        parser.error("先启用澄清模型核对，才能调整该核对的等待时间。")
     try:
-        server = make_server(args.port, args.db, codebuddy=args.codebuddy)
+        load_env()
+    except UnicodeDecodeError:
+        parser.exit(1, "无法读取 .env 配置：文件不是 UTF-8。请保留原文件，用 UTF-8 保存一份副本后再启动。\n")
+    if args.codebuddy:
+        try:
+            check_codebuddy_startup(args.db)
+        except (AgentError, ValueError) as error:
+            parser.exit(1, f"{error}\n")
+    try:
+        with source_database_lock(args.db):
+            run_source_cli(args, parser)
+    except SourceDatabaseInUse as error:
+        parser.exit(1, f"{error}\n")
+
+
+def run_source_cli(args, parser):
+    try:
+        server = make_server(args.port, args.db, codebuddy=args.codebuddy,
+                             clarification_model_review=args.clarification_model_review, text_draft_model=args.text_draft_model,
+                             clarification_review_timeout=args.clarification_review_timeout)
+    except DispatchStartupError as error:
+        parser.exit(1, f"{error}\n")
+    except sqlite3.DatabaseError as exc:
+        code = getattr(exc, "sqlite_errorcode", 0)
+        if isinstance(code, int) and (code & 0xff) in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
+            parser.exit(1, "选定的文件不是有效的 SQLite 数据库或已经损坏。请保留备份，再用 --db 选择另一份有效数据库或新路径；不要覆盖原文件。\n")
+        raise
     except OSError as exc:
         if exc.errno in (98, 10013, 10048):
             parser.exit(1, f"无法独占端口 {args.port}。请关闭占用该端口的旧工作台后再启动。\n")
@@ -700,6 +904,12 @@ def main():
     print(f"项目目录：{Path(__file__).resolve().parent.parent}", flush=True)
     print(f"赛马与评审单次模型请求超时：{MODEL_TIMEOUT_SECONDS} 秒", flush=True)
     try:
+        if getattr(args, "open_browser", False):
+            import webbrowser
+            try:
+                webbrowser.open(f"http://127.0.0.1:{server.server_port}/")
+            except (OSError, webbrowser.Error):
+                print("请在浏览器中打开上方工作台地址。", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass

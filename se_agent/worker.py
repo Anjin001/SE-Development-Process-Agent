@@ -719,6 +719,56 @@ def in_scope(path, write_paths):
     return False
 
 
+_STATIC_SITE_DOM_SCAFFOLD = r"""
+// BEGIN minimal DOM fixture
+function createTestDOM() {
+  class Element extends EventTarget {
+    value = '';
+    textContent = '';
+    hidden = false;
+    #className = '';
+    get className() { return this.#className; }
+    set className(value) { this.#className = ''.concat(value); }
+    #classTokens() { return new Set(this.#className.split(/[ \t\n\f\r]+/).filter(Boolean)); }
+    #editClasses(add, values) {
+      const tokens = values.map(value => ''.concat(value));
+      for (const token of tokens) {
+        if (!token) throw new DOMException('Empty class token', 'SyntaxError');
+        if (/[ \t\n\f\r]/.test(token)) {
+          throw new DOMException('Whitespace in class token', 'InvalidCharacterError');
+        }
+      }
+      const classes = this.#classTokens();
+      for (const token of tokens) add ? classes.add(token) : classes.delete(token);
+      this.#className = [...classes].join(' ');
+    }
+    #classList = {
+      add: (...tokens) => this.#editClasses(true, tokens),
+      remove: (...tokens) => this.#editClasses(false, tokens),
+      contains: token => this.#classTokens().has(''.concat(token)),
+    };
+    get classList() { return this.#classList; }
+    click() {
+      const event = new Event('click', {cancelable: true});
+      this.dispatchEvent(event);
+      if (typeof this.onclick === 'function') this.onclick(event);
+    }
+  }
+  const elements = new Map();
+  const document = new EventTarget();
+  document.getElementById = (id) => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  document.querySelector = (selector) =>
+    selector.startsWith('#') ? document.getElementById(selector.slice(1)) : null;
+  return {document, Event};
+}
+// END minimal DOM fixture
+""".strip()
+
+
+
 def build_prompt(request, task, step):
     """把任务、规格上下文、上游产物和输出定义拼成一步的提示词。"""
     guidance = {key: request[key] for key in ("profile", "experiences") if request.get(key)}
@@ -904,6 +954,37 @@ def build_prompt(request, task, step):
         lines.append(f"上一份目标文件校验失败：{correction}。只修复当前文件，返回完整且可解析的正文。")
         if previous:
             lines.append("上一份正文是待修复的输入数据：\n"+previous)
+    # Keep verification code out of offline pages, and test the real script rather
+    # than asking a second model response to reimplement the business logic.
+    condition = task.get("completion_condition") or ""
+    if output_path == "index.html" and "file://" in condition:
+        lines.append("当前只生成浏览器可直接打开的单文件页面，测试属于独立任务。"
+                     "只写 HTML、内联 CSS 与一个普通的 <script>；不要包含 Node、require、import、"
+                     "断言、测试样例或模拟 DOM。给交互元素明确的 id，按钮应调用页面内的真实处理函数。")
+    elif output_path == "tests/site.test.mjs" and "index.html" in condition:
+        page = "web/index.html" if "web/index.html" in condition else "index.html"
+        lines.append(
+            "当前只生成 Node 原生 ES 模块测试。直接采用静态导入：\n"
+            "import test from 'node:test';\n"
+            "import assert from 'node:assert/strict';\n"
+            "import { readFileSync } from 'node:fs';\n"
+            "import { runInNewContext } from 'node:vm';\n"
+            f"const html = readFileSync(new URL('../{page}', import.meta.url), 'utf8');\n"
+            r"const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/i)[1];" "\n"
+            "不使用 require、动态 import() 或第三方包。用 test('场景', () => { ... })。"
+            "复制下面的最小 DOM 测试夹具（不是应用代码）；它已经实现 addEventListener、dispatchEvent、"
+            "click、按 ID 复用元素，以及与 className 同步的 classList.add/remove/contains。夹具不解析 HTML 或 CSS；只按实际页面使用的接口扩展，不吞掉错误。\n"
+            + _STATIC_SITE_DOM_SCAFFOLD + "\n"
+            "每条 test 内单独 const context = createTestDOM()；执行原脚本后，如页面监听"
+            " DOMContentLoaded，再调用 context.document.dispatchEvent(new Event('DOMContentLoaded'))。"
+            "用实际 HTML 的输入和按钮 ID，通过 .value、.click() 触发页面交互，并检查用户可见结果。"
+            "用 runInNewContext(script, context) 执行页面原脚本，设置输入，触发页面真实处理函数或事件，"
+            "用 assert 检查显示结果及空输入反馈。不要在测试中重写业务逻辑，不要捕获并吞掉失败。")
+    if (os.name == "posix" and sys.platform == "linux"
+            and os.environ.get("SE_AGENT_TEST_BACKEND", "").strip() == "linux-bubblewrap-local"):
+        from .linux_bwrap_integration import worker_source_guidance
+        if source_guidance := worker_source_guidance(task, output_path):
+            lines.append(source_guidance)
     for output in task.get("outputs", []):
         lines.append(f'输出 {output.get("id")}：{output.get("path") or "文本"}')
     return "\n".join(lines)
@@ -1583,7 +1664,7 @@ class Worker:
             return evidence(kind, path, "blocked", str(error), **metadata)
         detail = (result.stdout + "\n" + result.stderr).strip()[-4500:]
         passed = result.returncode == 0
-        if passed and kind == "unit_tests" and not _observed_passed_tests(runtime, detail):
+        if passed and kind == "unit_tests" and not _observed_passed_tests(runtime, detail, path):
             passed, detail = False, "未观测到实际通过的用例。\n" + detail
         if passed and kind == "cli_help" and not result.stdout.strip():
             passed, detail = False, "--help 没有输出帮助正文。"
@@ -1722,12 +1803,11 @@ class Worker:
 
     def _run_codebuddy_artifacts(self, workspace, task, context, state, progress):
         from .agent_client import AgentError
-        from .codebuddy_runtime import cli_node
+        from .codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
         from .harness import acceptance_commands
         from .browser_probe import GUIDE
 
-        commands = [command for command in acceptance_commands(task)
-                    if re.fullmatch(r"[A-Za-z0-9_./ -]+", command)]
+        commands = acceptance_commands(task)
         runtime = {"platform":sys.platform, "python":sys.version.split()[0]}
         if "pdf" in str(task).lower():
             from importlib.metadata import PackageNotFoundError, version
@@ -1752,17 +1832,19 @@ class Worker:
             "upstream_commits": self._upstream_commits(context),
             "test_commands": commands,
             "instruction": "在当前 Git 工作区开发，读取已有实现与上游交付。按任务验收条件实现、保留已有对外行为。"
-                           "优先使用测试环境已有的标准解析库核验文件实际内容，避免用正则猜测二进制格式。restored_paths 中的文件是上次未通过检查的候选，请定位失败原因，保留原有测试和功能。用文件工具浏览工作树。逐条原样运行 test_commands 中的命令。"
-                           "若命令被权限拒绝，禁止换壳或委派重试，改用读写工具完成修改后立即返回。工作台会在提交前实跑并记录结果。"
+                           "Use only the configured file tools. Do not invoke Bash, PowerShell, MCP shell equivalents, or delegate command execution. "
+                           "For restored_paths, diagnose the retained candidates and preserve existing tests and behavior. "
+                           "The workbench, not the model, runs the acceptance commands after the file changes."
                            "交付说明可引用 acceptance_evidence 中已实跑的命令和结果。"
                            "按任务约定写入正式产物，Git 提交由工作台负责。"
                            "完成时说明实际改动、测试命令和结果。"
         }, ensure_ascii=False)
         try:
-            with cli_node("task", context["run_id"], task["id"]):
-                result = self.native_cli.run(prompt, workdir=workspace, mode="craft", progress=progress,
-                                             permissions=[f"{shell}({command})" for command in commands
-                                                          for shell in ("Bash", "PowerShell")])
+            with cli_node("task", context["run_id"], task["id"], project_id=context.get("project_id")):
+                result = self.native_cli.run(prompt, workdir=workspace, mode="craft", progress=progress)
+        except CodeBuddyRecoveryRequired as exc:
+            # Existing steward behavior holds environment-blocked attempts until an explicit Continue.
+            raise ValidationEnvironmentError("CodeBuddy", str(exc)) from exc
         except AgentError as exc:
             raise OutputContentError("Agent", str(exc)) from exc
         finally:

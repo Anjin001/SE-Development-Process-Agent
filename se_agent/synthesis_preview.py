@@ -195,6 +195,9 @@ class PreviewStore:
         else:
             project["evaluation_checkpoint"] = list(evaluations)
 
+    def _synthesis_review_guidance(self, requirement, actor):
+        return None
+
     def change(self, project_id, action, payload, progress=None, actor="human"):
         project = self.get(project_id)
         previous = project["versions"][-1] if project["versions"] else None
@@ -318,6 +321,7 @@ class PreviewStore:
             content = synthesis.propose_spec(
                 project["requirement"], project["drafts"], project["evaluations"], payload.get("selection"),
                 planning_notes=payload.get("poker_suggestions") if actor == "steward" else None,
+                cli_review_guidance=self._synthesis_review_guidance(project["requirement"], actor),
                 progress=progress, recover_invalid=True, **self.agent)
             content["notes_markdown"] = ""
             selection = payload["selection"]

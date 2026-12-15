@@ -1,11 +1,13 @@
 """Durable, chat-led orchestration for the integrated workbench."""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from contextvars import copy_context
+from hashlib import sha256
 from itertools import combinations
 import json
 import logging
+import os
 from pathlib import Path
 import re
 from threading import Lock, Thread, Timer
@@ -23,11 +25,15 @@ from .project_profile import desktop_toolkit_conflict, exam_export_format, stati
 from .limits import MAX_INPUT_BYTES, MODEL_TIMEOUT_SECONDS
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound, VersionConflict
 from .discussion_workflow import DiscussionWorkflow, MAX_ROUNDS
+from .clarification_intake import ASK_FIRST, TEXT_ONLY, classify_process_cue
 from .intake import DraftValidationError, build_snapshot, default_group_prompts, run_group
 from .synthesis import render_spec_markdown
 from .synthesis_preview import PreviewError, goal_text
-from .team_plan import (boundary_tasks, fallback_modules, is_windows_desktop, profile_support_issue, project_profile, requires_windows_exe,
-                        bundled_font_decisions, repair_tasks, system_font_decisions, team_tasks, validate_modules)
+from .team_plan import (boundary_tasks, fallback_modules, is_windows_desktop, profile_support_issue, project_profile, requires_windows_exe, static_page_assets,
+                        bundled_font_decisions, system_font_decisions, validate_modules)
+from .linux_bwrap_contract import active as linux_qa_active, repair_guidance, repair_tasks, team_tasks
+from .qa_returned_plan import eligible as fresh_returned_plan_eligible
+from .qa_cli_plan_frontcheck import guidance as qa_cli_plan_hint, require_ready as require_qa_cli_plan
 from .windows_build import BuildEnvironmentError, BuildStepError, DesktopWiringError, ExportVerificationError, build_commit
 from .workflow_graph import build_workflow_graph
 from subprocess import TimeoutExpired
@@ -49,6 +55,169 @@ CHAT_INTENTS = ("ask", "status", "pause", "continue", "retry", "revise", "redo",
                 "upstream_return", "task_repair", "rerace", "inherit_spec", "product_goals", "new_repository",
                 "update_locations")
 
+
+# Deliberately narrow process directions, not a classifier for general requirements.
+_CLARIFICATION_ONLY = re.compile(
+    r"(?:请|麻烦你?)?(?:先(?:问清楚|澄清清楚)(?:再(?:动手|开工|开发))?"
+    r"|(?:现在|暂时|先)?(?:别|不要|不必)(?:开始|着手)?(?:开发|开工|写代码))")
+_CLARIFICATION_REPLY_NOT_DECISION = re.compile(
+    r"(?:继续|重试|开始|同意|确认|通过|确认方案|同意开工|直接做|可以|好的?|收到|"
+    r"不知道|不清楚|先不定|还没定|待确认|稍后再说)[。！! ]*")
+
+
+_CLARIFICATION_HUMAN_SOURCE = "用户在当前待确认项中提交，未由模型补全。"
+
+
+# Text may only answer this held, version-bound conversation. These checks
+# deliberately request clarification rather than infer a different issue.
+_CLARIFICATION_ADDRESS = re.compile(
+    r"^(?:(?P<edit>更正|修改|修正|更新|改一下)\s*)?(?P<id>OPEN-[0-9]+)\s*[:：]\s*(?P<text>[\s\S]+)$", re.I)
+_CLARIFICATION_OTHER_ISSUE = re.compile(
+    r"OPEN-[0-9]+|第[一二三四五六七八九十0-9]+(?:题|项|个问题)", re.I)
+_CLARIFICATION_REVISION = re.compile(
+    r"^(?:关于|把|我要|我想|请|更正|修改|修正|更新|改一下)*\s*"
+    r"(?:刚才|上一(?:题|项|个问题)|前面|之前的答复|那个问题|原回答|上个)|"
+    r"^(?:更正|修改|修正|更新|改一下)(?:之前|刚才|回答|答案|为|成|：|:)")
+_CLARIFICATION_UNCERTAIN = re.compile(
+    r"^(?:我(?:现在|目前|暂时)?\s*)?(?:还不(?:知道|清楚|确定)|不(?:知道|清楚|确定)|"
+    r"(?:暂时|目前|现在|暂)不(?:知道|清楚|确定|决定)|以后再|稍后|等我|先不(?:决定|确定|答|选)|"
+    r"还没(?:想好|定|拿到|确认)|(?:可能|大概|似乎|好像|也许|估计|待确认|尚未确认))|"
+    r"(?:[，,；;。]\s*)(?:现在|目前|暂时|仍|还)?(?:不能确定|不确定|没想好|还没定|尚未确认|以后再说|稍后再说)|"
+    r"^(?:按|照|用|还是按)(?:之前的|原来的|以前的|老|旧|现行的)?(?:规定|规则|规矩|办法|老样子)"
+    r"(?:算|计费|做)?(?:就行|就好|即可)?[。！! ]*$|^(?:都行|随便|你决定|你选|由你决定|待定|先不答|有空再说)[。！! ]*$")
+_CLARIFICATION_CONTROL = re.compile(
+    r"^(?:(?:请|麻烦|那就|就|现在|先|直接|可以|同意|要不要|别|不要|暂时不要|暂不|拒绝|停止|不许|确认)\s*)*"
+    r"(?:开始(?:开发|干活|做|编排)?|开始动手|开工|继续(?:开发|开工|做|推进|编排)?|"
+    r"执行(?:计划|任务)?|动手|开发|派发|部署|交付|确认(?:方案|并继续|开工)?|建(?:个|一个|立)?新项目|"
+    r"新建(?:一个|个)?项目|重新(?:开始|创建|规划|编排)|切换(?:一个|个)?项目)"
+    r"(?=$|[。！!，,；;？?、\s]|(?:吧|了|即可|就行|结算|开发))")
+_CLARIFICATION_ACK = re.compile(r"^(?:是|不是|否|是的|不是的|没问题|你好|谢谢|嗯|行|好呀|ok|okay|yes|no)[。！! ]*$", re.I)
+
+
+# Decision-free holds and context checks. The first group is procedural text,
+# not an answer to a product question. When in doubt, keep a draft only.
+_CLARIFICATION_PAUSE = re.compile(
+    r"(?:^|[。！!，,；;：:\n])\s*(?:(?:请|麻烦|现在|先|暂时|这轮|本轮|我|我们|我的决定是|我的要求是)\s*){0,6}"
+    r"(?:[先暂]?\s*稍等|等等|等一下|先放一放|停一下|暂停(?:一下|开发|项目|当前步骤)?|"
+    r"(?:暂不|先不|不(?:要|用|想)?|别(?:着急|急着)?)(?:现在|马上|着手|直接|先)?"
+    r"(?:开始(?:开发)?|开发|开工|执行|编排|动手|写代码|派发))(?=$|[。！!，,；;？?、\s吧了])")
+_CLARIFICATION_DELAY = re.compile(
+    r"(?:^|[。！!，,；;：:\n])\s*(?:(?:我|还|目前|现在|暂时|这轮|本轮)\s*){0,6}"
+    r"(?:没(?:有)?(?:确定|定下来|敲定|决定|确认|想好|资料|答复)|不能确定|拿不准|等(?:我|负责人|资料)|"
+    r"(?:以后|晚点|稍后|等会儿)再说|先(?:考虑|想想|查一下)|再核对(?:一下|后再答))")
+_CLARIFICATION_SKIP = re.compile(
+    r"^(?:请|先|暂时|暂且|这道题|这(?:一)?[题项问]|这个问题|\s){0,7}"
+    r"(?:跳过|略过|先放一放|稍后答|晚点答)(?:这(?:一道题|个问题|一[题项])|这一项|一下|吧)?[。！! ]*$")
+_CLARIFICATION_MULTI = re.compile(
+    r"(?:前|这|那|上面|以下|上述)?(?:[两二三四五六七八九十0-9]+|多个)"
+    r"(?:个问题|道题|条问题|题|问)(?:一起|分别|都|依次|一并)?(?:回答|回复|答)|"
+    r"(?:回复|回答)(?:前|这|那|上述|以下|全部)(?:[两二三四五六七八九十0-9]+|几|多)?(?:个问题|道题|题|问)|"
+    r"第[一二三四五六七八九十0-9]+(?:个问题|题|问)")
+_CLARIFICATION_PRIOR = re.compile(
+    r"(?:上(?:一|个|一条|一个|一次|轮|回)(?:条|个|次)?(?:答复|回答|答案|回复|题|问题|问)|"
+    r"刚才(?:那条|的)?(?:答复|回答|答案|回复)|先前的答复|之前的答复)|"
+    r"^(?:退回|返回|重答|重新回答|更正|修改)(?:刚才|上|前|第)")
+_CLARIFICATION_FILLER = re.compile(r"^(?:嗯|好呀|好|行|收到|可以)[，, ]*(?:先|暂时)?(?:这样|就这样|等等|不决定)[。！! ]*$")
+_CLARIFICATION_NON_ANSWER = re.compile(
+    r"(?:^|[。！!，,；;：:\n])\s*(?:(?:我|我只|我只是|暂时|目前|现在|本轮|这轮|这里|都|在)\s*){0,6}"
+    r"(?:没(?:有)?(?:决定|确认|想好|确定)|(?:还)?不能(?:决定|确定|确认|回答|定)|不(?:能|方便)?(?:确定|确认|回答)|"
+    r"(?:不要|先别|暂不)(?:记录|保存|确定|确认)|(?:等候|等待|等)通知|"
+    r"(?:只|仅|只是|仅是)?(?:复述|转述|引用|援引|举例)(?:旧稿|建议|草案|旧方案|以前的说法|他人想法|别人的话)|"
+    r"(?:旧|原|先前的|之前的)(?:草案|方案)(?:里|上)?(?:写|是|提到|说)|"
+    r"(?:这|那|上述)(?:不(?:是|代表)|并非|不作为)(?:我(?:的|同意的)?(?:答复|回答|决定|承诺|意见)|已定规则|结论))|"
+    r"(?:以后|稍后|晚点|回头|等(?:通知|主任|负责人)|再核对)再(?:答复|回答|决定|确认)"
+)
+_CLARIFICATION_RULE_POINTER = re.compile(
+    r"^\s*(?:(?:我|本轮|这次|还是|先|就|直接|继续|统一|请|照样|手续费|费用|收费|计费|按|依|遵照|依照|参照|照|沿用|维持|使用|用)\s*){0,14}"
+    r"(?:原来(?:的)?|之前(?:的)?|以前(?:的)?|原有(?:的)?|既有(?:的)?|现行(?:的)?|现有(?:的)?|旧有(?:的)?|旧|老|原)"
+    r"(?:费用|收费|计费|业务)?(?:规则|规定|收费表|收费标准|标准|办法|规矩|政策|口径)"
+    r"(?:(?:计算|算|收费|计费|办理|执行|做|为准|就行|办|就好|目前|即可|他们也一样)\s*){0,6}[。！! ]*$"
+)
+_CLARIFICATION_MIXED = re.compile(
+    r"(?:[。！!；;，,]|\n)(?:另外|顺便|然后|同时|接着)(?:也|再|一起|请|帮我|麻烦|要|还要|你|我们|开始)*"
+    r"(?:新建(?:一个|个)?项目|开工|开发|执行|派发|部署|发版|修改(?:另一|前一|上一个|全部)|回答(?:另一|第二|所有))")
+_CLARIFICATION_STOP_WORDS = {
+    "是否","还是","哪些","什么","怎么","如何","这些","这个","一项","问题","哪一","需要","请确","确认",
+    "现有","现行","规定","需要","要求","应该","当前","可以","只能","以及","分别","一种","哪些","的人","进行",
+}
+
+
+def _clarification_bigrams(text):
+    runs = re.findall(r"[\u4e00-\u9fff]+|[a-z0-9]+", text.casefold())
+    return {part[i:i+2] for part in runs for i in range(len(part)-1)} - _CLARIFICATION_STOP_WORDS
+
+
+def _clarification_affinity(reply, item, items):
+    """Identify a strongly matched question, or avoid an authoritative write."""
+    answer = _clarification_bigrams(reply)
+    scores = {o["id"]: len(answer & _clarification_bigrams(o["question"])) for o in items}
+    current = scores.get(item["id"], 0)
+    other = max((v for k, v in scores.items() if k != item["id"]), default=0)
+    if other >= current + 2 and (other >= 3 or current == 0):
+        return "other"
+    return "current" if current >= 2 and current > other else "weak"
+
+
+def _clarification_pending(row, spec):
+    pending = {o["id"]: o for o in spec["open_items"] if o["resolution"] is None}
+    deferred = [o for o in dict.fromkeys(row.get("clarification_deferred", [])) if o in pending]
+    return [v for k, v in pending.items() if k not in deferred] + [pending[k] for k in deferred]
+
+
+def _clarification_reply_kind(message):
+    words = message.strip()
+    if (_CLARIFICATION_PAUSE.search(words) or any(_CLARIFICATION_CONTROL.search(part.strip())
+            for part in re.split(r"[。！!；;：:\n]", words))):
+        return "confirmation_required"
+    if (words.endswith(("？", "?")) or re.match(r"^(?:请问|能否|能不能|可不可以|什么叫|什么意思|什么意思啊|你能解释)", words)
+            or (CHAT_QUESTION.search(words) and not CHAT_FOLLOWUP_ACTION.search(words))):
+        return "question"
+    if (_CLARIFICATION_REPLY_NOT_DECISION.fullmatch(words) or _CLARIFICATION_ACK.fullmatch(words)
+            or _CLARIFICATION_NON_ANSWER.search(words) or _CLARIFICATION_RULE_POINTER.fullmatch(words)
+            or _CLARIFICATION_UNCERTAIN.search(words) or _CLARIFICATION_DELAY.search(words)
+            or _CLARIFICATION_FILLER.fullmatch(words) or re.search(r"(?:还是|或是).{0,45}(?:没想好|不确定|待定|再说)", words)):
+        return "needs_answer"
+    return "answer"
+
+
+_CLARIFICATION_NO_START_FOOTER = "这条只回答输入方式，先别开始开发。"
+# Fail closed for a footer that may be quoted, fenced, embedded, or attributed.
+_CLARIFICATION_FOOTER_UNSAFE_FORM = frozenset("“”‘’「」『』《》〈〉\"'`~>［］[]（）()【】\r\n\t？?")
+# Exact footer is the only procedural phrase this prototype allows to fall away.
+# Conservative veto on workflow language anywhere else in the proposed answer.
+_CLARIFICATION_FOOTER_CONTROL_WORDS = (
+    "开发", "开工", "动手", "开始", "执行", "实施", "继续", "运行",
+    "确认", "批准", "同意", "授权", "保存", "推进", "派发", "部署", "任务", "流程", "立项", "触发", "调度", "发起",
+    "编排", "发布", "交付", "新建", "项目", "代码", "做吧", "干活",
+    "复述", "转述", "引用", "原话", "据说", "示例", "举例", "样例",
+    "示范", "草案", "旧稿", "据他", "他说", "她说", "他们说",
+    "不确定", "没决定", "没选", "未决定", "不作数", "不当作", "等通知",
+)
+
+
+def _clarification_business_text(raw):
+    """Extract only the explicit no-start footer. This is never an authorization."""
+    if not isinstance(raw, str) or not raw.endswith(_CLARIFICATION_NO_START_FOOTER):
+        return raw
+    candidate = raw.removesuffix(_CLARIFICATION_NO_START_FOOTER)
+    if not candidate.endswith("。") or candidate != candidate.strip() or len(raw) > 2000:
+        return raw
+    if any(c in _CLARIFICATION_FOOTER_UNSAFE_FORM or ord(c) < 32 or c in "\u200b\u200c\u200d\u202e\ufeff" for c in candidate):
+        return raw
+    if (any(w in candidate for w in _CLARIFICATION_FOOTER_CONTROL_WORDS) or
+            re.search(r"启动(?!命令)", candidate) or
+            not re.search(r"输入|位置参数|启动命令|命令行|参数", candidate)):
+        return raw
+    return candidate if _clarification_reply_kind(candidate) == "answer" else raw
+
+
+def _clarification_requested(markdown):
+    text = re.sub(r"(?ms)^[ \t]*([\x60~])\1{2,}[^\n]*\n.*?(?:^[ \t]*\1{3,}[^\n]*|\Z)", "", markdown)
+    text = re.sub(r'(?s)“.*?”|「.*?」|『.*?』|《.*?》|".*?"|\x60[^\n\x60]*\x60', "", text)
+    text = re.sub(r"(?m)^[ \t]*>[^\n]*", "", text)
+    return any(_CLARIFICATION_ONLY.fullmatch(clause.strip().removeprefix("- ").strip())
+               for clause in re.split(r"[。！!？?；;，,\n]", text)
+               if not clause.lstrip().startswith((">", '"', "“", "「", "《")))
 
 def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
@@ -229,11 +398,16 @@ def resolve_spec(review, agent, guidance=""):
 
 
 class StewardPipeline:
-    def __init__(self, workspace, agent, review_lock, output_root=None):
+    def __init__(self, workspace, agent, review_lock, output_root=None, *, clarification_judge=None):
         self.workspace = workspace
         self.db = workspace.database
         self.agent = agent
         self.review_lock = review_lock
+        self.clarification_judge = clarification_judge
+        self.clarification_model_lock = Lock()
+        self.text_draft_orderer = None
+        self.text_draft_inflight = set()
+        self.clarification_model_inflight = set()
         self.discussions = DiscussionWorkflow(self)
         self.output_root = Path(output_root).resolve() if output_root else None
         self.worker_lock = Lock()
@@ -376,6 +550,38 @@ class StewardPipeline:
                 latest = (review["versions"] or [{}])[-1]
                 output["restart"] = {"run_id":record["run_id"],"stage":record["stage"],"status":record["status"],
                                      "spec_version":latest.get("version"),"can_replan":latest.get("status") == "confirmed"}
+
+            if record.get("clarification_hold") and review and record["stage"] == "confirm":
+                spec = review["versions"][-1]
+                waiting = [dict(id=item["id"], question=item["question"]) for item in _clarification_pending(record, spec)]
+                awaiting = waiting[0]["id"] if waiting else None
+                draft = record.get("clarification_pending_answer")
+                decisions = {d["id"]: d for d in spec["decisions"]}
+                items = []
+                for item in spec["open_items"]:
+                    decision = decisions.get(item.get("decision_id"))
+                    answered = item["resolution"] is not None
+                    items.append(dict(id=item["id"], question=item["question"], answer=item["resolution"],
+                                      status="answered" if answered else "pending",
+                                      decision_id=item.get("decision_id"),
+                                      editable=bool(decision and answered and
+                                                    decision["reason"] == _CLARIFICATION_HUMAN_SOURCE)))
+                output["clarification"] = dict(questions=waiting, ready=not waiting and not draft, active_question_id=awaiting,
+                                               items=items,
+                                               pending_answer=({**{k:draft[k] for k in ("id", "issue_id", "text")},
+                                                                "compatible": draft.get("origin") == (
+                                                                    "project" if self.clarification_judge is not None else "manual")}
+                                                               if draft else None),
+                                               interpretation="project" if self.clarification_judge else "manual",
+                                               last_exchange=record.get("clarification_exchange"))
+                if record.get("clarification_scope") == TEXT_ONLY:
+                    generated = self._current_text_draft(record, spec)
+                    output["clarification"].update(scope=TEXT_ONLY,
+                        text_draft=generated["text"] if generated else spec.get("markdown", ""),
+                        text_draft_id=generated["id"] if generated else None,
+                        text_draft_status=generated["status"] if generated else "summary",
+                        text_draft_uses_project_model = self.text_draft_orderer is not None,
+                        text_draft_accepted=record.get("text_draft_accepted_version") == spec["version"])
             if record["status"] == "gate":
                 output["confirmation"] = self._confirmation_ref(record, record["gate"])
             discussion = self.discussions.view(record)
@@ -454,7 +660,8 @@ class StewardPipeline:
                         output["waiting_for_verification"] = waiting
                     elif run["mode"] == "manual" and any(task["state"] == "ready" for task in tasks):
                         output["waiting_for_dispatch"] = True
-                pending = [s for s in plan["schedule"] if run["tasks"][s["task_id"]]["state"] != "done"]
+                # A plan without all task estimates has no schedule, but still has a readable run.
+                pending = [s for s in (plan["schedule"] or ()) if run["tasks"][s["task_id"]]["state"] != "done"]
                 planned = (max(p["early_finish_seconds"] for p in pending)-min(p["early_start_seconds"] for p in pending)) if pending else None
                 output["execution"] = dict(done=sum(t["state"] == "done" for t in tasks), total=len(tasks),
                     running=[dict(id=t["task_id"], step=(t.get("activity") or [{"label":"执行任务"}])[-1]["label"])
@@ -479,7 +686,8 @@ class StewardPipeline:
     def list(self):
         with self.db._lock:
             return [dict(id=row["id"], title=row["title"], status=row["status"], created=row["created"],
-                         project_id=row.get("project_id"), discussion_mode=row["settings"].get("discussion_mode", "classic"))
+                         project_id=row.get("project_id"), discussion_mode=row["settings"].get("discussion_mode", "classic"),
+                         execution_mode=(row.get("summary") or {}).get("mode"))
                     for row in self._all()][:25]
 
     def start(self, markdown, settings, project_id=None, *, phase=1, prior_messages=None, source_project_id=None):
@@ -513,6 +721,16 @@ class StewardPipeline:
                 raise InvalidReference("请提供需求正文（最多 1 MB（UTF-8））。")
             markdown = markdown_for(markdown)
             stage = "goal" if config["goal_only"] else "groups"
+
+        if project_id and self.workspace.reviews.get(project_id).get("clarification_job"):
+            raise InvalidState("这个需求仍等待原对话答复，请回到原主理人对话。")
+        if source_project_id and self.workspace.reviews.get(source_project_id).get("clarification_job"):
+            raise InvalidState("原需求仍等待澄清，不能绕过原对话创建开发流程。")
+        clarification_scope = classify_process_cue(markdown) if project_id is None and source is None else None
+        clarification_hold = clarification_scope in (ASK_FIRST, TEXT_ONLY) or (project_id is None and _clarification_requested(markdown))
+        if clarification_hold:
+            stage = "groups"
+            config["goal_only"] = False
         id_ = uuid4().hex
         requirement = source["requirement"] if source else build_snapshot(markdown, "REQ-" + id_[:8], 1)
         now = time()
@@ -531,9 +749,12 @@ class StewardPipeline:
                             metrics_enabled=True,
                             events=[], messages=prior_messages or [dict(role="user", text=markdown, time=now)],
                             settings=config, gate=None, accepted=[], project_id=project_id, run_id=None,
+                            clarification_hold=clarification_hold, clarification_scope=clarification_scope,
                             summary=None, target=None, delivery=None, groups=groups, drafts=drafts, resolutions={}, retries={}))
         self._message(id_, "steward", "已载入原项目的小组草案。我会从评审开始，讨论结果会保存在新项目中。"
-                      if source else "收到。我会按所选流程推进，并在这里更新进度。")
+                      if source else "收到。本轮只在这里整理文字草案，不编排也不开发软件。"
+                      if clarification_scope == TEXT_ONLY else "收到。我会先整理要问的问题。答完并确认前不会编排或开发。"
+                      if clarification_hold else "收到。我会按所选流程推进，并在这里更新进度。")
         if config["discussion_mode"] == "poker" and project_id and stage == "decisions":
             with self.review_lock:
                 self.discussions.initialize(id_, review, self.agent())
@@ -722,7 +943,9 @@ class StewardPipeline:
                         actor="steward")
                     forward("evaluate",rerace=False)
                 else:
-                    project = self.workspace.reviews.create(dict(requirement=req,drafts=drafts))
+                    content = dict(requirement=req, drafts=drafts)
+                    project = (self.workspace.reviews.create(content, clarification_job=key)
+                               if row.get("clarification_hold") else self.workspace.reviews.create(content))
                     forward("evaluate",project_id=project["id"])
         elif stage == "evaluate":
             event("开始独立评审各组的可行性、价值和成本", budget)
@@ -739,13 +962,16 @@ class StewardPipeline:
                         notes = self._read(key).get("discussion", {}).get("notes", [])
                     payload["poker_suggestions"] = [note["text"] for note in notes[-16:]]
                 merged = self.workspace.reviews.change(pid, "propose", payload, progress=event, actor="steward")
-                if cfg.get("discussion_mode") == "poker":
+                if cfg.get("discussion_mode") == "poker" and not row.get("clarification_hold"):
                     self.discussions.initialize(key, merged, agent)
                 else:
                     forward("decisions")
         elif stage == "discussion":
             self.discussions.run(row, agent)
         elif stage == "decisions":
+            if row.get("clarification_hold"):
+                self._hold_clarification(row)
+                return
             if (row.get("spec_return") or {}).get("pending"):
                 self._repair_returned_spec(row, agent)
                 return
@@ -767,6 +993,9 @@ class StewardPipeline:
             spec = review["specification"]
             forward("confirm", summary=self._summary(spec))
         elif stage == "confirm":
+            if row.get("clarification_hold"):
+                self._hold_clarification(row)
+                return
             with self.review_lock, self.db._lock:
                 if self._gate(row, "spec"):
                     return
@@ -807,7 +1036,7 @@ class StewardPipeline:
                     forward("confirm", plan_checkpoint=None,
                             accepted=[gate for gate in row["accepted"] if gate != "plan"])
                     return
-                if self._gate(row, "plan"):
+                if self._gate(row, "plan", required=bool(row.get("qa_fresh_return_requires_plan_gate"))):
                     return
                 if plan["base_commit"] and not agent:
                     raise InvalidState("任务清单已保存。请先配置模型 API，再继续开工，避免启动空的真实执行。")
@@ -905,6 +1134,481 @@ class StewardPipeline:
                 mode = f"交付源码已保存到 {branch}，下一轮从这个版本继续。"
             self._message(key, "steward", "本轮已经交付。"+mode+" 可以告诉我要改哪里，我会创建下一轮。")
             return
+
+    @staticmethod
+    def _clarification_notice(spec, pending=None):
+        if pending is None:
+            pending = [item for item in spec["open_items"] if item["resolution"] is None]
+        if not pending:
+            return "待确认问题已答完。请核对当前方案并明确确认后再继续。"
+        first = pending[0]
+        return f"还有 {len(pending)} 项待确认，不会开始开发。\n{first['question']}"
+
+    def _hold_clarification(self, row):
+        key, pid = row["id"], row["project_id"]
+        with self.review_lock, self.db.tx():
+            current = self._read(key)
+            if current["status"] != "running" or not current.get("clarification_hold"):
+                return
+            review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
+            spec = review["specification"]
+            if not spec["open_items"]:
+                item = dict(id="OPEN-01", question="开工前还有哪些规则需要核实？如果都已核实，请说明确认的范围。",
+                            blocking=True, affected_requirement_ids=[x["id"] for x in review["requirement"]["items"]],
+                            resolution=None)
+                spec = self.workspace.reviews.clarification_change(pid, key, "save", dict(
+                    **{**spec, "open_items":[item]}, expected_version=spec["version"]))["specification"]
+            note = self._clarification_notice(spec)
+            if current.get("clarification_scope") == TEXT_ONLY:
+                note = "本轮只整理文字草案，不会开发。\n" + note
+            self._update(key, stage="confirm", status="gate", gate="spec", timeout=0,
+                         summary=self._summary(spec), activity="先澄清，再开工")
+            self._event(key, "自动处理已停在人工澄清", note)
+            self._message(key, "steward", note)
+
+    def _clarification_feedback(self, key, message, status, active, note, *, preview=None, spec=None):
+        if preview is not None and not self.db.db.in_transaction:
+            raise InvalidState("拟答来源必须在当前澄清事务中记录。")
+        self._message(key, "user", message)
+        if preview is not None:
+            current = self._read(key)
+            # Called only inside _clarification_tx. _message/_update nest using
+            # Store.tx savepoints; never publish the chat row or the preview
+            # separately. The event is a local observation, not an identity.
+            if current.get("clarification_scope") == "ask_first" and spec is not None:
+                source = current["messages"][-1]
+                if source.get("role") != "user" or source.get("text") != message:
+                    raise InvalidState("拟答原始消息未能在当前事务中核对。")
+                packed_spec = json.dumps(spec, ensure_ascii=False, sort_keys=True, separators=(",",":"))
+                preview = {**preview, "source_event": {
+                    "id": uuid4().hex,
+                    "kind": "local_clarification_observation",
+                    "job": key,
+                    "confirmation": dict(preview["confirmation"]),
+                    "issue_id": preview["issue_id"],
+                    "preview_id": preview["id"],
+                    "raw_sha256": sha256(source["text"].encode("utf-8")).hexdigest(),
+                    "projected_sha256": preview["text_sha256"],
+                    "spec_sha256": sha256(packed_spec.encode("utf-8")).hexdigest(),
+                    "issued_at": source["time"],
+                    "expires_at": source["time"] + 300,
+                }}
+            self._update(key, clarification_pending_answer=preview)
+        self._message(key, "steward", note)
+        self._update(key, clarification_exchange=dict(status=status, issue_id=active, applied=False))
+        return self.public(key)
+
+    @contextmanager
+    def _clarification_tx(self, key):
+        # ProjectReviews caches versions in memory. Keep it consistent with the
+        # SQLite rollback even if a subsequent chat receipt cannot be written.
+        with self.review_lock:
+            previous = None
+            try:
+                with self.db.tx():
+                    row = self._read(key)
+                    pid = row["project_id"]
+                    project = self.workspace.reviews.projects.get(pid)
+                    if row.get("clarification_hold") and project is not None:
+                        previous = deepcopy(project)
+                    yield row
+            except BaseException:
+                if previous is not None:
+                    self.workspace.reviews.projects[pid] = previous
+                raise
+
+    @staticmethod
+    def _clarification_stamp(row, reference, item, reply, active, raw_message):
+        # Local version/speaker binding, never part of the model's context.
+        raw = json.dumps([row["id"], reference, item["id"], item["question"], raw_message, reply, active,
+                          row.get("clarification_deferred", []), row.get("clarification_pending_answer"),
+                          row["messages"][-1:] ], ensure_ascii=False, sort_keys=True, separators=(",",":"))
+        return sha256(raw.encode("utf-8")).hexdigest()
+
+    def _judge_clarification_reply(self, key, message, command, settings, confirmation):
+        judge = self.clarification_judge
+        if judge is None or command not in (None, "answer_clarification") or len(message) > 2000:
+            return None
+        if command is None and _CLARIFICATION_SKIP.fullmatch(message):
+            return None
+        with self.review_lock, self.db._lock:
+            row = self._read(key)
+            if not (row.get("clarification_hold") and row["status"] == "gate" and row["gate"] == "spec"):
+                return None
+            reference = self._confirmation_ref(row, "spec")
+            if confirmation != reference:
+                return None
+            project = self.workspace.reviews.get(row["project_id"])
+            spec = project["versions"][-1]
+            pending = _clarification_pending(row, spec)
+            active = pending[0]["id"] if pending else None
+            issue = settings.get("issue_id") if isinstance(settings, dict) else None
+            reply, editing = message, command == "answer_clarification"
+            if command is None:
+                address = _CLARIFICATION_ADDRESS.fullmatch(message)
+                if address:
+                    selected = address["id"].upper()
+                    if issue and issue != selected:
+                        return None
+                    issue, reply = selected, address["text"].strip()
+                    editing = bool(address["edit"])
+                else:
+                    if ((row.get("clarification_deferred") and issue != active) or
+                            _CLARIFICATION_REVISION.search(message) or _CLARIFICATION_PRIOR.search(message)):
+                        return None
+                    issue = issue or active
+                    if issue == active and active:
+                        reply = _clarification_business_text(reply)
+                if editing and not address:
+                    return None
+            if (_clarification_reply_kind(reply) != "answer" or _CLARIFICATION_OTHER_ISSUE.search(reply) or
+                    _CLARIFICATION_MULTI.search(reply) or _CLARIFICATION_MIXED.search(reply) or
+                    _CLARIFICATION_PRIOR.search(reply)):
+                return None
+            item = next((o for o in spec["open_items"] if o["id"] == issue), None)
+            if (not item or (issue != active and (not editing or item["resolution"] is None)) or
+                    (_clarification_affinity(reply, item, spec["open_items"]) == "other")):
+                return None
+            if item["resolution"] is not None and not any(d["id"] == item.get("decision_id") and
+                    d["reason"] == _CLARIFICATION_HUMAN_SOURCE for d in spec["decisions"]):
+                return None
+            draft = row.get("clarification_pending_answer")
+            if draft and draft["issue_id"] != issue:
+                return None
+            question = item["question"]
+            stamp = self._clarification_stamp(row, reference, item, reply, active, message)
+            with self.clarification_model_lock:
+                if key in self.clarification_model_inflight:
+                    raise InvalidState("上一条答复仍在核对，请稍候或先重新选定问题。")
+                self.clarification_model_inflight.add(key)
+        try:
+            # Never hold a database/review lock during configured model I/O.
+            kind = "unavailable"
+            try:
+                result = judge(question, reply)
+                if type(result) is dict and set(result) == {"kind", "quote"} and isinstance(result["kind"], str):
+                    label = result["kind"]
+                    quote = result["quote"]
+                    if label == "answer" and isinstance(quote, str) and quote == reply:
+                        kind = label
+                    elif label in {"uncertain", "old_rule", "pause", "mixed", "other", "question", "revision"} and quote is None:
+                        kind = label
+            except Exception:
+                # Never leak arbitrary provider output or use it to fill a rule.
+                pass
+            return dict(kind=kind, stamp=stamp, issue_id=issue, reply=reply)
+        finally:
+            with self.clarification_model_lock:
+                self.clarification_model_inflight.discard(key)
+
+    @staticmethod
+    def _current_text_draft(row, spec):
+        result = row.get("text_generation")
+        return result if result and result["version"] == spec["version"] else None
+
+    def _text_generation_state(self, key, confirmation):
+        row = self._read(key)
+        if not (row.get("clarification_scope") == TEXT_ONLY and row.get("clarification_hold")
+                and row["status"] == "gate" and row["gate"] == "spec"
+                and confirmation == self._confirmation_ref(row, "spec")):
+            raise InvalidState("只能在当前文字草案对话中整理本版已确认答复。")
+        project = self.workspace.reviews.get(row["project_id"])
+        if project.get("clarification_job") != key:
+            raise InvalidState("文字草案不属于当前对话。")
+        spec = project["versions"][-1]
+        items = spec["open_items"]
+        if not items or _clarification_pending(row, spec) or row.get("clarification_pending_answer"):
+            raise InvalidState("请先保存所有答复，不会补写未答的事项。")
+        human = {d["id"] for d in spec["decisions"] if d["reason"] == _CLARIFICATION_HUMAN_SOURCE}
+        if any(o.get("decision_id") not in human for o in items):
+            raise InvalidState("只使用本对话人工保存的答复。")
+        answers = [{"question":o["question"],"answer":o["resolution"]} for o in items]
+        return row, spec, answers
+
+    def _generate_text_draft(self, key, confirmation, settings):
+        if (type(settings) is not dict or set(settings) != {"draft_mode"}
+                or settings["draft_mode"] not in ("local", "project")):
+            raise InvalidState("请明确选择在本机整理或用项目模型排序。")
+        orderer = self.text_draft_orderer if settings["draft_mode"] == "project" else None
+        if settings["draft_mode"] == "project" and orderer is None:
+            raise InvalidState("当前未启用项目模型排序，可在本机整理。")
+        with self.review_lock, self.db._lock:
+            before, spec, answers = self._text_generation_state(key, confirmation)
+            if self._current_text_draft(before, spec) or before.get("text_draft_accepted_version") == spec["version"]:
+                return self.public(key)
+            with self.clarification_model_lock:
+                if key in self.text_draft_inflight:
+                    raise InvalidState("本版答复正在整理，请稍候。")
+                self.text_draft_inflight.add(key)
+        try:
+            status = "local"
+            order = list(range(len(answers)))
+            if orderer and len(answers) <= 32 and len(json.dumps(answers, ensure_ascii=False).encode("utf-8")) <= 25000:
+                try:
+                    result = orderer(deepcopy(answers))
+                    choices = result.get("order") if type(result) is dict and set(result) == {"order"} else None
+                    if (type(choices) is not list or len(choices) != len(order)
+                            or any(type(i) is not int for i in choices) or sorted(choices) != order):
+                        raise ValueError("unsupported output")
+                    order = choices
+                    status = "project_order"
+                except Exception:
+                    # No arbitrary model content is retained or displayed.
+                    status = "local_fallback"
+            text = "文字草案 · 已确认答复\n以下仅整理用户已保存的原话；缺失资料未补写，不是完整排程或软件交付。"
+            text += "".join("\n\n" + str(n) + ". " + answers[i]["question"] +
+                            "\n答复原文：" + answers[i]["answer"] for n,i in enumerate(order,1))
+            with self._clarification_tx(key) as row:
+                current, spec, checked = self._text_generation_state(key, confirmation)
+                if current != before or answers != checked:
+                    raise InvalidState("整理期间文字草案已变化，请用当前已保存答复重新整理。")
+                self._update(key, text_generation=dict(id=uuid4().hex, version=spec["version"],
+                                                       status=status, text=text))
+                self._event(key, "已整理人工答复为文字草案；未开工")
+                return self.public(key)
+        finally:
+            with self.clarification_model_lock:
+                self.text_draft_inflight.discard(key)
+
+    def _clarification_chat(self, key, message, command, settings, confirmation):
+        if command == "generate_text_draft":
+            return self._generate_text_draft(key, confirmation, settings)
+        judgement = self._judge_clarification_reply(key, message, command, settings, confirmation)
+        with self._clarification_tx(key) as row:
+            if not (row.get("clarification_hold") and row["status"] == "gate" and row["gate"] == "spec"):
+                raise InvalidState("当前项目的澄清检查点已变化，请刷新。")
+            pid = row["project_id"]
+            review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
+            spec = review["specification"]
+            pending = _clarification_pending(row, spec)
+            draft = row.get("clarification_pending_answer")
+            deferred = row.get("clarification_deferred", [])
+            current = pending[0] if pending else None
+            active = current["id"] if current else None
+            question = self._clarification_notice(spec, pending)
+            reference = self._confirmation_ref(row, "spec")
+            if judgement is not None:
+                checked = next((o for o in spec["open_items"] if o["id"] == judgement["issue_id"]), None)
+                if (not checked or judgement["stamp"] !=
+                        self._clarification_stamp(row, reference, checked, judgement["reply"], active, message)):
+                    raise InvalidState("核对时当前问题或方案版本已改变，请重新作答。")
+            if command == "status":
+                return self.public(key)
+            settings = settings if isinstance(settings, dict) else {}
+            implicit_defer = command is None and _CLARIFICATION_SKIP.fullmatch(message)
+            if implicit_defer:
+                command = "defer_clarification"
+            if command not in (None, "ask", "answer_clarification", "continue", "defer_clarification",
+                                "confirm_clarification_answer", "clear_clarification_preview", "accept_text_draft"):
+                raise InvalidState("还在人工澄清。在当前主理人对话中答复，不能从其他步骤继续。")
+            if confirmation is not None and confirmation != reference:
+                raise InvalidState("待确认版本已变化，请刷新再提交。")
+            if command == "ask":
+                note = "可以直接用一句话回答当前问题；不确定也可以先留空，我不会代填或开工。\n" + question
+                return self._clarification_feedback(key, message, "question", active, note)
+            if command in ("defer_clarification", "clear_clarification_preview"):
+                if confirmation != reference:
+                    raise InvalidState("待确认版本已变化，请刷新再提交。")
+                if command == "clear_clarification_preview":
+                    if not draft or settings.get("preview_id") != draft["id"]:
+                        raise InvalidState("这条待核对答复已变化，请刷新。")
+                    self._update(key, clarification_pending_answer=None)
+                    return self._clarification_feedback(key, message, "preview_cleared", active,
+                                                        "没有保存这条拟答。\n"+question)
+                if not active or settings.get("issue_id", active if implicit_defer and not deferred else None) != active:
+                    raise InvalidState("当前问题已变化，请重新选择需要稍后回答的一项。")
+                if draft and draft["issue_id"] != active:
+                    raise InvalidState("还有另一项拟答未处理，请先保存或取消。")
+                order = [item for item in deferred if item != active] + [active]
+                self._update(key, clarification_deferred=order, clarification_pending_answer=None)
+                waiting = _clarification_pending({"clarification_deferred":order}, spec)
+                self._event(key, "已暂缓人工澄清，尚未答复", current["question"])
+                return self._clarification_feedback(key, message, "deferred", active,
+                       "这项留到稍后回答，未计为完成。\n"+self._clarification_notice(spec, waiting))
+            text_only = row.get("clarification_scope") == TEXT_ONLY
+            if text_only and command == "continue":
+                raise InvalidState("本对话只处理文字草案。需要开发时，请另行创建明确授权的软件任务。")
+            if command == "accept_text_draft":
+                if not text_only or confirmation != reference or pending or draft:
+                    raise InvalidState("只能在当前文字草案所有问题答完后确认本版文字。")
+                generated = self._current_text_draft(row, spec)
+                if settings.get("text_draft_id") != (generated["id"] if generated else None):
+                    raise InvalidState("文字草案内容已经改变，请核对当前版本。")
+                if row.get("text_draft_accepted_version") != spec["version"]:
+                    self._message(key, "user", message)
+                    self._update(key, text_draft_accepted_version=spec["version"])
+                    self._event(key, "已接受文字草案；未开工")
+                    self._message(key, "steward", "已接受这版文字草案。本对话只记录文字，未确认软件规格、未编排或开工。")
+                return self.public(key)
+            if command == "continue":
+                if confirmation != reference:
+                    raise InvalidState("待确认版本已变化，请刷新再提交。")
+                if pending or draft or message.strip("。！! ") not in {"确认方案", "确认并继续", "确认开工", "同意开工"}:
+                    raise InvalidState(question)
+                spec = self.workspace.reviews.clarification_change(pid, key, "confirm", dict(
+                    expected_version=spec["version"]))["specification"]
+                self._message(key, "user", message)
+                self._update(key, clarification_hold=False, stage="plan", status="running", gate=None,
+                             accepted=["spec"], summary=self._summary(spec), activity="人工澄清与确认已完成")
+                self._event(key, "人工明确确认后才进入编排")
+            else:
+                if len(message) > 2000:
+                    raise InvalidReference("澄清答复最多 2000 字，可只回答当前这一项。")
+                committing = command == "confirm_clarification_answer"
+                explicit = command == "answer_clarification" or committing
+                id_ = settings.get("issue_id")
+                reply, editing = message, False
+                projected = False
+                if committing:
+                    if (confirmation != reference or not draft or settings.get("preview_id") != draft["id"]
+                            or draft.get("confirmation") != reference or not isinstance(draft.get("text"), str)
+                            or draft.get("origin") not in ("manual", "project")
+                            or (self.clarification_judge is not None and draft.get("origin") != "project")
+                            or (self.clarification_judge is None and draft.get("origin") != "manual")
+                            or draft.get("text_sha256") != sha256(draft["text"].encode("utf-8")).hexdigest()):
+                        raise InvalidState("这条待核对答复已变化，请刷新。")
+                    id_, reply = draft["issue_id"], draft["text"]
+                    if "raw_reply" in draft or "raw_reply_sha256" in draft:
+                        raw = draft.get("raw_reply")
+                        if (draft.get("origin") != "project" or not isinstance(raw, str) or raw == reply
+                                or draft.get("raw_reply_sha256") != sha256(raw.encode("utf-8")).hexdigest()
+                                or _clarification_business_text(raw) != reply):
+                            raise InvalidState("这条待核对答复的原文已变化，请重新答复。")
+                elif not explicit:
+                    address = _CLARIFICATION_ADDRESS.fullmatch(message)
+                    if address:
+                        target, reply = address["id"].upper(), address["text"].strip()
+                        editing = bool(address["edit"])
+                        if id_ and id_ != target:
+                            target = None
+                        id_ = target
+                    else:
+                        id_ = id_ if id_ else active
+                    ambiguous = (_CLARIFICATION_OTHER_ISSUE.search(reply) or _CLARIFICATION_MULTI.search(reply) or
+                                 _CLARIFICATION_MIXED.search(reply) or
+                                 (address is None and (_CLARIFICATION_REVISION.search(message)
+                                                       or _CLARIFICATION_PRIOR.search(message))))
+                    addressed = next((i for i in spec["open_items"] if i["id"] == id_), None)
+                    if (ambiguous or (deferred and not address and settings.get("issue_id") != active) or
+                            (id_ is not None and not addressed) or
+                            (address and not addressed) or
+                            (id_ != active and (not editing or not addressed or addressed["resolution"] is None)) or
+                            (editing and addressed and addressed["resolution"] is None)):
+                        note = "这条消息没有明确对应一个可答复的问题。请只回答当前项；要改以前的答复，可从已答问题中选中要更正的那一项。\n" + question
+                        return self._clarification_feedback(key, message, "needs_target", active, note)
+                    if command is None and address is None and id_ == active and active and self.clarification_judge is not None:
+                        reply = _clarification_business_text(reply)
+                        projected = reply != message
+                kind = _clarification_reply_kind(reply) if reply else "needs_answer"
+                if explicit:
+                    if confirmation != reference:
+                        raise InvalidState("待确认版本已变化，请刷新再提交。")
+                    if (kind != "answer" or _CLARIFICATION_OTHER_ISSUE.search(reply) or
+                            _CLARIFICATION_MULTI.search(reply) or _CLARIFICATION_MIXED.search(reply) or
+                            _CLARIFICATION_PRIOR.search(reply)):
+                        raise InvalidReference("请给出这项业务规则的具体答复；不确定时可暂留待确认。")
+                elif kind != "answer" or not id_:
+                    if kind == "question":
+                        note = "这项是在请你确认下面的实际规则。可用一句话回答，不必提供真实姓名或凭证；不确定可以先留着。\n" + question
+                    elif kind == "confirmation_required":
+                        note = "聊天里的文字不会开始开发。先答完待确认问题，再通过明确的方案确认操作继续。\n" + question
+                    else:
+                        kind = "needs_answer"
+                        note = "这句话还不足以确定当前规则，未保存为答案。可以说明确定的做法，或先保留待确认。\n" + question
+                    if draft and draft["issue_id"] == active and kind in ("needs_answer", "confirmation_required"):
+                        self._update(key, clarification_pending_answer=None)
+                    return self._clarification_feedback(key, message, kind, active, note)
+                if confirmation != reference:
+                    raise InvalidState("答复前请刷新，确认仍在同一个问题和方案版本。")
+                item = next((i for i in spec["open_items"] if i["id"] == id_), None)
+                if not item or (item["resolution"] is None and id_ != active):
+                    raise InvalidState("请回答当前显示的待确认项，或更正已答项。")
+                if draft and draft["issue_id"] != id_:
+                    raise InvalidState("请先处理另一项尚未核对的拟答。")
+                affinity = _clarification_affinity(reply, item, spec["open_items"])
+                if affinity == "other":
+                    if committing:
+                        raise InvalidReference("这条拟答看起来在回答另一项，未写入方案。请按当前问题重新作答。")
+                    note = ("这句话更像在回答另一项，我没有把它记入方案。"
+                            "请只答下面这项，或从问题列表中明确选择要处理的一项。\n"
+                            + item["question"])
+                    return self._clarification_feedback(key, message, "needs_target", id_, note)
+                if not committing:
+                    origin = "manual"
+                    note = ("这是一条人工录入的拟答，系统没有替你核对规则或保存。"
+                            "请看是不是在回答下面这项，再选择保存或稍后。\n" + item["question"])
+                    if self.clarification_judge is not None:
+                        if judgement is not None and judgement["stamp"] != self._clarification_stamp(row, reference, item, reply, active, message):
+                            raise InvalidState("核对时当前问题或方案版本已改变，请重新作答。")
+                        verdict = judgement["kind"] if judgement else "unavailable"
+                        if verdict != "answer":
+                            if draft and draft["issue_id"] == id_:
+                                self._update(key, clarification_pending_answer=None)
+                            labels = {"question":"question", "pause":"confirmation_required",
+                                      "revision":"needs_target","mixed":"needs_target","other":"needs_target"}
+                            notices = {
+                              "question":"可以先确认这项在问什么；目前没有收到可以保存的规则。",
+                              "pause":"本轮保持暂停，不把这条消息当成答复。",
+                              "revision":"请从已答问题中选中要更正的一项，再写出新的规则。",
+                              "mixed":"这段话可能涉及多个问题或操作，请只回答下面这一项。",
+                              "other":"这段话像是在回答另一项，请确认当前题。",
+                              "old_rule":"请写出现行规则的具体内容，只有“按以前的规矩”还不能用于确认。",
+                              "uncertain":"这项暂未明确。请把已确认的具体做法写成一句话；不确定可以先留着。",
+                              "unavailable":"这次无法核对自然答复，未保存。可以稍后重答，或先保留未决。"}
+                            return self._clarification_feedback(key, message, labels.get(verdict,"needs_answer"),
+                                                                id_, notices[verdict]+"\n"+item["question"])
+                        origin = "project"
+                        note = ("先确认这项是不是你的答案。点保存后才会写入方案；"
+                                "也可以改写或稍后再答。\n" + item["question"])
+                    elif not explicit:
+                        return self._clarification_feedback(key, message, "needs_answer", id_,
+                            "当前未启用对话语义核对，未把聊天内容当作规则。请选择「回答当前问题」并写出具体答复。\n"
+                            +item["question"])
+                    # Topic heuristics can ask a better question, never authorize a business write.
+                    # This applies to normal chat and the legacy explicit issue-id endpoint alike.
+                    preview = dict(id=uuid4().hex, issue_id=id_, text=reply, confirmation=reference,
+                                   text_sha256=sha256(reply.encode("utf-8")).hexdigest(), origin=origin)
+                    if projected:
+                        preview.update(raw_reply=message, raw_reply_sha256=sha256(message.encode("utf-8")).hexdigest())
+                    return self._clarification_feedback(key, message, "preview", id_, note,
+                                                        preview=preview, spec=spec if id_ == active else None)
+                decisions, opened = deepcopy(spec["decisions"]), deepcopy(spec["open_items"])
+                reason = _CLARIFICATION_HUMAN_SOURCE
+                previous = next((d for d in decisions if d["id"] == item.get("decision_id")), None)
+                old = item["resolution"]
+                if old is not None:
+                    if not previous or previous["reason"] != reason:
+                        raise InvalidState("此项不是当前澄清中的人工答复。")
+                    if old == reply:
+                        self._update(key, clarification_pending_answer=None)
+                        return self._clarification_feedback(key, message, "preview_cleared", id_,
+                            "原答复已经是这句话，未修改方案。\n"+question)
+                    ref = previous["id"]
+                    previous["choice"] = reply
+                else:
+                    used = {d["id"] for d in decisions}
+                    ref = next(f"DEC-{n:02d}" for n in range(1, len(used)+2) if f"DEC-{n:02d}" not in used)
+                    cases = set(item["affected_requirement_ids"])
+                    drafts = [d["id"] for d in review["drafts"] if any(
+                        cases.intersection(c["requirement_ids"]) for c in d["claims"])]
+                    decisions.append(dict(id=ref, scope="用户答复 · " + item["question"][:110],
+                        choice=reply, reason=reason, requirement_ids=item["affected_requirement_ids"],
+                        draft_ids=drafts or [d["id"] for d in review["drafts"]]))
+                next(i for i in opened if i["id"] == item["id"]).update(resolution=reply, decision_id=ref)
+                spec = self.workspace.reviews.clarification_change(pid, key, "save", dict(
+                    **{**spec, "decisions":decisions, "open_items":opened},
+                    expected_version=spec["version"]))["specification"]
+                self._message(key, "user", message)
+                action = "edited" if old is not None else "saved"
+                self._update(key, summary=self._summary(spec), clarification_pending_answer=None,
+                             clarification_exchange=dict(status=action, issue_id=item["id"], applied=True))
+                self._event(key, "已更正人工答复" if old is not None else "已保存人工答复", item["question"])
+                label = "已更正" if old is not None else "已保存"
+                self._message(key, "steward", f"{label}这项答复。\n"+self._clarification_notice(spec, _clarification_pending(row, spec)))
+        if command == "continue":
+            self._message(key, "steward", "已确认当前方案，开始编排任务。")
+            self._spawn(key)
+        return self.public(key)
 
     def _race_progress(self, key, group_id, status, step, timeout=0, draft=None):
         with self.db.tx():
@@ -1573,10 +2277,43 @@ class StewardPipeline:
                     instruction="优先复用已有接口、脚本和测试；只对本轮改动安排必要回归。")
 
     def _agent_stage(self, agent, stage, context):
+        if stage == "steward_plan_repair":
+            guidance = repair_guidance(context.get("tasks"))
+            if guidance:
+                context = {**context, "qa_repair_contract": guidance}
         if (isinstance(agent, ChatAgent) or getattr(agent, "supports_project_tools", False)) and stage in (
                 "steward_plan", "steward_plan_repair", "steward_review"):
             return agent.call_with_tools(stage, context)
         return agent(stage, context)
+
+    def _fresh_returned_plan_request(self, job, pid, data, agent):
+        # Only isolated test supervisors set this variable. A client cannot request it.
+        authorization = os.environ.get("SE_AGENT_QA_RETURNED_PLAN")
+        if (not authorization or not linux_qa_active() or not job.get("returned_plan")
+                or job.get("plan_checkpoint") or not authorization.startswith(pid + ":")):
+            return False
+        feedback = job.get("spec_return") or {}
+        ref = feedback.get("source_plan") or {}
+        saved = self.db.db.execute(
+            "SELECT project_id,id,version,spec_id,spec_version FROM plans WHERE project_id=? AND id=? AND version=?",
+            (pid, ref.get("id"),ref.get("version"))).fetchone()
+        source = (dict(project_id=saved["project_id"],id=saved["id"],version=saved["version"],
+                       spec_ref=dict(id=saved["spec_id"],version=saved["spec_version"])) if saved else None)
+        old_confirmed = bool(source and any(
+            s["status"] == "confirmed" and {"id":s["id"],"version":s["version"]} == source["spec_ref"]
+            for s in self.workspace.reviews.get(pid)["versions"]))
+        runs = bool(self.db.db.execute("SELECT 1 FROM runs WHERE project_id=? LIMIT 1",(pid,)).fetchone())
+        releases = bool(self.workspace.delivery.releases(pid))
+        historic_approval = any(r.get("project_id")==pid and (
+            r.get("reviewed_plan") or (r.get("confirmed_versions") or {}).get("plan") or "plan" in r.get("accepted",[])
+            or any(e.get("title")=="计划复核通过" for e in r.get("events",[])))
+            for r in self._all())
+        result = fresh_returned_plan_eligible(job,data,source,authorization,runs=runs,
+            releases=releases, agent_ready=bool(agent and data["target"]["repo"] and not historic_approval),
+            old_confirmed=old_confirmed)
+        if not result["propose_replan"]:
+            raise InvalidState("隔离复验不能证明旧退回草稿可重新编排；保留原计划及门禁。")
+        return True
 
     def _prepare_plan(self, key, pid, cfg, agent):
         with self.review_lock:
@@ -1589,6 +2326,11 @@ class StewardPipeline:
                 if source_plan and not agent:
                     raise InvalidState("请配置模型 API 后继续，主理人会复审已保存的工作流。")
                 data = self.workspace.project(pid)
+                fresh_return = self._fresh_returned_plan_request(job, pid, data, agent)
+                if fresh_return:
+                    self._update(key, qa_fresh_return_requires_plan_gate=True)
+                    self._event(key,"隔离复验：只按当前确认规格重新生成待审计划",
+                                "保留原退回计划和快照；新计划仍需独立复核及开工确认。")
                 review = data["review"]
                 issue = profile_support_issue(review["requirement"])
                 if issue:
@@ -1600,7 +2342,8 @@ class StewardPipeline:
                 target = data["target"]
                 real = cfg["mode"] != "mock" and bool(agent or target["repo"])
                 if cfg["mode"] == "real" and not real:
-                    raise InvalidState("你选择了真实开发，请配置模型 API，然后对主理人说「重试」。")
+                    raise InvalidState("你选择了真实开发，请配置模型 API，然后对主理人说「重试」。",
+                                       failure_code="REAL_MODEL_REQUIRED")
                 if real and not target["repo"]:
                     path = cfg["directory"].strip()
                     if not path:
@@ -1649,13 +2392,23 @@ class StewardPipeline:
         if checkpoint and not source_plan:
             export_format = exam_export_format(review["requirement"], review["specification"]["decisions"])
             checkpoint_tasks = checkpoint["tasks"]
-            if static_site(review["requirement"]) and any(
-                    path.startswith(("app/", "web/")) or path.endswith((".py", ".sql"))
-                    for task in checkpoint_tasks for path in task.get("write_paths", [])):
-                checkpoint = None
-                self._update(key, plan_checkpoint=None)
-                self._event(key, "按单文件静态交付清理旧的 Web/服务端计划",
-                            "确认方案只交付单个 index.html，旧计划中的 app/、web/、数据库任务不再作为基线。")
+            if static_site(review["requirement"]):
+                assets = static_page_assets(review["requirement"])
+                entry = assets[0]
+                paths = [path for task in checkpoint_tasks for path in task.get("write_paths", [])]
+                backend = next((path for path in paths if path.startswith("app/") or path.endswith((".py", ".sql"))), None)
+                web = [path for path in paths if path.startswith("web/")]
+                template_paths = {*assets, "tests/site.test.mjs", "README.md"}
+                unrecognized = next((path for path in paths if path not in template_paths), None) if web else None
+                reason = (f"旧检查点含与离线模板不一致的路径 {backend}。" if backend else
+                          "单文件规格不应包含 web/ 下的其他产物。" if web and entry == "index.html" else
+                          f"旧检查点含 web/ 产物，但没有离线入口 {entry}。" if web and entry not in web else
+                          f"旧检查点含当前模板未核对的产物 {unrecognized}。" if unrecognized else "")
+                if reason:
+                    checkpoint = None
+                    self._update(key, plan_checkpoint=None)
+                    self._event(key, "离线静态检查点不兼容，重新编排",
+                                f"{reason} 当前规格的离线入口为 {entry}，不沿用旧检查点。")
             if export_format and (
                 any(task["phase"] == "integration" and task["write_paths"] == ["docs/build.md"]
                     for task in checkpoint_tasks)
@@ -1664,13 +2417,14 @@ class StewardPipeline:
                 checkpoint = None
                 self._update(key, plan_checkpoint=None)
                 self._event(key, "按确认的导出格式更新待复核的桌面工作包")
-        returned = job.get("returned_plan")
+        returned = None if fresh_return else job.get("returned_plan")
         if returned and returned["spec_version"] >= spec_version:
             returned = None
         interface = (job.get("spec_return") or {}).get("interface")
         profile_requirement = {"markdown":interface} if interface else review["requirement"]
         profile = project_profile(profile_requirement)
-        minimum_modules = 1 if scoped else min(len(modules),4)
+        static_only = static_site(profile_requirement)
+        minimum_modules = 1 if scoped or static_only else min(len(modules),4)
         requirements_text = "\n".join(r["text"] for r in requirements)
         proposed_tasks = None
         if returned and not checkpoint:
@@ -1683,6 +2437,14 @@ class StewardPipeline:
                 previous_spec_review=previous_issue, guidance=cfg["guidance"], suggested=[dict(slug=m["slug"],scope=m["scope"]) for m in modules],
                 minimum_modules=minimum_modules, baseline_assets=font_assets,
                 repository=self._repo_brief(pid, target))
+            if static_only:
+                context["guidance"] += (
+                    "这是明确的纯离线静态网页；登录等如被明确要求，也只按已确认本地规则实现。"
+                    "所有逻辑工作包 kind 均为 web，不设计服务端、API、监听端口或后端文件。"
+                    "根据实际需求决定逻辑工作包数量，不为凑数拆分。按需求编号追踪职责及可操作的测试，"
+                    "单文件入口归同一个开发任务，工作包不分别声明该入口的写权限。"
+                )
+                context["suggested"] = []
             if interface == "web":
                 context["guidance"] += ("本轮在原产品上新增网页，保留原入口。请拆分独立的前端和后端工作包，各自单测。"
                     "使用 file_paths 指明模块产物与自测文件，明确双方交互样例，允许独立分支用样例开发。"
@@ -1694,6 +2456,9 @@ class StewardPipeline:
                     "按已有代码识别能独立开发、分别自测的改动，用样例输入解除不必要的串行依赖。"
                     "复用已有模块时在 file_paths 给出原源码和对应单测，分别保留原有功能。"
                     "previous_spec_review 是本轮最新目标，优先于历史文案。")
+                qa_hint = qa_cli_plan_hint(mode_enabled=linux_qa_active(), profile=profile, review=planning_review)
+                if qa_hint:
+                    context["guidance"] += "\n" + qa_hint
             if scoped:
                 context.update(delivery_path=scope["path"], deferred=scope["backlog"],
                     implementation_defaults="按真实用户路径纵向拆分。一个工作包能交付时只提交一个；"
@@ -1710,9 +2475,14 @@ class StewardPipeline:
             context["project_guidance"] = self._project_guidance(key, pid, "plan", requirements_text, "execution")
             try:
                 proposed = self._agent_stage(agent, "steward_plan", context)
-                validated = validate_modules(proposed.get("modules"),requirements,minimum_modules)
+                validated = validate_modules(proposed.get("modules"), requirements, minimum_modules, static_only=static_only)
                 proposed_tasks = team_tasks(planning_review, validated, minimum=scoped, profile_requirement=profile_requirement)
+                if static_only:
+                    self._event(key, "已采用模型的离线前端工作包",
+                                f"{len(validated)} 个逻辑工作包；单一入口只保留一个写入者。")
             except (AgentError, TypeError, ValueError, AttributeError) as exc:
+                if fresh_return:
+                    raise InvalidState("隔离复验未得到新的有效模型计划；保留原草稿及开工门禁。") from None
                 self._event(key, "模型拆分未通过结构检查，生成备用工作包", str(exc)[:600])
         tasks = checkpoint["tasks"] if checkpoint else proposed_tasks or team_tasks(
             planning_review, modules, minimum=scoped, profile_requirement=profile_requirement)
@@ -1721,6 +2491,8 @@ class StewardPipeline:
             tasks = browser_tasks(tasks,previous_issue)
         if scoped and not checkpoint and not returned:
             tasks = boundary_tasks(tasks)
+        require_qa_cli_plan(tasks, planning_review, profile=profile,
+                            generated=bool(agent and target["repo"] and (checkpoint or returned or proposed_tasks)))
         parallel = plan["max_parallel"] if source_plan else (
             (returned or {}).get("max_parallel") or cfg["parallel"] or max(1,min(3, sum(t["phase"] == "development" for t in tasks))))
         if checkpoint and checkpoint.get("require_change") and not (agent and target["repo"]):
@@ -1782,6 +2554,7 @@ class StewardPipeline:
                     except ValueError as exc:
                         repair_error = str(exc)[:500]
                         continue
+                    require_qa_cli_plan(repaired, planning_review, profile=profile)
                     tasks = repaired
                     repair_error = ""
                     require_change = False
@@ -1834,6 +2607,7 @@ class StewardPipeline:
                 self._update(key, stage="confirm", plan_checkpoint=None,
                              accepted=[gate for gate in current["accepted"] if gate != "plan"])
                 return
+            require_qa_cli_plan(tasks, {"specification": spec}, profile=profile)
             if not source_plan or tasks != plan["tasks"]:
                 saved = self.workspace.plans.save(review, plan["version"], tasks, parallel,
                                                   preserve_scope=bool(source_plan))
@@ -2047,10 +2821,16 @@ class StewardPipeline:
                     actor="主理人",deduplicate=True)
             automated = bool(agent)
             issues = self.db.arbitration.read(run_id)["issues"] if automated else []
+        exhausted = []
         for item in failures:
             pending = next((issue for issue in reversed(issues) if issue["source"] == item["task_id"]
                             and issue.get("attempt_id") == item.get("attempt_id")), None)
             if not pending or pending.get("decision"):
+                continue
+            # A changing diagnostic (for example TAP timings) is not a fresh
+            # retry budget. Keep the pending evidence available for manual repair.
+            if current.get("retries", {}).get(item["task_id"], 0) >= MAX_DEVELOPMENT_RETRIES:
+                exhausted.append(item["task_id"])
                 continue
             classified = [issue for issue in issues if issue["source"] == pending["source"]
                           and failure_key(issue["evidence"]) == failure_key(pending["evidence"])
@@ -2063,7 +2843,7 @@ class StewardPipeline:
                 result = self.workspace.coordinate(row["project_id"], run_id,
                     {"action":"arbitrate","issue_id":pending["id"],"diagnose_before_retry":True}, agent)
                 decided = next(issue for issue in result["issues"] if issue["id"] == pending["id"])
-                self.continue_after_arbitration(row["project_id"], run_id, decided)
+                self.continue_after_arbitration(row["project_id"], run_id, decided, automatic=True)
                 with self.db._lock:
                     snapshot = self.db.snapshot(run_id)
                     target = (decided.get("decision") or {}).get("repair_task_id") or item["task_id"]
@@ -2072,7 +2852,9 @@ class StewardPipeline:
                     return
             except (DomainError, AgentError, ValueError) as error:
                 self._event(row["id"], "自动仲裁未能完成，已保留问题", str(error)[:350])
-        raise InvalidState("当前节点等待新的修复证据。已保留本轮候选、失败检查和仲裁记录。",
+        reason = (f"{'、'.join(exhausted)} 自动重试已达上限（{MAX_DEVELOPMENT_RETRIES} 次），请查看失败记录后手动修复。"
+                  if exhausted else "当前节点等待新的修复证据。")
+        raise InvalidState(reason + "已保留本轮候选、失败检查和仲裁记录。",
                            failure_code="ARBITRATION_REQUIRED",task_ids=[item["task_id"] for item in failures])
 
     def _build_desktop_candidate(self, row, drafts, signature, *, verification_id=None):
@@ -2347,7 +3129,7 @@ class StewardPipeline:
                     self.db.set_dispatch(run["id"], True)
 
 
-    def continue_after_arbitration(self, project_id, run_id, issue):
+    def continue_after_arbitration(self, project_id, run_id, issue, *, automatic=False):
         decision = issue.get("decision") or {}
         if decision.get("outcome") not in ("amend","keep"):
             return ""
@@ -2370,6 +3152,9 @@ class StewardPipeline:
             if issue.get("attempt_id") and issue["attempt_id"] != attempt.get("id"):
                 return "节点已有更新的尝试，等待其结果。"
             source = issue["source"]
+            retries = dict(row.get("retries", {}))
+            if automatic and (row["status"] != "running" or retries.get(source, 0) >= MAX_DEVELOPMENT_RETRIES):
+                return "已保留仲裁记录，未自动重试。"
             target = decision.get("repair_task_id") or issue.get("owner") or source
             note = decision.get("clause") or decision["reason"]
             if decision["outcome"] == "keep" and target != source:
@@ -2382,6 +3167,9 @@ class StewardPipeline:
             else:
                 options = {"repair_paths":decision["repair_paths"]} if decision.get("repair_paths") else {}
                 self.db.retry(run_id, source, note=note[:1000], **options)
+            if automatic:
+                retries[source] = retries.get(source, 0) + 1
+                self._update(row["id"], retries=retries)
             if waiting:
                 if run["dispatch"] == "paused":
                     self.db.set_dispatch(run_id, False)
@@ -2442,14 +3230,46 @@ class StewardPipeline:
             self._spawn(key)
         return self.public(key), self.workspace.run(row["project_id"], run_id)
 
+    def _answer_spec_return(self, key, message, settings, confirmation):
+        if (not isinstance(settings, dict) or set(settings) != {"handoff_id", "question"}
+                or any(not isinstance(settings[k], str) or not settings[k].strip() for k in settings)
+                or not isinstance(confirmation, dict) or type(confirmation.get("version")) is not int):
+            raise InvalidReference("答复缺少问题或版本引用。请重新打开当前问题。")
+        with self.review_lock, self.db.tx():
+            row = self._read(key)
+            handoff = row.get("spec_return") or {}
+            ref = self._confirmation_ref(row, "spec") if (
+                row["stage"] == "confirm" and row["status"] == "gate" and row["gate"] == "spec"
+                and not row.get("clarification_hold") and row.get("clarification_scope") != TEXT_ONLY) else None
+            question = handoff.get("question")
+            if (not ref or confirmation != ref or handoff.get("handoff_id") != settings["handoff_id"]
+                    or handoff.get("spec_id") != ref["id"] or handoff.get("version") != ref["version"]
+                    or handoff.get("pending") or handoff.get("revised_version")
+                    or not isinstance(question, str) or question.strip() != settings["question"]):
+                raise InvalidState("问题或方案版本已变化。答复未提交，请重新打开当前问题。")
+            self._message(key, "user", message)
+            self._update(key, stage="decisions", status="running", gate=None, spec_return={
+                **handoff, "question": None, "version": ref["version"], "pending": True, "user_choice": message})
+        self._spawn(key)
+        return self.public(key)
+
     def chat(self, key, message, command=None, settings=None, confirmation=None):
         if not isinstance(message, str) or not message.strip() or len(message.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InvalidReference("请输入给主理人的消息（最多 1 MB（UTF-8））。")
         message = message.strip()
+        if command == "answer_spec_return":
+            return self._answer_spec_return(key, message, settings, confirmation)
         with self.db._lock:
             row = self._read(key)
             observed_gate = (row["status"], row["stage"], row["gate"])
             observed_version = self._confirmation_ref(row, row["gate"]) if row["status"] == "gate" else None
+
+        if row.get("clarification_hold") and row["status"] == "gate" and row["gate"] == "spec":
+            return self._clarification_chat(key, message, command, settings, confirmation)
+        if row.get("clarification_scope") == TEXT_ONLY:
+            if command == "status":
+                return self.public(key)
+            raise InvalidState("本轮只处理文字草案，请等待当前问题就绪或使用新的独立对话。")
         intent = command
         answer = None
         if not intent:
@@ -2842,8 +3662,11 @@ class StewardPipeline:
         with self.db.tx():
             row = self._read(key)
             settings = options({"gates":gates}, row["settings"])
+            if row.get("qa_fresh_return_requires_plan_gate") and "plan" not in settings["gates"]:
+                raise InvalidState("隔离复验必须保留开工确认。")
             row["settings"] = settings
-            resume = row["status"] == "gate" and row["gate"] != "discussion" and row["gate"] not in settings["gates"]
+            resume = (row["status"] == "gate" and row["gate"] != "discussion"
+                      and row["gate"] not in settings["gates"] and not row.get("clarification_hold"))
             if resume:
                 row.update(status="running", gate=None)
             self._save(row)

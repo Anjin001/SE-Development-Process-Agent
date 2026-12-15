@@ -5,7 +5,7 @@
   const by = id => document.getElementById('cli-'+id);
   const root = '/workspace/cli-runs';
   const captions = {planning:'主理人出案', developing:'开发和分支自测', integrating:'合并复验', delivered:'已交付', needs_attention:'需要处理'};
-  const model = {visible:false, parent:null, key:null, run:null, seq:0, events:[], node:null, drawn:0, timer:null, sending:false};
+  const model = {visible:false, parent:null, key:null, run:null, seq:0, events:[], node:null, drawn:0, unseen:0, timer:null, sending:false};
   const make = (tag, content) => {const element=document.createElement(tag); if(content!==undefined) element.textContent=content; return element;};
   async function request(path, body) {
     const response = await fetch(path, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -31,6 +31,27 @@
     return [['plan','主理人'], ...run.tasks.map((task,index)=>['task-'+(index+1),task.title]), ['integration','集成验收'], ...(run.release_check ? [['release-check','交付复验']] : [])];
   }
   function nearBottom() {const view=by('timeline'); view.scrollTop=view.scrollHeight;}
+  const followStatus = make('span');
+  followStatus.id = 'cli-follow-status';
+  followStatus.className = 'muted';
+  followStatus.setAttribute('role','status');
+  by('follow').closest('label').after(followStatus);
+  function updateFollowStatus() {
+    const label = by('follow').checked ? '' : '已暂停跟随' +
+      (model.unseen ? ' · 此节点有 '+model.unseen+' 条新日志' : ' · 可继续查看旧记录');
+    if (followStatus.textContent!==label) followStatus.textContent = label;
+  }
+  function setFollow(enabled) {
+    by('follow').checked = enabled;
+    if (enabled) { model.unseen=0; nearBottom(); }
+    updateFollowStatus();
+  }
+  by('timeline').addEventListener('scroll', () => {
+    const view = by('timeline');
+    if (by('follow').checked && view.clientHeight>0 &&
+        view.scrollHeight-view.scrollTop-view.clientHeight>32) setFollow(false);
+  }, {passive:true});
+
   function logEntry(event) {
     const entry=make('article');
     entry.className='entry';
@@ -64,14 +85,19 @@
   }
   function drawTimeline(reset=false) {
     const view=by('timeline');
-    if(reset) {view.replaceChildren(); model.drawn=0;}
+    if(reset) {view.replaceChildren(); model.drawn=0; model.unseen=0;}
     const selected=model.node || (model.run.release_check ? 'release-check' : current(model.run));
+    let count=0;
     for (const event of model.events.slice(model.drawn)) {
-      if(event.node===selected) view.append(logEntry(event));
+      if(event.node===selected) {view.append(logEntry(event));count++;}
     }
     model.drawn=model.events.length;
-    if(by('follow').checked) nearBottom();
+    // An empty poll or another node's output must not move the reading position.
+    if(by('follow').checked && (reset || count)) nearBottom();
+    else if (!by('follow').checked && !reset) model.unseen+=count;
+    updateFollowStatus();
   }
+
   function draw(previous) {
     const run=model.run;
     const selected=model.node || (run.release_check ? 'release-check' : current(run));
@@ -158,11 +184,12 @@
   }
   function select(key) {
     clearTimeout(model.timer);
-    Object.assign(model,{parent:null,key:key || null, run:null, seq:0, events:[], node:null, drawn:0});
+    Object.assign(model,{parent:null,key:key || null, run:null, seq:0, events:[], node:null, drawn:0, unseen:0});
     by('run').hidden=true;
     renderForm();
     by('runs').value=key || '';
     by('timeline').replaceChildren();
+    updateFollowStatus();
     by('input').value='';
     by('reviewed').checked=false;
     showError();
@@ -216,7 +243,8 @@
   by('manual-release').onclick=async ()=>{
     if(by('reviewed').checked && await act('manual_release')) by('reviewed').checked=false;
   };
-  by('latest').onclick=nearBottom;
+  by('latest').onclick=()=>setFollow(true);
+  by('follow').onchange=()=>setFollow(by('follow').checked);
   by('iterate').onclick=()=>{
     const run=model.run;
     if(run?.status!=='delivered') return;

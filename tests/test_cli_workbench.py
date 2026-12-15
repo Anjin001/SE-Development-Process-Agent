@@ -1,7 +1,7 @@
 import json
 import tempfile
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -69,6 +69,36 @@ class CliWorkflowTest(TestCase):
                 self.assertEqual(verified["versions"], updated["versions"])
                 self.assertEqual(git(next_repo, "status", "--porcelain"), "")
 
+
+    def test_detail_snapshots_database_and_busy_flag_together(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = CliWorkbench(root)
+            key = "1" * 32
+            service._save({"id": key, "status": "delivered", "phase": "integrating",
+                           "waiting": False, "release_check": {"status": "running"}})
+            service.alive.add(key)
+            real_load = service._load
+            lock_available = []
+
+            def concurrent_update():
+                acquired = service.lock.acquire(blocking=False)
+                lock_available.append(acquired)
+                if acquired:
+                    service.lock.release()
+
+            def load_then_probe(run_id):
+                state = real_load(run_id)
+                competing = Thread(target=concurrent_update)
+                competing.start()
+                competing.join(2)
+                self.assertFalse(competing.is_alive())
+                return state
+
+            with patch.object(service, "_load", side_effect=load_then_probe):
+                state = service.detail(key)
+            self.assertEqual(lock_available, [False])
+            self.assertTrue(state["busy"])
+            self.assertEqual(state["release_check"]["status"], "running")
 
     def test_a_successful_unrelated_command_does_not_count_as_test_evidence(self):
         with tempfile.TemporaryDirectory() as root:

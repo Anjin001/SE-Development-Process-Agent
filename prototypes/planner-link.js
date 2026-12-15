@@ -389,37 +389,38 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
       }
       return layers.get(task.id);
     }
+    // Keep integration → verification → documentation in reading order. Older plans
+    // can write docs in parallel before integration; keep their compact grouping.
+    const verifyAfterIntegration = view.plan.tasks.some(task => task.phase === 'verification' &&
+      task.depends_on.some(id => tasksById.get(id)?.phase === 'integration'));
+    const aliases = verifyAfterIntegration ? {} : {verification:'review', documentation:'integration'};
     for (const task of view.plan.tasks) {
-      const key = ({verification:'review', documentation:'integration'})[task.phase] || task.phase || 'other';
+      const key = aliases[task.phase] || task.phase || 'other';
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(task);
     }
     const order = [...phaseNames.keys()];
-    // Use the supplied demo's phase positions as layout anchors.
-    const anchors = template?.phases || [];
-    const anchorFor = {
-      planning: anchors[1]?.box, development: anchors[2]?.box,
-      review: anchors[3]?.box, integration: anchors[4]?.box,
-    };
-    const placed = [];
-    const phaseNumber = {planning:1, development:2, review:3, integration:4};
+    // Frame only the phases present in this plan. Demo coordinates and titles
+    // are not reliable for a live plan (e.g. a 3-step static website).
+    const viewportWidth = q('#graph-viewport')?.clientWidth || 820;
+    const stepX = 240;
+    const columnLimit = Math.max(1, Math.min(4, Math.floor((viewportWidth - 28) / stepX)));
+    const gridWidth = Math.min(columnLimit, Math.max(1, ...Array.from(groups.values(), items => items.length)));
+    let nextY = 16;
     const phases = [...groups].sort(([a], [b]) =>
       (order.includes(a) ? order.indexOf(a) : order.length) -
       (order.includes(b) ? order.indexOf(b) : order.length)
     ).map(([key, items], index) => {
       if (!override) items.sort((a, b) => layer(a) - layer(b));
-      const anchor = anchorFor[key] || { x: 35, y: 20, w: 720, h: 130 };
-      const columns = Math.max(1, Math.floor((anchor.w - 24) / 220));
-      const box = { ...anchor, h: Math.max(anchor.h, 44 + Math.ceil(items.length / columns) * 90) };
-      for (const prior of placed) {
-        const overlapsX = box.x < prior.x + prior.w && prior.x < box.x + box.w;
-        if (overlapsX && box.y < prior.y + prior.h + 20 && prior.y < box.y + box.h + 20) {
-          box.y = prior.y + prior.h + 20;
-        }
-      }
-      placed.push(box);
-      return { id: key, title: anchors[phaseNumber[key]]?.title ||
-        'Phase ' + (phaseNumber[key] || index + 1) + ' · ' + (phaseNames.get(key) || key),
+      const columns = Math.min(columnLimit, items.length);
+      const rows = Math.ceil(items.length / columns);
+      const box = {
+        x: 16 + (gridWidth - columns) * stepX / 2,
+        y: nextY, w: columns * stepX, h: 118 + (rows - 1) * 100,
+      };
+      nextY += box.h + 36;
+      const labels = new Set(items.map(task => phaseNames.get(task.phase) || '其他任务'));
+      return { id: key, title: (index + 1) + ' · ' + [...labels].join(' / '),
         box, tasks: items.map((task, position) => ({
         id: task.id, code: task.id, name: task.title, owner: task.role, status: extension?.taskStatus(task.id) || 'planned',
         reused: extension?.taskReused(task.id),
@@ -431,8 +432,8 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
         customRequirement: task.completion_condition.split(requirementMarker).slice(1).join(requirementMarker),
         testFiles: task.outputs.filter(item=>item.path?.startsWith('tests/')).map(item=>item.path),
         critical: view.schedule?.find(row => row.task_id === task.id)?.critical || false,
-        x: box.x + 16 + (position % columns) * 220,
-        y: box.y + 34 + Math.floor(position / columns) * 90,
+        x: box.x + 22 + (position % columns) * stepX,
+        y: box.y + 32 + Math.floor(position / columns) * 100,
         })),
       };
     });

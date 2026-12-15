@@ -4,10 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SE-Agent · 开发流程工作台</title>
-  <script src="vendor/tailwindcss-3.4.17.js" onerror="var s=document.createElement('script');s.src='https://cdn.tailwindcss.com/3.4.17';document.head.appendChild(s);"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="vendor/tailwindcss-3.4.17.js"></script>
   <style>
     #graph-node-inspector .node-summary-value { display: inline-block; max-width: 100%; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #graph-node-inspector .node-summary-row { min-width: 0; max-width: 100%; }
@@ -17,21 +14,8 @@
     .info-modal-panel > :first-child { flex-shrink: 0; }
     #info-modal-body { min-height: 0; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain; }
 
+    body:is([data-wb-source="connecting"],[data-wb-source="unavailable"]) #classic-project-toolbar { visibility: hidden; }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
-      background: #f8fafc;
-      color: #1e293b;
-      -webkit-font-smoothing: antialiased;
-      overflow: hidden;
-    }
-    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
-    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
 
     /* Dot Grid Background for DAG Canvas */
     .graph-canvas-bg {
@@ -88,227 +72,222 @@
     .graph-node.dimmed { opacity: 0.25; }
     .graph-node.critical-ring { box-shadow: 0 0 0 1.5px #4f46e5, 0 2px 8px rgba(79, 70, 229, 0.14); }
 
-    /* Left Sidebar Collapsed State: 52px wide with centered toggle (fixes 56px > 48px overflow) */
-    #left-sidebar.collapsed {
-      width: 52px;
-    }
-    #left-sidebar.collapsed .sb-hide-on-collapse {
-      display: none !important;
-    }
-    #left-sidebar.collapsed .sb-brand-head {
-      padding-left: 0;
-      padding-right: 0;
-      justify-content: center;
-    }
-    #left-sidebar.collapsed .nav-item {
-      justify-content: center;
-      padding-left: 0;
-      padding-right: 0;
-    }
-    @media (max-width: 1120px) {
-      #right-steward-sidebar {
-        position: fixed;
-        top: 48px;
-        right: 0;
-        bottom: 0;
-        z-index: 40;
-        box-shadow: -8px 0 24px rgba(15, 23, 42, 0.14);
-      }
-    }
-    @media (max-width: 820px) {
-      #workbench-split-view { flex-direction: column; }
-      #workbench-task-rail { width: 100% !important; max-height: 220px; border-right: 0; border-bottom: 1px solid #e2e8f0; }
-    }
   </style>
   <link rel="stylesheet" href="/cli-workbench.css">
+  <link rel="stylesheet" href="/workbench-shell.css">
+  <link rel="stylesheet" href="/workbench-content.css">
+  <style>
+    /* The stage scales; the selected task and reading controls deliberately do not. */
+    #graph-viewport .graph-node { padding: 4px 10px; }
+    #graph-viewport .graph-node > :first-child { height: 18px; }
+    #graph-viewport .graph-node > :first-child .mono,
+    #graph-viewport .graph-node > :first-child > :last-child { font-size: 12px; line-height: 16px; }
+    #graph-viewport .graph-node > :first-child > :last-child { max-width: 54%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #graph-viewport .graph-node > :nth-child(2) {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+      margin-top: 2px; color: #1d273b; font-size: 14px; line-height: 18px;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+    #graph-viewport .graph-node > .wb-node-output { display: none; }
+    #graph-viewport .phase-group-box > div { font-size: 13px; padding-block: 4px; color: #344258; }
+    #panel-graph #graph-demo-legend { display: none; }
+    #graph-reader {
+      position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 15;
+      display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
+      padding: 10px 14px; border: 1px solid #d6e0eb; border-radius: 16px;
+      background: white; box-shadow: 0 3px 18px #1e38500c; color: #172943;
+    }
+    #graph-reader-copy { min-width: 0; max-height: min(100px,14vh); overflow: auto; }
+    #graph-reader-meta { font-size: 12px; color: #465974; font-weight: 600; }
+    #graph-reader-title { font-size: 15px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; margin-top: 2px; }
+    #graph-reader-controls { display: flex; gap: 5px; align-items: center; }
+    #graph-reader-controls button { font-size: 14px; background: #edf4fd; color: #0058b0; border-radius: 10px; min-height: 34px; min-width: 34px; padding: 0 8px; font-weight: 600; }
+    #graph-reader-controls button:disabled { color: #8796ab; background: #f4f5f7; }
+    #graph-reader-controls button:enabled:hover { background: #dbeafe; }
+    #graph-reader-controls #graph-reader-mode { font-size: 13px; margin-right: 4px; }
+    #panel-graph #graph-caption, #panel-graph #btn-focus-critical, #panel-graph #wb-graph-help > summary,
+    #panel-graph #zoom-label { font-size: 12px; }
+    #panel-graph #graph-caption { color: #465974; }
+    @container (max-width: 540px) {
+      #graph-reader { grid-template-columns: auto 1fr; padding: 9px 11px; gap: 6px; }
+      #graph-reader-copy { display: contents; }
+      #graph-reader-title { grid-row: 2; grid-column: 1 / -1; max-height: 15vh; overflow: auto; }
+      #graph-reader-controls { grid-row: 1; grid-column: 2; justify-content: flex-end; }
+      #graph-reader-meta { max-width: 100%; overflow-wrap: anywhere; }
+    }
+    @container (max-width: 365px) {
+      #panel-graph > .absolute:first-child { left: 8px; right: 122px; gap: 3px; }
+      #panel-graph > .absolute:nth-child(2) { right: 8px; }
+      #panel-graph #btn-focus-critical, #panel-graph #wb-graph-help > summary { padding-inline: 6px; }
+    }
+    .wb-review { container: review / inline-size; font-size: 14px; line-height: 1.55; color: #17243a; overflow-wrap: anywhere; }
+    .wb-review-title { font-size: 20px; font-weight: 700; line-height: 1.3; margin-bottom: 4px; }
+    .wb-review-heading { font-size: 16px; line-height: 1.35; font-weight: 650; }
+    .wb-review-small { font-size: 13px; line-height: 1.45; }
+    .wb-review-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 10px; }
+    .wb-review-grid { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr); }
+    .wb-review-card { min-width: 0; }
+    .wb-review-picker { display: grid; gap: 5px; }
+    .wb-review-select { min-width: 0; width: 100%; min-height: 38px; padding: 7px 11px; border: 1px solid #cbd5e1; border-radius: 9px; color: #162336; background: #fff; }
+    .wb-review-tasks { display: none; }
+    .wb-review-task { min-width: 0; padding: 9px 10px; overflow-wrap: anywhere; }
+    .wb-review-task span { display: block; margin-top: 2px; }
+    .wb-review-task-heading { font-size: 15px; font-weight: 650; line-height: 1.45; }
+    .wb-review-meta { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 4px 10px; padding: 9px 10px; border-radius: 9px; background: #f5f7fc; font-size: 13px; }
+    .wb-review-meta dt { color: #445469; font-weight: 600; }
+    .wb-review-meta dd { margin: 0; min-width: 0; }
+    .wb-review-meta code { overflow-wrap: anywhere; }
+    @container review (min-width: 780px) {
+      .wb-review-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .wb-review-picker { display: none; }
+      .wb-review-tasks { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+    }
+  </style>
+  <script defer src="/workbench-shell.js"></script>
+  <script src="/workbench-content.js"></script>
   <script defer src="/cli-workbench.js"></script>
   <script defer src="/workflow-cli-node.js"></script>
 </head>
-<body class="h-screen w-screen flex select-none">
+<body class="h-screen w-screen flex" data-wb-view="workbench" data-wb-waiting="true" data-wb-source="connecting">
+  <a class="wb-skip" href="#wb-workspace">跳到工作区</a>
+  <button id="wb-scrim" type="button" aria-label="收起侧栏" tabindex="-1" hidden></button>
 
-  <!-- ==================== 1. 左侧项目模块导航栏 ==================== -->
-  <aside id="left-sidebar" class="w-60 bg-[#f3f5f9] border-r border-slate-200/90 flex flex-col justify-between shrink-0 h-full overflow-y-auto transition-all duration-150">
-    <div>
-      <!-- Brand Header -->
-      <div class="sb-brand-head px-3.5 py-3.5 flex items-center justify-between border-b border-slate-200/70">
-        <div class="flex items-center gap-2 sb-hide-on-collapse">
-          <div class="flex items-center">
-            <span class="font-extrabold text-base tracking-tight text-slate-900">SE-Agent</span>
-            <span class="w-1.5 h-1.5 rounded-full bg-orange-500 ml-0.5 -mt-2"></span>
-            <span class="w-1.5 h-1.5 rounded-full bg-indigo-500 ml-0.5 -mt-1"></span>
-          </div>
-          <span class="mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600 border border-indigo-200/60">v2.0</span>
-        </div>
-        <button id="btn-toggle-sidebar" type="button" title="收起/展开导航栏" class="w-7 h-7 rounded border border-indigo-200 bg-white text-indigo-600 flex items-center justify-center text-xs hover:bg-indigo-50 mx-auto sm:mx-0">
-          ◧
+  <aside id="left-sidebar" aria-label="工作室导航">
+    <div class="sb-brand-head">
+      <div class="wb-brand sb-hide-on-collapse"><span aria-hidden="true">S</span>SE-Agent</div>
+      <button id="btn-toggle-sidebar" type="button" aria-expanded="true" aria-controls="wb-nav" aria-label="收起导航栏" title="收起导航栏">
+        <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16"/></svg>
+      </button>
+    </div>
+    <nav id="wb-nav" aria-label="功能导航">
+      <section class="wb-group">
+        <h2 class="sb-hide-on-collapse">主控对话</h2>
+        <button type="button" class="nav-item" data-module="steward" data-title="项目主理人" title="项目主理人" aria-label="项目主理人">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h11a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-6l-5 4v-4a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3ZM7 9h7m-7 3h4"/></svg>
+          <span class="wb-label sb-hide-on-collapse">项目主理人</span>
         </button>
-      </div>
-
-      <!-- Navigation Tree -->
-      <nav class="p-2 space-y-3 text-[13px]" aria-label="SE Development Process Agent 导航">
-        <!-- 0. 项目主理人 (main 分支最新入口) -->
-        <div class="space-y-0.5">
-          <button type="button" data-module="steward" data-title="项目主理人" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-200/60 font-medium" title="项目主理人">
-            <span class="flex items-center gap-2"><span class="text-indigo-500 text-xs">★</span><span class="sb-hide-on-collapse">项目主理人</span></span>
-            <span class="mono text-[10px] text-indigo-600 sb-hide-on-collapse">AI</span>
+      </section>
+      <section class="wb-group">
+        <h2 class="sb-hide-on-collapse">研发流程</h2>
+        <button type="button" class="nav-item" data-module="intake-race" data-title="需求快照与赛马出案" title="需求快照与赛马出案" aria-label="需求与赛马">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-8z"/></svg>
+          <span class="wb-label sb-hide-on-collapse">需求与赛马</span>
+        </button>
+        <button type="button" class="nav-item" data-module="review-synthesis" data-title="评审与方案整合" title="评审与方案整合" aria-label="评审与规格">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 13h8m-8 4h5"/></svg>
+          <span class="wb-label sb-hide-on-collapse">评审与规格</span>
+        </button>
+        <button type="button" class="nav-item" data-module="task-planner" data-title="任务分解与配置" title="任务分解与配置" aria-label="任务分解">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M8 3h8v4H8zm0 11 3 3 5-6"/></svg>
+          <span class="wb-label sb-hide-on-collapse">任务分解</span>
+        </button>
+        <button type="button" class="nav-item" data-module="workbench" data-title="开发流程工作台" title="开发流程工作台" aria-label="编排画布">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h8v8H3zm10 10h8v8h-8zm-2-6h6v6"/></svg>
+          <span class="wb-label sb-hide-on-collapse">编排画布</span>
+        </button>
+        <button type="button" id="wb-monitor" data-title="甘特排期与并发监控" title="甘特排期与并发监控" aria-label="排期监控">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h9M4 19h13"/></svg>
+          <span class="wb-label sb-hide-on-collapse">排期监控</span>
+        </button>
+        <button type="button" class="nav-item" data-module="code-review" data-title="Agent 代码审查中心" title="Agent 代码审查中心" aria-label="代码审查">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0Zm5 0 3 3 5-6"/></svg>
+          <span class="wb-label sb-hide-on-collapse">代码审查</span>
+          <span id="nav-review-badge" class="sb-hide-on-collapse" aria-live="polite" hidden></span>
+        </button>
+      </section>
+      <section class="wb-group wb-advanced-group" aria-labelledby="wb-advanced-toggle">
+        <button type="button" id="wb-advanced-toggle" aria-expanded="false" aria-controls="wb-advanced-items" title="高级工具">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-8 2v4"/></svg>
+          <span class="wb-label">高级工具</span>
+          <svg class="wb-advanced-mark" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+        </button>
+        <div id="wb-advanced-items" hidden>
+          <button type="button" class="nav-item" data-module="cli" data-title="CLI 试跑记录" title="CLI 试跑记录" aria-label="CLI 试跑记录">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 5 3 3-3 3m6 0h4"/></svg>
+            <span class="wb-label sb-hide-on-collapse">CLI 试跑记录</span>
           </button>
-          <button type="button" data-module="cli" data-title="CLI 试跑记录" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="CLI 试跑记录">
-            <span class="flex items-center gap-2"><span aria-hidden="true" class="text-indigo-500">›_</span><span class="sb-hide-on-collapse">CLI 试跑记录</span></span>
+          <button type="button" class="nav-item" data-module="agents-profile" data-title="领域数字人档案" title="领域数字人档案" aria-label="数字人档案">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M6 7a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0Zm11-3a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 3 4.5V20"/></svg>
+            <span class="wb-label sb-hide-on-collapse">数字人档案</span>
+          </button>
+          <button type="button" class="nav-item" data-module="exp-memory" data-title="领域经验卡库" title="领域经验卡库" aria-label="领域经验卡">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></svg>
+            <span class="wb-label sb-hide-on-collapse">领域经验卡</span>
+          </button>
+          <button type="button" class="nav-item" data-module="autogen-resume" data-title="会话恢复与阶段隔离" title="会话恢复与阶段隔离" aria-label="检查点恢复">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7m8-10v5l4 2"/></svg>
+            <span class="wb-label sb-hide-on-collapse">检查点恢复</span>
+          </button>
+          <button type="button" class="nav-item" data-module="git-worktree" data-title="Git Worktree 沙箱隔离" title="Git Worktree 沙箱隔离" aria-label="Git 工作区隔离">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v11m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 6-4 9-9 9"/></svg>
+            <span class="wb-label sb-hide-on-collapse">Git 工作区隔离</span>
+          </button>
+          <button type="button" class="nav-item" data-module="sqlite-store" data-title="SQLite 检查点与事务存储" title="SQLite 检查点与事务存储" aria-label="存储与事务">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-4 16-4 16 0s-16 4-16 0Zm0 0v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></svg>
+            <span class="wb-label sb-hide-on-collapse">存储与事务</span>
+          </button>
+          <button type="button" class="nav-item" data-module="model-router" data-title="高低配模型路由" title="高低配模型路由" aria-label="模型与渠道">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h7m5 0h4M4 17h3m5 0h8M11 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0ZM7 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0Z"/></svg>
+            <span class="wb-label sb-hide-on-collapse">模型与渠道</span>
           </button>
         </div>
-        <!-- 1. 需求与赛马中心 -->
-        <div class="space-y-1">
-          <div class="px-2.5 py-1 flex items-center justify-between text-xs font-semibold text-slate-500 sb-hide-on-collapse">
-            <span class="flex items-center gap-2"><span>🏁</span>需求与赛马出案</span>
-            <span>⌃</span>
-          </div>
-          <div class="space-y-0.5">
-            <button type="button" data-module="intake-race" data-title="需求快照与赛马出案" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="需求快照与赛马">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">📄</span><span class="sb-hide-on-collapse">需求快照与赛马</span></span>
-            </button>
-            <button type="button" data-module="review-synthesis" data-title="评审与方案整合" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="评审与方案整合">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">⚖</span><span class="sb-hide-on-collapse">评审与方案整合</span></span>
-            </button>
-
-          </div>
-        </div>
-
-        <!-- 2. 分解与编排中心 -->
-        <div class="space-y-1">
-          <div class="px-2.5 py-1 flex items-center justify-between text-xs font-semibold text-indigo-600 sb-hide-on-collapse">
-            <span class="flex items-center gap-2"><span>🗂</span>分解与编排中心</span>
-            <span>⌃</span>
-          </div>
-          <div class="space-y-0.5">
-            <button type="button" data-module="task-planner" data-title="任务分解与配置" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="任务分解">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">❐</span><span class="sb-hide-on-collapse">任务分解</span></span>
-            </button>
-            <button type="button" data-module="workbench" data-title="开发流程工作台" class="nav-item active-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-indigo-50/90 text-indigo-600 font-semibold border border-indigo-200/60" title="开发流程工作台">
-              <span class="flex items-center gap-2"><span class="text-indigo-600 text-xs">⊞</span><span class="sb-hide-on-collapse">开发流程工作台</span></span>
-            </button>
-            <button type="button" data-module="code-review" data-title="Agent 代码审查中心" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="Agent 代码审查中心">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">🤖</span><span class="sb-hide-on-collapse">Agent 代码审查</span></span>
-              <span id="nav-review-badge" hidden aria-live="polite" class="mono text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-semibold sb-hide-on-collapse"></span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 3. 数字人与记忆系统 -->
-        <div class="space-y-1">
-          <div class="px-2.5 py-1 flex items-center justify-between text-xs font-semibold text-slate-500 sb-hide-on-collapse">
-            <span class="flex items-center gap-2"><span>🧠</span>数字人与记忆系统</span>
-            <span>⌃</span>
-          </div>
-          <div class="space-y-0.5">
-            <button type="button" data-module="agents-profile" data-title="领域数字人档案" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="数字人档案">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">✦</span><span class="sb-hide-on-collapse">数字人档案</span></span>
-            </button>
-            <button type="button" data-module="exp-memory" data-title="领域经验卡库" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="领域经验卡">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">⚡</span><span class="sb-hide-on-collapse">领域经验卡</span></span>
-            </button>
-            <button type="button" data-module="model-router" data-title="高低配模型路由" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="高低配模型路由">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">⬡</span><span class="sb-hide-on-collapse">高低配模型路由</span></span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 4. 编排器与运行存储 -->
-        <div class="space-y-1">
-          <div class="px-2.5 py-1 flex items-center justify-between text-xs font-semibold text-slate-500 sb-hide-on-collapse">
-            <span class="flex items-center gap-2"><span>🎛</span>编排器与运行存储</span>
-            <span>⌃</span>
-          </div>
-          <div class="space-y-0.5">
-            <button type="button" data-module="autogen-resume" data-title="会话恢复与阶段隔离" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="AutoGen 会话恢复">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">💬</span><span class="sb-hide-on-collapse">Worker 检查点恢复</span></span>
-            </button>
-            <button type="button" data-module="git-worktree" data-title="Git Worktree 沙箱隔离" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="Git Worktree 隔离">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">🌿</span><span class="sb-hide-on-collapse">Git Worktree 隔离</span></span>
-            </button>
-            <button type="button" data-module="sqlite-store" data-title="SQLite 检查点与事务存储" class="nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60" title="SQLite 检查点与事务">
-              <span class="flex items-center gap-2"><span class="text-slate-400 text-xs">🗄</span><span class="sb-hide-on-collapse">SQLite 检查点与事务</span></span>
-            </button>
-          </div>
-        </div>
-      </nav>
-    </div>
-
-    <!-- Bottom Status -->
-    <div class="p-3 border-t border-slate-200/80 text-[11px] text-slate-500 flex items-center justify-between sb-hide-on-collapse">
-      <span class="flex items-center gap-1.5">
-        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-        <span>FastAPI · SQLite 就绪</span>
-      </span>
-      <span id="sidebar-req-ver" class="mono">REQ-01@v1</span>
-    </div>
+      </section>
+    </nav>
+    <button type="button" id="wb-mode" title="查看使用模式">
+      <span id="worker-online-indicator" aria-hidden="true"></span>
+      <span id="wb-mode-text" class="sb-hide-on-collapse">使用模式</span>
+    </button>
   </aside>
 
-  <!-- ==================== 2. 主工作区容器 ==================== -->
-  <div class="flex-1 flex flex-col h-full min-w-0 bg-white">
-
-    <!-- 顶部标题栏 -->
-    <header class="h-12 px-5 border-b border-slate-200 flex items-center justify-between shrink-0">
-      <div class="flex items-center gap-3 min-w-0">
-        <h1 id="page-title" class="text-base font-bold text-slate-800 truncate">开发流程工作台</h1>
-        <span id="nav-breadcrumb" class="text-xs text-slate-400 hidden lg:inline mono">/ SE-Development-Process-Agent</span>
+  <div id="wb-main" class="flex-1 flex flex-col h-full min-w-0">
+    <header id="wb-header">
+      <button id="wb-menu-open" type="button" aria-controls="left-sidebar" aria-label="展开导航栏" aria-expanded="false">
+        <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div class="wb-heading">
+        <h1 id="page-title">编排画布</h1>
+        <span id="nav-breadcrumb"></span>
       </div>
-      <div class="flex items-center gap-3 text-xs text-slate-500 shrink-0">
-        <button id="btn-changelog" type="button" class="flex items-center gap-1 hover:text-slate-800 font-medium px-2 py-1 rounded hover:bg-slate-100">
-          <span>📄</span><span>接口契约 v2</span>
-        </button>
-        <button id="btn-doc" type="button" class="flex items-center gap-1 hover:text-slate-800 font-medium px-2 py-1 rounded hover:bg-slate-100">
-          <span>📘</span><span>开发文档</span>
-        </button>
-        <button id="btn-toggle-right-sidebar" type="button" class="px-2.5 py-1 rounded-md border border-indigo-200 bg-indigo-50/70 text-indigo-700 font-semibold hover:bg-indigo-100 transition">
-          主理侧边栏 ◨
-        </button>
-        <button type="button" id="planner-model-mode" title="切换使用模式" class="mono text-[10px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">本地模拟 / 真实使用</button>
-        <span id="worker-online-indicator" class="w-2 h-2 rounded-full bg-emerald-500" title="独立 Worker 在线"></span>
-      </div>
-    </header>
 
-    <!-- 二级工具栏：项目切换与快捷操作 -->
-    <div id="classic-project-toolbar" class="min-h-[44px] py-1.5 px-5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-      <div class="flex flex-wrap items-center gap-2.5 text-xs">
-        <span class="flex items-center gap-1.5 font-semibold text-slate-700">
-          <span class="text-indigo-600">⊞</span>
-          <span>当前演示案例</span>
-        </span>
-
-        <select id="select-project" aria-label="选择演示案例" class="bg-white border border-slate-300 rounded-md px-2.5 py-1 text-xs font-medium text-slate-700 focus:outline-none focus:border-indigo-500">
+      <div id="classic-project-toolbar" class="wb-glass" role="group" aria-label="项目与运行">
+        <select id="select-project" aria-label="选择演示案例">
           <option value="lab">实验室设备预约系统 · REQ-01</option>
           <option value="studyroom">自习室座位预约系统 · CASE-01</option>
         </select>
-
-        <select id="select-engine" aria-label="选择计划与编排版本" class="bg-white border border-slate-300 rounded-md px-2.5 py-1 text-xs mono text-slate-700 focus:outline-none focus:border-indigo-500">
-          <option value="plan_v1">SPEC-01 · PLAN-01</option>
-          <option value="case_v1">CASE-STUDYROOM-V1</option>
-        </select>
-
-        <span id="active-badge" class="mono text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-200">
-          DEC-01 · EXP-012
-        </span>
+        <button id="btn-auto-loop" type="button">▶ 运行</button>
+        <button id="btn-step-sim" type="button" title="单轮推进">单步</button>
       </div>
 
-      <div class="flex items-center gap-2 text-xs">
-        <button id="btn-auto-loop" type="button" class="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition shadow-2xs">
-          ↻ 启动持续开发-审查闭环
+      <div class="wb-more">
+        <button id="btn-more-menu" type="button" class="wb-glass" title="更多" aria-label="更多操作" aria-controls="more-popover" aria-expanded="false">
+          <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1"/></svg>
         </button>
-        <button id="btn-step-sim" type="button" class="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition shadow-2xs">
-          ▶ 单轮推进
-        </button>
-        <button id="btn-fit-graph" type="button" class="px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 transition">
-          重置画布
-        </button>
+        <div id="more-popover" role="group" aria-label="更多操作" hidden>
+          <div class="wb-plan">
+            <label for="select-engine">计划版本</label>
+            <select id="select-engine" aria-label="选择计划与编排版本">
+              <option value="plan_v1">SPEC-01 · PLAN-01</option>
+              <option value="case_v1">CASE-STUDYROOM-V1</option>
+            </select>
+            <div class="wb-identifiers">
+              <span id="sidebar-req-ver"></span><span id="active-badge"></span>
+            </div>
+          </div>
+          <button id="btn-fit-graph" type="button">重置画布</button>
+          <button id="btn-changelog" type="button">接口契约 v2</button>
+          <button id="btn-doc" type="button">开发文档</button>
+          <a class="wb-studio-link" href="/studio" target="_blank" rel="noopener">在新标签页打开研发工作室 ↗</a>
+          <button type="button" id="planner-model-mode" title="切换使用模式">本地模拟 / 真实使用</button>
+        </div>
       </div>
-    </div>
+      <button id="btn-toggle-right-sidebar" class="wb-glass" type="button" aria-controls="right-steward-sidebar" aria-expanded="true" title="显示或隐藏主理详情面板">
+        <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm11 0v16"/></svg>
+        <span>详情面板</span>
+      </button>
+    </header>
 
-    <!-- 主体横向容器：中间核心区 (视图A / 视图B) + 右侧常驻主理侧边栏 -->
-    <div class="flex-1 flex min-h-0 overflow-hidden">
-
-      <!-- 中间核心区 -->
-      <div class="flex-1 flex min-w-0 h-full overflow-hidden">
-
+    <div id="wb-workspace" class="flex-1 flex min-h-0 overflow-hidden" role="main" tabindex="-1">
+      <div id="wb-stage" class="flex-1 flex min-w-0 h-full overflow-hidden">
         <!-- ==================== 视图 A：独立模块工作区 (当点击左侧非 Workbench 栏目时展示) ==================== -->
         <div id="module-dedicated-view" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/60"></div>
 
@@ -346,75 +325,103 @@
           <section id="workbench-task-rail" class="w-[304px] border-r border-slate-200 flex flex-col h-full bg-[#fbfcfe] shrink-0">
             <div class="p-4 border-b border-slate-200/80 space-y-2">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-700">整体任务进度</span>
-                <span id="progress-pct" class="text-xs font-bold text-indigo-600 mono">73%</span>
+                <span id="progress-title" class="text-xs font-bold text-slate-700">整体任务进度</span>
+                <span id="progress-pct" class="text-xs font-bold text-indigo-600 mono" hidden></span>
               </div>
-              <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                <div id="progress-bar" class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: 73%"></div>
+              <div id="progress-track" class="w-full h-2 bg-slate-200 rounded-full overflow-hidden" hidden aria-hidden="true">
+                <div id="progress-bar" class="h-full bg-indigo-600 rounded-full transition-all duration-300" style="width: 0%"></div>
               </div>
-              <div class="flex items-center justify-between text-[11px] text-slate-500">
-                <span id="progress-count" class="mono">8 / 11 项任务已完成</span>
-                <div class="flex items-center gap-1">
-                  <button id="filter-all" type="button" class="px-1.5 py-0.5 rounded text-[10px] bg-indigo-50 text-indigo-700 font-semibold">全部</button>
-                  <button id="filter-异常" type="button" class="px-1.5 py-0.5 rounded text-[10px] hover:bg-slate-200/60 text-slate-600">审查中/受阻</button>
+              <p id="progress-count" class="mono text-[11px] text-slate-500">等待任务数据</p>
+              <div class="wb-task-filter">
+                <label for="wb-task-search">查找任务</label>
+                <input id="wb-task-search" type="search" maxlength="120" autocomplete="off" spellcheck="false"
+                  placeholder="编号、名称或文件" aria-controls="phase-list-container">
+                <div class="wb-task-filter-row">
+                  <label for="wb-task-status">状态</label>
+                  <select id="wb-task-status" aria-controls="phase-list-container">
+                    <option value="all">全部状态</option>
+                    <option value="attention">需处理</option>
+                    <option value="failed">执行失败</option>
+                    <option value="blocked">被上游阻塞</option>
+                    <option value="input_required">等待人工确认</option>
+                    <option value="in_progress">待审查</option>
+                    <option value="running">执行中</option>
+                    <option value="ready">待派发</option>
+                    <option value="pending">等待前置</option>
+                    <option value="completed">已完成</option>
+                    <option value="planned">未启动</option>
+                  </select>
+                  <button id="wb-task-reset" type="button" class="wb-link" hidden>清除</button>
                 </div>
+                <p id="wb-task-matches" role="status" aria-atomic="true"></p>
               </div>
             </div>
 
-            <div id="phase-list-container" class="flex-1 overflow-y-auto p-3 space-y-3"></div>
+            <div id="phase-list-container" aria-label="任务搜索结果" class="flex-1 overflow-y-auto p-3 space-y-3"></div>
           </section>
 
           <!-- 2B. 右侧四合一视图区 -->
           <section class="flex-1 flex flex-col h-full min-w-0 bg-white relative">
 
-            <!-- 顶部 Tab 切换栏 -->
-            <div class="h-10 px-5 border-b border-slate-200 flex items-center justify-between shrink-0 bg-white">
-              <div class="flex items-center gap-6 text-xs font-semibold h-full" role="tablist">
-                <button type="button" data-tab="details" class="ws-tab h-full border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition">
-                  任务详情与审查记录
-                </button>
-                <button type="button" data-tab="monitor" class="ws-tab h-full border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition">
-                  甘特排期与并发监控
-                </button>
-                <button type="button" data-tab="activity" class="ws-tab h-full border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition">
-                  活动记录与经验检索
-                </button>
-                <button type="button" data-tab="review" class="ws-tab h-full border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition">
-                  Agent 代码审查
-                </button>
-                <button type="button" data-tab="graph" class="ws-tab h-full border-b-2 border-indigo-600 text-indigo-600 transition">
-                  Workflow 依赖图
-                </button>
-              </div>
 
-              <div class="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 mono">
-                <span>当前选中:</span>
-                <strong id="selected-node-indicator" class="text-slate-700">T2.1</strong>
+            <div id="wb-tabs">
+              <button id="wb-task-toggle" type="button" aria-label="任务列表" aria-expanded="false" aria-controls="workbench-task-rail" title="显示或收起任务列表">
+                <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg>
+                <span>任务</span>
+              </button>
+              <div role="tablist" aria-label="工作台视图">
+                <button type="button" id="wb-tab-graph" data-tab="graph" class="ws-tab" role="tab" aria-controls="panel-graph" title="Workflow 依赖图">依赖图</button>
+                <button type="button" id="wb-tab-details" data-tab="details" class="ws-tab" role="tab" aria-controls="panel-details" title="任务详情与审查记录">任务详情</button>
+                <button type="button" id="wb-tab-monitor" data-tab="monitor" class="ws-tab" role="tab" aria-controls="panel-monitor" title="甘特排期与并发监控">排期监控</button>
+                <button type="button" id="wb-tab-activity" data-tab="activity" class="ws-tab" role="tab" aria-controls="panel-activity" title="活动记录与经验检索">活动记录</button>
+                <button type="button" id="wb-tab-review" data-tab="review" class="ws-tab" role="tab" aria-controls="panel-review" title="Agent 代码审查">代码审查</button>
               </div>
+              <button id="wb-open-node" type="button" aria-controls="right-steward-sidebar" title="查看所选节点">
+                节点 <strong id="selected-node-indicator" class="mono"></strong>
+              </button>
             </div>
-
             <!-- Tab 1: Workflow 依赖图画布 -->
-            <div id="panel-graph" class="flex-1 relative overflow-hidden graph-canvas-bg">
+            <div id="panel-graph" role="tabpanel" aria-labelledby="wb-tab-graph" class="flex-1 relative overflow-hidden graph-canvas-bg">
               <div class="absolute top-3 left-4 z-20 flex flex-wrap items-center gap-2">
                 <span id="graph-caption" class="px-2.5 py-1 rounded-md bg-indigo-50/95 border border-indigo-200 text-indigo-700 text-[11px] font-semibold shadow-2xs">
                   Workflow 编排图 · 阶段容器与关键路径
                 </span>
-                <button id="btn-focus-critical" type="button" class="px-2.5 py-1 rounded-md bg-white/95 hover:bg-indigo-50 border border-slate-300 text-slate-700 text-[11px] font-semibold shadow-2xs transition">
+                <button id="btn-focus-critical" aria-pressed="false" type="button" class="px-2.5 py-1 rounded-md bg-white/95 hover:bg-indigo-50 border border-slate-300 text-slate-700 text-[11px] font-semibold shadow-2xs transition">
                   聚焦关键路径
                 </button>
-                <span id="graph-hint" class="text-[11px] text-slate-400 hidden xl:inline">滚轮缩放 · 拖拽平移 · 点击节点查看审查或重试</span>
+                <details id="wb-graph-help">
+                  <summary>键盘导航</summary>
+                  <div id="wb-graph-guide">
+                    <p><kbd>Tab</kbd> 进入节点 · <kbd>←</kbd> <kbd>→</kbd> 按列表移动</p>
+                    <p><kbd>↑</kbd> 前置 · <kbd>↓</kbd> 后续 · <kbd>Home</kbd> / <kbd>End</kbd> 首尾</p>
+                    <p><kbd>Enter</kbd> / 空格选中。多个依赖可在节点详情逐个打开。</p>
+                  </div>
+                </details>
               </div>
 
               <div class="absolute top-3 right-4 z-20 flex items-center bg-white/95 border border-slate-200 rounded-lg shadow-2xs text-xs overflow-hidden">
-                <button id="btn-zoom-out" type="button" class="px-2.5 py-1 hover:bg-slate-100 text-slate-600 font-bold">−</button>
+                <button id="btn-zoom-out" aria-label="缩小画布" type="button" class="px-2.5 py-1 hover:bg-slate-100 text-slate-600 font-bold">−</button>
                 <span id="zoom-label" class="px-2 py-1 mono text-[11px] text-slate-600 border-x border-slate-200">100%</span>
-                <button id="btn-zoom-in" type="button" class="px-2.5 py-1 hover:bg-slate-100 text-slate-600 font-bold">+</button>
+                <button id="btn-zoom-in" aria-label="放大画布" type="button" class="px-2.5 py-1 hover:bg-slate-100 text-slate-600 font-bold">+</button>
               </div>
 
-              <div id="graph-viewport" class="w-full h-full cursor-grab active:cursor-grabbing overflow-hidden relative">
+              <div id="graph-reader" role="group" aria-label="按任务顺序阅读">
+                <div id="graph-reader-copy" aria-live="polite" aria-atomic="true">
+                  <div id="graph-reader-meta"></div>
+                  <div id="graph-reader-title"></div>
+                </div>
+                <div id="graph-reader-controls">
+                  <button type="button" id="graph-reader-mode">查看全图</button>
+                  <button type="button" id="graph-reader-prev" aria-label="上一个任务" title="上一个任务">←</button>
+                  <button type="button" id="graph-reader-next" aria-label="下一个任务" title="下一个任务">→</button>
+                </div>
+              </div>
+              <p id="wb-graph-navigation-status" class="sr-only" role="status"></p>
+              <div id="graph-viewport" role="group" aria-label="任务依赖图" aria-describedby="wb-graph-guide"
+                class="w-full h-full cursor-grab active:cursor-grabbing overflow-hidden relative">
                 <div id="graph-stage" class="origin-top-left transition-transform duration-75" style="width: 1320px; height: 860px; transform: translate(0px, 0px) scale(1);">
-                  <div id="graph-phases-layer"></div>
-                  <svg id="graph-edges-svg" class="absolute inset-0 w-full h-full pointer-events-none" width="1320" height="860" style="z-index: 1;"></svg>
+                  <div id="graph-phases-layer" aria-hidden="true"></div>
+                  <svg id="graph-edges-svg" aria-hidden="true" focusable="false" class="absolute inset-0 w-full h-full pointer-events-none" width="1320" height="860" style="z-index: 1;"></svg>
                   <div id="graph-nodes-layer"></div>
                 </div>
               </div>
@@ -442,28 +449,38 @@
             </div>
 
             <!-- Tab 2: 任务详情与审查记录 -->
-            <div id="panel-details" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
+            <div id="panel-details" role="tabpanel" aria-labelledby="wb-tab-details" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
 
             <!-- Tab 3: 甘特排期与并发监控 -->
-            <div id="panel-monitor" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
+            <div id="panel-monitor" role="tabpanel" aria-labelledby="wb-tab-monitor" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
 
             <!-- Tab 4: 活动记录与 EXP-012 -->
-            <div id="panel-activity" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
+            <div id="panel-activity" role="tabpanel" aria-labelledby="wb-tab-activity" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
 
             <!-- Tab 5: Agent 自动化代码审查 -->
-            <div id="panel-review" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
+            <div id="panel-review" role="tabpanel" aria-labelledby="wb-tab-review" class="hidden flex-1 overflow-y-auto p-6 bg-slate-50/50"></div>
 
           </section>
         </div>
       </div>
 
       <!-- ==================== 3. 新增右侧常驻主理控制侧边栏 (STAGE STEWARD) ==================== -->
-      <aside id="right-steward-sidebar" aria-label="主理 AI 与 Agent 调度侧边栏" class="w-72 bg-[#f8fafc] border-l border-slate-200 flex flex-col justify-between shrink-0 h-full overflow-y-auto p-4 space-y-4">
+      <aside id="right-steward-sidebar" aria-label="主理 AI 与 Agent 调度侧边栏" class="flex flex-col shrink-0 h-full overflow-y-auto">
+        <div id="wb-detail-head">
+          <div id="wb-detail-tabs" role="group" aria-label="详情内容">
+            <button id="wb-view-node" type="button" aria-controls="wb-graph-details" aria-pressed="true">节点详情</button>
+            <button id="wb-view-steward" type="button" aria-controls="steward-sidebar-body" aria-pressed="false">主理动态</button>
+          </div>
+          <button id="wb-detail-close" type="button" aria-label="关闭详情面板" title="关闭详情面板">
+            <svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+          </button>
+        </div>
+        <div id="wb-graph-details"></div>
         <div id="steward-sidebar-body" class="space-y-3.5 text-xs"></div>
 
-        <div class="pt-3 border-t border-slate-200/80 space-y-1.5 text-[11px] text-slate-500">
+        <div class="wb-project-info pt-3 border-t border-slate-200/80 space-y-1.5 text-[11px] text-slate-500">
           <div class="flex items-center justify-between">
-            <span>当前案例</span>
+            <span>当前项目</span>
             <span id="steward-case-label" class="font-semibold text-slate-700">实验室设备预约</span>
           </div>
           <div class="flex items-center justify-between">
@@ -501,11 +518,15 @@
     let activeModule = 'workbench';
     let bridgesStarted = false;
     let plannerLink = null;
+    const localSimulation = new URLSearchParams(location.search).get('mode') === 'mock';
+    const localBridgePage = !localSimulation && ['http:','https:'].includes(location.protocol) &&
+      (['localhost','127.0.0.1'].includes(location.hostname) || location.hostname.startsWith('192.168.') ||
+        location.hostname.startsWith('10.'));
+    let bridgeState = localBridgePage ? 'connecting' : '';
     let currentProjectKey = 'lab';
     let currentTab = 'graph';
     let selectedTaskId = 'R2.1';
-    let collapsedPhases = new Set();
-    let filterMode = 'all';
+
     let zoom = 1;
     let panX = 0;
     let panY = 0;
@@ -514,6 +535,7 @@
     let panStartY = 0;
     let focusCritical = false;
     let ganttScale = 5;
+    let ganttDisplayMode = '';
     let planVersion = 1;
     let planLocked = false;
     let dispatchPaused = false;
@@ -717,7 +739,7 @@
         btn.textContent = '⏹ 停止持续闭环';
         btn.className = 'px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-500 text-white font-semibold transition shadow-2xs';
       } else {
-        btn.textContent = '↻ 启动持续开发-审查闭环';
+        btn.textContent = '▶ 运行';
         btn.className = 'px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition shadow-2xs';
       }
     }
@@ -979,6 +1001,7 @@
       }
     };
 
+    let modelRoutingDraft = null;
     const modelRouterConfig = {
       lowCostModel: 'deepseek-chat / gpt-4o-mini',
       highCapModel: 'claude-3-5-sonnet / gpt-4o',
@@ -1439,6 +1462,8 @@
           return { label: 'Agent 执行中', dot: 'bg-amber-500', icon: '◔', iconCls: 'text-amber-600 bg-amber-50 border-amber-200', badgeCls: 'bg-amber-50 text-amber-700 border-amber-200' };
         case 'ready':
           return { label: '待派发', dot: 'bg-blue-500', icon: '○', iconCls: 'text-blue-600 bg-blue-50 border-blue-200', badgeCls: 'bg-blue-50 text-blue-700 border-blue-200' };
+        case 'pending':
+          return { label: '等待前置', dot: 'bg-slate-400', icon: '○', iconCls: 'text-slate-400 bg-slate-100 border-slate-200', badgeCls: 'bg-slate-100 text-slate-600 border-slate-200' };
         case 'blocked':
           return { label: '被上游阻塞', dot: 'bg-slate-400', icon: '○', iconCls: 'text-slate-400 bg-slate-100 border-slate-200', badgeCls: 'bg-slate-100 text-slate-600 border-slate-200' };
         case 'input_required':
@@ -1448,7 +1473,7 @@
         case 'failed':
           return { label: '执行失败', dot: 'bg-red-500', icon: '!', iconCls: 'text-red-600 bg-red-50 border-red-200', badgeCls: 'bg-red-50 text-red-700 border-red-200' };
         default:
-          return { label: '等待前置 / 受阻', dot: 'bg-slate-400', icon: '○', iconCls: 'text-slate-400 bg-slate-100 border-slate-200', badgeCls: 'bg-slate-100 text-slate-600 border-slate-200' };
+          return { label: '状态未知', dot: 'bg-slate-400', icon: '○', iconCls: 'text-slate-400 bg-slate-100 border-slate-200', badgeCls: 'bg-slate-100 text-slate-600 border-slate-200' };
       }
     }
 
@@ -1662,10 +1687,13 @@
 
         const ctrlRow = el('div', undefined, 'grid grid-cols-2 gap-2');
         const paused = live?.paused ?? dispatchPaused;
-        const pauseBtn = el('button', paused ? '▶ 继续派发' : '⏸ 暂停派发', `py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition ${paused ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'}`);
+        const repair = live?.taskRepairPause;
+        const pauseBtn = el('button', repair ? '查看失败任务 '+repair.taskId : paused ? '▶ 继续派发' : '⏸ 暂停派发', `py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition ${paused && !repair ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'}`);
         pauseBtn.type = 'button';
-        pauseBtn.disabled = !!live && !live.canPause;
+        pauseBtn.disabled = !repair && !!live && !live.canPause;
+        if (repair) pauseBtn.setAttribute('aria-haspopup','dialog');
         pauseBtn.addEventListener('click', () => {
+          if (repair) return repair.open();
           if (live) return live.togglePause();
           dispatchPaused = !dispatchPaused;
           addLog('执行控制', dispatchPaused ? '人工暂停派发新任务（已运行任务可回报）' : '人工恢复任务派发');
@@ -1766,7 +1794,8 @@
       button.type = 'button';
       button.addEventListener('click', () => send(input.value));
       input.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.isComposing && !event.shiftKey) {
+        // An IME confirmation may retain keyCode 229 after compositionend.
+        if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && !event.shiftKey) {
           event.preventDefault();
           if (!button.disabled) send(input.value);
         }
@@ -2195,6 +2224,7 @@
           wrap.append(liveButton('生成综合方案', live.propose)); container.append(wrap); return;
         }
         const specWrap = el('div', undefined, 'space-y-4');
+        const readOnlyConfirmed = !!live && !live.editable && synthesisState.confirmed;
 
         // Open items editor
         const openCard = el('div', undefined, 'bg-amber-50/70 border border-amber-200 rounded-xl p-5 space-y-3');
@@ -2210,6 +2240,12 @@
           const applyAnsBtn = el('button', '将答复写入决策并同步更新方案正文', 'px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold transition');
           applyAnsBtn.type = 'button';
           applyAnsBtn.disabled = !!live && !live.editable;
+          if (applyAnsBtn.disabled) {
+            ansInput.classList.add('bg-slate-100','text-slate-600','cursor-default');
+            applyAnsBtn.classList.remove('bg-amber-600','hover:bg-amber-500','text-white');
+            applyAnsBtn.classList.add('bg-slate-200','text-slate-700','cursor-not-allowed');
+            row.append(el('p','当前仅可查看，不能在这里写入答复。','text-xs text-slate-700'));
+          }
           applyAnsBtn.addEventListener('click', () => {
             if (!item.answer.trim()) { toast('请先输入人工答复内容'); return; }
             if (live) return live.resolve(item.id, item.answer.trim());
@@ -2249,6 +2285,26 @@
         );
         decCard.append(decHead);
         for (const dec of synthesisState.decisions) {
+          if (live && !live.editable) {
+            const record = el('article', undefined, 'min-w-0 rounded-xl bg-slate-50 border border-slate-200 p-4');
+            record.dataset.specDecision = dec.id;
+            const heading = el('h3', dec.id, 'text-sm font-semibold text-indigo-800 mb-3');
+            const facts = el('dl', undefined, 'grid grid-cols-1 sm:grid-cols-[minmax(0,6rem)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm');
+            for (const [key, label, value] of [
+              ['scope', '适用范围', dec.scope], ['choice', '决定', dec.choice],
+              ['reason', '理由', dec.reason], ['references', '关联需求', dec.reqRefs]
+            ]) {
+              if (key === 'references' && !value) continue;
+              const name = el('dt', label, 'font-semibold text-slate-700');
+              const text = el('dd', value || '未记录', 'm-0 min-w-0 whitespace-pre-wrap text-slate-900 leading-relaxed');
+              text.dataset.decisionField = key;
+              text.style.overflowWrap = 'anywhere';
+              facts.append(name, text);
+            }
+            record.append(heading, facts);
+            decCard.append(record);
+            continue;
+          }
           const dRow = el('div', undefined, 'grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-lg bg-slate-50 border border-slate-200 items-center');
           const idSpan = el('span', dec.id, 'md:col-span-1 mono font-bold text-indigo-600');
           const scopeInp = el('input', undefined, 'md:col-span-3 border border-slate-300 rounded px-2 py-1 bg-white');
@@ -2270,11 +2326,33 @@
 
         // Spec Markdown Editor
         const mdCard = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-5 space-y-3');
-        mdCard.innerHTML = `<div class="flex items-center justify-between"><strong class="text-sm text-slate-900">3. 综合方案正文编辑器 · 当前版本 v${synthesisState.currentVersion}</strong><span class="mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">${synthesisState.confirmed ? '已确认定稿' : '草稿待确认'}</span></div>`;
-        const mdTa = el('textarea', undefined, 'w-full h-44 p-3 rounded-lg border border-slate-300 mono text-xs leading-relaxed');
-        mdTa.value = synthesisState.specMarkdown;
-        mdTa.readOnly = !!live;
-        mdTa.addEventListener('input', () => { synthesisState.specMarkdown = mdTa.value; });
+        let mdBody;
+        if (readOnlyConfirmed) {
+          const heading = el('h2', '已确认方案正文 · v' + synthesisState.currentVersion,
+            'text-base text-slate-900 font-semibold');
+          heading.tabIndex = -1;
+          heading.dataset.confirmedSpecHeading = '';
+          heading.style.scrollMarginTop = '14px';
+          mdCard.append(heading);
+          mdBody = el('pre', synthesisState.specMarkdown,
+            'min-w-0 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 font-sans text-sm text-slate-900 leading-relaxed');
+          mdBody.dataset.confirmedSpecBody = '';
+          mdBody.style.overflowWrap = 'anywhere';
+          const read = el('button','阅读定稿正文','px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 font-semibold');
+          read.type = 'button';
+          read.addEventListener('click',()=>{
+            heading.focus({preventScroll:true});
+            heading.scrollIntoView({block:'start',inline:'nearest'});
+          });
+          topCard.append(read);
+        } else {
+          mdCard.innerHTML = `<div class="flex items-center justify-between"><strong class="text-sm text-slate-900">3. 综合方案正文编辑器 · 当前版本 v${synthesisState.currentVersion}</strong><span class="mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">${synthesisState.confirmed ? '已确认定稿' : '草稿待确认'}</span></div>`;
+          const mdTa = el('textarea', undefined, 'w-full h-44 p-3 rounded-lg border border-slate-300 mono text-xs leading-relaxed');
+          mdTa.value = synthesisState.specMarkdown;
+          mdTa.readOnly = !!live;
+          mdTa.addEventListener('input', () => { synthesisState.specMarkdown = mdTa.value; });
+          mdBody = mdTa;
+        }
 
         const saveBar = el('div', undefined, 'flex flex-wrap items-center gap-2');
         const saveNewVerBtn = el('button', '保存人工编辑为新版本', 'px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition');
@@ -2303,7 +2381,7 @@
         });
 
         saveBar.append(saveNewVerBtn, confirmSpecBtn);
-        mdCard.append(mdTa);
+        mdCard.append(mdBody);
         if (live) {
           const notes = el('textarea', null, 'w-full h-20 p-3 rounded-lg border border-slate-300 text-xs');
           notes.placeholder = '人工补充说明';
@@ -2909,24 +2987,69 @@
         };
         paraBox.append(paraInp);
 
-        formGrid.append(lowBox, highBox, budgetBox, paraBox);
+        if (routing.backend === 'codebuddy') {
+          card.querySelector('strong').textContent='CodeBuddy CLI · 主流程模型';
+          const [model,effort]=routing.cliSelection || [];
+          for (const [label,value] of [['当前模型',model || '跟随 CLI'],['思考深度',effort || '跟随模型默认值']]) {
+            const summary=el('div',undefined,'rounded-lg bg-slate-50 p-4 space-y-1');
+            summary.append(el('p',label,'text-xs text-slate-500'),el('strong',value,'text-sm text-slate-900'));
+            formGrid.append(summary);
+          }
+        } else formGrid.append(lowBox, highBox);
+        formGrid.append(budgetBox, paraBox);
         card.append(formGrid);
         if (plannerLink?.isFullWorkspace) {
           lowInp.oninput = highInp.oninput = paraInp.onchange = null;
-          lowInp.onchange = highInp.onchange = async () => {
+          if (!routing.routingScope || modelRoutingDraft?.scope !== routing.routingScope) modelRoutingDraft = null;
+          if (modelRoutingDraft) {
+            lowInp.value = modelRoutingDraft.low;
+            highInp.value = modelRoutingDraft.high;
+          }
+          lowInp.disabled = highInp.disabled = routing.settingsWritePending;
+          lowInp.readOnly = highInp.readOnly = !routing.canSaveModels;
+          if (!routing.canSaveModels) {
+            lowInp.title = highInp.title = '请先在「配置 API」中保存模型连接，再修改路由名称。';
+          }
+          const routingSave = el('button','保存路由名称','px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold');
+          routingSave.type = 'button';
+          const draftStatus = el('p', '', 'text-xs text-slate-600');
+          const namesEqualToSaved = current => lowInp.value.trim() === current.lowCostModel &&
+            highInp.value.trim() === current.highCapModel;
+          draftStatus.setAttribute('role', 'status');
+          function syncRoutingSave() {
+            const current = plannerLink.modelRouting();
+            draftStatus.textContent = current.settingsWritePending ? '正在保存模型设置…' :
+              modelRoutingDraft ? '路由名称尚未保存，切换页面不会丢失。' : '';
+            routingSave.disabled = !current.canSaveModels || current.routingScope !== routing.routingScope ||
+              current.settingsWritePending ||
+              !lowInp.value.trim() || !highInp.value.trim() ||
+              namesEqualToSaved(current);
+          }
+          lowInp.oninput = highInp.oninput = () => {
+            if (routing.routingScope !== plannerLink.modelRouting().routingScope) return;
+            modelRoutingDraft = namesEqualToSaved(routing) ?
+              null : {scope: routing.routingScope, low: lowInp.value, high: highInp.value};
+            syncRoutingSave();
+          };
+          routingSave.onclick = async () => {
+            syncRoutingSave();
+            if (routingSave.disabled) return;
+            const submittedDraft = modelRoutingDraft;
+            const request = plannerLink.saveModelRouting(lowInp.value.trim(), highInp.value.trim());
             lowInp.disabled = highInp.disabled = true;
+            syncRoutingSave();
             try {
-              await plannerLink.saveModelRouting(lowInp.value, highInp.value);
-              toast('模型设置已保存。');
+              await request;
+              if (modelRoutingDraft === submittedDraft) modelRoutingDraft = null;
+              toast('路由名称已保存。');
             } catch (error) {
-              const current = plannerLink.modelRouting();
-              lowInp.value = current.lowCostModel;
-              highInp.value = current.highCapModel;
               toast(error.message);
             } finally {
-              lowInp.disabled = highInp.disabled = false;
+              if (activeModule === 'model-router') renderAll();
             }
           };
+          if (routing.canSaveModels) card.append(routingSave, draftStatus);
+          syncRoutingSave();
           budgetInp.value = routing.budgetLimit ?? '';
           budgetInp.min = '0';
           budgetInp.step = 'any';
@@ -2959,7 +3082,7 @@
               if (activeModule === 'model-router') renderAll();
             }
           };
-          const api = el('button', '配置 API', 'px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold');
+          const api = el('button', routing.backend==='codebuddy'?'选择模型与思考深度':'配置 API', 'px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold');
           api.type = 'button';
           api.onclick = () => plannerLink.showModelSettings();
           card.append(api);
@@ -2967,7 +3090,13 @@
         if (liveStorage) {
           const recentRoutes = liveTasks.flatMap(t => t.trace.filter(step => step.type === 'worker.model_requested')
             .slice(-3).map(step => [t.id, step.executor, step.tier === 'high_capability' ? '高能力' : '低成本', step.model].join(' · ')));
-          card.append(el('p', lowInp.value === highInp.value ? '两档目前使用同一模型。' : '两档模型已分别配置。', 'text-slate-600'));
+          const modelStatus = routing.backend === 'codebuddy' ? '模型列表来自本机登录的 CodeBuddy 账号。保存后对当前工作台的后续调用生效。' :
+            routing.modelMode === 'mock' ? '尚未连接模型 API。请先点「配置 API」；上方建议名称暂时只读。' :
+            routing.modelMode === 'model' ?
+              (routing.lowCostModel === routing.highCapModel ? '已保存的两档使用同一个模型名称，尚未在此处验证连接。' :
+                '已保存的两档使用不同的模型名称，尚未在此处验证连接。') :
+              '尚未确认模型 API 配置。';
+          card.append(el('p', modelStatus, 'text-slate-600'));
           for (const route of [...new Set(recentRoutes)]) card.append(el('p', route, 'text-slate-600'));
         }
         wrap.append(card);
@@ -3192,92 +3321,209 @@
     // =========================================================================
     // 4. 渲染默认 Workbench (左侧 Phase 列表 + 右侧 Twin Graph)
     // =========================================================================
-    function renderPhaseList() {
+    function phaseListScope() {
+      const live = plannerLink?.monitorState();
+      const historical = plannerLink?.historicalPlan();
+      const snapshot = historical || live?.snapshot;
+      if (snapshot?.plan) {
+        const project = snapshot.review_id || live?.run?.project_id || q('#select-project').value;
+        return JSON.stringify([project,historical ? 'history' : live?.run?.id || 'plan',snapshot.plan.id,snapshot.plan.version]);
+      }
+      return JSON.stringify(['demo',currentProjectKey]);
+    }
+    const normalizeTaskQuery = value => (value || '').normalize('NFKC').toLowerCase();
+    const attentionTaskStates = new Set(['in_progress','failed','blocked','input_required']);
+    const taskFilters = new Map();
+    let phaseListSignature = '', currentTaskFilterScope = '', composingTaskScope = null;
+    function phaseListFilter(scope) {
+      if (!taskFilters.has(scope)) taskFilters.set(scope,{query:'',status:'all',collapsed:new Set(),filteredCollapsed:new Set()});
+      return taskFilters.get(scope);
+    }
+    function updateTaskFilter({clear = false} = {}) {
+      if (document.body.dataset.wbWaiting==='true' || plannerLink?.workbenchWaiting()) return;
+      const state = phaseListFilter(phaseListScope());
+      state.query = clear ? '' : q('#wb-task-search').value;
+      state.status = clear ? 'all' : q('#wb-task-status').value;
+      state.filteredCollapsed.clear();
+      renderPhaseList({resetScroll:true});
+      if (clear) q('#wb-task-search').focus({preventScroll:true});
+    }
+    function showTaskProgress(done, total, empty = '暂无任务') {
+      const hasTasks = total > 0;
+      const pct = hasTasks ? Math.round(done / total * 100) : 0;
+      const title = plannerLink?.isFullWorkspace || bridgeState ? '整体任务进度' :
+        plannerLink ? '预览任务进度' : '演示任务进度';
+      q('#progress-title').textContent = title;
+      q('#progress-pct').textContent = hasTasks ? pct + '%' : '';
+      q('#progress-pct').hidden = !hasTasks;
+      q('#progress-track').hidden = !hasTasks;
+      q('#progress-bar').style.width = pct + '%';
+      q('#progress-count').textContent = hasTasks ? done + ' / ' + total + ' 项任务已完成' : empty;
+    }
+    function renderPhaseList({resetScroll = false} = {}) {
       const data = getActiveData();
-      const tasks = getAllTasks();
-      const doneCount = tasks.filter((t) => t.status === 'completed').length;
+      const tasks = data.phases.flatMap(phase=>phase.tasks);
+      const doneCount = tasks.filter(t=>t.status==='completed').length;
       const totalCount = tasks.length;
-      const pct = Math.round((doneCount / totalCount) * 100);
-
-      q('#progress-pct').textContent = `${pct}%`;
-      q('#progress-bar').style.width = `${pct}%`;
-      q('#progress-count').textContent = `${doneCount} / ${totalCount} 项任务已完成`;
+      showTaskProgress(doneCount,totalCount);
       q('#active-badge').textContent = data.badge;
 
+      const scope = phaseListScope();
+      const state = phaseListFilter(scope);
+      const terms = normalizeTaskQuery(state.query).trim().split(/\s+/).filter(Boolean);
+      const filtering = terms.length > 0 || state.status !== 'all';
+      const input = q('#wb-task-search'), status = q('#wb-task-status');
+      if (currentTaskFilterScope!==scope) {
+        currentTaskFilterScope=scope;
+        composingTaskScope=null;
+      }
+      if (input.value!==state.query && composingTaskScope!==scope) input.value=state.query;
+      if (status.value!==state.status) status.value=state.status;
+      const reset = q('#wb-task-reset');
+      reset.hidden = !state.query && state.status==='all';
+      const collapsed = filtering ? state.filteredCollapsed : state.collapsed;
+      const matches = data.phases.flatMap(phase=>{
+        const visible = phase.tasks.filter(task=>{
+          if (state.status==='attention' && !attentionTaskStates.has(task.status)) return false;
+          if (!['all','attention'].includes(state.status) && task.status!==state.status) return false;
+          const haystack = normalizeTaskQuery([task.id,task.code,task.name,task.output,phase.title].filter(Boolean).join(' '));
+          return terms.every(term=>haystack.includes(term));
+        });
+        return visible.length ? [{phase,visible}] : [];
+      });
+      const visibleCount = matches.reduce((size,row)=>size + row.visible.length,0);
+      const selectedFiltered = filtering && tasks.some(t=>t.id===selectedTaskId) &&
+        !matches.some(row=>row.visible.some(t=>t.id===selectedTaskId));
+      const count = q('#wb-task-matches');
+      const countLabel = '匹配 '+visibleCount+' / '+totalCount+' 项'+(selectedFiltered?' · 当前选中任务不在筛选结果中':'');
+      if (count.textContent!==countLabel) count.textContent=countLabel;
+      const signature = JSON.stringify([scope, selectedTaskId, [...collapsed], filtering,
+        matches.map(({phase,visible})=>[phase.id,phase.title,phase.tasks.length,phase.tasks.filter(t=>t.status==='completed').length,
+          visible.map(t=>[t.id,t.code,t.name,t.status,t.output,t.estimateMin,t.critical,!!t.customRequirement])])]);
       const container = q('#phase-list-container');
-      container.replaceChildren();
-
-      for (const phase of data.phases) {
-        const visibleTasks =
-          filterMode === 'all'
-            ? phase.tasks
-            : phase.tasks.filter((t) => ['in_progress', 'failed', 'pending', 'blocked', 'input_required'].includes(t.status));
-
-        const pDone = phase.tasks.filter((t) => t.status === 'completed').length;
-        const pTotal = phase.tasks.length;
-        const pPct = Math.round((pDone / pTotal) * 100);
-        const isCollapsed = collapsedPhases.has(phase.id);
-
-        const section = el('div', undefined, 'space-y-1.5');
-        const headerBtn = el(
-          'button',
-          undefined,
-          'w-full flex items-center justify-between px-1.5 py-1 text-xs font-bold text-slate-700 hover:text-slate-900'
-        );
-        headerBtn.type = 'button';
-        headerBtn.innerHTML = `
-          <span class="flex items-center gap-1.5 truncate pr-2">
-            <span class="text-slate-400 text-[10px]">${isCollapsed ? '▸' : '▾'}</span>
-            <span class="truncate">${phase.title.split(' · ')[0]}</span>
-          </span>
-          <span class="mono text-[11px] font-semibold shrink-0 ${
-            pDone === pTotal ? 'text-emerald-600' : 'text-amber-600'
-          }">${pDone}/${pTotal} (${pPct}%)</span>
-        `;
-        headerBtn.addEventListener('click', () => {
-          if (collapsedPhases.has(phase.id)) collapsedPhases.delete(phase.id);
-          else collapsedPhases.add(phase.id);
+      if (resetScroll) container.scrollTop=0;
+      if (signature===phaseListSignature && container.childElementCount) return;
+      phaseListSignature=signature;
+      const focus = container.contains(document.activeElement) ? document.activeElement.dataset.listFocus : null;
+      const scroll = container.scrollTop;
+      const fragment = document.createDocumentFragment();
+      if (!visibleCount) {
+        const empty = el('div',null,'wb-task-empty');
+        empty.append(el('strong',totalCount?'没有符合条件的任务':'还没有任务'),
+          el('p',totalCount?'换个关键词，或调整任务状态。':'计划就绪后，任务会出现在这里。'));
+        fragment.append(empty);
+      }
+      for (const {phase,visible} of matches) {
+        const completed = phase.tasks.filter(t=>t.status==='completed').length;
+        const isCollapsed = collapsed.has(phase.id);
+        const section = el('section',null,'wb-task-phase');
+        const cards = el('div',null,'wb-task-rows');
+        cards.id='wb-phase-tasks-'+encodeURIComponent(phase.id);
+        cards.hidden=isCollapsed;
+        const header = el('button',null,'wb-task-phase-header');
+        header.type='button';
+        header.dataset.listFocus='phase:'+phase.id;
+        header.setAttribute('aria-expanded',String(!isCollapsed));
+        header.setAttribute('aria-controls',cards.id);
+        const arrow=el('span',isCollapsed?'▸':'▾','wb-task-arrow');
+        arrow.setAttribute('aria-hidden','true');
+        header.append(arrow,el('span',phase.title,'wb-task-phase-title'),
+          el('span',filtering ? visible.length+' 项' : completed+'/'+phase.tasks.length,'wb-task-phase-count'));
+        header.addEventListener('click',()=>{
+          if (collapsed.has(phase.id)) collapsed.delete(phase.id);
+          else collapsed.add(phase.id);
           renderPhaseList();
         });
-        section.append(headerBtn);
-
-        if (!isCollapsed) {
-          const cardsWrap = el('div', undefined, 'space-y-1.5');
-          for (const t of visibleTasks) {
-            const meta = statusMeta(t.status);
-            const isSelected = t.id === selectedTaskId;
-            const card = el(
-              'button',
-              undefined,
-              `w-full text-left p-2.5 rounded-lg border transition flex items-start gap-2.5 ${
-                isSelected
-                  ? 'bg-indigo-50/70 border-indigo-400 shadow-2xs'
-                  : 'bg-white border-slate-200/90 hover:border-slate-300'
-              }`
-            );
-            card.type = 'button';
-            card.innerHTML = `
-              <span class="mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center text-[10px] font-bold shrink-0 ${meta.iconCls}">
-                ${meta.icon}
-              </span>
-              <div class="min-w-0 flex-1">
-                <div class="text-xs font-semibold text-slate-800 truncate">${t.code}: ${t.name}</div>
-                <div class="mono text-[11px] text-slate-400 mt-0.5 flex items-center justify-between">
-                  <span>${t.id}</span>
-                  <span>${t.estimateMin}m${t.critical ? ' · 关键' : ''}${t.customRequirement ? ' · ✎' : ''}</span>
-                </div>
-              </div>
-            `;
-            card.addEventListener('click', () => {
-              selectedTaskId = t.id;
-              renderAll();
-            });
-            cardsWrap.append(card);
+        for (const task of visible) {
+          const meta = statusMeta(task.status);
+          const card = el('button',null,'wb-task-row');
+          card.type='button';
+          card.dataset.wbTaskId=task.id;
+          card.dataset.status=task.status;
+          card.dataset.listFocus='task:'+task.id;
+          if (task.id===selectedTaskId) card.setAttribute('aria-current','true');
+          const code=el('span',task.code || task.id,'wb-task-code');
+          const title = el('strong',task.name);
+          const label = el('span',meta.label,'wb-task-list-state');
+          const heading = el('span',null,'wb-task-row-head');
+          heading.append(code,title);
+          card.append(heading);
+          if (task.output && task.output!=='—') {
+            const output = el('code',task.output,'wb-task-output');
+            output.title=task.output;
+            card.append(output);
           }
-          section.append(cardsWrap);
+          const labels = el('span',null,'wb-task-row-meta');
+          const estimate = [Number.isFinite(task.estimateMin)?task.estimateMin+' 分钟':'',task.critical?'关键路径':'',
+            task.customRequirement?'含人工要求':''].filter(Boolean).join(' · ');
+          labels.append(label,el('span',estimate,'wb-task-estimate'));
+          card.append(labels);
+          card.addEventListener('click',()=>{
+            selectedTaskId=task.id;
+            renderAll();
+          });
+          cards.append(card);
         }
-        container.append(section);
+        section.append(header,cards);
+        fragment.append(section);
       }
+      container.replaceChildren(fragment);
+      container.scrollTop=scroll;
+      if (focus) {
+        const next = [...container.querySelectorAll('button[data-list-focus]')].find(node=>node.dataset.listFocus===focus);
+        (next?.getClientRects().length ? next : input).focus({preventScroll:true});
+      }
+    }
+
+    let graphFocusId = '', graphFocusScope = '', graphLastSelection = '';
+    let restoringGraphFocus = false;
+    function revealGraphNode(node) {
+      if (!node || isPanning) return;
+      const {clientWidth:width,clientHeight:height} = q('#graph-viewport');
+      if (!width || !height) return;
+      const left = panX + Number.parseFloat(node.style.left)*zoom;
+      const top = panY + Number.parseFloat(node.style.top)*zoom;
+      const right = left + node.offsetWidth*zoom;
+      const bottom = top + node.offsetHeight*zoom;
+      const pad = 12, {top:topEdge,bottom:readerHeight} = graphInsets(height);
+      const bottomEdge = height-readerHeight;
+      const dx = right-left > width-2*pad ? Math.round((width-left-right)/2) :
+        left < pad ? pad-left : right > width-pad ? width-pad-right : 0;
+      const dy = bottom-top > bottomEdge-topEdge ? Math.round((topEdge+bottomEdge-top-bottom)/2) :
+        top < topEdge ? topEdge-top : bottom > bottomEdge ? bottomEdge-bottom : 0;
+      if (dx || dy) { panX+=dx; panY+=dy; applyTransform(); }
+    }
+    function renderGraphConnections(inspector, sel, nodeMap, downstream) {
+      const area = el('section',null,'wb-graph-connections');
+      area.setAttribute('aria-label','依赖关系');
+      area.append(el('h3','依赖关系'));
+      for (const [label,key,ids] of [
+        ['前置任务','up',(sel.deps || []).filter(id=>nodeMap.has(id))],
+        ['后续任务','down',downstream.get(sel.id) || []],
+      ]) {
+        const row = el('div',null,'wb-graph-connection-row');
+        row.append(el('span',label,'wb-graph-connection-label'));
+        const targets = el('div',null,'wb-graph-connection-targets');
+        if (!ids.length) targets.append(el('span','无','wb-soft'));
+        for (const id of ids) {
+          const task = nodeMap.get(id);
+          const control = el('button',id+' · '+task.name,'wb-graph-neighbor');
+          control.type='button';
+          control.dataset.graphInspectorFocus=key+':'+id;
+          control.setAttribute('aria-label','选中'+label+' '+id+' · '+task.name);
+          control.title=task.name;
+          control.onclick=()=>{
+            selectedTaskId=graphFocusId=id;
+            renderAll();
+            revealGraphNode(q('.graph-node.selected'));
+            q('#wb-inspector-title')?.focus({preventScroll:true});
+          };
+          targets.append(control);
+        }
+        row.append(targets);
+        area.append(row);
+      }
+      inspector.append(area);
     }
 
     function renderTwinGraph() {
@@ -3291,6 +3537,18 @@
       const phasesLayer = q('#graph-phases-layer');
       const nodesLayer = q('#graph-nodes-layer');
       const svg = q('#graph-edges-svg');
+      const inspector = q('#graph-node-inspector');
+      const active = document.activeElement;
+      const inspectorFocus = inspector.contains(active) ? active.dataset.graphInspectorFocus : '';
+      const activeGraphTask = nodesLayer.contains(active) ? active.dataset.graphTask : '';
+      const graphScope=phaseListScope();
+      const selectionChanged = graphLastSelection !== selectedTaskId;
+      if (graphScope!==graphFocusScope) {
+        graphFocusScope=graphScope;
+        graphFocusId=selectedTaskId;
+      } else if (activeGraphTask && graphLastSelection===selectedTaskId) graphFocusId=activeGraphTask;
+      else if (graphLastSelection!==selectedTaskId) graphFocusId=selectedTaskId;
+      graphLastSelection=selectedTaskId;
       phasesLayer.replaceChildren();
       nodesLayer.replaceChildren();
       svg.replaceChildren();
@@ -3311,8 +3569,12 @@
         }
       }
 
+      if (!nodeMap.has(graphFocusId)) graphFocusId=selectedTaskId;
+      const downstream = new Map([...nodeMap.keys()].map(id=>[id,[]]));
+      for (const task of nodeMap.values()) for (const id of task.deps || []) downstream.get(id)?.push(task.id);
+
       const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-      const markerColors = { indigo: '#6366f1', amber: '#f59e0b', red: '#ef4444', slate: '#94a3b8' };
+      const markerColors = { indigo: '#007aff', amber: '#e88e00', red: '#ff3b30', slate: '#94949e' };
       for (const [key, color] of Object.entries(markerColors)) {
         const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
         marker.setAttribute('id', `arrow-${key}`);
@@ -3428,41 +3690,103 @@
         }
       }
 
+      const order = [...nodeMap.keys()];
+      const buttons = new Map();
+      const index = order.indexOf(selectedTaskId);
+      const current = nodeMap.get(selectedTaskId);
+      const metaLine = q('#graph-reader-meta'), readerTitle = q('#graph-reader-title');
+      const currentMeta = current ? [current.id, (index+1)+' / '+order.length,
+        reworkLane.get(current.id) || (current.reused?'沿用已通过产物':statusMeta(current.status).label)].join('  ·  ') : '';
+      if (metaLine.textContent !== currentMeta) metaLine.textContent = currentMeta;
+      if (readerTitle.textContent !== (current?.name || '')) {
+        readerTitle.textContent = current?.name || '';
+        readerTitle.scrollTop = q('#graph-reader-copy').scrollTop = 0;
+      }
+      q('#graph-reader-prev').disabled = index <= 0;
+      q('#graph-reader-next').disabled = index < 0 || index === order.length - 1;
+      fitGraph(data);
+      const explanation = q('#wb-graph-navigation-status');
       for (const t of nodeMap.values()) {
         const meta = statusMeta(t.status);
         const isCrit = sched.criticalSet.has(t.id);
         const dimmed = focusCritical && !isCrit && t.status !== 'failed';
-        const node = el('div', undefined, `graph-node ${t.id === selectedTaskId ? 'selected' : ''} ${isCrit ? 'critical-ring' : ''} ${dimmed ? 'dimmed' : ''}`);
-        node.dataset.status = t.status;
-        node.style.left = t.x + 'px';
-        node.style.top = t.y + 'px';
+        const node = el('button',undefined,
+          'graph-node '+(t.id===selectedTaskId?'selected ':'')+(isCrit?'critical-ring ':'')+(dimmed?'dimmed':''));
+        node.type='button';
+        node.dataset.status=t.status;
+        node.dataset.graphTask=t.id;
+        const stateLabel=reworkLane.get(t.id) || (t.reused?'沿用已通过产物':meta.label);
+        const previous=(t.deps || []).filter(id=>nodeMap.has(id));
+        const next=downstream.get(t.id);
+        node.setAttribute('aria-label',t.id+' · '+t.name+' · '+stateLabel);
+        node.setAttribute('aria-pressed',String(t.id===selectedTaskId));
+        node.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Space');
+        const desc = el('span','前置任务：'+(previous.join('、') || '无')+'。后续任务：'+(next.join('、') || '无')+'。');
+        desc.id='wb-graph-links-'+encodeURIComponent(t.id);
+        desc.hidden=true;
+        node.setAttribute('aria-describedby',desc.id);
+        node.tabIndex=t.id===graphFocusId ? 0 : -1;
+        node.addEventListener('focus',()=>{
+          if (graphFocusId!==t.id) buttons.get(graphFocusId)?.setAttribute('tabindex','-1');
+          graphFocusId=t.id;
+          node.tabIndex=0;
+          if (!restoringGraphFocus && node.matches(':focus-visible')) revealGraphNode(node);
+        });
+        node.addEventListener('keydown',event=>{
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+          const index=order.indexOf(t.id);
+          const routes={
+            ArrowLeft:[order[index-1],'已经是列表的第一个任务。'],
+            ArrowRight:[order[index+1],'已经是列表的最后一个任务。'],
+            ArrowUp:[previous[0],'这项任务没有前置任务。'],
+            ArrowDown:[next[0],'没有后续任务直接依赖这项任务。'],
+            Home:[order[0]], End:[order.at(-1)],
+          };
+          if (!Object.hasOwn(routes,event.key)) return;
+          event.preventDefault();
+          const [target,hint]=routes[event.key];
+          const message=target?'':hint;
+          if (explanation.textContent!==message) explanation.textContent=message;
+          if (target && target!==t.id) buttons.get(target)?.focus({preventScroll:true});
+        });
+        node.style.left=t.x+'px';
+        node.style.top=t.y+'px';
         node.innerHTML = `
-          <div class="flex items-center justify-between gap-1">
+          <span class="flex items-center justify-between gap-1">
             <span class="flex items-center gap-1.5 min-w-0">
               <span class="w-2 h-2 rounded-full shrink-0 ${meta.dot}"></span>
               <span class="mono text-[10px] font-bold text-slate-600 truncate">${escapeHtml(t.id)} · ${t.estimateMin}m${isCrit ? ' ★' : ''}</span>
             </span>
-            <span class="text-[9px] font-semibold px-1.5 py-0.2 rounded border ${meta.badgeCls}">${reworkLane.get(t.id) || (t.reused ? '沿用已通过产物' : meta.label)}</span>
-          </div>
-          <div class="text-[11px] font-semibold text-slate-800 truncate mt-1" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
-          <div class="text-[10px] text-slate-400 truncate mt-0.5">${escapeHtml(t.output)}</div>${t.customRequirement ? `<div class="mt-1 inline-block px-1.5 py-0.2 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-semibold">✎ 含人工要求</div>` : ""}
+            <span class="text-[9px] font-semibold px-1.5 py-0.2 rounded border ${meta.badgeCls}">${escapeHtml(stateLabel)}</span>
+          </span>
+          <span class="block text-[11px] font-semibold text-slate-800 truncate mt-1" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
+          <span class="wb-node-output">${escapeHtml(t.output)}</span>${t.customRequirement ? `<span class="mt-1 inline-block px-1.5 py-0.2 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-semibold">✎ 含人工要求</span>` : ""}
         `;
-        node.addEventListener('click', (e) => {
-          e.stopPropagation();
-          selectedTaskId = t.id;
+        node.append(desc);
+        node.title = [t.name,t.output].filter(Boolean).join(' · ');
+        node.addEventListener('click',event=>{
+          event.stopPropagation();
+          selectedTaskId=graphFocusId=t.id;
           renderAll();
+          if (event.detail===0 && !q('#wb-stage[inert]')) q('.graph-node.selected')?.focus({preventScroll:true});
         });
+        buttons.set(t.id,node);
         nodesLayer.append(node);
+      }
+      if (selectionChanged && !graphOverview) revealGraphNode(buttons.get(selectedTaskId));
+      if (activeGraphTask && !q('#wb-stage[inert]')) {
+        restoringGraphFocus=true;
+        (buttons.get(activeGraphTask) || buttons.get(graphFocusId))?.focus({preventScroll:true});
+        restoringGraphFocus=false;
       }
 
       const sel = findTask(selectedTaskId);
       const selMeta = statusMeta(sel.status);
-      const inspector = q('#graph-node-inspector');
       inspector.innerHTML = `
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2">
             <span class="mono font-bold text-indigo-600">${escapeHtml(sel.id)}</span>
-            <strong class="text-slate-800">${escapeHtml(sel.name)}</strong>
+            <strong id="wb-inspector-title" tabindex="-1" data-graph-inspector-focus="title" class="text-slate-800">${escapeHtml(sel.name)}</strong>
           </div>
           <span class="px-2 py-0.5 rounded border text-[10px] font-semibold ${selMeta.badgeCls}">${selMeta.label}</span>
         </div>
@@ -3472,6 +3796,12 @@
           <span class="node-summary-row"><span>交付物: </span><code class="mono text-slate-700 node-summary-value" title="${escapeHtml(sel.output)}">${escapeHtml(sel.output)}</code></span>
         </div>
       `;
+      renderGraphConnections(inspector,sel,nodeMap,downstream);
+      if (inspectorFocus) {
+        const target=[...inspector.querySelectorAll('[data-graph-inspector-focus]')]
+          .find(node=>node.dataset.graphInspectorFocus===inspectorFocus);
+        (target || q('#wb-inspector-title'))?.focus({preventScroll:true});
+      }
       const actionRow = el('div', undefined, 'flex flex-wrap items-center gap-2 pt-1');
       if (plannerLink?.historicalPlan()) {
         inspector.append(el('p', '正在查看计划版本快照', 'text-slate-500'));
@@ -3752,48 +4082,84 @@
       const reviewNodes = tasks.filter((t) => t.isReviewNode);
       const sel = liveReview ? tasks.find(task => task.id === selectedTaskId) : findTask(selectedTaskId);
       const activeReviewTask = sel?.isReviewNode ? sel : (reviewNodes.find((r) => r.targetTaskId && r.targetTaskId === sel?.id) || reviewNodes[0] || sel || tasks[0]);
-      const realTask = liveReview ? activeReviewTask : findTask(activeReviewTask.id);
+      const realTask = liveReview ? activeReviewTask : activeReviewTask && findTask(activeReviewTask.id);
       const rev = liveReview ? realTask?.review : getAgentReview(realTask);
       const downstream = tasks.filter((t) => t.deps.includes(realTask?.id)).map((t) => t.id);
 
-      const wrap = el('div', undefined, 'max-w-5xl mx-auto space-y-4 text-xs');
+      const wrap = el('div', undefined, 'max-w-5xl mx-auto space-y-4 wb-review');
+      const pickReviewTask = (id, useSelect) => {
+        selectedTaskId = id;
+        renderAll();
+        const focus = useSelect ? container.querySelector('.wb-review-select') :
+          [...container.querySelectorAll('[data-review-task]')].find(node => node.dataset.reviewTask === id);
+        focus?.focus({preventScroll:true});
+      };
 
       // 1. Phase 3 Agent Review Pipeline Switcher
       const topCard = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3');
       const activeCount = reviewNodes.filter((r) => r.status !== 'completed').length;
+      const simulated = !liveReview || liveReview.simulated;
+      const withRecords = reviewNodes.filter(r=>r.review?.verdict === (liveReview ? 'recorded' : 'passed')).length;
+      const reviewSummary = !tasks.length ? '等待任务计划' : !reviewNodes.length ? '没有独立审查节点' :
+        simulated ? activeCount ? '模拟审查节点未全部完成' : '本次模拟已完成' :
+        activeCount ? activeCount + ' 个审查节点未完成' :
+        withRecords === reviewNodes.length ? '全部审查节点均有产物放行记录' :
+        withRecords + '/' + reviewNodes.length + ' 个审查节点有完整产物放行记录';
+      const reviewTone = !simulated && reviewNodes.length && !activeCount && withRecords === reviewNodes.length
+        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+        : 'bg-slate-50 text-slate-700 border border-slate-200';
       topCard.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
           <div>
-            <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">PHASE 3 · AGENT AUTOMATED CODE REVIEW</span>
-            <h2 class="text-base font-bold text-slate-900 mt-0.5">代码审查 Agent 自动化审查与闭环修复（全流程内嵌，无人工审批）</h2>
+            <h2 class="wb-review-title text-slate-900">代码审查与产物记录</h2>
+            <p class="wb-review-small text-slate-600 mt-1" data-review-source>${simulated
+              ? '模拟记录 · 不代表真实代码审查' : '运行记录 · 任务完成不等于产物放行'}</p>
           </div>
-          <span class="mono px-2.5 py-1 rounded font-semibold ${activeCount ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}">
-            ${!realTask ? '等待任务计划' : activeCount ? `${activeCount} 个审查节点待通过` : '全部审查节点已自动放行'}
+          <span class="wb-review-small px-2.5 py-1 rounded font-semibold ${reviewTone}" data-review-summary>
+            ${reviewSummary}
           </span>
         </div>
       `;
-      const pillRow = el('div', undefined, 'flex flex-wrap gap-2');
-      for (const rn of (reviewNodes.length ? reviewNodes : tasks)) {
+      const visibleTasks = reviewNodes.length ? reviewNodes : tasks;
+      const compactPicker = el('label',undefined,'wb-review-picker');
+      compactPicker.append(el('span','审查任务','font-semibold'));
+      const taskSelect = el('select',undefined,'wb-review-select');
+      taskSelect.setAttribute('aria-label','选择审查任务');
+      compactPicker.append(taskSelect);
+      const pillRow = el('div', undefined, 'wb-review-tasks');
+      pillRow.setAttribute('role','group');
+      pillRow.setAttribute('aria-label','审查任务');
+      for (const rn of visibleTasks) {
         const rm = statusMeta(rn.status);
-        const isCur = rn.id === realTask.id;
-        const btn = el('button', undefined, `px-3 py-1.5 rounded-lg border text-left transition ${isCur ? 'bg-indigo-50 border-indigo-400 text-indigo-800 font-semibold shadow-2xs' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'}`);
+        const isCur = rn.id === realTask?.id;
+        const title = rn.id + ' · ' + rn.name;
+        const option = el('option',title);
+        option.value = rn.id;
+        option.selected = isCur;
+        taskSelect.append(option);
+        const btn = el('button', undefined, `wb-review-task rounded-lg border text-left transition ${isCur ? 'bg-indigo-50 border-indigo-400 text-indigo-800' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'}`);
         btn.type = 'button';
-        btn.innerHTML = `<div class="mono text-[11px] font-bold">${escapeHtml(rn.id)} · ${escapeHtml(rn.name)}</div><div class="text-[10px] text-slate-500 mt-0.5">${escapeHtml(rn.owner)} · ${rm.label}</div>`;
-        btn.addEventListener('click', () => { selectedTaskId = rn.id; renderAll(); });
+        btn.dataset.reviewTask = rn.id;
+        btn.setAttribute('aria-pressed',String(isCur));
+        btn.append(el('strong',title),el('span',rn.owner+' · '+rm.label,'wb-review-small text-slate-600'));
+        btn.addEventListener('click', () => pickReviewTask(rn.id,false));
         pillRow.append(btn);
       }
-      topCard.append(pillRow);
+      if (visibleTasks.length) {
+        taskSelect.addEventListener('change', () => pickReviewTask(taskSelect.value,true));
+        topCard.append(compactPicker,pillRow);
+      }
       if (!liveReview && autoLoopState.activeRollbackEdge) {
-        const rbBanner = el('div', `↩ 自动回退触发：${autoLoopState.activeRollbackEdge.from} → ${autoLoopState.activeRollbackEdge.to}（${autoLoopState.activeRollbackEdge.reason}），开发 Agent 正在执行新一轮重构并准备回流复审。`, 'p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold text-[11px]');
+        const rbBanner = el('div', `↩ 自动回退触发：${autoLoopState.activeRollbackEdge.from} → ${autoLoopState.activeRollbackEdge.to}（${autoLoopState.activeRollbackEdge.reason}），开发 Agent 正在执行新一轮重构并准备回流复审。`, 'p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold wb-review-small');
         topCard.append(rbBanner);
       }
       if (!liveReview && autoLoopState.timeline.length) {
         const tlWrap = el('div', undefined, 'pt-2 border-t border-slate-100 space-y-1.5');
-        tlWrap.append(el('div', `持续开发-审查多轮迭代轨迹（已自动执行 ${autoLoopState.totalRoundsExecuted} 步 · 当前节点第 ${rev.round} 轮）`, 'text-[11px] font-bold text-slate-600'));
+        tlWrap.append(el('div', `持续开发-审查多轮迭代轨迹（已自动执行 ${autoLoopState.totalRoundsExecuted} 步 · 当前节点第 ${rev.round} 轮）`, 'wb-review-small font-bold text-slate-600'));
         const tlList = el('div', undefined, 'space-y-1 max-h-32 overflow-y-auto');
         for (const item of autoLoopState.timeline.slice(0, 8)) {
           const cls = item.type === 'reject' ? 'bg-red-50 text-red-800 border-red-200' : (item.type === 'redev' ? 'bg-amber-50 text-amber-900 border-amber-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200');
-          tlList.append(el('div', `[Step ${item.step}] ${item.text}`, `px-2.5 py-1 rounded border text-[11px] ${cls}`));
+          tlList.append(el('div', `[Step ${item.step}] ${item.text}`, `px-2.5 py-1 rounded border wb-review-small ${cls}`));
         }
         tlWrap.append(tlList);
         topCard.append(tlWrap);
@@ -3806,52 +4172,89 @@
       }
 
       // 2. Automated Gate Checks + Review Agent Verdict & Actions
-      const grid = el('div', undefined, 'grid grid-cols-1 lg:grid-cols-12 gap-4');
+      const grid = el('div', undefined, 'wb-review-grid');
 
-      const gateCard = el('div', undefined, 'lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-2.5');
+      const gateCard = el('div', undefined, 'wb-review-card bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-2.5');
       gateCard.innerHTML = `
-        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
-          <strong class="text-slate-900">Phase 3 自动化验证门禁（确定性检查）</strong>
-          <span class="mono text-[11px] text-slate-500">执行角色：${escapeHtml(rev.reviewerAgent)}</span>
+        <div class="wb-review-row border-b border-slate-100 pb-2">
+          <h3 class="wb-review-heading text-slate-900">${simulated ? '模拟检查记录' : '产物放行记录'}</h3>
+          <span class="mono wb-review-small text-slate-500">执行角色：${escapeHtml(rev.reviewerAgent)}</span>
         </div>
       `;
       if (!rev.checks.length) gateCard.append(el('p', '暂无已登记产物。', 'text-slate-500'));
       for (const c of rev.checks) {
-        const cls = c.status === 'passed' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200';
+        const cls = c.status === 'pending' || simulated ? 'bg-slate-50 text-slate-700 border-slate-200'
+          : c.status === 'passed' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200';
         const row = el('div', undefined, 'p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2');
-        row.innerHTML = `<div class="min-w-0"><div class="font-semibold text-slate-800">${escapeHtml(c.name)}</div><div class="text-[11px] text-slate-500 truncate">${escapeHtml(c.detail)}</div></div><span class="px-2 py-0.5 rounded border text-[10px] font-semibold shrink-0 ${cls}">${c.status === 'passed' ? '✓ 通过' : c.status === 'pending' ? '待审查' : '✕ 阻断'}</span>`;
+        row.innerHTML = `<div class="min-w-0"><div class="font-semibold text-slate-800">${escapeHtml(c.name)}</div><div class="wb-review-small text-slate-600">${escapeHtml(c.detail)}</div></div><span class="px-2 py-0.5 rounded border wb-review-small font-semibold shrink-0 ${cls}">${c.status === 'passed' ? (liveReview && !simulated ? '已放行' : '✓ 通过') : c.status === 'pending' ? '待审查' : '✕ 阻断'}</span>`;
         gateCard.append(row);
       }
 
-      const verdictCard = el('div', undefined, 'lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3');
-      const vBadge = rev.verdict === 'passed'
-        ? { txt: 'Agent 审查通过', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
-        : (rev.verdict === 'needs_fix'
-          ? { txt: '检出缺陷 · 需自动修复', cls: 'bg-red-50 text-red-700 border-red-200' }
-          : { txt: liveReview ? statusMeta(realTask.status).label : 'Agent 审查执行中', cls: 'bg-amber-50 text-amber-800 border-amber-200' });
+      const verdictCard = el('div', undefined, 'wb-review-card bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3');
+      const neutral = 'bg-slate-50 text-slate-700 border-slate-200';
+      const vBadge = simulated
+        ? {txt: '模拟 · ' + statusMeta(realTask.status).label, cls:neutral}
+        : rev.verdict === 'recorded'
+          ? {txt:'已有产物放行记录', cls:'bg-emerald-50 text-emerald-700 border-emerald-200'}
+          : rev.verdict === 'not_recorded'
+            ? {txt:'任务已完成 · 缺少完整放行记录', cls:neutral}
+            : {txt:rev.verdict === 'needs_fix' ? '存在失败或退回记录' : statusMeta(realTask.status).label,
+              cls:rev.verdict === 'needs_fix' ? 'bg-red-50 text-red-700 border-red-200' : neutral};
       verdictCard.innerHTML = `
-        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
-          <strong class="text-slate-900">代码审查 Agent 判定与自动化动作</strong>
-          <span class="px-2 py-0.5 rounded border text-[10px] font-semibold ${vBadge.cls}">${vBadge.txt}</span>
+        <div class="wb-review-row border-b border-slate-100 pb-2">
+          <h3 class="wb-review-heading text-slate-900">任务状态与操作</h3>
+          <span class="px-2 py-0.5 rounded border wb-review-small font-semibold ${vBadge.cls}">${vBadge.txt}</span>
         </div>
-        <div class="p-2.5 rounded-lg bg-indigo-50/60 border border-indigo-200/70 space-y-1 text-[11px]">
-          <div><strong class="text-indigo-900">审查对象：</strong><span class="mono text-indigo-700">${escapeHtml(realTask.targetTaskId || realTask.id)} · ${escapeHtml(rev.excerptRange)}</span></div>
-          <div><strong class="text-indigo-900">当前提交：</strong><span class="mono text-indigo-700">${escapeHtml(rev.commitSha)}</span> · <span class="text-slate-600">下游放行：${escapeHtml(downstream.join(', ') || '无')}</span></div>
-        </div>
+        <p class="wb-review-task-heading" data-review-current="${escapeHtml(realTask.id)}">${escapeHtml(realTask.id+' · '+realTask.name)}</p>
+        <dl class="wb-review-meta">
+          <dt>审查对象</dt><dd>${escapeHtml((realTask.targetTaskId || realTask.id)+' · '+rev.excerptRange)}</dd>
+          <dt>当前提交</dt><dd><code>${escapeHtml(rev.commitSha)}</code></dd>
+          <dt>后续任务</dt><dd>${escapeHtml(downstream.join('、') || '无')}</dd>
+        </dl>
       `;
 
+      if (liveReview && !simulated && rev.behaviorEvidence) {
+        const {state, text:detail} = rev.behaviorEvidence;
+        const evidence = el('section', null, 'rounded-lg bg-slate-50 p-3 space-y-1');
+        evidence.setAttribute('aria-label','功能验证证据');
+        evidence.dataset.reviewBehavior = state;
+        evidence.append(el('h4','功能验证证据','wb-review-heading text-slate-900'),
+          el('p',detail,'wb-review-small text-slate-700'),
+          el('p','产物放行不等于需求验收。独立验收仍需覆盖原始要求。','wb-review-small text-slate-600'));
+        verdictCard.append(evidence);
+      }
+
       const actWrap = el('div', undefined, 'space-y-2');
-      const loopRunning = liveReview?.running ?? autoLoopState.running;
-      const btnLoop = el('button', loopRunning ? '⏹ 停止多轮持续闭环' : '🚀 启动多轮持续开发-审查闭环（直至全部达标）', `w-full py-2 px-3 rounded-lg text-white font-semibold transition ${loopRunning ? 'bg-red-600 hover:bg-red-500' : 'bg-emerald-600 hover:bg-emerald-500'}`);
-      btnLoop.type = 'button';
-      btnLoop.addEventListener('click', () => liveReview ? plannerLink.toggleLoop() : toggleContinuousAutoLoop());
+      if (liveReview) {
+        if (liveReview.flow.label) {
+          const control = el('button',liveReview.flow.label,
+            'w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold');
+          control.type = 'button';
+          control.addEventListener('click', liveReview.flow.activate);
+          actWrap.append(control);
+        } else {
+          const message = el('p',liveReview.flow.message,'p-2.5 rounded-lg bg-slate-50 text-slate-700');
+          message.dataset.reviewFlowStatus = '';
+          actWrap.append(message);
+        }
+      } else {
+        const control = el('button', autoLoopState.running ? '停止模拟闭环' : '启动模拟开发与审查',
+          'w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold');
+        control.type = 'button';
+        control.addEventListener('click',toggleContinuousAutoLoop);
+        actWrap.append(control);
+      }
+      if (!liveReview || liveReview.canStep) {
+        const one = el('button',liveReview ? '单步派发' : '单步推进模拟',
+          'w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold');
+        one.type = 'button';
+        one.addEventListener('click',liveReview ? liveReview.advance : executeOneLoopTick);
+        actWrap.append(one);
+      }
 
-      const btnOneTick = el('button', '⏭ 单步推进一轮（审查 → 打回重开 / 复审）', 'w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition');
-      btnOneTick.type = 'button';
-      btnOneTick.disabled = !!liveReview && !liveReview.canStep;
-      btnOneTick.addEventListener('click', () => liveReview ? plannerLink.step() : executeOneLoopTick());
-
-      const btnForceReject = el('button', liveReview ? '↩ 打开审查报告与产物操作' : `↩ 模拟 ${realTask.id} 审查不通过并打回上一轮重开`, 'w-full py-1.5 px-3 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 font-semibold transition');
+      const btnForceReject = el('button', liveReview ? '查看审查报告与产物' : `模拟 ${realTask.id} 审查不通过并打回上一轮重开`,
+        liveReview ? 'w-full py-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-indigo-700 font-semibold'
+          : 'w-full py-1.5 px-3 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 font-semibold');
       btnForceReject.type = 'button';
       btnForceReject.addEventListener('click', () => {
         if (liveReview) return plannerLink.inspect(realTask.id);
@@ -3862,20 +4265,20 @@
         executeOneLoopTick();
       });
 
-      actWrap.append(btnLoop, btnOneTick, btnForceReject);
+      actWrap.append(btnForceReject);
       verdictCard.append(actWrap);
-      grid.append(gateCard, verdictCard);
+      grid.append(verdictCard, gateCard);
       wrap.append(grid);
 
       // 3. Automated Code Diff & Agent Findings + End-to-End Traceability
       const diffCard = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-3');
       diffCard.innerHTML = `
-        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
-          <strong class="text-sm text-slate-900">Agent 自动审查差异对比（开发初稿 → 自动修复补丁）</strong>
-          <span class="mono text-[11px] text-slate-500">${escapeHtml(rev.excerptRange)}</span>
+        <div class="wb-review-row border-b border-slate-100 pb-2">
+          <h3 class="wb-review-heading text-slate-900">产物版本与差异</h3>
+          <span class="mono wb-review-small text-slate-500">${escapeHtml(rev.excerptRange)}</span>
         </div>
       `;
-      const diffBody = el('div', undefined, 'p-3 rounded-lg border border-slate-200 bg-slate-50 mono text-[11px] space-y-1 max-h-44 overflow-y-auto');
+      const diffBody = el('div', undefined, 'p-3 rounded-lg border border-slate-200 bg-slate-50 mono wb-review-small whitespace-pre-wrap space-y-1 max-h-44 overflow-y-auto');
       const diff = rev.origCode === undefined ? [] : buildLineDiff(rev.origCode, rev.fixedCode);
       if (!diff.length && liveReview) diffBody.append(el('p', '暂无可比较的两个文本版本。', 'text-slate-500'));
       for (const r of diff) {
@@ -3924,7 +4327,7 @@
         fWrap.append(el('strong', '代码审查 Agent 检出条目', 'block text-slate-800'));
         for (const f of rev.findings) {
           const fCls = f.resolved ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900' : (f.severity === 'blocker' ? 'bg-red-50 border-red-200 text-red-800' : 'bg-amber-50 border-amber-200 text-amber-900');
-          fWrap.append(el('div', `[${f.id} · ${f.line}] ${f.text}${f.resolved ? '（已自动修复验证 ✓）' : ''}`, `p-2.5 rounded-lg border text-[11px] ${fCls}`));
+          fWrap.append(el('div', `[${f.id} · ${f.line}] ${f.text}${f.resolved ? '（已自动修复验证 ✓）' : ''}`, `p-2.5 rounded-lg border wb-review-small ${fCls}`));
         }
         diffCard.append(fWrap);
       }
@@ -3933,19 +4336,19 @@
       // 4. Review Execution History & Traceability Chain
       const bottomGrid = el('div', undefined, 'grid grid-cols-1 lg:grid-cols-2 gap-4');
       const histCard = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-2');
-      histCard.append(el('strong', 'Agent 审查轮次与放行记录', 'block text-slate-900 border-b border-slate-100 pb-2'));
+      histCard.append(el('h3', '审查轮次与放行记录', 'wb-review-heading text-slate-900 border-b border-slate-100 pb-2'));
       if (rev.history.length) {
         for (const h of rev.history) {
-          const row = el('div', undefined, 'p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-0.5');
-          row.innerHTML = `<div class="flex justify-between"><strong class="text-indigo-700 mono">Round ${h.round} · ${escapeHtml(h.action)}</strong><span class="mono text-slate-400">${escapeHtml(h.time)} · ${escapeHtml(h.commit)}</span></div><div class="text-slate-600">${escapeHtml(h.agent)}：${escapeHtml(h.note)}</div>`;
+          const row = el('div', undefined, 'p-2.5 rounded-lg bg-slate-50 border border-slate-200 wb-review-small space-y-0.5');
+          row.innerHTML = `<div class="flex justify-between"><strong class="text-indigo-700 mono">Round ${h.round} · ${escapeHtml(h.action)}</strong><span class="mono text-slate-600">${escapeHtml(h.time)} · ${escapeHtml(h.commit)}</span></div><div class="text-slate-600">${escapeHtml(h.agent)}：${escapeHtml(h.note)}</div>`;
           histCard.append(row);
         }
       } else {
-        histCard.append(el('div', '尚未完成审查放行，点击上方「执行代码审查 Agent 自动审查与放行」即可自动流转。', 'text-slate-400 py-2'));
+        histCard.append(el('div', '此任务没有登记放行或退回记录。', 'text-slate-500 py-2'));
       }
 
       const traceCard = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-2.5');
-      traceCard.append(el('strong', '端到端双向追溯链（需求 → 开发 → Agent 审查 → 集成）', 'block text-slate-900 border-b border-slate-100 pb-2'));
+      traceCard.append(el('h3', '需求、审查与后续任务', 'wb-review-heading text-slate-900 border-b border-slate-100 pb-2'));
       const chain = [
         { k: '原始需求', v: realTask.spec },
         { k: '前置开发提交', v: realTask.deps.join(', ') || '仓库基线' },
@@ -3954,8 +4357,8 @@
       ];
       const trRow = el('div', undefined, 'flex flex-wrap items-center gap-1.5');
       chain.forEach((n, idx) => {
-        const box = el('div', undefined, 'px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px]');
-        box.innerHTML = `<div class="text-[10px] text-slate-400">${n.k}</div><div class="mono font-semibold text-slate-800">${escapeHtml(n.v)}</div>`;
+        const box = el('div', undefined, 'px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 wb-review-small');
+        box.innerHTML = `<div class="wb-review-small text-slate-600">${n.k}</div><div class="mono font-semibold text-slate-800">${escapeHtml(n.v)}</div>`;
         trRow.append(box);
         if (idx < chain.length - 1) trRow.append(el('span', '→', 'text-indigo-400 font-bold'));
       });
@@ -4189,6 +4592,12 @@
         ? Math.max(0, ...[...actualBars.values()].flat().map(bar => bar.end))
         : sched.plannedTotal + (tasks.some(task => task.status === 'failed') ? 5 : 0);
       const diffFromBase = totalActual - base.plannedTotal;
+      const recordedSummary = live?.run
+        ? (snapshot?.plan.base_commit ? '运行记录' : '模拟用时') + ' ' + Number(totalActual.toFixed(2)) + ' 分钟'
+        : live ? '尚未启动运行' : '演示预计 ' + Number(totalActual.toFixed(2)) + ' 分钟';
+      const comparable = live?.run?.state === 'completed' && snapshot?.plan.base_commit;
+      const baselineComparison = !comparable ? '' : diffFromBase === 0 ? '（与基线一致）'
+        : '（较基线 ' + (diffFromBase > 0 ? '+' : '') + Number(diffFromBase.toFixed(2)) + ' 分钟）';
       const axisMax = Math.ceil((Math.max(totalActual, sched.plannedTotal, base.plannedTotal, 25) + ganttScale) / ganttScale) * ganttScale;
       const tickCount = Math.max(1, Math.round(axisMax / ganttScale));
       const doneCount = tasks.filter((t) => t.status === 'completed').length;
@@ -4197,10 +4606,25 @@
       const header = el('div', undefined, 'flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3');
       header.innerHTML = `
         <div>
-          <strong class="text-sm text-slate-900">甘特图与进度对照 · ${doneCount} / ${tasks.length} 已交付 · 并发上限 ${parallel}</strong>
-          <p class="text-slate-500 mt-0.5">首版基线 ${base.plannedTotal} 分钟 · 当前排期 ${sched.plannedTotal} 分钟 · ${live ? '记录耗时' : '预计实际'} ${Number(totalActual.toFixed(2))} 分钟${diffFromBase !== 0 ? `（较基线 ${diffFromBase > 0 ? '+' : ''}${Number(diffFromBase.toFixed(2))} 分钟）` : '（与基线一致）'}</p>
+          <strong class="text-sm text-slate-900">甘特图与进度对照 · ${doneCount} / ${tasks.length} 任务完成 · 并发上限 ${parallel}</strong>
+          <p class="text-slate-500 mt-0.5">首版基线 ${base.plannedTotal} 分钟 · 当前排期 ${sched.plannedTotal} 分钟 · ${recordedSummary}${baselineComparison}</p>
         </div>
       `;
+      const displayMode = ganttDisplayMode || (window.matchMedia('(max-width: 700px)').matches || panel.clientWidth<760 ? 'list' : 'chart');
+      const modeBar = el('div',undefined,'flex flex-wrap items-center gap-1.5');
+      modeBar.setAttribute('role','group');
+      modeBar.setAttribute('aria-label','排期显示方式');
+      for (const [mode,label] of [['list','任务列表'],['chart','时间轴']]) {
+        const b = el('button',label,'wb-chip');
+        b.type='button';b.dataset.scheduleView=mode;
+        b.setAttribute('aria-pressed',String(displayMode===mode));
+        if(displayMode===mode) b.classList.add('font-bold','ring-1','ring-indigo-200');
+        b.addEventListener('click',()=>{ganttDisplayMode=mode;renderMonitorTab();
+          panel.querySelector('[data-schedule-view="'+mode+'"]')?.focus({preventScroll:true});});
+        modeBar.append(b);
+      }
+      header.append(modeBar);
+
       const ctrlWrap = el('div', undefined, 'flex flex-wrap items-center gap-1.5');
       for (const sc of [5, 10]) {
         const b = el('button', `${sc} 分钟刻度`, `px-2.5 py-1 rounded border text-[11px] font-semibold transition ${ganttScale === sc ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'}`);
@@ -4220,19 +4644,78 @@
         renderMonitorTab();
       });
       ctrlWrap.append(saveBaseBtn);
-      header.append(ctrlWrap);
+      if(displayMode==='chart') header.append(ctrlWrap);
       ganttCard.append(header);
+      const attemptSource = live ? (snapshot?.plan.base_commit ? '实际' : '模拟') : '演示';
+      const originNote = !live ? '演示排期从计划起点计时；下方为示意，未读取实际运行记录。'
+        : !live.run ? '0 分钟是计划起点；尚无本次运行记录。'
+        : '0 分钟分别是计划和本次运行各自的起点。' +
+          (attemptSource === '模拟' ? '运行记录来自模拟，不代表真实开发耗时。' : '');
+      const origin = el('p',originNote,'text-slate-600');
+      origin.dataset.scheduleOrigin = '';
+      ganttCard.append(origin);
+
+      if (displayMode==='list') {
+        const fmt = seconds => {
+          const value = Math.max(0,seconds);
+          if (value > 0 && value < .05) return '不足 0.1 秒';
+          return value < 60 ? Number(value.toFixed(1))+' 秒' : Number((value/60).toFixed(2))+' 分钟';
+        };
+        const range = (start,end) => fmt(start*60)+' 至 '+fmt(end*60);
+        const attemptLabels = {failed:'失败', running:'运行中', succeeded:'已提交', cancelled:'已取消',
+          input_required:'等待补充', review:'待审查'};
+        const list = el('ul',undefined,'grid gap-2 list-none');
+        list.setAttribute('aria-label','任务排期列表');
+        for (const t of tasks) {
+          const li = el('li');
+          const row = el('button',undefined,'block w-full text-left p-3 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600');
+          row.type = 'button';
+          row.dataset.scheduleTask = t.id;
+          row.setAttribute('aria-pressed',String(t.id===selectedTaskId));
+          if(t.id===selectedTaskId) row.classList.add('ring-1','ring-indigo-200');
+          const title = el('strong',t.id+' · '+t.name,'block break-words text-sm text-slate-900');
+          title.style.overflowWrap = 'anywhere';
+          const meta = statusMeta(t.status);
+          const head = el('div',undefined,'flex flex-wrap items-center justify-between gap-1');
+          head.append(title,el('span',meta.label,'px-1.5 py-0.5 rounded border text-[11px] '+meta.badgeCls));
+          const ps = sched.planStart.get(t.id), pe = sched.planEnd.get(t.id);
+          const bs = base.planStart.get(t.id), be = base.planEnd.get(t.id);
+          const hasPlan = Number.isFinite(ps)&&Number.isFinite(pe);
+          const last = actualBars.get(t.id)?.at(-1);
+          row.append(head, el('span', (hasPlan ? '当前排期 '+range(ps,pe) : '当前未排期') +
+             (sched.criticalSet.has(t.id) ? ' · 关键路径' : ''),'block text-slate-700 mt-1'));
+          if (Number.isFinite(bs)&&Number.isFinite(be)&&(!hasPlan||bs!==ps||be!==pe))
+            row.append(el('span','首版基线 '+range(bs,be),'block text-slate-600 mt-1'));
+          if (live) row.append(el('span',last ? '最近记录 '+range(last.start,last.end)+' · '+(attemptLabels[last.state]||'有执行记录') : '尚无记录时段','block text-slate-600 mt-1'));
+          if (t.deps.length) row.append(el('span','前置 '+t.deps.join('、'),'block break-words text-slate-600 mt-1'));
+          row.addEventListener('click', () => {
+            selectedTaskId=t.id;renderAll();
+            const target=panel.querySelector('[data-schedule-detail]');
+            target?.focus({preventScroll:true});
+            target?.scrollIntoView({block:'start'});
+          });
+          li.append(row);list.append(li);
+        }
+        ganttCard.append(list);
+      } else {
 
       // Axis ticks row
       const axisRow = el('div', undefined, 'grid grid-cols-12 items-center gap-2 border-b border-slate-200 pb-1.5');
       axisRow.append(el('div', '任务 / 执行者 · 分钟', 'col-span-3 text-[11px] font-bold text-slate-500'));
-      const axisTrack = el('div', undefined, 'col-span-9 relative h-4');
-      for (let i = 0; i <= tickCount; i++) {
-        const v = i * ganttScale;
-        const tick = el('span', String(v), 'mono text-[10px] text-slate-400 absolute top-0 -translate-x-1/2');
-        tick.style.left = `${(v / axisMax) * 100}%`;
+      const axisTrack = el('div', undefined, 'wb-axis col-span-9 relative h-4');
+      // Keep the first and final ticks on one line and avoid collisions on
+      // narrow cards or long runs, without changing the schedule or grid.
+      const slots = Math.max(2, Math.floor((Math.min(panel.clientWidth, 1024) - 96) * .75 / 36));
+      const step = Math.ceil(tickCount / slots);
+      const addTick = i => {
+        const tick = el('span', String(i * ganttScale), 'mono text-[10px] text-slate-500 absolute top-0');
+        tick.style.left = (i / tickCount * 100) + '%';
+        tick.style.whiteSpace = 'nowrap';
+        tick.style.transform = i === tickCount ? 'translateX(-100%)' : i ? 'translateX(-50%)' : '';
         axisTrack.append(tick);
-      }
+      };
+      for (let i = 0; i + step <= tickCount; i += step) addTick(i);
+      addTick(tickCount);
       axisRow.append(axisTrack);
       ganttCard.append(axisRow);
 
@@ -4251,9 +4734,11 @@
           const color = bar.state === 'failed' ? 'bg-red-600'
             : bar.state === 'running' ? 'bg-amber-500' : 'bg-emerald-600';
           const length = (bar.end - bar.start) * 100 / axisMax;
-          return `<div class="absolute bottom-1 h-3 rounded-xs ${color}" style="left:${bar.start * 100 / axisMax}%;width:${length}%;min-width:2px" title="实际尝试 ${bar.start.toFixed(2)}m–${bar.end.toFixed(2)}m"></div>`;
+          return `<div class="absolute bottom-1 h-3 rounded-xs ${color}" style="left:${bar.start * 100 / axisMax}%;width:${length}%;min-width:2px" title="${attemptSource}尝试 ${bar.start.toFixed(2)}m–${bar.end.toFixed(2)}m"></div>`;
         }).join('');
-        const row = el('div', undefined, `grid grid-cols-12 items-center gap-2 p-1.5 rounded-lg cursor-pointer transition hover:bg-slate-50 ${t.id === selectedTaskId ? 'bg-indigo-50/80 ring-1 ring-indigo-200' : ''}`);
+        const row = el('button', undefined, `grid w-full text-left grid-cols-12 items-center gap-2 p-1.5 rounded-lg cursor-pointer transition hover:bg-slate-50 ${t.id === selectedTaskId ? 'bg-indigo-50/80 ring-1 ring-indigo-200' : ''}`);
+        row.type = 'button';
+        row.setAttribute('aria-pressed', String(t.id === selectedTaskId));
         row.addEventListener('click', () => { selectedTaskId = t.id; renderAll(); });
         row.innerHTML = `
           <div class="col-span-3 font-semibold text-slate-700 truncate" title="${escapeHtml(t.name)}">
@@ -4263,9 +4748,9 @@
           <div class="col-span-9 bg-slate-50 h-9 rounded border border-slate-200/70 relative overflow-hidden" style="background-image:linear-gradient(to right,#e2e8f0 1px,transparent 1px);background-size:${100 / tickCount}% 100%;">
             <div class="absolute top-1 h-3 bg-blue-100 border border-blue-300 text-blue-800 text-[9px] font-bold flex items-center justify-center rounded-xs overflow-hidden" style="left:${(bs / axisMax) * 100}%;width:${(bDur / axisMax) * 100}%;" title="首版基线 ${bs}m-${be}m">${bDur}m</div>
             ${live ? bars : ''}
-            ${!live && t.status === 'completed' ? `<div class="absolute bottom-1 h-3 bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center rounded-xs overflow-hidden" style="left:${(ps / axisMax) * 100}%;width:${(pDur / axisMax) * 100}%;" title="实际完成 ${ps}m-${pe}m">${pDur}m</div>` : ''}
-            ${!live && t.status === 'in_progress' ? `<div class="absolute bottom-1 h-3 bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center rounded-xs overflow-hidden" style="left:${(ps / axisMax) * 100}%;width:${(pDur / axisMax) * 100}%;" title="执行/审查中">${pDur}m</div>` : ''}
-            ${!live && t.status === 'failed' ? `<div class="absolute bottom-1 h-3 bg-red-600 text-white text-[9px] font-bold flex items-center justify-center rounded-xs overflow-hidden" style="left:${(ps / axisMax) * 100}%;width:${(Math.min(5, pDur) / axisMax) * 100}%;" title="尝试失败 5m">5m</div>` : ''}
+            ${!live && t.status === 'completed' ? `<div class="absolute bottom-1 h-3 bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center rounded-xs overflow-hidden" style="left:${(ps / axisMax) * 100}%;width:${(pDur / axisMax) * 100}%;" title="演示完成 ${ps}m-${pe}m">${pDur}m</div>` : ''}
+            ${!live && t.status === 'in_progress' ? `<div class="absolute bottom-1 h-3 bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center rounded-xs overflow-hidden" style="left:${(ps / axisMax) * 100}%;width:${(pDur / axisMax) * 100}%;" title="演示执行/审查中">${pDur}m</div>` : ''}
+            ${!live && t.status === 'failed' ? `<div class="absolute bottom-1 h-3 bg-red-600 text-white text-[9px] font-bold flex items-center justify-center rounded-xs overflow-hidden" style="left:${(ps / axisMax) * 100}%;width:${(Math.min(5, pDur) / axisMax) * 100}%;" title="演示尝试失败 5m">5m</div>` : ''}
           </div>
         `;
         rowsWrap.append(row);
@@ -4274,10 +4759,11 @@
       ganttCard.append(el('div', undefined, 'flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-[11px] text-slate-500'));
       ganttCard.lastElementChild.innerHTML = `
         <span><span class="inline-block w-2.5 h-2.5 rounded-xs bg-blue-100 border border-blue-300 mr-1 align-middle"></span>计划基线</span>
-        <span><span class="inline-block w-2.5 h-2.5 rounded-xs bg-emerald-600 mr-1 align-middle"></span>实际完成</span>
-        <span><span class="inline-block w-2.5 h-2.5 rounded-xs bg-amber-500 mr-1 align-middle"></span>执行/审查中</span>
-        <span><span class="inline-block w-2.5 h-2.5 rounded-xs bg-red-600 mr-1 align-middle"></span>失败尝试</span>
+        <span><span class="inline-block w-2.5 h-2.5 rounded-xs bg-emerald-600 mr-1 align-middle"></span>${live ? attemptSource + '记录' : '演示完成'}</span>
+        <span><span class="inline-block w-2.5 h-2.5 rounded-xs bg-amber-500 mr-1 align-middle"></span>${attemptSource}执行/审查中</span>
+        <span><span class="inline-block w-2.5 h-2.5 rounded-xs bg-red-600 mr-1 align-middle"></span>${attemptSource}失败尝试</span>
       `;
+      }
       wrap.append(ganttCard);
 
       // Selected Task Detail & Attempts Card below Gantt (aligned with Dev Doc Fig 5)
@@ -4286,7 +4772,20 @@
       const revInfo = live ? null : getAgentReview(sel);
       const detailCard = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3');
       const dTop = el('div', undefined, 'flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2');
-      dTop.append(el('strong', `${sel.id} · ${sel.name}`, 'text-sm text-slate-900'));
+      const dHeading = el('strong',sel.id+' · '+sel.name,'text-sm text-slate-900');
+      dHeading.tabIndex=-1;dHeading.dataset.scheduleDetail='';
+      dTop.append(dHeading);
+      if (displayMode==='list') {
+        const back=el('button','返回任务列表','wb-chip');
+        back.type='button';back.dataset.scheduleBack='';
+        back.addEventListener('click',()=>{
+          const target=panel.querySelector('[data-schedule-task="'+CSS.escape(sel.id)+'"]');
+          target?.scrollIntoView({block:'nearest'});
+          target?.focus({preventScroll:true});
+        });
+        dTop.append(back);
+      }
+
       const dActs = el('div', undefined, 'flex items-center gap-2');
       dActs.append(el('span', selMeta.label, `px-2 py-0.5 rounded border text-[11px] font-semibold ${selMeta.badgeCls}`));
       const gEditBtn = el('button', '✎ 修改此节点 / 输入要求', 'px-2.5 py-1 rounded border border-indigo-300 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 font-semibold text-[11px]');
@@ -4316,7 +4815,7 @@
       if (sel.customRequirement) {
         detailCard.append(el('div', `✎ 人工补充要求：${sel.customRequirement}`, 'p-2.5 rounded-lg bg-indigo-50/60 border border-indigo-200 text-indigo-900 text-[11px]'));
       }
-      const attNote = live ? (live.run?.tasks[sel.id]?.attempts.length || 0) + ' 次实际尝试' : revInfo.history.length
+      const attNote = live ? (live.run?.tasks[sel.id]?.attempts.length || 0) + ' 次' + attemptSource + '尝试' : revInfo.history.length
         ? revInfo.history.map((h) => `第 ${h.round} 轮 · ${h.action} (${h.commit})`).join(' ｜ ')
         : `当前第 ${revInfo.round} 轮 · 提交 ${revInfo.commitSha}`;
       detailCard.append(el('div', `尝试与审查轮次：${attNote}`, 'mono text-[11px] text-slate-500 pt-1 border-t border-slate-100'));
@@ -4377,7 +4876,21 @@
       q('#zoom-label').textContent = `${Math.round(zoom * 100)}%`;
     }
 
+    let nodePageReturn=null;
+    document.addEventListener('se-node-open',()=>{
+      if(activeModule!=='node-activity') nodePageReturn={module:activeModule,title:q('#page-title').textContent,source:document.activeElement};
+      switchModule('node-activity','节点会话');
+    });
+    document.addEventListener('se-node-close',()=>{
+      if(activeModule!=='node-activity')return;
+      const previous=nodePageReturn;
+      switchModule(previous?.module || 'steward',previous?.title || '项目主理人');
+      if(previous?.source?.isConnected) previous.source.focus({preventScroll:true});
+      else q('#page-title')?.focus({preventScroll:true});
+    });
+
     function switchModule(modKey, titleText) {
+      if(activeModule==='node-activity' && modKey!=='node-activity')window.leaveWorkflowCliPage?.();
       const leavingCli = activeModule === 'cli' && modKey !== 'cli';
       activeModule = modKey;
       const url = new URL(location.href);
@@ -4391,20 +4904,22 @@
       document.dispatchEvent(new CustomEvent('se-cli-visibility', {detail: modKey === 'cli'}));
       if (titleText) q('#page-title').textContent = titleText;
 
-      document.querySelectorAll('.nav-item').forEach((n) => {
-        const isCurrent = n.dataset.module === modKey;
-        n.className = isCurrent
-          ? 'nav-item active-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-indigo-50/90 text-indigo-600 font-semibold border border-indigo-200/60'
-          : 'nav-item w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-200/60';
+      document.querySelectorAll('.nav-item').forEach(n => {
+        n.classList.toggle('active-nav', n.dataset.module === modKey);
       });
-
       renderAll();
       if (leavingCli) bootLocalBridges(false);
     }
 
     function renderAll() {
+      const page = document.body.dataset;
+      page.wbView = activeModule;
+      page.wbSource = plannerLink?.isFullWorkspace ? 'live' : plannerLink ? 'preview' : bridgeState || 'mock';
+      page.wbTab = activeModule === 'workbench' ? currentTab : '';
+      page.wbWaiting = 'false';
+      queueMicrotask(() => document.dispatchEvent(new Event('wb:view')));
       if (!plannerLink?.isFullWorkspace) {
-        const count = getAllTasks().filter(task =>
+        const count = bridgeState && !plannerLink ? 0 : getAllTasks().filter(task =>
           task.isReviewNode && ['running', 'in_progress'].includes(task.status)).length;
         const badge = q('#nav-review-badge');
         badge.hidden = count === 0;
@@ -4425,8 +4940,16 @@
       const liveSteward = activeModule === 'steward' && plannerLink?.isFullWorkspace;
       document.body.classList.toggle('sw-active', Boolean(liveSteward));
 
+      if(activeModule==='node-activity'){
+        workbenchView.classList.add('hidden');
+        dedicatedView.classList.remove('hidden');
+        dedicatedView.dataset.view='node-activity';
+        window.renderWorkflowCliPage?.(dedicatedView);
+        return;
+      }
+
       if (plannerLink?.render(activeModule)) return;
-      if (!plannerLink) renderRightStewardSidebar();
+      if (!plannerLink && !bridgeState) renderRightStewardSidebar();
       else if (['intake-race', 'review-synthesis'].includes(activeModule)) {
         const sidebar = plannerLink.stageSidebar(activeModule);
         renderRightStewardSidebar(sidebar);
@@ -4439,7 +4962,9 @@
         dedicatedView.classList.add('hidden');
         workbenchView.classList.remove('hidden');
 
-        const waiting = plannerLink?.workbenchWaiting();
+        const bridgeWaiting = !plannerLink && !!bridgeState;
+        const emptyPreview = localBridgePage && plannerLink && !plannerLink.isFullWorkspace && !plannerLink.graphData();
+        const waiting = bridgeWaiting || emptyPreview || plannerLink?.workbenchWaiting();
         const historical = plannerLink?.historicalPlan();
         if (historical) {
           currentTab = 'graph';
@@ -4447,6 +4972,9 @@
           q('#btn-auto-loop').disabled = true;
           q('#steward-sidebar-body').replaceChildren(el('p', '计划版本快照 · 只读', 'text-slate-600'));
         }
+        page.wbTab = currentTab;
+        page.wbWaiting = String(Boolean(waiting));
+        if (waiting) framingKey = '';
         if (!waiting) selectedTaskId = findTask(selectedTaskId).id;
         q('#selected-node-indicator').textContent = waiting ? '—' : selectedTaskId;
         if (plannerLink?.isFullWorkspace && !waiting && !historical) renderRightStewardSidebar(plannerLink.workbenchSidebar());
@@ -4466,15 +4994,24 @@
 
         if (waiting) {
           for (const id of ['graph-phases-layer', 'graph-nodes-layer', 'graph-edges-svg', 'phase-list-container']) q('#' + id).replaceChildren();
-          q('#progress-pct').textContent = '0%';
-          q('#progress-bar').style.width = '0%';
-          q('#progress-count').textContent = '0 / 0 项任务已完成';
+          const label = bridgeWaiting
+            ? bridgeState==='connecting' ? '正在读取任务数据' : '尚未连接工作台'
+            : '等待任务计划';
+          showTaskProgress(null,null,label);
           q('#graph-caption').textContent = 'Workflow 编排图';
-          q('#active-badge').textContent = '等待计划';
+          q('#active-badge').textContent = label;
           q('#btn-fit-graph').disabled = true;
           const content = q(currentTab === 'graph' ? '#graph-node-inspector' : '#panel-' + currentTab);
           content.replaceChildren();
-          plannerLink.appendWaitingControls(content, 'workbench');
+          if (bridgeWaiting || emptyPreview) {
+            q('#btn-auto-loop').disabled = true;
+            q('#btn-step-sim').disabled = true;
+            const message = el('section',null,'wb-empty');
+            message.append(el('h3',label),el('p',bridgeState==='unavailable'
+              ? '请确认工作台已启动后刷新。此时不会显示演示进度。'
+              : emptyPreview ? '载入计划后才会显示任务进度。' : '读到计划后才会显示任务进度。'));
+            content.append(message);
+          } else plannerLink.appendWaitingControls(content, 'workbench');
           return;
         }
         q('#btn-fit-graph').disabled = false;
@@ -4482,7 +5019,9 @@
         if (currentTab === 'graph') renderTwinGraph();
         else if (currentTab === 'details' && plannerLink?.graphData() && plannerLink.nodeEditData(selectedTaskId)) renderDetailsTab();
         else if (currentTab === 'monitor' && plannerLink?.graphData()) renderMonitorTab();
-        else if (currentTab === 'activity' && plannerLink?.isFullWorkspace) renderActivityTab();
+        else if (currentTab === 'activity' && plannerLink?.isFullWorkspace) {
+          if (!plannerLink.renderTab(currentTab, selectedTaskId)) renderActivityTab();
+        }
         else if (currentTab === 'review' && plannerLink?.isFullWorkspace) renderAgentReviewCenter(q('#panel-review'));
         else if (plannerLink?.renderTab(currentTab, selectedTaskId)) return;
         else if (currentTab === 'details') renderDetailsTab();
@@ -4507,6 +5046,7 @@
 
     document.querySelectorAll('.nav-item').forEach((b) => {
       b.addEventListener('click', () => {
+        if (b.dataset.module === 'workbench') currentTab = 'graph';
         switchModule(b.dataset.module, b.dataset.title);
       });
     });
@@ -4518,24 +5058,15 @@
       });
     });
 
-    // 修复左侧侧边栏收起后无法再展开的问题：收起为窄图标栏并保持 ◧ 按钮居中可点击
-    q('#btn-toggle-sidebar').addEventListener('click', () => {
-      const sb = q('#left-sidebar');
-      const collapsed = sb.classList.toggle('collapsed');
-      q('#btn-toggle-sidebar').setAttribute('aria-expanded', String(!collapsed));
-    });
-
-    // 右侧主理侧边栏显隐切换并同步按钮文案
-    q('#btn-toggle-right-sidebar').addEventListener('click', () => {
-      const rs = q('#right-steward-sidebar');
-      const hidden = rs.classList.toggle('hidden');
-      const btn = q('#btn-toggle-right-sidebar');
-      btn.textContent = hidden ? '展开主理栏 ◧' : '主理侧边栏 ◨';
-      btn.setAttribute('aria-expanded', String(!hidden));
+    q('#wb-monitor').addEventListener('click', () => {
+      if (plannerLink?.historicalPlan()) { toast('历史计划仅支持查看依赖图，请先切回当前计划。'); return; }
+      currentTab = 'monitor';
+      switchModule('workbench', '排期监控');
     });
 
     q('#btn-focus-critical').addEventListener('click', () => {
       focusCritical = !focusCritical;
+      q('#btn-focus-critical').setAttribute('aria-pressed', String(focusCritical));
       const btn = q('#btn-focus-critical');
       btn.className = focusCritical
         ? 'px-2.5 py-1 rounded-md bg-indigo-600 text-white border border-indigo-600 text-[11px] font-semibold shadow-2xs transition'
@@ -4567,18 +5098,18 @@
       switchProjectCase(e.target.value === 'case_v1' ? 'studyroom' : 'lab');
     });
 
-    q('#filter-all').addEventListener('click', () => {
-      filterMode = 'all';
-      q('#filter-all').className = 'px-1.5 py-0.5 rounded text-[10px] bg-indigo-50 text-indigo-700 font-semibold';
-      q('#filter-异常').className = 'px-1.5 py-0.5 rounded text-[10px] hover:bg-slate-200/60 text-slate-600';
-      renderPhaseList();
+    q('#wb-task-search').addEventListener('compositionstart',()=>{
+      composingTaskScope=phaseListScope();
     });
-    q('#filter-异常').addEventListener('click', () => {
-      filterMode = 'active';
-      q('#filter-异常').className = 'px-1.5 py-0.5 rounded text-[10px] bg-indigo-50 text-indigo-700 font-semibold';
-      q('#filter-all').className = 'px-1.5 py-0.5 rounded text-[10px] hover:bg-slate-200/60 text-slate-600';
-      renderPhaseList();
+    q('#wb-task-search').addEventListener('compositionend',()=>{
+      if (composingTaskScope===phaseListScope()) updateTaskFilter();
+      composingTaskScope=null;
     });
+    q('#wb-task-search').addEventListener('input',event=>{
+      if (!event.isComposing && !composingTaskScope) updateTaskFilter();
+    });
+    q('#wb-task-status').addEventListener('change',()=>updateTaskFilter());
+    q('#wb-task-reset').addEventListener('click',()=>updateTaskFilter({clear:true}));
 
     q('#btn-auto-loop').addEventListener('click', () => {
       if (plannerLink?.isFullWorkspace) {
@@ -4636,34 +5167,81 @@
       renderAll();
     };
 
-    q('#btn-zoom-in').addEventListener('click', () => {
-      zoom = Math.min(1.5, +(zoom + 0.1).toFixed(2));
-      applyTransform();
-    });
-    q('#btn-zoom-out').addEventListener('click', () => {
-      zoom = Math.max(0.6, +(zoom - 0.1).toFixed(2));
-      applyTransform();
-    });
-    q('#btn-fit-graph').addEventListener('click', () => {
-      const vp = q('#graph-viewport');
-      const data = getActiveData();
-      if (!vp || !data.phases.length) return;
-      const minX = Math.min(...data.phases.map((p) => p.box.x));
-      const minY = Math.min(...data.phases.map((p) => p.box.y));
-      const maxX = Math.max(...data.phases.map((p) => p.box.x + p.box.w));
-      const maxY = Math.max(...data.phases.map((p) => p.box.y + p.box.h));
-      const bw = Math.max(200, maxX - minX);
-      const bh = Math.max(200, maxY - minY);
-      const rect = vp.getBoundingClientRect();
-      zoom = Math.max(0.55, Math.min(1.1, Number(Math.min((rect.width - 48) / bw, (rect.height - 96) / bh).toFixed(2))));
-      panX = Math.round((rect.width - bw * zoom) / 2 - minX * zoom);
-      panY = Math.round((rect.height - bh * zoom) / 2 - minY * zoom);
-      applyTransform();
-    });
-
+    // Keep zoom anchored to the point being read. Resizes and real layout
+    // changes reframe the graph; status polling and selection alone do not.
     const viewport = q('#graph-viewport');
+    let framingKey = '', graphOverview = false;
+    function graphInsets(height) {
+      return {top:Math.min(57,height*.23), bottom:Math.min(q('#graph-reader').offsetHeight + 24, height*.45)};
+    }
+    function fitGraph(data, force = false) {
+      if (!data.phases.length || !viewport.clientWidth || !viewport.clientHeight) return;
+      const {clientWidth: width, clientHeight: height} = viewport;
+      const boxes = data.phases.map(phase => phase.box);
+      const {top,bottom} = graphInsets(height);
+      const key = JSON.stringify([phaseListScope(),width,height,boxes,graphOverview]);
+      if (!force && key === framingKey) return;
+      framingKey = key;
+      const x = Math.min(...boxes.map(b => b.x));
+      const y = Math.min(...boxes.map(b => b.y));
+      const w = Math.max(...boxes.map(b => b.x + b.w)) - x;
+      const h = Math.max(...boxes.map(b => b.y + b.h)) - y;
+      const scale = Math.min((width - 32) / Math.max(1, w), (height - top - bottom) / Math.max(1, h));
+      zoom = Math.max(graphOverview ? .15 : 1, Math.min(1.25, Math.floor(scale * 100) / 100));
+      const selected = data.phases.flatMap(phase=>phase.tasks).find(t=>t.id===selectedTaskId);
+      function anchor(start, available, min, size, center) {
+        if (size * zoom <= available || graphOverview) return start + (available - size*zoom)/2 - min*zoom;
+        return start + Math.max(available-(min+size)*zoom,Math.min(-min*zoom,available/2-center*zoom));
+      }
+      panX = Math.round(anchor(12,width-24,x,w,selected ? selected.x+98 : x));
+      panY = Math.round(anchor(top,height-top-bottom,y,h,selected ? selected.y+33 : y));
+      q('#graph-reader-mode').textContent = graphOverview ? '放大阅读' : '查看全图';
+      applyTransform();
+    }
+    function zoomAround(next, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
+      const scale = Math.max(.15, Math.min(2, +next.toFixed(2)));
+      panX = x - (x - panX) * scale / zoom;
+      panY = y - (y - panY) * scale / zoom;
+      zoom = scale;
+      if (graphOverview) {
+        graphOverview = false;
+        q('#graph-reader-mode').textContent = '查看全图';
+      }
+      applyTransform();
+    }
+    q('#btn-zoom-in').addEventListener('click', () => zoomAround(zoom + .1));
+    q('#btn-zoom-out').addEventListener('click', () => zoomAround(zoom - .1));
+    function setGraphOverview(overview) {
+      graphOverview = overview;
+      fitGraph(getActiveData(),true);
+    }
+    q('#btn-fit-graph').addEventListener('click', () => setGraphOverview(true));
+    q('#graph-reader-mode').addEventListener('click', () => setGraphOverview(!graphOverview));
+    for (const [id,offset] of [['prev',-1],['next',1]]) {
+      const button = q('#graph-reader-'+id);
+      button.addEventListener('click',()=>{
+        const tasks = getActiveData().phases.flatMap(phase=>phase.tasks);
+        const current = tasks.findIndex(t=>t.id===selectedTaskId);
+        if (current < 0 || !tasks[current+offset]) return;
+        selectedTaskId = graphFocusId = tasks[current+offset].id;
+        renderAll();
+        if (button.disabled) q('#graph-reader-'+(offset===1?'prev':'next')).focus({preventScroll:true});
+      });
+    }
+    let resizeFrame;
+    new ResizeObserver(() => {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => {
+        if (activeModule === 'workbench' && currentTab === 'graph' && viewport.clientWidth &&
+            document.body.dataset.wbWaiting!=='true' && !plannerLink?.workbenchWaiting()) renderTwinGraph();
+      });
+    }).observe(viewport);
     viewport.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.graph-node')) return;
+      if (graphOverview) {
+        graphOverview = false;
+        q('#graph-reader-mode').textContent = '查看全图';
+      }
       isPanning = true;
       panStartX = e.clientX - panX;
       panStartY = e.clientY - panY;
@@ -4680,8 +5258,8 @@
     viewport.addEventListener('pointercancel', endPan);
     viewport.addEventListener('wheel', (e) => {
       e.preventDefault();
-      zoom = Math.max(0.55, Math.min(1.6, +(zoom + (e.deltaY < 0 ? 0.08 : -0.08)).toFixed(2)));
-      applyTransform();
+      const rect = viewport.getBoundingClientRect();
+      zoomAround(zoom + (e.deltaY < 0 ? .08 : -.08), e.clientX - rect.left, e.clientY - rect.top);
     }, { passive: false });
 
     q('#btn-changelog').addEventListener('click', () => {
@@ -4714,7 +5292,6 @@
     window.openRaceReview = () => switchModule('review-synthesis', '评审与方案整合');
     window.returnToRace = () => switchModule('intake-race', '需求快照与赛马出案');
 
-    const localSimulation = new URLSearchParams(location.search).get('mode') === 'mock';
     q('#info-modal').addEventListener('click', event => {
       if (event.target === event.currentTarget) event.currentTarget.close();
     });
@@ -4753,12 +5330,7 @@
     });
 
     function bootLocalBridges(routeOnReady = true) {
-      if (localSimulation || bridgesStarted) return;
-      const proto = window.location.protocol;
-      const host = window.location.hostname;
-      if ((proto !== 'http:' && proto !== 'https:') || (host !== 'localhost' && host !== '127.0.0.1' && !host.startsWith('192.168.') && !host.startsWith('10.'))) {
-        return;
-      }
+      if (!localBridgePage || bridgesStarted) return;
       bridgesStarted = true;
       const stylesheet = document.createElement('link');
       stylesheet.rel = 'stylesheet';
@@ -4779,11 +5351,17 @@
                   currentTab = 'details';
                   switchModule('workbench', '开发流程工作台');
                 } });
-              if (routeOnReady && activeModule !== 'cli') {
-                plannerLink.open(new URLSearchParams(location.search).has('configure') ? 'model-router' : 'steward');
+              if (plannerLink) {
+                bridgeState = '';
+                if (routeOnReady && activeModule !== 'cli') {
+                  plannerLink.open(new URLSearchParams(location.search).has('configure') ? 'model-router' : 'steward');
+                } else if (activeModule === 'workbench') renderAll();
+                return;
               }
             }
-          } catch (_) {}
+          } catch (_) { plannerLink = null; }
+          bridgeState = 'unavailable';
+          if (activeModule === 'workbench') renderAll();
           return;
         }
         const s = document.createElement('script');

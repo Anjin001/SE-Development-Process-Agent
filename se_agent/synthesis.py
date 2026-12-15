@@ -320,7 +320,7 @@ def evaluate_draft(requirement, draft, *, agent=mock_agent, progress=None):
                          last_error.path, last_error.code) from last_error
 
 
-def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False):
+def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False, cli_review_guidance=None):
     """Return content only; the calling service owns identity and confirmation."""
     validate_handoff(requirement, drafts)
     group_ids = {d["id"] for d in drafts}
@@ -336,6 +336,8 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
     context = {"requirement": requirement, "drafts": drafts, "evaluations": evaluations, "selection": selection}
     if planning_notes is not None:
         context["poker_suggestions"] = planning_notes
+    if cli_review_guidance is not None:
+        context["internal_cli_review_guidance"] = cli_review_guidance
     if recover_invalid and project_profile(requirement) == "desktop" and not profile_support_issue(requirement):
         context["desktop_runtime"] = "内置桌面实现、窗口探针和打包均使用 Tkinter。对未指定框架的需求采用 Tkinter。"
     source = "mock" if agent is mock_agent else "model"

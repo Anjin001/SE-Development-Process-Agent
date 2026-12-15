@@ -2,14 +2,14 @@
   "tiers": {
     "low_cost": {
       "provider": "openai_compatible",
-      "model": "deepseek-v4.1-flash",
+      "model": "deepseek-v4.1-flash-1017",
       "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "api_key_env": "SE_AGENT_API_KEY",
       "max_output_tokens": 2048
     },
     "high_capability": {
       "provider": "openai_compatible",
-      "model": "deepseek-v4.1-flash",
+      "model": "deepseek-v4.1-flash-1017",
       "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "api_key_env": "SE_AGENT_API_KEY",
       "max_output_tokens": 4096

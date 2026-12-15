@@ -1,10 +1,12 @@
 import json
 from io import BytesIO
+import tempfile
+from pathlib import Path
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from se_agent.agent_client import AgentError, ChatAgent
@@ -20,7 +22,7 @@ class ModelSettingsTest(unittest.TestCase):
             def do_POST(self):
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 calls.append((self.path, self.headers.get("Authorization"), data["model"]))
-                reply = {"choices": [{"message": {"content": '{"question":"ok"}'}}]}
+                reply = {"choices": [{"message": {"content": '{"ok":true}'}}]}
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(reply).encode())
@@ -66,6 +68,14 @@ class ModelSettingsTest(unittest.TestCase):
                                          ("/v1/chat/completions", f"Bearer {secret}", "low")])
                 kept = request(path, dict(settings, action="save", api_key=""))
                 self.assertTrue(kept["key_set"])
+                with patch("se_agent.workbench.local_model_settings.save", side_effect=PermissionError("private-path")):
+                    with self.assertRaises(HTTPError) as failed:
+                        request(path, dict(settings, action="save", discussion_model="other"))
+                    with failed.exception as failure:
+                        error = json.load(failure)["error"]
+                    self.assertEqual(error["details"]["failure_code"], "MODEL_SETTINGS_STORAGE_UNAVAILABLE")
+                    self.assertNotIn("private-path", error["message"])
+                    self.assertEqual(request(path), kept)
                 self.assertEqual(request(path, {"action": "restore"}), startup)
             finally:
                 for server in (app, provider):
@@ -75,6 +85,42 @@ class ModelSettingsTest(unittest.TestCase):
                 app.workspace.dispatch.close()
                 app.workspace.database.close()
 
+
+    def test_saved_key_and_tiers_survive_server_restart(self):
+        with tempfile.TemporaryDirectory() as tmp, patch(
+                "se_agent.workbench.local_model_settings.settings_path", return_value=Path(tmp)/"profile"):
+            db = str(Path(tmp)/"workspace.db")
+            for cycle in range(3):
+                with make_server(0, db, worker=Worker(mode="mock")) as app:
+                    thread = threading.Thread(target=app.serve_forever, daemon=True)
+                    thread.start()
+                    base = f"http://127.0.0.1:{app.server_port}"
+                    def request(body=None):
+                        data = json.dumps(body).encode() if body else None
+                        req = Request(base+"/workspace/model-settings", data=data,
+                                      headers={"Origin":base,"Content-Type":"application/json"})
+                        with urlopen(req, timeout=5) as res:
+                            return json.load(res)
+                    try:
+                        if cycle == 0:
+                            initial = request()
+                            request(dict(action="save", base_url="https://example.invalid/v1",
+                                discussion_model="discuss", api_key="restart-fixture",
+                                low_cost_model="simple", high_capability_model="expert"))
+                        elif cycle == 1:
+                            restored = request()
+                            self.assertTrue(restored["key_set"])
+                            self.assertEqual(app.agent.api_key,"restart-fixture")
+                            self.assertEqual([restored[k] for k in ("discussion_model","low_cost_model",
+                                "high_capability_model")], ["discuss","simple","expert"])
+                            request({"action":"restore"})
+                        else:
+                            self.assertEqual(request(),initial)
+                    finally:
+                        app.shutdown()
+                        thread.join()
+                        app.workspace.dispatch.close()
+                        app.workspace.database.close()
 
     def test_model_failures_show_stage_and_safe_reason(self):
         agent = ChatAgent("http://example.invalid/v1", "demo", "private-key")
@@ -88,6 +134,12 @@ class ModelSettingsTest(unittest.TestCase):
         with patch("se_agent.agent_client.urlopen", side_effect=TimeoutError("private-url")):
             with self.assertRaisesRegex(AgentError, r"独立构思.*超时"):
                 agent("idea", {})
+        with patch("se_agent.agent_client.urlopen",
+                   side_effect=URLError(PermissionError(13, "private-permission"))) as denied:
+            with self.assertRaisesRegex(AgentError, r"API 请求.*限制|API 请求.*受限") as caught:
+                agent("connection_probe", {})
+            self.assertEqual(denied.call_count, 1)
+            self.assertNotIn("private-permission", str(caught.exception))
         malformed = {"choices": [{"message": {"content": "private-non-json"}}]}
         with patch("se_agent.agent_client.urlopen",
                    return_value=BytesIO(json.dumps(malformed).encode())):

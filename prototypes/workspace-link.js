@@ -1,13 +1,12 @@
 /* Bind the QLM interface to the combined workspace services. */
 window.createWorkspaceLink = function (hooks) {
   const { q, el, open, action, toast, getPlan, accept, setSpecification,
-    clearPlan, isDirty, renderGantt, download, showTask } = hooks;
-  const dedicated = q('#module-dedicated-view');
+    clearPlan, isDirty, renderGantt, stewardViews, download, showTask, editTask, showPlanVersion } = hooks;
   const nav = q('#left-sidebar nav');
   const stageBounds = {
-    'intake-race':[0,1], 'review-synthesis':[2,5], 'task-planner':[6,7], workbench:[8,9],
+    'intake-race':[0,1], 'review-synthesis':[2,6], 'task-planner':[7,7], workbench:[8,10],
   };
-  const stages = ['groups','race','evaluate','merge','decisions','confirm','plan','start','develop','delivery'];
+  const stages = ['groups','race','evaluate','merge','discussion','decisions','confirm','plan','start','develop','delivery'];
   const stageBadges = new Map(Object.keys(stageBounds).map(key=>{
     const navItem=q('.nav-item[data-module="'+key+'"]');
     const badge=el('span',null,'sb-hide-on-collapse text-[10px] shrink-0');
@@ -26,6 +25,11 @@ window.createWorkspaceLink = function (hooks) {
   picker.style.display = '';
   picker.setAttribute('aria-label', '当前项目');
   oldPicker.replaceWith(picker);
+  const originalVersion = q('#select-engine');
+  const versionPicker = originalVersion.cloneNode(false);
+  versionPicker.style.display = '';
+  versionPicker.disabled = true;
+  originalVersion.replaceWith(versionPicker);
   const state = {
     module: 'steward', config: null, project: null, run: null, runPlan: null, reviewTab: 'handoff',
     spec: null, dirty: false, selection: 'merge', inspection: null, pending: false, error: '',
@@ -33,26 +37,34 @@ window.createWorkspaceLink = function (hooks) {
     version: 1, frozen: null, groups: [], extraPrompt: '', paused: false, queue: false,
     simulateFailure: false, selectedTask: null, edits: new Map(), feedback: '', feedbackGroup: '',
     target: null, runQuestions: [], activity: null, eventTrail: [], statusError: '',
-    memory: null, domain: '', terms: '', projects: [], memoryDraft: {},
+    projects: [],
     followSteward: true, selectedJobId: null, syncedJob: '', syncInFlight: null, syncError: '',
   };
+  const specDrafts = new Map();
   let epoch = 0;
   let polling = false;
-  const statusBar = el('div', null, 'px-5 py-2 bg-indigo-50 border-b border-indigo-100 text-xs shrink-0');
+  const statusBar = el('div', null, 'p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs');
   statusBar.id = 'workspace-live-status';
-  q('#active-badge').parentElement.parentElement.after(statusBar);
-  const targetButton = action('产物位置', () => showTarget());
+  const targetButton = action('代码仓库与交付位置', () => showTarget());
   const helpButton = action('使用答疑 AI', () => showHelp());
-  q('#active-badge').before(targetButton, helpButton);
   const steward = window.createStewardLink?.({
-    q,el,action,get,post,open,modelMode:()=>state.config?.discussion_mode,limits:()=>state.config?.limits,
-    existingProject:()=>state.project,
-    onJobChange:handleJobChange,
+    q,el,action,get,post,open,dialog,modelMode:()=>state.config?.discussion_mode,executionBackend:()=>state.config?.execution_backend,limits:()=>state.config?.limits,
+    existingProject:()=>state.project, views:stewardViews,
+    visibleConfirmation:(gate, projectId)=>{
+      if(state.project?.id!==projectId || state.syncInFlight) return {};
+      const artifact=gate==='spec'?state.spec:(state.viewedPlan || getPlan())?.plan;
+      return artifact?{gate,project_id:projectId,id:artifact.id,version:artifact.version}:{};
+    },
+    openDocument:()=>{state.reviewTab='spec';open('review-synthesis');},
+    editSpec:showSpecDraft,
+    openLocations:showTarget, openTaskThread:showTaskThread,
+    onJobChange:handleJobChange, notify:toast, startNew:()=>{picker.value='';picker.onchange();},
     canContinue:()=>!(state.dirty || isDirty()),
-    openProject: id=>{
+    openProject: (id, taskId)=>{
       if(state.dirty || isDirty()){toast('请先保存当前编辑。');return;}
       state.followSteward=true;
       open(steward.current()?.run_id?'workbench':'task-planner');
+      if(taskId) inspect(taskId);
     },
   });
   const split = value => value.split(/[,，、\s]+/).filter(Boolean);
@@ -123,7 +135,8 @@ window.createWorkspaceLink = function (hooks) {
   function refresh() { open(state.module); }
   function linkedJob() { return state.followSteward ? steward?.current() : null; }
   function jobKey(job) {
-    return [job.id,job.project_id,job.stage,job.status,job.gate,job.run_id].join(':');
+    return [job.id,job.project_id,job.stage,job.status,job.gate,job.run_id,
+      job.confirmation?.id,job.confirmation?.version].join(':');
   }
   function handleJobChange() {
     const selected=steward?.current();
@@ -133,6 +146,7 @@ window.createWorkspaceLink = function (hooks) {
       state.selectedJobId=null;state.syncedJob='';
     }
     updateStageBadges();
+    updateWorkflowControls();
     const job=linkedJob();
     if(job?.project_id && !state.dirty && !isDirty()) syncLinkedProject(job);
     if(job && state.module!=='steward' && stageBounds[state.module] && !state.dirty && !isDirty()) refresh();
@@ -162,7 +176,7 @@ window.createWorkspaceLink = function (hooks) {
       if(loaded)state.syncedJob=key;
     }).catch(()=>{if(current())state.syncError=key;}).finally(()=>{
       state.syncInFlight=null;
-      if(linkedJob()?.id===job.id && !state.dirty && !isDirty() && !state.pending) refresh();
+      if(linkedJob() && !state.dirty && !isDirty() && !state.pending) refresh();
     });
   }
   function clearStageError() {state.syncError='';refresh();}
@@ -190,24 +204,28 @@ window.createWorkspaceLink = function (hooks) {
     if(permission(module)) {
       controls.push(text(module==='review-synthesis'?'可编辑方案，保存后主理人会使用新版本。':
         module==='task-planner'?(job.run_id?'可保存新的计划版本；已启动的运行继续使用原计划。':
-          '可编辑任务、依赖和估时；保存后主理人将使用最新计划。'):'暂停期间可审阅或修订待审核产物。'));
+          state.target?.repo?'可编辑任务、依赖和估时。主理人会在开工前复审你保存的版本，修复后会请你确认新版。':
+            '可编辑任务、依赖和估时。保存后主理人将使用最新计划。'):'暂停期间可审阅或修订待审核产物。'));
     } else if(module!=='intake-race'){
       controls.push(text('此处可查看结果。需要修改时，可以回主理人对话提出要求，或在相应确认点手动编辑。'));
     }
     const actions=[];
     if(job.status==='running'){
       const phase=stages.indexOf(job.stage);
-      if(module==='review-synthesis' && phase<=5 && !job.settings.gates.includes('spec'))
+      if(module==='review-synthesis' && phase<=6 && !job.settings.gates.includes('spec'))
         actions.push(action('在方案确认前暂停让我编辑',()=>steward.enableGate('spec'),true));
       if(module==='task-planner' && phase<=7 && !job.settings.gates.includes('plan'))
         actions.push(action('在开工前暂停让我编辑',()=>steward.enableGate('plan'),true));
       actions.push(action('暂停主理人',()=>steward.control('pause')));
     }
-    if(job.status==='paused' || job.status==='gate')
-      actions.push(action('交回主理人继续',()=>{
+    if(job.status==='paused' || job.status==='gate'){
+      const ref=job.confirmation;
+      const confirmLabel=ref?'确认'+(ref.gate==='spec'?'方案':'工作流')+' v'+ref.version:'交回主理人继续';
+      actions.push(action(missingDecisions(job)?'处理待决定议题':jobCommand(job)==='answer'?'回答方案问题':confirmLabel,()=>{
         if(state.dirty || isDirty()){toast('请先保存手动修改。');return;}
-        steward.control('continue');
+        toggleLoop();
       },true));
+    }
     actions.push(action('返回主理人对话',()=>open('steward')));
     controls.push(line(...actions));
     return controls;
@@ -220,6 +238,15 @@ window.createWorkspaceLink = function (hooks) {
     if(module==='workbench' && !getPlan())return true;
     return false;
   }
+  function appendWaitingControls(parent, module) {
+    const job = linkedJob();
+    const failed = job?.project_id && state.syncError === jobKey(job);
+    parent.append(text(failed ? '暂时读不到当前项目。' :
+      module !== 'review-synthesis' ? '任务计划生成后会显示在这里。' : '等待赛马草案交接。'));
+    if (job) parent.append(...stageActions(module));
+    if (failed) parent.append(action('重新读取项目', clearStageError));
+  }
+
   async function operate(callback) {
     if (state.pending) return;
     state.pending = true; state.error = ''; refresh();
@@ -263,6 +290,9 @@ window.createWorkspaceLink = function (hooks) {
     state.run = data.run; state.target = data.target || null;
     state.selectedTask = null; state.runQuestions = []; state.eventTrail = []; state.statusError = ''; state.activity = null;
     state.runPlan = runPlan;
+    state.modelBudget = data.model_budget;
+    state.planVersions = data.plan_versions || [];
+    state.viewedPlan = null;
     state.markdown = data.review.requirement.markdown;
     state.version = data.review.requirement.version;
     state.frozen = data.review.requirement;
@@ -274,7 +304,7 @@ window.createWorkspaceLink = function (hooks) {
       const option=el('option',data.review.requirement.items[0].title+' · '+projectId.slice(0,6));
       option.value=projectId;picker.append(option);
     }
-    picker.value = projectId; state.memory = null;
+    picker.value = projectId;
     if (state.run) await readRunDetails(state.run);
     return true;
   }
@@ -292,7 +322,8 @@ window.createWorkspaceLink = function (hooks) {
   }
   function showModelMode() {
     const badge = q('#planner-model-mode');
-    badge.textContent = state.config?.discussion_mode === 'model' ? '真实使用 · 模型已配置' : '工作台 · 配置 API';
+    const backend = steward?.current()?.execution_backend || state.config?.execution_backend;
+    badge.textContent = backend === 'codebuddy' ? '主流程 · CodeBuddy CLI' : state.config?.discussion_mode === 'model' ? '真实使用 · 模型已配置' : '工作台 · 配置 API';
   }
   picker.onchange = () => {
     const id = picker.value;
@@ -301,15 +332,16 @@ window.createWorkspaceLink = function (hooks) {
     }
     operate(async () => {
       if (id) {
-        state.followSteward = !steward?.current()?.project_id || steward.current().project_id===id;
+        if(steward && steward.current()?.project_id!==id)await steward.selectProject(id);
+        state.followSteward=true;
         state.syncedJob='';state.syncError='';
         await load(id);
         if(state.module!=='steward') state.module = state.run ? 'workbench' : getPlan() ? 'task-planner' : 'review-synthesis';
       }
       else {
         state.followSteward=true;state.syncedJob='';state.syncError='';
-        epoch++; state.project = state.run = state.runPlan = state.spec = state.frozen = null;
-        state.memory = null; state.version = 1; state.target = null;
+        epoch++; state.project = state.viewedPlan = state.run = state.runPlan = state.spec = state.frozen = null;
+        state.version = 1; state.target = null;
         state.runQuestions = []; state.eventTrail = []; state.selectedTask = null; state.activity = null;
         state.groups.forEach(group => { group.status = 'idle'; group.result = null; });
         clearPlan(); setSpecification(null); state.module = steward ? 'steward' : 'intake-race';
@@ -358,255 +390,257 @@ window.createWorkspaceLink = function (hooks) {
     }
     await updateProjects(); state.reviewTab = 'handoff'; state.module = 'review-synthesis';
   }
-  function renderIntake(wrap) {
-    const requirement = card('需求录入与快照版本控制');
-    const input = field(requirement, '需求 Markdown', state.markdown, value => { state.markdown = value; }, true);
-    input.rows = 8; input.disabled = !!state.frozen || state.pending;
-    if (!state.frozen) {
-      const hint = text('标题只用于分节。请在标题下写至少一条具体需求，例如「- 用户可以发布图文笔记。」');
-      hint.id = 'requirement-markdown-hint';
-      input.setAttribute('aria-describedby', hint.id);
-      requirement.append(hint);
+  function intakePage() {
+    const job = linkedJob();
+    if (job) {
+      const project = state.project?.id === job.project_id ? state.project : null;
+      const drafts = new Map((project?.drafts || []).map(draft => [draft.id, draft]));
+      return {
+        busy: true, managed: true, complete: job.groups.length >= 2 && job.groups.every(group => group.finished),
+        locked: true, markdown: job.markdown, version: project?.requirement.version || job.phase,
+        dispatchPaused: job.status === 'paused', simulateBFailure: false,
+        items: (project?.requirement.items || []).map(item => ({
+          id: item.id, text: item.text, line: item.source.start_line,
+        })),
+        groups: job.groups.map(group => ({
+          id: group.id, prompt: group.prompt, status: group.status, defaultGroup: true,
+          draftTitle: drafts.get(group.id)?.title || group.id + ' 组方案草案',
+          summary: drafts.get(group.id)?.summary || group.step,
+        })),
+        appendControls: parent => parent.append(...stageActions('intake-race')),
+      };
     }
-    const running = state.groups.some(group => group.status === 'running');
-    const confirm = action('确认需求快照', () => operate(async () => {
-      state.frozen = await tracked('检查需求正文并锁定快照', '/preview/snapshot', { markdown: state.markdown, version: state.version });
-      q('#sidebar-req-ver').textContent = state.frozen.id + '@v' + state.version;
-    }), true);
-    confirm.disabled = !!state.frozen || state.pending;
-    const edit = action('编辑并创建新版本', () => {
-      epoch++; state.version++; state.frozen = null;
-      for (const group of state.groups) { group.status = 'idle'; group.result = null; group.error = ''; }
-      refresh();
-    });
-    edit.disabled = !state.frozen || running;
-    requirement.append(line(confirm, edit));
-    if (state.frozen) {
-      requirement.append(text('已锁定 ' + state.frozen.id + '@v' + state.version));
-      const items = el('div', null, 'grid grid-cols-1 md:grid-cols-2 gap-2');
-      for (const item of state.frozen.items) {
-        const row = el('div', null, 'p-3 rounded-lg border border-slate-200 bg-slate-50');
-        row.append(el('strong', item.id + ' · ' + item.title, 'text-xs text-indigo-700'));
-        row.append(text('来源 L' + item.source.start_line + '—L' + item.source.end_line)); items.append(row);
-      }
-      requirement.append(items);
-    }
-    wrap.append(requirement);
-    const groups = card('赛马出案 · 分组与提示词配置');
-    const add = action('＋ 添加讨论组', () => {
-      const id = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find(id => !state.groups.some(group => group.id === id));
-      if (!id) return;
-      state.groups.push({ id, prompt: state.extraPrompt, status: 'idle' }); refresh();
-    });
-    add.disabled = running || state.pending;
-    const run = action('启动赛马生成草案', () => race(), true);
-    run.disabled = !state.frozen || running || state.paused || state.pending;
-    groups.append(line(add, run));
-    const toggle = el('label', null, 'flex gap-2 items-center text-xs text-slate-600');
-    const fail = el('input'); fail.type = 'checkbox'; fail.checked = state.simulateFailure;
-    fail.onchange = () => { state.simulateFailure = fail.checked; };
-    toggle.append(fail, el('span', '模拟 B 组首次中断')); groups.append(toggle);
-    const grid = el('div', null, 'grid grid-cols-1 md:grid-cols-2 gap-3.5');
-    const labels = { idle: '待派发', running: '生成中', done: '已提交', failed: '失败' };
-    const all = state.groups.length >= 2 && state.groups.every(group => group.status === 'done');
-    for (const group of state.groups) {
-      const box = el('article', null, 'p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2');
-      box.append(el('strong', group.id + ' 组 · ' + labels[group.status], 'text-xs text-slate-800'));
-      const errorNotice = group.error ? text(group.error, 'text-xs text-red-700') : null;
-      const prompt = field(box, group.id + ' 组系统提示词', group.prompt, value => {
-        group.prompt = value; group.status = 'idle'; group.result = null;
-        if (errorNotice) errorNotice.hidden = true;
-        group.error = '';
-        q('#native-race-handoff')?.setAttribute('disabled', '');
-      }, true);
-      prompt.disabled = running || state.pending;
-      if (errorNotice) box.append(errorNotice);
-      if (group.status === 'done' && !all) {
-        box.append(text('本组草案已保留，等待其他组提交后一起公开。'));
-      }
-      const rerun = action(group.status === 'failed' ? '重试 ' + group.id + ' 组' : '单独运行 ' + group.id + ' 组', () => runGroup(group));
-      rerun.disabled = !state.frozen || running || state.paused || state.pending; box.append(rerun);
-      if (state.groups.length > 2) {
-        const remove = action('移除 ' + group.id + ' 组', () => { state.groups = state.groups.filter(other => other !== group); refresh(); });
-        remove.disabled = running || state.pending; box.append(remove);
-      }
-      if (all) {
-        const draft = group.result.draft;
-        box.append(el('h3', draft.title, 'font-semibold text-sm text-indigo-700'), text(draft.summary));
-        for (const claim of draft.claims) box.append(text(claim.id + ' · ' + claim.requirement_ids.join(', ') + ' · ' + claim.text));
-        const audit = el('details', null, 'text-xs text-slate-600');
-        audit.append(el('summary', '查看组内讨论记录'));
-        for (const idea of group.result.ideas) audit.append(text(idea.role + ' · ' + idea.proposal + ' ' + idea.risk));
-        audit.append(text(group.result.challenge || '已从历史项目恢复草案。')); box.append(audit);
-      }
-      grid.append(box);
-    }
-    groups.append(grid);
-    if (state.groups.some(g => g.status === 'failed')) {
-      groups.append(text('先重试失败组。已提交的组无需重跑。'));
-    }
-    if (all) {
-      const handoffButton = action('进入评审与整合 →', () => operate(handoff), true);
-      handoffButton.id = 'native-race-handoff';
-      groups.append(handoffButton);
-    }
-    wrap.append(groups);
+    const busy = state.pending || state.groups.some(group => group.status === 'running');
+    const complete = state.groups.length >= 2 && state.groups.every(group => group.status === 'done');
+    return {
+      busy, complete, locked: Boolean(state.frozen), markdown: state.markdown,
+      version: state.version, dispatchPaused: state.paused, simulateBFailure: state.simulateFailure,
+      items: (state.frozen?.items || []).map(item => ({
+        id: item.id, text: item.text, line: item.source.start_line,
+      })),
+      groups: state.groups.map(group => ({
+        ...group, defaultGroup: ['A', 'B'].includes(group.id),
+        draftTitle: complete ? group.result.draft.title : group.id + ' 组方案草案',
+        summary: complete ? group.result.draft.summary : group.error ||
+          (group.status === 'done' ? '本组已提交，等待其他组完成。' : ''),
+      })),
+      input: value => { state.markdown = value; },
+      freeze: () => operate(async () => {
+        state.frozen = await tracked('检查需求正文并锁定快照', '/preview/snapshot', {
+          markdown: state.markdown, version: state.version,
+        });
+        q('#sidebar-req-ver').textContent = state.frozen.id + '@v' + state.version;
+      }),
+      unlock() {
+        epoch++; state.version++; state.frozen = null;
+        for (const group of state.groups) Object.assign(group, {status:'idle', result:null, error:''});
+        refresh();
+      },
+      add() {
+        const id = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(key => !state.groups.some(group => group.id === key));
+        if (!id) return;
+        state.groups.push({id, prompt:state.extraPrompt, status:'idle'});
+        refresh();
+      },
+      remove(id) { state.groups = state.groups.filter(group => group.id !== id); refresh(); },
+      prompt(id, value) {
+        const group = state.groups.find(row => row.id === id);
+        Object.assign(group, {prompt:value, status:'idle', result:null, error:''});
+      },
+      fail: value => { state.simulateFailure = value; },
+      race, retry: id => runGroup(state.groups.find(group => group.id === id)),
+      handoff: () => operate(handoff),
+    };
   }
-  function reviewButton(title, callback, primary = false, clean = false) {
-    const button = action(title, () => operate(callback), primary);
-    button.disabled = state.pending || (clean && state.dirty) || (linkedJob() && !permission('review-synthesis'));
-    if (clean) button.dataset.requiresCleanSpec = '';
-    return button;
+
+  const discussionAnswers=new Map();
+  function discussionCheckpoint(job){
+    return job?.stage==='discussion' && job.gate==='discussion' && job.status==='gate' &&
+      job.discussion && !job.discussion.active;
   }
-  function renderReview(wrap) {
-    if (!state.project) {
-      const empty = card('评审与方案整合');
-      empty.append(text('先完成至少两个小组的赛马出案。'), action('返回需求与赛马', () => open('intake-race')));
-      wrap.append(empty); return;
-    }
-    const project = state.project;
-    const job=linkedJob();
-    const canEdit=permission('review-synthesis');
-    if (!job && (!project.specification || project.specification.status !== 'confirmed')) {
-      const shortcut = card('主理人整合方案');
-      shortcut.append(text('自动组织独立评审、融合各组可取的做法，再把需要你确认的方案交给你。'));
-      if (!state.spec) shortcut.append(reviewButton('主理人整合方案', async () => {
-        if (!state.project.evaluations.length) await reviewAction('evaluate');
-        await reviewAction('propose', { selection: 'merge', expected_version: state.project.latest_version });
-      }, true, true));
-      wrap.append(shortcut);
-    }
-    const tabs = card();
-    tabs.append(line(...[['handoff', '交接材料'], ['eval', '独立评价'], ['spec', '方案与决策'], ['history', '历史版本']]
-      .map(([key, label]) => action(label, () => { state.reviewTab = key; refresh(); }, state.reviewTab === key))));
-    wrap.append(tabs);
-    if (state.reviewTab === 'handoff') {
-      const materials = card('同版本需求与参赛草案');
-      materials.append(text(project.requirement.id + '@v' + project.requirement.version + ' · 第 ' + project.round + ' 轮'));
-      materials.append(el('pre', JSON.stringify({requirement:project.requirement,drafts:project.drafts},null,2),
-        'p-4 bg-slate-900 text-emerald-300 mono text-xs rounded-xl overflow-auto max-h-96'));
-      materials.append(reviewButton('生成独立评价', () => reviewAction('evaluate'), true)); wrap.append(materials);
-    } else if (state.reviewTab === 'eval') {
-      if (!project.evaluations.length) wrap.append(reviewButton('生成独立评价', () => reviewAction('evaluate'), true));
-      for (const evaluation of project.evaluations) {
-        const box = card(evaluation.draft_id + ' 组独立评价');
-        const scores = el('div', null, 'grid grid-cols-3 gap-3');
-        for (const criterion of evaluation.criteria) {
-          const item = el('div', null, 'rounded-lg p-3 border border-slate-200 bg-slate-50');
-          item.append(el('strong', ({value:'用户价值',feasibility:'技术可行性',cost:'成本友好度'})[criterion.criterion] +
-            ' · ' + criterion.score + '/5', 'text-xs text-indigo-700'));
-          item.append(text(criterion.reason), text('依据 ' + criterion.claim_ids.join(', '), 'text-xs mono text-slate-500'));
-          scores.append(item);
+  function missingDecisions(job){
+    return discussionCheckpoint(job) && job.discussion.rounds.length>=job.settings.discussion_rounds &&
+      job.discussion.topics.some(topic=>!topic.resolved);
+  }
+  function discussionReview(job){
+    const data=job.discussion;
+    const pending=data.topics.filter(topic=>!topic.resolved);
+    return {
+      waiting:true,busy:state.pending,managed:true,subStep:'spec',
+      tab(key){state.reviewTab=key;refresh();},
+      appendControls(parent){
+        parent.append(el('h2',pending.length?'本轮还有 '+pending.length+' 项待决定':'本轮议题已全部确定','font-semibold text-base'));
+        if(state.error)parent.append(text(state.error,'text-red-700'));
+        for(const topic of pending){
+          const box=card(topic.id+' · '+topic.question);
+          const key=JSON.stringify([job.id,topic.id]);
+          const answer=field(box,'你的决定',discussionAnswers.get(key) || '',value=>discussionAnswers.set(key,value),true);
+          answer.maxLength=1500;
+          const apply=action('确认这项决定',()=>operate(async()=>{
+            const value=answer.value.trim();
+            if(!value)throw new Error('请填写你希望采用的做法。');
+            await steward.submitDiscussion(job.id,{action:'resolve',topic_id:topic.id,text:value,
+              reason:'负责人在评审页确认本轮做法',expected_revision:data.revision});
+            discussionAnswers.delete(key);
+            await load(job.project_id,()=>linkedJob()?.id===job.id);
+            toast(topic.id+' 已写入方案。');
+          }),true);
+          apply.disabled=state.pending;box.append(apply);parent.append(box);
         }
-        box.append(scores); wrap.append(box);
+        if(!missingDecisions(job)){
+          const advance=action(pending.length?'继续讨论':'继续当前流程',()=>steward.control('continue'),true);
+          advance.disabled=state.pending;parent.append(advance);
+        }
+        const decided=data.topics.filter(topic=>topic.resolved);
+        if(decided.length){
+          const list=el('details');list.append(el('summary','查看已确定的 '+decided.length+' 项'));
+          for(const topic of decided)list.append(text(topic.id+' · '+topic.question),text(topic.resolved.text));
+          parent.append(list);
+        }
       }
-    } else if (state.reviewTab === 'history') {
-      const versions = card('方案历史版本');
-      for (const version of [...project.versions].reverse()) {
-        const row = el('details', null, 'p-3 border border-slate-200 rounded-lg text-xs');
-        row.append(el('summary', version.id + '@v' + version.version + ' · 第 ' + version.round + ' 轮 · ' + version.status));
-        row.addEventListener('toggle', async () => {
-          if (row.open && row.children.length === 1) {
-            try {
-              const historical = await get('/preview/projects/' + project.id + '/specifications/' + version.id + '/versions/' + version.version);
-              row.append(el('pre', historical.markdown, 'whitespace-pre-wrap mono pt-3'));
-            } catch (error) { row.append(text(error.message)); }
-          }
-        });
-        versions.append(row);
-      }
-      for (const record of project.review_records) versions.append(text('v' + record.version + ' · ' + record.action + ' · ' + record.reason));
-      wrap.append(versions);
-    } else if (!state.spec) wrap.append(text(job?'主理人还没生成综合方案。':'在右侧选择方案起点并生成草稿。'));
-    else {
-      const spec = state.spec;
-      const openItems = el('details',null,cardClass);
-      openItems.open=!job;
-      openItems.append(el('summary',job?'主理人已处理的待决事项及其来源':'待决事项 · 人工答复与取舍',
-        'cursor-pointer text-sm font-bold text-slate-900'));
-      for (const item of spec.open_items) {
-        const row = el('div', null, 'p-3 border border-amber-200 rounded-lg bg-amber-50 space-y-2');
-        row.id = 'open-' + item.id;
-        row.append(el('strong', item.id + ' · ' + item.question, 'text-xs text-amber-950'));
-        row.append(text('关联需求 ' + item.affected_requirement_ids.join(', ')));
-        for (const option of item.options || []) row.append(text(option.draft_id + ' · ' + option.claim_id + ' · ' + (option.text || option.choice || '')));
-        const response = field(row, '处理答复 ' + item.id, item.resolution || '', value => {
-          item.resolution = value.trim() || null; dirty();
-        }, true);
-        response.readOnly=!canEdit;
-        const apply = action('将答复写入决策', () => {
-          if (!response.value.trim()) { toast('请填写具体答复。'); return; }
-          item.resolution = response.value.trim();
-          const id = item.decision_id || 'DEC-HUMAN-' + item.id;
-          item.decision_id=id;
-          const prior = spec.decisions.find(decision => decision.id === id);
-          const decision = {id,scope:item.question,choice:item.resolution,reason:'负责人确认待决问题',
-            requirement_ids:[...item.affected_requirement_ids],draft_ids:[...new Set((item.options || []).map(option => option.draft_id))]};
-          if (!decision.draft_ids.length) decision.draft_ids = project.drafts.map(draft => draft.id);
-          if (prior) Object.assign(prior,decision); else spec.decisions.push(decision);
-          dirty(); refresh();
-        });
-        if(canEdit){apply.disabled = state.pending; row.append(apply);} openItems.append(row);
-      }
-      if (!spec.open_items.length) openItems.append(text('当前没有待决事项。'));
-      wrap.append(openItems);
-      const decisions = card('方案取舍与决策编辑');
-      if(canEdit)decisions.append(action('＋ 新增决策', () => {
+    };
+  }
+
+  function reviewPage() {
+    const project = state.project;
+    const spec = state.spec;
+    const job = linkedJob();
+    if (!project || linkedStageWaiting('review-synthesis')) {
+      return {
+        waiting:true, busy:true, managed:!!job, subStep:state.reviewTab,
+        tab(key) { state.reviewTab = key; refresh(); },
+        appendControls:parent => appendWaitingControls(parent, 'review-synthesis'),
+      };
+    }
+    if(discussionCheckpoint(job) && state.reviewTab==='spec')return discussionReview(job);
+    const editable = !state.pending && !!spec && spec.status !== 'confirmed' && permission('review-synthesis');
+    const evaluations = Object.fromEntries(project.evaluations.map(evaluation => [
+      evaluation.draft_id, {
+        ...Object.fromEntries(evaluation.criteria.map(item => [item.criterion, item.score])),
+        claims: [...new Set(evaluation.criteria.flatMap(item => item.claim_ids))].join('、'),
+        reason: evaluation.criteria.map(item => item.reason).join('；'),
+      },
+    ]));
+    return {
+      editable, busy: state.pending, error: state.error, managed: !!job, hasSpec: !!spec,
+      groupIds: Object.keys(evaluations), evaluations, subStep: state.reviewTab,
+      currentVersion: spec?.version || 0, confirmed: spec?.status === 'confirmed',
+      specMarkdown: spec?.markdown || '', notes: spec?.notes_markdown || '',
+      requirement: project.requirement, drafts: project.drafts,
+      openItems: spec?.open_items.map(item => ({
+        ...item, affectedReq: item.affected_requirement_ids.join('、'), answer: item.resolution || '',
+      })) || [],
+      decisions: spec?.decisions || [],
+      historyVersions: (project.versions || []).slice().reverse().map(version => ({
+        ver: version.version, time: '', note: version.status === 'confirmed' ? '已确认定稿' : '草稿',
+      })),
+      tab(key) { state.reviewTab = key; refresh(); },
+      change: dirty,
+      notesInput(value) { spec.notes_markdown = value; dirty(); },
+      evaluate: () => operate(() => reviewAction('evaluate')),
+      propose: () => operate(async () => {
+        if (!project.evaluations.length) await reviewAction('evaluate');
+        await reviewAction('propose', {selection:'merge', expected_version:state.project.latest_version});
+      }),
+      example: () => operate(async () => {
+        if (state.dirty || isDirty()) throw new Error('请先保存当前编辑。');
+        const payload = await get('/preview/examples/conflict');
+        const next = await post('/preview/projects', payload);
+        await load(next.id);
+        state.reviewTab = 'handoff';
+      }),
+      resolve(id, answer) {
+        const item = spec.open_items.find(row => row.id === id);
+        item.resolution = answer;
+        const decisionId = item.decision_id || 'DEC-HUMAN-' + id;
+        item.decision_id = decisionId;
+        const decision = {id:decisionId, scope:item.question, choice:answer, reason:'负责人确认待决问题',
+          requirement_ids:[...item.affected_requirement_ids], draft_ids:project.drafts.map(draft => draft.id)};
+        const prior = spec.decisions.find(row => row.id === decisionId);
+        if (prior) Object.assign(prior, decision);
+        else spec.decisions.push(decision);
+        dirty(); refresh();
+      },
+      addDecision() {
         spec.decisions.push({id:'DEC-HUMAN-' + crypto.randomUUID().slice(0,8),scope:'',choice:'',reason:'',
           requirement_ids:[project.requirement.items[0].id],draft_ids:project.drafts.map(draft=>draft.id)});
-        dirty();refresh();
-      }));
-      for (const decision of spec.decisions) {
-        const row = el('fieldset', null, 'grid grid-cols-1 md:grid-cols-2 gap-2 p-3 bg-slate-50 border border-slate-200 rounded-lg');
-        row.append(el('legend', decision.id, 'mono text-xs text-indigo-700'));
-        field(row, '取舍范围', decision.scope, value => { decision.scope = value; dirty(); }).readOnly=!canEdit;
-        field(row, '采用做法', decision.choice, value => {
-          const prior=decision.choice;
-          decision.choice=value;
-          for(const item of spec.open_items){
-            if(item.decision_id===decision.id || (!item.decision_id && prior?.trim()===item.resolution?.trim()
-                && item.affected_requirement_ids.every(ref=>decision.requirement_ids.includes(ref)))) {
-              item.decision_id=decision.id;item.resolution=value.trim() || null;
-            }
-          }
-          dirty();
-        }, true).readOnly=!canEdit;
-        field(row, '决策理由', decision.reason, value => { decision.reason = value; dirty(); }, true).readOnly=!canEdit;
-        field(row, '关联需求', decision.requirement_ids.join(', '), value => { decision.requirement_ids = split(value); dirty(); }).readOnly=!canEdit;
-        if(canEdit && !spec.open_items.some(item=>item.decision_id===decision.id))row.append(action('删除决策 ' + decision.id, () => {
-          spec.decisions = spec.decisions.filter(item => item !== decision); dirty(); refresh();
-        }));
-        decisions.append(row);
-      }
-      field(decisions, '人工补充说明', spec.notes_markdown || '', value => { spec.notes_markdown = value; dirty(); }, true).readOnly=!canEdit;
-      if(canEdit)decisions.append(reviewButton('保存人工编辑为新版本', () => reviewAction('save', {
-        expected_version:spec.version,markdown:spec.markdown,notes_markdown:spec.notes_markdown || '',
-        decisions:spec.decisions,open_items:spec.open_items,
-      }), true));
-      const confirm = reviewButton('确认当前方案', () => reviewAction('confirm', {
-        expected_version:state.project.specification.version,
-      }), true, true);
-      confirm.disabled ||= spec.status === 'confirmed'; if(!job)decisions.append(confirm);
-      if (!job && state.project.specification.status === 'confirmed') decisions.append(reviewButton('进入任务分解 →', async () => {
-        await localStep('分解任务，检查依赖并计算甘特排期',
-          () => window.openTaskPlanner({review_id:project.id,version:state.project.specification.version}));
+        dirty(); refresh();
+      },
+      save: () => operate(() => reviewAction('save', {
+        expected_version:spec.version, markdown:spec.markdown, notes_markdown:spec.notes_markdown || '',
+        decisions:spec.decisions, open_items:spec.open_items,
+      })),
+      confirm: () => operate(async () => {
+        if (state.dirty) throw new Error('请先保存人工编辑。');
+        if (spec.status !== 'confirmed') await reviewAction('confirm', {expected_version:spec.version});
+        await window.openTaskPlanner({review_id:project.id,version:state.project.specification.version});
         state.module = 'task-planner';
-      }, true, true));
-      wrap.append(decisions);
-      const markdown = card('综合方案正文 · ' + spec.id + '@v' + spec.version + ' · ' + spec.status);
-      markdown.append(text(state.dirty ? '结构化编辑待保存，保存后同步生成正文。' : '正文已与结构化决策同步。'));
-      markdown.append(el('pre', spec.markdown, 'whitespace-pre-wrap mono text-xs bg-slate-50 rounded-lg p-4'));
-      if (spec.status === 'confirmed' && !state.dirty) markdown.append(action('下载方案 Markdown',
-        () => download('specification.md', spec.markdown, 'text/markdown;charset=utf-8')));
-      wrap.append(markdown);
-    }
+      }),
+      appendControls: parent => {
+        parent.append(...stageActions('review-synthesis'));
+        if (spec?.status !== 'confirmed' || state.run?.state === 'active') return;
+        if (job && (job.project_id !== project.id ||
+            !['confirm','plan','start','delivery'].includes(job.stage) ||
+            !['gate','paused','failed','completed'].includes(job.status))) return;
+        parent.append(action('编辑新版方案', () => {
+          if (job) return steward.openSpecEdit(project.id);
+          return operate(() => reviewAction('save', {
+            expected_version:spec.version, markdown:spec.markdown, notes_markdown:spec.notes_markdown || '',
+            decisions:spec.decisions, open_items:spec.open_items,
+          }));
+        },true));
+      },
+    };
   }
+
+  function canRetrySession(id) {
+    return !state.pending && state.run?.state === 'active' &&
+      state.run.tasks[id]?.state === 'failed' && permission('workbench');
+  }
+
   async function runAction(name, body = {}) {
     const previous = state.run;
     state.run = await write(projectURL('/runs/' + previous.id + '/actions/' + name),
       {...body,expected_revision:previous.revision});
     await readRunDetails(state.run);
   }
+  function canEditNode() {
+    if (state.pending || !getPlan()) return false;
+    if (permission('task-planner')) return true;
+    const job = linkedJob();
+    return !!job?.run_id && job.project_id === state.project?.id && job.run_id === state.run?.id &&
+      (state.run.dispatch === 'paused' || state.run.state !== 'active') &&
+      ['failed', 'paused', 'cancelled', 'gate'].includes(job.status);
+  }
+
+  function checkNodeRerun() {
+    if (state.run?.state === 'active') {
+      throw new Error('当前运行仍在进行。请结束当前运行后再启动修改后的计划。');
+    }
+    const job = linkedJob();
+    if (job && !['completed', 'cancelled'].includes(job.status)) {
+      throw new Error('主理人正在管理本轮流程。请在开工确认点保存，再由主理人继续。');
+    }
+  }
+
+  async function startNodeRerun(snapshot) {
+    checkNodeRerun();
+    try {
+      state.run = await write(projectURL('/runs'), {
+        plan_ref: {id: snapshot.plan.id, version: snapshot.plan.version},
+        mode: 'auto', steward: true,
+      });
+    } catch (error) {
+      throw new Error('新版计划已保存。启动失败：' + error.message);
+    }
+    state.runPlan = structuredClone(snapshot);
+    try {
+      await readRunDetails(state.run);
+    } catch {
+      state.statusError = '新一轮已启动，暂时无法读取运行详情。';
+    }
+  }
+
   function planActions(parent, snapshot, draftDirty) {
     const controls = el('div', null, 'pt-3 border-t border-slate-200 space-y-2');
     const job=linkedJob();
@@ -651,6 +685,437 @@ window.createWorkspaceLink = function (hooks) {
     parent.append(controls);
   }
   function inspect(id) { state.selectedTask = id; showTask(id); }
+  const taskThreads = new Map();
+  const taskTabs = new Map();
+
+  function cliHistory(run,task,chat,panel) {
+    const target={scope:'task',owner:run.id,node:task.id};
+    const box=el('section',null,'cli-history');
+    const head=el('div',null,'cli-history-header');
+    const title=el('strong','主理人 ↔ CodeBuddy');
+    const list=el('div',null,'cli-history-list');
+    const hint=el('small','正在读取执行对话…');
+    head.append(title);
+    if(window.openWorkflowCliNode) head.append(action('查看工具日志',()=>window.openWorkflowCliNode(target,task.title)));
+    box.append(head,list,hint);
+    const history=chat.cliHistory ||= {rows:[],open:new Set()};
+    let rounds=0,review=false, pending=false;
+    function append(entry){
+      const raw=entry.body;
+      let data;
+      try{data=JSON.parse(raw.split('\n\n人工补充要求：')[0]);}catch{}
+      const stamp=new Date(entry.time.replace(' ','T')+'Z').toLocaleString('zh-CN',{hour12:false});
+      const row=el('article',null,'cli-turn');
+      let label,body,detail;
+      if(entry.kind==='prompt'){
+        rounds++;
+        review=raw.includes('你在复核') || raw.includes('你是代码审查');
+        pending=true;
+        const retry=data?.repair_notes;
+        label=review?'主理人 · 请求复核':retry?'主理人 · 返修要求':'主理人 · 下发任务';
+        body=retry || data?.task?.completion_condition ||
+          raw.split('当前输入：')[0];
+        detail='完整提示词';
+        row.classList.add('cli-request');
+      }else if(entry.kind==='human'){
+        label='人工介入';body=data?.text || raw;
+      }else{
+        pending=false;
+        label=entry.kind==='error'?'CodeBuddy · 调用失败':review?'CodeBuddy · 复核'+
+          (data?.approved===true?'通过':data?.approved===false?'退回':'结果'):'CodeBuddy · 执行回复';
+        body=data?.reason || raw;
+        if(body!==raw)detail='原始回复';
+      }
+      row.append(el('strong',label),el('small','第 '+rounds+' 轮 · '+stamp));
+      const content=el('p',String(body));
+      row.append(content);
+      if(String(body).length>230){
+        const key='body'+entry.seq;
+        const toggle=el('button');toggle.type='button';
+        function render(){
+          const expanded=history.open.has(key);
+          content.textContent=expanded?body:String(body).slice(0,230)+'…';
+          toggle.textContent=expanded?'收起正文':'展开正文';
+        }
+        toggle.onclick=()=>{if(history.open.has(key))history.open.delete(key);else history.open.add(key);render();};
+        render();row.append(toggle);
+      }
+      if(detail){
+        const full=el('details');
+        full.open=history.open.has(entry.seq);
+        full.append(el('summary',detail),el('pre',raw,'task-proof-log'));
+        full.ontoggle=()=>{if(full.open)history.open.add(entry.seq);else history.open.delete(entry.seq);};
+        row.append(full);
+      }
+      list.append(row);
+    }
+    history.rows.forEach(append);
+    async function load(){
+      if(!panel.isConnected)return;
+      try{
+        let page;
+        do{
+          const after=history.rows.at(-1)?.seq || 0;
+          page=await get('/workspace/node-cli?'+new URLSearchParams({...target,view:'conversation',after}));
+          if(!panel.isConnected)return;
+          for(const entry of page.events){
+            if(entry.seq<=(history.rows.at(-1)?.seq||0))continue;
+            history.rows.push(entry);append(entry);
+          }
+        }while(page.more);
+        title.textContent='主理人 ↔ CodeBuddy · '+rounds+' 轮';
+        hint.textContent=!history.rows.length?'本节点尚无 CLI 对话记录。':pending?'这轮尚未记录最终回复，请查看工具日志。':'';
+      }catch(e){hint.textContent='读取执行对话失败。'+e.message;}
+      if(panel.isConnected && run.state==='active')setTimeout(load,3000);
+    }
+    queueMicrotask(load);
+    return box;
+  }
+
+  function renderTaskConversation(container, task, taskRun, context) {
+    const {run, plan, projectId, historical} = context;
+    const job = linkedJob();
+    const managed = job?.run_id === run.id && job.project_id === projectId && job.stage === 'develop';
+    const attempt = taskRun.attempts.at(-1);
+    const issue = taskRun.state === 'failed' ? window.describeTaskIssue(attempt) : null;
+    const scope = projectId + '/' + run.id + '/' + task.id;
+    const endpoint = '/workspace/projects/' + projectId + '/runs/' + run.id + '/tasks/' + task.id + '/conversation';
+    if (!taskThreads.has(scope)) taskThreads.set(scope, {items:[], draft:'', sending:false, repair:new Map()});
+    const chat = taskThreads.get(scope);
+    const panel = el('section', null, 'task-chat');
+    const turns = el('div', null, 'task-chat-stream');
+    turns.setAttribute('aria-label','任务对话记录');
+    const input = el('textarea', null, 'task-chat-input');
+    input.rows = 2;
+    input.maxLength = 1500;
+    input.placeholder = '问失败在哪里、如何验证，或描述你的修改要求';
+    input.setAttribute('aria-label', '给任务 AI 的消息');
+    input.value = chat.draft;
+    input.oninput = () => { chat.draft = input.value; };
+    const status = el('p', '', 'task-chat-status');
+    status.setAttribute('role','status');
+    const actionable = !historical && run.state==='active' && !!attempt &&
+      (managed ? ['failed','paused','running'].includes(job.status) : permission('workbench'));
+    const repairable = actionable && taskRun.state==='failed' && issue?.scope!=='plan' && issue?.scope!=='environment';
+    const ancestors = new Set();
+    const definitions = new Map(plan.tasks.map(item=>[item.id,item]));
+    const pending = [...task.depends_on];
+    while (pending.length) {
+      const id = pending.pop();
+      if (ancestors.has(id)) continue;
+      ancestors.add(id);
+      pending.push(...(definitions.get(id)?.depends_on || []));
+    }
+    const targets = plan.tasks.filter(item=>ancestors.has(item.id) && run.tasks[item.id]?.state==='done');
+    const canHandoff = actionable && ['development','integration','verification'].includes(task.phase) &&
+      (taskRun.state==='failed' || (taskRun.state==='review' && task.phase!=='integration')) &&
+      issue?.scope!=='environment' && targets.length>0;
+    const editor = el('details', null, 'task-chat-repair');
+    editor.append(el('summary', '提交修复要求'));
+    const note = field(editor, '执行者将收到的修改与验证要求', chat.repair.get(attempt?.id) ?? issue?.repair ?? '',
+      value=>chat.repair.set(attempt.id,value), true);
+    note.maxLength = 1000;
+    note.rows = 3;
+    editor.open = chat.openRepair === attempt?.id;
+    editor.ontoggle = () => { if (editor.isConnected) chat.openRepair = editor.open ? attempt?.id : null; };
+    const upstreamEditor = el('details',null,'task-chat-repair');
+    upstreamEditor.append(el('summary','把问题交给上游'));
+    const upstream = el('select',null,inputClass);
+    upstream.setAttribute('aria-label','上游负责人');
+    upstream.append(...targets.map(item=>new Option(item.id + ' · ' + item.title,item.id)));
+    const upstreamDraft = chat.upstream || {};
+    if (targets.some(item=>item.id===upstreamDraft.target)) upstream.value = upstreamDraft.target;
+    const upstreamNote = field(upstreamEditor,'问题、证据和期望结果',upstreamDraft.note || '',
+      value=>{chat.upstream = {target:upstream.value,note:value};},true);
+    upstreamEditor.insertBefore(upstream,upstreamNote.parentElement);
+    upstreamNote.maxLength = 2000;
+    upstreamNote.rows = 3;
+    upstream.onchange = () => {chat.upstream = {target:upstream.value,note:upstreamNote.value};};
+    upstreamEditor.open = !!chat.openUpstream;
+    upstreamEditor.ontoggle = () => {if (upstreamEditor.isConnected) chat.openUpstream=upstreamEditor.open;};
+    const apply = action(run.mode === 'manual' ? '保存要求并等待派发' : '提交给 ' + task.id + ' 修复并复验',
+      ()=>submitRepair(note),true);
+    const sendUpstream = action('发送给上游并安排返工',()=>submitRepair(upstreamNote,upstream.value),true);
+    async function submitRepair(input, target) {
+      if (!input.value.trim()) { status.textContent = '请填一句要改什么、如何验证。'; input.focus(); return; }
+      if (chat.applying) return;
+      chat.applying = true;
+      renderTurns();
+      try {
+        const latest = await get('/workspace/projects/' + projectId + '/runs/' + run.id);
+        if (latest.state!=='active' || latest.tasks[task.id]?.attempts.at(-1)?.id !== attempt.id) {
+          throw new Error('这个任务已有更新，请重新打开最新记录。');
+        }
+        const repair = {task_id:task.id,attempt_id:attempt.id,note:input.value.trim(),expected_revision:latest.revision,
+          ...(target ? {target_task_id:target} : {})};
+        const result = managed
+          ? (await write('/workspace/steward/' + job.id + '/task-repair',{...repair,run_id:run.id})).run
+          : await write('/workspace/projects/' + projectId + '/runs/' + run.id + '/actions/' +
+            (target ? 'upstream-return' : 'retry'),repair);
+        chat.repair.delete(attempt.id);
+        chat.applied = attempt.id;
+        chat.receipt = target ? '问题已交给 ' + target + '，原产物版本和反馈已记录。' :
+          run.mode==='manual' ? '已记录修复要求，等待单步派发。' : '修复要求已发给 ' + task.id + '，任务已重新排队。';
+        if (state.project?.id === projectId && state.run?.id === run.id) {
+          state.run = result;
+          await readRunDetails(result);
+          refresh();
+        }
+      } catch (error) {
+        chat.receipt = error.message;
+      } finally {
+        chat.applying = false;
+        chat.render?.();
+      }
+    }
+    editor.append(apply);
+    upstreamEditor.append(text('将重新验证依赖该产物的节点，其他已通过的任务沿用原产物。'),sendUpstream);
+
+    function bubble(actor, body, own=false) {
+      const entry = el('article', null, 'task-chat-message' + (own ? ' is-user' : ''));
+      entry.append(el('strong', actor));
+      if (/Traceback \(most recent call last\)|^FAILED \(failures=/m.test(body)) {
+        entry.append(text('这条答复包含测试输出。可展开原始记录。'));
+        const raw = el('details');
+        raw.append(el('summary','展开原始答复'),el('pre',body,'task-proof-log'));
+        entry.append(raw);
+      } else entry.append(el('p',body));
+      return entry;
+    }
+    const transcript=(job?.execution_backend || state.config?.execution_backend)==='codebuddy'
+      ? cliHistory(run,task,chat,panel) : null;
+    function renderTurns() {
+      if (!panel.isConnected) return;
+      const position=turns.scrollTop;
+      turns.replaceChildren();
+      if(transcript) turns.append(transcript);
+      if (issue) {
+        const report = bubble('执行报告 · 第 ' + attempt.number + ' 次', issue.title + '。' + issue.detail);
+        report.classList.add('is-failure');
+        if (issue.path) report.append(el('small',issue.path));
+        const findings = run.findings?.find(row=>row.code==='TASK_FAILED' && row.ref_id===task.id);
+        const blocked = findings?.affected_task_ids?.filter(id=>id!==task.id) || [];
+        if (blocked.length) report.append(el('p','等待本任务通过的后续节点 ' + blocked.join('、')));
+        if (!historical && issue.scope==='plan') {
+          report.append(action('查看节点依赖与任务配置',context.editNode));
+        }
+        if (issue.scope==='environment') report.append(text('先处理验证环境。修复要求可在环境恢复后提交。'));
+        turns.append(report);
+      }
+      for (const transfer of run.rework_edges || []) {
+        if (transfer.to !== task.id && transfer.from !== task.id) continue;
+        const versions = Object.entries(transfer.versions || {}).map(([id,v])=>id+'@v'+v).join('、');
+        const reply = bubble('审查退回 · ' + transfer.from + ' → ' + transfer.to,
+          [transfer.note, versions && '退回的产物版本 ' + versions].filter(Boolean).join('\n'));
+        if (!historical) reply.append(action('打开 ' + (transfer.to===task.id ? transfer.from : transfer.to),
+          ()=>context.openTask(transfer.to===task.id ? transfer.from : transfer.to)));
+        turns.append(reply);
+      }
+      if (!turns.childElementCount && !chat.items.length && !chat.loading) {
+        turns.append(text(historical ? '这次运行没有任务对话。' : '可以问任务 AI 做了什么，或告诉它具体要改哪里。'));
+      }
+      for (const turn of chat.items) {
+        const number = taskRun.attempts.find(item=>item.id===turn.attempt_id)?.number;
+        turns.append(bubble('你',turn.message,true),bubble('任务 AI' + (number ? ' · 第 ' + number + ' 次' : ''),turn.answer));
+      }
+      const latest = chat.items.at(-1);
+      if (repairable && latest?.attempt_id===attempt.id && latest.repair_note && chat.applied!==attempt.id) {
+        turns.append(action('把建议带入修复要求',()=>{
+          editor.open = true; note.value = latest.repair_note; note.oninput(); note.focus();
+        }));
+      }
+      const suggestion = latest?.upstream_handoff;
+      if (canHandoff && latest?.attempt_id===attempt.id && chat.applied!==attempt.id &&
+          targets.some(item=>item.id===suggestion?.target_task_id)) {
+        turns.append(action('查看发给 ' + suggestion.target_task_id + ' 的建议',()=>{
+          upstreamEditor.open = true;
+          upstream.value = suggestion.target_task_id;
+          upstreamNote.value = suggestion.note;
+          upstreamNote.oninput();
+          upstreamNote.focus();
+        }));
+      }
+      if (chat.sending) turns.append(bubble('你 · 正在发送',chat.draft,true));
+      if (document.activeElement !== input) input.value = chat.draft;
+      input.disabled = send.disabled = chat.sending;
+      apply.disabled = chat.applying || chat.applied===attempt?.id || !!state.pending;
+      sendUpstream.disabled = apply.disabled;
+      status.textContent = chat.sending ? '任务 AI 正在查看记录并回复…' :
+        chat.applying ? '正在提交交接…' : chat.loading ? '正在读取对话…' : chat.receipt || '';
+      if (chat.receipt === '已收到任务 AI 的回复。' || chat.sending) turns.scrollTop = turns.scrollHeight;
+      else turns.scrollTop=position;
+    }
+
+    const composer = el('form', null, 'task-chat-composer');
+    const send = action('发送给任务 AI',()=>{},true);
+    send.type = 'submit';
+    composer.onsubmit = async event => {
+      event.preventDefault();
+      if (historical || chat.sending) return;
+      const message = input.value.trim();
+      if (!message) { input.focus(); return; }
+      chat.sending = true;
+      renderTurns();
+      try {
+        const data = await post(endpoint,{message});
+        chat.items = data.items || [];
+        chat.loaded = true;
+        chat.draft = '';
+        chat.receipt = '已收到任务 AI 的回复。';
+        if (panel.isConnected) input.value = '';
+      } catch (error) {
+        chat.receipt = '发送失败，草稿已保留。' + error.message;
+      } finally {
+        chat.sending = false;
+        chat.render?.();
+      }
+    };
+    input.onkeydown = event => {
+      if (event.key==='Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+        event.preventDefault(); composer.requestSubmit();
+      }
+    };
+    composer.append(input,send);
+    panel.append(turns);
+    if (!historical) panel.append(composer);
+    if (repairable) panel.append(editor);
+    if (canHandoff) panel.append(upstreamEditor);
+    if (historical) panel.append(text('历史运行 · 可查阅记录和证据。修复要求请提交给当前运行的任务。'));
+    panel.append(status);
+    chat.render = renderTurns;
+    container.append(panel);
+    // The caller may attach the room to the document after rendering it.
+    queueMicrotask(renderTurns);
+    if (!chat.loaded && !chat.loading) {
+      chat.loading = true;
+      get(endpoint).then(data=>{
+        if (!chat.loaded) chat.items = data.items || [];
+        chat.loaded = true;
+      }).catch(error=>{ chat.receipt = '无法读取任务对话。' + error.message; })
+        .finally(()=>{ chat.loading = false; chat.render?.(); });
+    }
+  }
+
+  async function showTaskThread(projectId,runId,id,historical) {
+    const {body,close,dismiss} = dialog('任务会话 · ' + id + ' · ' + runId);
+    const room = el('div', null, 'task-thread-dialog');
+    room.append(text('正在读取任务记录…'));
+    body.append(room,close);
+    try {
+      const run = await get('/workspace/projects/' + projectId + '/runs/' + runId);
+      const ref = run.plan_ref;
+      const {plan} = await get('/api/v2/projects/' + projectId + '/plans/' + ref.id + '/versions/' + ref.version);
+      if (!body.isConnected) return;
+      const task = plan.tasks.find(item=>item.id===id);
+      if (!task || !run.tasks[id]) throw new Error('该版本没有这个节点。');
+      const panes = taskWorkspace(room,task,run.tasks[id],run,projectId);
+      const context = {run,plan,projectId,historical,
+        editNode:()=>{dismiss();editTask(id);},
+        openTask:other=>{dismiss();showTaskThread(projectId,runId,other,historical);}};
+      renderTaskConversation(panes.chat,task,run.tasks[id],context);
+      renderAttemptEvidence(panes.evidence,run.tasks[id],run,plan);
+      renderTaskArtifactsSummary(panes.outputs,task,run.tasks[id]);
+      if (!historical) panes.outputs.append(action('在工作台审查产物',()=>{dismiss();inspect(id);}));
+    } catch (error) {
+      if (body.isConnected) room.replaceChildren(text(error.message));
+    }
+  }
+  function taskWorkspace(parent,task,taskRun,run,projectId) {
+    const room = el('section', null, 'task-workspace');
+    const header = el('header', null, 'task-workspace-heading');
+    const title = el('h2', task.id + ' · ' + task.title);
+    const label = taskRun ? taskLabels[taskRun.state] || taskRun.state : '尚未启动';
+    const badge = el('span',label,'task-workspace-status');
+    badge.dataset.state = taskRun?.state || '';
+    header.append(text(run ? run.id + ' · 计划 v' + run.plan_ref.version + (run.state==='stopped' ? ' · 已停止' : '') : '任务计划'),
+      line(title,badge));
+    const rail = el('nav',null,'task-workspace-tabs');
+    rail.setAttribute('aria-label','任务详情分区');
+    const sections = el('div',null,'task-workspace-content');
+    const scope = projectId + '/' + (run?.id || 'plan') + '/' + task.id;
+    const panes = {}, tabs = {};
+    for (const [id,name] of [['chat','对话与修复'],['evidence','测试与执行记录'],['outputs','交付与审查']]) {
+      panes[id] = el('section');
+      panes[id].setAttribute('aria-label',name);
+      tabs[id] = action(name,()=>select(id));
+      rail.append(tabs[id]);
+      sections.append(panes[id]);
+    }
+    function select(id) {
+      taskTabs.set(scope,id);
+      for (const key of Object.keys(panes)) {
+        panes[key].hidden = key!==id;
+        tabs[key].setAttribute('aria-pressed',String(key===id));
+      }
+    }
+    select(taskTabs.get(scope) || 'chat');
+    room.append(header,rail,sections);
+    parent.append(room);
+    return panes;
+  }
+
+  function renderTaskArtifactsSummary(parent,task,taskRun) {
+    const files = task.outputs.filter(item=>item.path);
+    if (files.length) parent.append(text('计划交付 ' + files.map(item=>item.path).join('、')));
+    if (!taskRun.artifacts.length) parent.append(text('这次运行还没有提交该任务的产物。'));
+    const labels = {draft:'待审查',approved:'已批准',rejected:'已退回',superseded:'已替换'};
+    for (const artifact of taskRun.artifacts) {
+      const name = files.find(item=>item.id===artifact.output_id)?.path || artifact.output_id;
+      parent.append(text(name + ' · v' + artifact.version + ' · ' + (labels[artifact.status] || artifact.status)));
+    }
+  }
+
+  function renderAttemptEvidence(parent, taskRun, run, plan) {
+    if (!taskRun.attempts.length) parent.append(text('这个任务还没有执行记录。'));
+    if (!taskRun.attempts.length) return;
+    const section = el('section', null, 'space-y-2');
+    const inputsById = new Map();
+    for (const task of plan.tasks) {
+      for (const artifact of run.tasks[task.id]?.artifacts || []) {
+        const output = task.outputs.find(item=>item.id===artifact.output_id);
+        const name = output?.path || output?.id;
+        if (name) inputsById.set(artifact.id,task.id + ' · ' + name);
+      }
+    }
+    const states = {running:'执行中', succeeded:'已提交', failed:'失败', cancelled:'已停止'};
+    const checkStates = {passed:'通过', failed:'未通过', blocked:'环境受阻', not_run:'未运行'};
+    const kinds = {unit_tests:'单元测试', web_health:'启动验证', cli_help:'命令行启动验证',
+                   syntax:'语法检查', json:'格式检查', python_compile:'Python 语法检查',
+                   python_upstream:'上游接口核对', source_validation:'源码检查', reportlab_api:'PDF 库接口检查'};
+    for (const attempt of [...taskRun.attempts].reverse()) {
+      const trace = el('details', null, 'rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2');
+      trace.append(el('summary', '第 ' + attempt.number + ' 次 · ' + (states[attempt.state] || attempt.state) +
+        (attempt.model ? ' · ' + attempt.model : ''), 'cursor-pointer text-xs font-semibold text-slate-700'));
+      trace.open = attempt === taskRun.attempts.at(-1);
+      const inputs = (attempt.input_versions || []).flatMap(ref => {
+        const label = inputsById.get(ref.id) || [ref.task_id,ref.output_id].filter(Boolean).join(' · ') || ref.id;
+        return label ? [label + (ref.version != null ? ' · v' + ref.version : '')] : [];
+      });
+      if (inputs.length) trace.append(text('接收的上游产物 ' + inputs.join('、')));
+      const artifacts = taskRun.artifacts.filter(artifact => artifact.attempt_id === attempt.id);
+      for (const artifact of artifacts) {
+        const approved = {approved:'已批准', rejected:'已退回', superseded:'已被新版替换', draft:'待审查'};
+        trace.append(text(artifact.output_id + '@v' + artifact.version + ' · ' + (approved[artifact.status] || artifact.status)));
+      }
+      if (attempt.error) {
+        const raw = el('details',null,'task-proof');
+        raw.append(el('summary','查看原始错误'),el('pre',errorMessage(attempt.error),'task-proof-log'));
+        trace.append(raw);
+      }
+      if (!attempt.validation_checks?.length) trace.append(text('本次尝试没有可查阅的实测记录。'));
+      for (const check of attempt.validation_checks || []) {
+        const report = el('details', null, 'rounded border border-slate-200 bg-white p-2 space-y-1');
+        report.append(el('summary', (kinds[check.kind] || '验证') + ' · ' +
+          (checkStates[check.status] || check.status) + (check.path ? ' · ' + check.path : ''),
+          'cursor-pointer text-xs font-medium'));
+        if (Array.isArray(check.command)) report.append(text(check.command.join(' '), 'mono text-xs break-words'));
+        if (check.detail) report.append(el('pre',check.detail,'task-proof-log'));
+        trace.append(report);
+      }
+      section.append(trace);
+    }
+    parent.append(section);
+  }
   function renderDetails(container) {
     const plan = state.runPlan?.plan || getPlan()?.plan;
     if (!plan) return;
@@ -658,16 +1123,31 @@ window.createWorkspaceLink = function (hooks) {
     const task = plan.tasks.find(task => task.id === state.selectedTask) || plan.tasks[0];
     const taskRun = state.run?.tasks[task.id];
     const canEdit=permission('workbench');
-    const box = card(task.id + ' · ' + task.title);
-    box.append(text('来源 ' + [...task.requirement_ids,...task.decision_ids,...task.open_item_ids].join(' · ')));
-    box.append(text('完成条件 ' + task.completion_condition), text('预计产物 ' + task.write_paths.join(' · ')));
-    const select = el('select', null, inputClass); select.setAttribute('aria-label','选择执行任务');
-    for (const item of plan.tasks) { const option = el('option',item.id + ' · ' + item.title); option.value=item.id; select.append(option); }
-    select.value=task.id; select.onchange=()=>inspect(select.value); box.append(select); container.append(box);
-    if (!taskRun) { box.append(text('尚未启动开发。')); return; }
-    box.append(text('任务状态：' + (taskLabels[taskRun.state] || taskRun.state)));
+    const panes = taskWorkspace(container,task,taskRun,state.run,state.project?.id);
+    const box = panes.outputs;
+    const technical = el('details', null, 'space-y-2 text-xs');
+    technical.append(el('summary', '查看任务验收条件和计划文件', 'cursor-pointer text-indigo-700'));
+    technical.append(text('验收条件 ' + task.completion_condition), text('计划改动的文件 ' + task.write_paths.join('、')));
+    box.append(technical);
+    if (!taskRun) {
+      panes.chat.append(text('启动开发后，这里会显示节点对话、进度和修复记录。'));
+      panes.evidence.append(text('尚未启动开发。'));
+      return;
+    }
+    const context = {run:state.run,plan,projectId:state.project.id,historical:state.run.state==='stopped',
+      editNode:()=>editTask(task.id),openTask:inspect};
+    renderTaskConversation(panes.chat,task,taskRun,context);
+    renderAttemptEvidence(panes.evidence,taskRun,state.run,plan);
+    if (taskRun.reused_from) box.append(text('沿用 ' + taskRun.reused_from.from_run + ' 的已批准产物'));
+    const trace = taskRun.attempts.at(-1)?.execution_trace || [];
+    if (trace.length) {
+      const details = el('details', null, 'space-y-1 text-xs');
+      details.append(el('summary', '本次模型、经验和检查点', 'cursor-pointer text-indigo-700'));
+      for (const step of trace) details.append(text(executionTraceText(step)));
+      panes.evidence.append(details);
+    }
     for (const blocker of taskRun.blockers || []) {
-      box.append(text('暂未放行 · ' + blocker.ref_id + ' · ' + blocker.message, 'text-xs text-amber-800'));
+      panes.chat.prepend(text('正在等待 ' + blocker.ref_id + ' · ' + blocker.message, 'task-waiting'));
     }
     if (taskRun.artifacts.some(artifact=>artifact.status==='rejected')) {
       const history=el('div',null,'p-3 rounded-lg bg-red-50 text-red-800 space-y-2');
@@ -691,42 +1171,42 @@ window.createWorkspaceLink = function (hooks) {
       };
       loadReviews().catch(error=>{if(history.isConnected)history.append(text(error.message));});
     }
-    if (taskRun.activity?.length) box.append(text(taskRun.activity.at(-1).label));
+    if (taskRun.activity?.length) panes.chat.prepend(text(taskRun.activity.at(-1).label,'task-waiting'));
     if (taskRun.missing_input_ids.length) {
       const item = state.runQuestions.find(item => item.tasks.includes(task.id));
-      if (item && state.run.state === 'active' && canEdit) renderQuestion(box, item);
-      else box.append(text('本次运行已停止或问题待加载；不会向下派发。'));
-    }
-    if (taskRun.state==='failed') {
-      const note=taskRun.attempts.at(-1)?.error;
-      if(note) box.append(text(errorMessage(note),'text-xs text-red-700'));
-      if(canEdit)box.append(action('重试任务',()=>operate(()=>runAction('retry',{task_id:task.id})),true));
+      if (item && state.run.state === 'active' && canEdit) renderQuestion(panes.chat, item);
+      else panes.chat.append(text('当前输入尚未就绪，暂停向下派发。'));
     }
     const candidate=taskRun.artifacts.filter(artifact=>artifact.status==='draft');
     const expected=Object.fromEntries(candidate.map(artifact=>[artifact.output_id,artifact.version]));
     const revisions={};
     for(const artifact of taskRun.artifacts) {
       const entry=el('div',null,'p-3 border border-slate-200 rounded-lg space-y-2');
-      entry.append(el('strong',artifact.output_id+'@v'+artifact.version+' · '+artifact.status,'mono text-xs text-indigo-700'));
-      entry.append(text('来源 '+artifact.origin+' · 类型 '+artifact.kind));
+      const artifactStatus = {draft:'待审查', approved:'已批准', rejected:'已退回'};
+      const title = artifact.kind === 'text' ? '文本产物' : '代码提交';
+      entry.append(el('strong', title + ' · 第 ' + artifact.version + ' 版 · ' +
+        (artifactStatus[artifact.status] || '状态待同步'), 'text-xs text-indigo-700'));
+      const raw = el('details', null, 'space-y-2');
+      raw.append(el('summary', '查看产物原文与技术细节', 'cursor-pointer text-indigo-700'));
+      entry.append(raw);
       if(artifact.kind==='text') {
         const key=state.run.id+':'+artifact.id+':'+artifact.version;
         const original=state.edits.has(key)?state.edits.get(key):artifact.content;
-        const input=field(entry,'产物正文 '+artifact.output_id,original,value=>{
+        const input=field(raw,'产物正文 '+artifact.output_id,original,value=>{
           state.edits.set(key,value);revisions[artifact.output_id]={content:value};
         },true);
         input.rows=6; input.readOnly=artifact.status!=='draft' || !canEdit;
         if(state.edits.has(key))revisions[artifact.output_id]={content:original};
       } else {
-        entry.append(el('code',artifact.commit_sha || '','mono block text-xs break-all'));
+        raw.append(el('code',artifact.commit_sha || '','mono block text-xs break-all'));
         const attempt = taskRun.attempts.find(row=>row.id===artifact.attempt_id) || taskRun.attempts.at(-1);
         if (attempt?.checkout_commit && state.target?.repo) {
-          entry.append(text('目标仓库：'+state.target.repo),
+          raw.append(text('目标仓库：'+state.target.repo),
             text('任务分支：attempt/'+state.run.id+'/'+attempt.id));
         } else if (!attempt?.checkout_commit) entry.append(text('模拟提交，不对应本地源码。'));
-        entry.append(text('改动文件 '+artifact.changed_paths.join(', ')));
+        raw.append(text('改动文件 '+artifact.changed_paths.join(', ')));
         if(canEdit && artifact.status==='draft' && (state.target?.repo || state.config?.real_available)) {
-          field(entry,'人工修订提交 '+artifact.output_id,artifact.commit_sha,value=>{
+          field(raw,'人工修订提交 '+artifact.output_id,artifact.commit_sha,value=>{
             revisions[artifact.output_id]={commit_sha:value.trim()};
           });
         }
@@ -734,14 +1214,32 @@ window.createWorkspaceLink = function (hooks) {
       box.append(entry);
     }
     if(candidate.length && state.run.state === 'active' && canEdit) {
-      let note=''; field(box,'审核备注','',value=>{note=value;});
+      const isVerification = task.phase === 'verification';
+      const noteKey = 'review-note:'+state.project.id+':'+state.run.id+':'+task.id;
+      let note = state.edits.get(noteKey) || '';
+      field(box,isVerification?'审核备注（必填：实际验证步骤和结果）':'审核备注',note,value=>{
+        note=value; state.edits.set(noteKey,value);
+      });
+      if (state.error) {
+        const feedback = text(state.error,'text-sm p-3 rounded-lg bg-red-50 text-red-700');
+        feedback.setAttribute('role','alert');
+        box.append(feedback);
+      }
+      const submitReview = decision => operate(async()=>{
+        if (isVerification && decision !== 'reject' && !note.trim()) {
+          throw new Error('请记录实际验证的步骤和结果，再批准验收。');
+        }
+        await runAction('review',{task_id:task.id,decision,expected_versions:expected,note,
+          ...(decision==='revise'?{revisions}:{})});
+        state.edits.delete(noteKey);
+      });
       box.append(line(
-        action('批准产物',()=>operate(()=>runAction('review',{task_id:task.id,decision:'approve',expected_versions:expected,note})),true),
-        action('保存修改并批准',()=>operate(()=>runAction('review',{task_id:task.id,decision:'revise',expected_versions:expected,revisions,note}))),
-        action('退回修改',()=>operate(()=>runAction('review',{task_id:task.id,decision:'reject',expected_versions:expected,note})))
+        action('批准产物',()=>submitReview('approve'),true),
+        action('保存修改并批准',()=>submitReview('revise')),
+        action('退回修改',()=>submitReview('reject'))
       ));
     }
-    if(task.phase==='verification' && state.run.state==='active' && canEdit &&
+    if(task.phase==='verification' && linkedJob()?.gate==='verification' && state.run.state==='active' && canEdit &&
        ['review','failed'].includes(taskRun.state)) {
       const ancestors=new Set();
       const byId=new Map(plan.tasks.map(item=>[item.id,item]));
@@ -774,16 +1272,62 @@ window.createWorkspaceLink = function (hooks) {
         box.append(rework);
       }
     }
-    for(const attempt of taskRun.attempts) box.append(text('尝试 '+attempt.id+' · '+(attempt.provider || '待执行')+
-      (attempt.model?' / '+attempt.model:'')+' · '+attempt.state));
   }
+  const taskDisplayStatus = {
+    done:'completed', review:'in_progress', failed:'failed', running:'running',
+    ready:'ready', waiting:'pending', blocked:'blocked', input_required:'input_required',
+  };
+
+  function reviewDashboard() {
+    const plan = (state.runPlan || getPlan())?.plan;
+    const run = state.run;
+    const tasks = (plan?.tasks || []).map(task => {
+      const record = run?.tasks[task.id];
+      const artifacts = record?.artifacts || [];
+      const latest = new Map(artifacts.map(artifact => [artifact.output_id, artifact]));
+      const checks = [...latest.values()].map(artifact => ({name:artifact.output_id,
+        detail:({approved:'产物已放行', rejected:'产物已退回', draft:'产物等待审查'})[artifact.status] || '等待更新',
+        status:({approved:'passed', rejected:'failed'})[artifact.status] || 'pending'}));
+      const findings = (run?.findings || []).filter(finding => finding.ref_id === task.id ||
+        finding.affected_task_ids?.includes(task.id)).map(finding => ({
+        id:finding.code, line:finding.ref_id || task.id, text:finding.summary,
+        severity:finding.severity === 'error' ? 'blocker' : 'warning', resolved:false,
+      }));
+      const texts = artifacts.filter(artifact => artifact.kind === 'text' && typeof artifact.content === 'string');
+      const current = texts.at(-1);
+      const previous = current && texts.filter(artifact => artifact.output_id === current.output_id).at(-2);
+      const commit = artifacts.filter(artifact => artifact.commit_sha).at(-1)?.commit_sha;
+      const history = artifacts.filter(artifact => ['approved','rejected'].includes(artifact.status)).map(artifact => ({
+        round:artifact.version, action:artifact.status === 'approved' ? '产物审查放行' : '产物退回',
+        agent:'执行记录', commit:artifact.commit_sha || '—', time:'', note:artifact.output_id,
+      })).reverse();
+      return {id:task.id, name:task.title, owner:task.role, deps:task.depends_on,
+        spec:[...task.requirement_ids, ...task.decision_ids].join(' · '),
+        status:taskDisplayStatus[record?.state] || 'planned',
+        isReviewNode:task.review_required || ['review','verification'].includes(task.phase) || record?.state === 'review' || !!commit || checks.some(check => check.status === 'failed'),
+        review:{reviewerAgent:task.role, checks, findings, history,
+          verdict:record?.state === 'done' ? 'passed' : record?.state === 'failed' ? 'needs_fix' : 'pending',
+          round:record?.attempts.length || 0, commitSha:commit || '—',
+          excerptRange:current?.output_id || '暂无文本差异', origCode:previous?.content,
+          fixedCode:previous ? current.content : undefined,
+          patchOutputs:[...new Set(artifacts.filter(artifact => artifact.commit_sha).map(artifact => artifact.output_id))],
+          loadPatch:commit && state.project && run ? (output, against) => get('/workspace/projects/' +
+            encodeURIComponent(state.project.id) + '/runs/' + encodeURIComponent(run.id) +
+            '/tasks/' + encodeURIComponent(task.id) + '/patch?' + new URLSearchParams({output, against})) : null}};
+    });
+    return {tasks, canStep:canStep(), running:state.run?.mode === 'auto' && state.run.dispatch === 'active'};
+  }
+
   function renderTab(tab, selection) {
     if (selection && (state.runPlan || getPlan())?.plan.tasks.some(t=>t.id===selection)) state.selectedTask = selection;
     if(tab==='graph')return false;
-    const container=q(tab==='details'?'#panel-details':tab==='monitor'?'#panel-monitor':'#panel-activity');
+    const panels = {details:'#panel-details', monitor:'#panel-monitor',
+      activity:'#panel-activity'};
+    if (!panels[tab]) return false;
+    const container = q(panels[tab]);
     container.replaceChildren();
     const wrap=el('div',null,'p-5 space-y-4 max-w-5xl mx-auto'); container.append(wrap);
-    if(tab==='details')renderDetails(wrap);
+    if (tab === 'details') renderDetails(wrap);
     else if(tab==='monitor') {
       const snapshot=state.runPlan || getPlan();
       if(snapshot?.schedule)wrap.append(renderGantt(snapshot.plan,snapshot.schedule,state.run,inspect));
@@ -803,7 +1347,7 @@ window.createWorkspaceLink = function (hooks) {
     return true;
   }
   function renderSidebar(module) {
-    sidebarBody.replaceChildren(); sidebarBody.append(el('strong','STAGE STEWARD · 主理控制','text-xs text-indigo-700'));
+    sidebarBody.replaceChildren(el('strong','STAGE STEWARD · 主理控制','text-xs text-indigo-700'), statusBar, line(targetButton, helpButton));
     q('#steward-case-label').textContent=state.project?.requirement.id || '新建需求';
     q('#steward-parallel-label').textContent='max_parallel = '+(getPlan()?.plan.max_parallel || 2);
     if(state.error)sidebarBody.append(text(state.error,'text-xs p-3 rounded-lg bg-red-50 text-red-700'));
@@ -824,56 +1368,8 @@ window.createWorkspaceLink = function (hooks) {
       }
       return;
     }
-    if(module==='intake-race') {
-      sidebarBody.append(el('h3','赛马出案主理 AI','text-sm font-bold'),text('独立调用按组隔离。全部小组提交后公开草案并交接评审。'));
-      sidebarBody.append(action(state.paused?'恢复赛马派发':'暂停后续派发',()=>{
-        state.paused=!state.paused;refresh();if(!state.paused)race();
-      }));
-      const targets=el('select',null,inputClass);
-      for(const group of state.groups){const option=el('option',group.id+' 组');option.value=group.id;targets.append(option);}
-      targets.value=state.feedbackGroup || state.groups[0]?.id; targets.onchange=()=>{state.feedbackGroup=targets.value;}; sidebarBody.append(targets);
-      const instruction=field(sidebarBody,'负责人补充指令',state.feedback,value=>{state.feedback=value;},true);
-      const apply=action('追加指令并重跑该组',()=>{
-        if(!instruction.value.trim()){toast('请填写补充指令。');return;}
-        const group=state.groups.find(group=>group.id===targets.value); if(!group)return;
-        group.prompt+='\n负责人补充指令：'+instruction.value.trim();
-        group.status='idle';group.result=null;state.feedback=''; runGroup(group);
-      },true);
-      apply.disabled=state.groups.some(group=>group.status==='running') || !state.frozen || state.paused; sidebarBody.append(apply);
-    } else if(module==='review-synthesis') {
-      sidebarBody.append(el('h3','评审与整合主理 AI','text-sm font-bold'));
-      if(!state.project){sidebarBody.append(text('等待需求与草案交接。'));return;}
-      if(state.project.evaluations.length) {
-        const select=el('select',null,inputClass);
-        for(const [id,label] of [['merge','融合各组方案'],...state.project.drafts.map(draft=>[draft.id,'以 '+draft.id+' 组为起点'])]){
-          const option=el('option',label);option.value=id;select.append(option);
-        }
-        select.value=state.selection;select.onchange=()=>{state.selection=select.value;};
-        sidebarBody.append(select,reviewButton('生成方案草稿',()=>reviewAction('propose',{
-          selection:state.selection,expected_version:state.project.latest_version,
-        }),true,true));
-      }
-      if(state.spec)sidebarBody.append(reviewButton('检查当前方案',async()=>{
-        const result=await post('/preview/projects/'+state.project.id+'/actions/inspect',{
-          expected_version:state.spec.version,markdown:state.spec.markdown,notes_markdown:state.spec.notes_markdown || '',
-          decisions:state.spec.decisions,open_items:state.spec.open_items,
-        }); state.inspection=result.findings;
-      }));
-      for(const finding of state.inspection || state.project.findings) {
-        sidebarBody.append(text(finding.summary,finding.severity==='error'?'text-xs text-red-700':'text-xs text-slate-600'));
-        if(finding.ref_id)sidebarBody.append(action('定位 '+finding.ref_id,()=>{
-          state.reviewTab='spec';refresh();document.getElementById('open-'+finding.ref_id)?.scrollIntoView({block:'center'});
-        }));
-      }
-      const target=el('select',null,inputClass);
-      for(const draft of state.project.drafts){const option=el('option',draft.id+' 组');option.value=draft.id;target.append(option);}
-      target.value=state.feedbackGroup || state.project.drafts[0].id;target.onchange=()=>{state.feedbackGroup=target.value;}; sidebarBody.append(target);
-      field(sidebarBody,'返工说明',state.feedback,value=>{state.feedback=value;},true);
-      sidebarBody.append(action('退回指定小组补充',()=>{
-        if(!state.feedback.trim()){toast('请填写返工说明。');return;}
-        state.feedbackGroup=target.value;open('intake-race');
-      }));
-    } else {
+    if (['intake-race', 'review-synthesis'].includes(module)) return;
+    {
       sidebarBody.append(el('h3','编排与执行主理','text-sm font-bold'));
       const displayed = state.runPlan || getPlan();
       if(displayed)sidebarBody.append(text('计划 v'+displayed.plan.version+' · '+displayed.plan.tasks.length+' 项任务 · '+
@@ -911,42 +1407,120 @@ window.createWorkspaceLink = function (hooks) {
       } else sidebarBody.append(text('核对需求覆盖、任务边界与待决问题，再保存和启动开发。'));
     }
   }
-  async function loadMemory() {
-    state.memory=await get(projectURL('/memory')+'?domain='+encodeURIComponent(state.domain)+'&terms='+encodeURIComponent(state.terms));
+  let profiles;
+  function loadProfiles(force = false) {
+    const id = state.project?.id;
+    const previous = profiles?.id === id ? profiles : null;
+    if (previous && (!force || previous.pending)) return;
+    const view = profiles = previous || {id, agents: [], pending: !!id};
+    if (!id) return;
+    view.pending = true;
+    get(projectURL('/profiles')).then(data => { view.agents = data.items; view.error = null; })
+      .catch(error => { view.error = error.message; })
+      .finally(() => {
+        view.pending = false;
+        if (profiles === view && state.module === 'agents-profile') refresh();
+      });
   }
-  function renderMemory(wrap) {
-    const box=card('领域经验卡库');
-    if(!state.project){box.append(text('先选择或创建项目。'));wrap.append(box);return;}
-    field(box,'领域',state.domain,value=>{state.domain=value;});
-    field(box,'关键词或同义词',state.terms,value=>{state.terms=value;});
-    box.append(line(action('查询经验',()=>operate(loadMemory),true), action('采用最新已审核经验基线',()=>operate(async()=>{
-      await write(projectURL('/memory/baseline'),{});await loadMemory();
-    }))));
-    if(state.memory && !state.memory.items.length)box.append(text('当前基线没有匹配经验。可更新基线后按领域和关键词检索。'));
-    for(const record of state.memory?.items || []) {
-      const row=el('article',null,'p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-2');
-      row.append(el('strong',record.id+'@v'+record.version+' · '+record.visibility,'text-xs text-indigo-700'));
-      row.append(text('问题 '+record.body.problem),text('原因 '+record.body.cause),text('改正 '+record.body.correction));
-      row.append(text('验证条件 '+record.body.pass_condition+' · 证据等级 '+record.body.evidence_state));
-      if(record.visibility!=='published')row.append(action('审核并发布经验',()=>operate(async()=>{
-        await write(projectURL('/memory/publish'),{ref:{id:record.id,version:record.version},expected_version:record.version,note:'项目负责人核对问题、证据与改正步骤后发布。'});
-        await loadMemory();
-      }))); box.append(row);
-    }
-    wrap.append(box);
-    const create=card('记录一次具体踩坑与改正'); const body=state.memoryDraft;
-    for(const [key,label] of [['domain','经验领域'],['problem','本次发现的问题'],['cause','问题原因'],['trigger','再次遇到的触发条件'],
-      ['correction','下次执行的改正步骤'],['pass_condition','如何确认已经改正'],['evidence','本次证据或复现记录'],['tags','关键词、同义词']]) {
-      field(create,label,key==='tags'?(body[key] || []).join(', '):(body[key] || ''),value=>{
-        body[key]=key==='tags'?split(value):value;
-      },key!=='domain'&&key!=='tags');
-    }
-    create.append(action('保存候选经验',()=>operate(async()=>{await write(projectURL('/memory'),body);state.memoryDraft={};await loadMemory();}),true));
-    wrap.append(create);
+
+  async function saveProfile(body) {
+    const view = profiles;
+    if (!view?.id) throw new Error('请先选择项目。');
+    const saved = await write(projectURL('/profiles'), body);
+    if (profiles !== view) return;
+    if (!body.id) view.agents.push(saved);
+    else Object.assign(view.agents.find(agent => agent.id === body.id), saved);
+    if (body.field === 'task_role') loadProfiles(true);
   }
+
+  let memory;
+  const evidenceLabels = {pending:'待验证', simulated:'模拟验证', walkthrough:'方案走查', pilot:'单测验证', production:'真实代码执行'};
+  function applyMemory(view, data) {
+    view.baseline = data.baseline;
+    view.observations = data.observations || [];
+    view.cards = data.items.map(record => {
+      const body = record.body;
+      return {id:record.id, version:record.version, domain:body.domain, phenomenon:body.problem || '',
+        trigger:body.trigger, action:body.correction, counterExample:body.counter_example || '',
+        aliases:(body.tags || []).join('、'), cause:body.cause || '', verification:body.pass_condition,
+        evidence:body.evidence || '', pubStatus:record.visibility === 'published' ? '已发布' : '草稿',
+        evidStatus:evidenceLabels[body.evidence_state] || '待验证', readOnly:record.project !== view.id,
+        managed:body.origin === 'runtime_memory' && record.id.startsWith('EXP-AUTO-'), recoveries:body.recoveries || 0,
+        inBaseline:data.baseline?.some(ref => ref.id === record.id && ref.version === record.version)};
+    });
+  }
+
+  function loadMemory(force = false) {
+    const id = state.project?.id;
+    const previous = memory?.id === id ? memory : null;
+    if (previous && (!force || previous.pending)) return;
+    const view = memory = previous || {id, cards:[], pending:!!id};
+    if (!id) return;
+    view.pending = true;
+    get(projectURL('/memory')).then(data => {
+      const edits = new Map(view.cards.filter(card => !card.readOnly).map(card => [card.id, card]));
+      applyMemory(view, data);
+      view.cards = view.cards.map(card => {
+        const edited = edits.get(card.id);
+        return edited?.version === card.version ? {...edited, inBaseline:card.inBaseline} : card;
+      });
+      view.cards.unshift(...[...edits.values()].filter(card => card.local));
+      view.error = null;
+    })
+      .catch(error => { view.error = error.message; })
+      .finally(() => {
+        view.pending = false;
+        if (memory === view && state.module === 'exp-memory') refresh();
+      });
+  }
+
+  async function updateMemory(cards) {
+    const view = memory;
+    if (!view?.id || view.pending) throw new Error('请先选择项目并等待读取完成。');
+    const url = projectURL('/memory');
+    const toPublish = cards && cards.map(card => ({
+      ref:card.local ? null : {id:card.id, version:card.version},
+      content:{domain:card.domain, problem:card.phenomenon, trigger:card.trigger,
+        correction:card.action, counter_example:card.counterExample, tags:split(card.aliases),
+        cause:card.cause, pass_condition:card.verification, evidence:card.evidence,
+        evidence_state:Object.keys(evidenceLabels).find(level => evidenceLabels[level] === card.evidStatus)},
+    }));
+    view.pending = true;
+    try {
+      await write(url + (toPublish ? '/publish-cards' : '/baseline'), toPublish ? {cards:toPublish} : {});
+      const untouched = view.cards.filter(card => !cards?.includes(card));
+      const edits = new Map(untouched.filter(card => !card.local).map(card => [card.id, card]));
+      applyMemory(view, await get(url));
+      view.cards = view.cards.map(card => {
+        const edited = edits.get(card.id);
+        return edited?.version === card.version ? {...edited, inBaseline:card.inBaseline} : card;
+      });
+      view.cards.unshift(...untouched.filter(card => card.local));
+    } finally {
+      view.pending = false;
+    }
+  }
+
   function renderModelSettings(wrap) {
-    const box = card('模型 API 配置');
     const settings = state.config;
+    if((steward?.current()?.execution_backend || settings?.execution_backend)==='codebuddy'){
+      const box=card('CodeBuddy CLI');
+      const status=text('');
+      status.setAttribute('role','status');
+      const test=action('测试本机 CodeBuddy',async()=>{
+        test.disabled=true;
+        status.textContent='正在用当前账户运行 CodeBuddy…';
+        try{
+          const result=await post('/workspace/model-settings',{action:'test'});
+          status.textContent=result.ok?'CodeBuddy CLI 已响应。':'CodeBuddy 未返回预期结果，请查看本机登录状态。';
+        }catch(error){status.textContent=error.message;}
+        finally{test.disabled=false;}
+      },true);
+      box.append(text('主流程使用本机 CodeBuddy 的登录状态。'),test,status);
+      wrap.append(box);
+      return;
+    }
+    const box = card('模型 API 配置');
     box.append(text('接入兼容 OpenAI Chat Completions 的服务。赛马与评审使用指定模型，开发执行按角色选择高低配模型。'));
     if (!settings) {
       box.append(text('正在读取模型设置。'));
@@ -966,8 +1540,9 @@ window.createWorkspaceLink = function (hooks) {
     const low = field(workerModels, '低成本执行模型', settings.low_cost_model);
     const high = field(workerModels, '高能力执行模型', settings.high_capability_model);
     box.append(workerModels);
-    box.append(text('密钥仅保存在当前服务进程中，重启后恢复启动配置。浏览器设置的三个模型共用同一地址和密钥。'));
-    box.append(text(settings.real_available
+    if (settings.saved_settings_unavailable) box.append(text('当前进程无法读取已保存的模型设置。请重新填写并保存 API Key。'));
+    box.append(text('保存后，下次打开同一工作台会自动载入地址、密钥和三个模型。选择「恢复启动配置」会清除这份保存记录。'));
+    box.append(text(settings.real_available || (settings.discussion_mode==='model' && state.target?.repo)
       ? '已配置目标 Git 仓库。绑定仓库基线的计划可运行开发执行模型。'
       : '开发执行当前为模拟。启用真实代码执行需配置目标 Git 仓库和执行模式。'));
     const status = text('');
@@ -987,10 +1562,11 @@ window.createWorkspaceLink = function (hooks) {
           key.value = '';
           showModelMode();
           if (state.module === 'model-router') refresh();
-          toast(name === 'restore' ? '已恢复启动配置。' : '模型设置已保存。');
+          status.textContent = name === 'restore' ? '已恢复启动配置。' : '模型设置已保存。';
+          toast(status.textContent);
         }
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = (name === 'test' ? '连接测试失败 · ' : name === 'save' ? '保存失败 · ' : '') + error.message;
       } finally {
         controls.forEach(control => { control.disabled = false; });
       }
@@ -1006,7 +1582,7 @@ window.createWorkspaceLink = function (hooks) {
     input_required:'等确认', blocked:'被上游阻塞', failed:'失败', review:'等审阅'};
   const eventLabels = {'run.started':'已启动', 'run.paused':'已暂停派发', 'run.resumed':'已恢复派发',
     'run.stopped':'已结束本次运行', 'run.completed':'已完成',
-    'task.dispatched':'开始执行', 'task.failed':'执行失败', 'task.retry_requested':'已请求重试',
+    'task.dispatched':'开始执行', 'task.reused':'沿用已批准产物', 'task.failed':'执行失败', 'task.retry_requested':'已请求重试',
     'artifact.submitted':'生成产物', 'artifact.approved':'产物通过', 'artifact.rejected':'产物退回',
     'task.input_supplied':'已记录决定', 'task.input_required':'等待业务决定'};
 
@@ -1065,8 +1641,51 @@ window.createWorkspaceLink = function (hooks) {
   statusHistory.append(statusSteps);
   statusBar.append(statusTitle,statusDetail,statusHistory);
   let lastRows = '';
+  versionPicker.onchange = () => {
+    const value = versionPicker.value;
+    if (!value) { state.viewedPlan = null; refresh(); return; }
+    const [id, version] = value.split(':');
+    if (!state.project) return;
+    const project = state.project.id;
+    operate(async () => {
+      const view = await get('/api/v2/projects/' + project + '/plans/' + id + '/versions/' + version);
+      if (state.project?.id !== project) return;
+      state.viewedPlan = view;
+      showPlanVersion();
+    });
+  };
+
   function renderStatus() {
-    targetButton.textContent = state.target?.path ? '产物位置已选' : '产物位置';
+    const plan = (state.runPlan || getPlan())?.plan;
+    const versions = state.project ? state.planVersions || [] : [];
+    const refs = new Map(versions.map(ref => [ref.id + ':' + ref.version, ref]));
+    for (const extra of [plan, getPlan()?.plan]) {
+      if (extra) refs.set(extra.id + ':' + extra.version, {id:extra.id, version:extra.version, spec_id:extra.spec_ref.id});
+    }
+    if (state.project) state.planVersions = [...refs.values()];
+    const keyFor = ref => ref && ref.id + ':' + ref.version;
+    const labelFor = ref => ref.spec_id + ' · ' + ref.id + ' v' + ref.version;
+    const currentKey = keyFor(plan);
+    const latestKey = keyFor(getPlan()?.plan);
+    const labels = [['', plan ? labelFor(refs.get(currentKey)) + (state.runPlan ? ' · 运行版本' : ' · 当前计划') : '等待计划'],
+      ...[...refs].filter(([key]) => key !== currentKey)
+        .map(([key, ref]) => [key, labelFor(ref) + (key === latestKey ? ' · 最新计划' : ' · 历史快照')])];
+    const versionSignature = JSON.stringify(labels);
+    if (versionPicker.dataset.versions !== versionSignature) {
+      versionPicker.dataset.versions = versionSignature;
+      versionPicker.replaceChildren(...labels.map(([value, label]) => {
+        const option = el('option', label); option.value = value; return option;
+      }));
+    }
+    const viewed = state.viewedPlan?.plan;
+    versionPicker.value = viewed ? viewed.id + ':' + viewed.version : '';
+    versionPicker.disabled = state.pending || labels.length < 2;
+    const badge = q('#nav-review-badge');
+    const pendingReviews = Object.values(state.run?.tasks || {}).filter(task => task.state === 'review').length;
+    badge.hidden = pendingReviews === 0;
+    badge.textContent = pendingReviews ? pendingReviews + ' 待审查' : '';
+
+    targetButton.textContent = '代码仓库与交付位置';
     targetButton.title = state.target?.path || '选择项目的本地保存位置';
     if (!state.project) targetButton.disabled = true;
     else targetButton.disabled = false;
@@ -1185,46 +1804,150 @@ window.createWorkspaceLink = function (hooks) {
     modal.append(body);
     modal.addEventListener('close',()=>modal.remove());
     document.body.append(modal); modal.showModal();
-    return {body,close:action('关闭',()=>modal.close())};
+    return {body, dismiss:()=>modal.close(), close:action('关闭',()=>modal.close())};
   }
 
-  function showTarget() {
-    if (!state.project) {toast('先完成赛马交接，再为这个项目选位置。'); return;}
-    const modal = dialog('产物保存位置'), body = modal.body;
-    const overview=text('方案、任务和运行记录会保存到本机数据库。下面的位置用来导出成文件，也可绑定真实代码仓库。');
-    const path = field(body,'本地文件夹完整路径',state.target?.path || '');
-    path.placeholder='例如 D:\\Projects\\XiaoLanShu';
-    body.insertBefore(overview, path.parentElement);
-    const toggle = el('label',null,'flex gap-2 items-center text-xs text-slate-700');
-    const repoFlag=el('input'); repoFlag.type='checkbox';
-    repoFlag.checked=!!state.target?.repo && state.target.path===state.target.repo;
-    toggle.append(repoFlag,el('span','绑定为真实代码仓库（空目录会初始化 Git）')); body.append(toggle);
-    const status = text(state.target?.repo ? '真实代码仓库：'+state.target.repo : '尚未绑定真实代码仓库。');
-    status.setAttribute('role','status'); body.append(status);
-    const projectId=state.project.id;
-    const base='/workspace/projects/'+projectId;
-    async function request(fn){
-      save.disabled=exportFiles.disabled=true;
-      try { await fn(); }
-      catch(error){status.textContent=error.message;}
-      finally {save.disabled=false; exportFiles.disabled=!state.target?.path;}
+  async function showSpecDraft(projectId, apply) {
+    const modal = dialog('编辑当前方案');
+    const {body, close, dismiss} = modal;
+    const status = text('正在读取方案…');
+    status.setAttribute('role', 'status');
+    body.append(status, close);
+    try {
+      const {review} = await get('/workspace/projects/' + projectId);
+      if (!body.isConnected) return;
+      const spec = review.specification;
+      if (!spec) throw new Error('当前没有可编辑的方案。');
+      const original = {decisions:spec.decisions, notes_markdown:spec.notes_markdown || ''};
+      let draft = specDrafts.get(projectId);
+      if (draft?.expected_version !== spec.version) {
+        draft = {expected_version:spec.version,...structuredClone(original)};
+        specDrafts.set(projectId, draft);
+      }
+      status.textContent = '';
+      const editor = el('div', null, 'space-y-3');
+      editor.append(text('基于方案 v' + spec.version + ' 编辑。草稿留在当前页面，应用后才会重新复核编排。'));
+      const commit = action('应用修改并复核', async () => {
+        commit.disabled = true;
+        status.textContent = '正在应用方案修改…';
+        try {
+          const result = await apply(draft);
+          if (!result) throw new Error('主理人正在处理另一条操作，草稿已保留。');
+          specDrafts.delete(projectId);
+          dismiss();
+          toast('已提交方案修改。去「审查与返工群」查看新旧版本。');
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          update();
+        }
+      }, true);
+      function update() {
+        commit.disabled = draft.notes_markdown === original.notes_markdown &&
+          JSON.stringify(draft.decisions) === JSON.stringify(original.decisions);
+      }
+      for (const decision of draft.decisions) {
+        const item = el('details', null, 'rounded-lg border border-slate-200 p-3 space-y-2');
+        item.append(el('summary', decision.scope || decision.id, 'cursor-pointer font-semibold text-sm'));
+        field(item, '决定内容', decision.choice, value=>{decision.choice=value;update();}, true);
+        field(item, '取舍说明', decision.reason, value=>{decision.reason=value;update();}, true);
+        editor.append(item);
+      }
+      field(editor, '方案补充说明', draft.notes_markdown, value=>{draft.notes_markdown=value;update();}, true);
+      update();
+      body.insertBefore(editor,status);
+      body.append(line(close, commit));
+    } catch (error) {
+      status.textContent = error.message;
     }
-    const save=action('保存位置',()=>request(async()=>{
-      const result = await write(base+'/target',{path:path.value,real:repoFlag.checked});
-      if(state.project?.id!==projectId)return;
-      state.target=result.target;
-      if(result.planning)accept(result.planning);
-      status.textContent='已保存：'+result.target.path+(result.target.repo?' · 真实代码仓库 '+result.target.repo:'');
-      if(result.run?.state==='active' && repoFlag.checked && result.planning?.plan.version!==result.run.plan_ref.version)
-        status.textContent+='。现有运行仍使用旧计划；结束旧运行后再启动新计划。';
-      refresh();
-    }),true);
-    const exportFiles=action('导出项目文件',()=>request(async()=>{
-      const result=await write(base+'/export',{});
-      status.textContent='已导出 '+result.files.length+' 个文件到 '+result.directory;
-    }));
-    exportFiles.disabled=!state.target?.path;
-    body.append(line(save,exportFiles,modal.close));
+  }
+
+  async function showTarget(requestedId) {
+    const job = linkedJob();
+    const projectId = requestedId === null ? null :
+      typeof requestedId === 'string' ? requestedId : job?.project_id || state.project?.id;
+    const base = projectId ? '/workspace/projects/'+projectId : null;
+    const modal = dialog('代码仓库与交付位置');
+    const {body,close} = modal;
+    const status = text(base ? '正在读取本项目的位置…' : '');
+    status.setAttribute('role','status');
+    body.append(status,close);
+    let data;
+    try {
+      if (base) data = await get(base);
+      if (!body.isConnected) return;
+    } catch(error) {
+      status.textContent = error.message;
+      return;
+    }
+    const chosen = data?.target || {};
+    const pending = projectId ? {} : steward.pendingLocations();
+    const form = el('div',null,'space-y-3');
+    form.append(text('代码仓库保存 Git 历史。交付目录用来打开源码 ZIP、可执行文件和验收记录。'));
+    const mode = el('select',null,inputClass);
+    mode.setAttribute('aria-label','仓库选择方式');
+    const lockedRepo = Boolean(chosen.repo && data?.planning?.plan?.base_commit);
+    const methods = lockedRepo ? [['bound','沿用这个项目的仓库']] :
+      [['new','在空文件夹新建仓库'],['existing','使用已有仓库'],['output','仅选择交付目录']];
+    for(const [value,label] of methods) mode.add(new Option(label,value));
+    if (pending.repository_intent) mode.value = pending.repository_intent;
+    else if (chosen.repo && !lockedRepo) mode.value='existing';
+    else if (!projectId && pending.delivery_directory && !pending.directory) mode.value='output';
+    form.append(mode);
+    const repo = field(form,'代码仓库文件夹',chosen.repo || pending.directory || '');
+    repo.placeholder='例如 D:\\Projects\\MathSheet';
+    repo.readOnly=lockedRepo;
+    const output = field(form,'交付保存文件夹',chosen.path || pending.delivery_directory || '');
+    output.placeholder='例如 D:\\Deliveries\\MathSheet';
+    function showRepo(){repo.parentElement.hidden=mode.value==='output';}
+    mode.onchange=showRepo;
+    showRepo();
+    status.textContent = chosen.delivery_directory ? '交付文件目录：'+chosen.delivery_directory :
+      '本项目还没有交付目录。';
+    if(!base) status.textContent='位置会用于这次项目，选好后可继续提交需求。';
+    body.insertBefore(form,status);
+    const exportFiles = base ? action('导出项目文件',async()=>{
+      try{
+        const result=await write(base+'/export',{});
+        status.textContent='已导出到 '+(result.release_directory || result.directory);
+      }catch(error){status.textContent=error.message;}
+    }):null;
+    if (exportFiles) exportFiles.disabled=!chosen.path;
+    const resume = job?.id && projectId ? action('继续编排',()=>{
+      modal.dismiss();
+      if(steward.current()?.id===job.id)steward.control('retry');
+    },true) : null;
+    if(resume)resume.hidden=true;
+    const save=action('保存位置',async()=>{
+      save.disabled=true;
+      status.textContent='正在保存本项目的位置…';
+      const repoPath=repo.value.trim(), outputPath=output.value.trim();
+      const bind=mode.value==='new'||mode.value==='existing';
+      try{
+        if (!outputPath || bind && !repoPath) throw new Error('请填写所选方式需要的本机文件夹路径。');
+        if(!base){
+          await steward.savePendingLocations({
+            directory:bind?repoPath:'',delivery_directory:outputPath,repository_intent:bind?mode.value:null,
+          });
+          status.textContent='已保存本次项目的位置。';
+          return;
+        }
+        const result=await write(base+'/target',bind && repoPath!==chosen.repo
+          ? {path:repoPath,real:true,intent:mode.value,delivery_path:outputPath} : {path:outputPath,real:false});
+        status.textContent='已保存。交付文件目录：'+result.target.delivery_directory;
+        if(state.project?.id===projectId){
+          state.target=result.target;
+          if(result.planning && !state.dirty && !isDirty()) accept(result.planning);
+          refresh();
+        }
+        steward.updateLocations(projectId,result.target);
+        if(exportFiles)exportFiles.disabled=false;
+        if(resume && job.stage==='plan' && job.status==='failed' && result.target.repo)resume.hidden=false;
+      }catch(error){status.textContent=error.message;}
+      finally{save.disabled=false;}
+    },true);
+    close.remove();
+    body.append(line(...[save,resume,exportFiles,close].filter(Boolean)));
   }
 
   function showHelp() {
@@ -1251,96 +1974,81 @@ window.createWorkspaceLink = function (hooks) {
     input.focus();
   }
 
-  function render(module) {
-    state.module=module; renderStatus(); updateStageBadges();
-    const job=linkedJob();
-    if(job?.project_id)syncLinkedProject(job);
-    const conversation=module==='steward' && steward;
-    statusBar.hidden=!!conversation;
-    targetButton.hidden=!!conversation;
-    if(conversation){
-      q('#btn-fit-graph').style.display='none';
-      q('#right-steward-sidebar').style.display='none';
-      q('#btn-toggle-right-sidebar').style.display='none';
-      q('#workbench-split-view').classList.add('hidden');
-      dedicated.classList.remove('hidden');
-      if(!dedicated.querySelector('[data-steward-root]')){
-        dedicated.replaceChildren();
-        const wrap=el('div');wrap.setAttribute('data-steward-root','');
-        dedicated.append(wrap);
-        steward.show(wrap);
-      }else steward.show(dedicated.querySelector('[data-steward-root]'));
-      return true;
-    }
-    steward?.hide();
-    q('#btn-fit-graph').style.display=module==='workbench'?'':'none';
-    q('#progress-pct').style.display = state.run ? '' : 'none';
-    q('#progress-bar').parentElement.style.display = state.run ? '' : 'none';
-    q('#btn-toggle-right-sidebar').style.display='';q('#right-steward-sidebar').style.display='';
-    document.querySelectorAll('.ws-tab').forEach(tab=>{tab.style.display='';});
-    if(linkedStageWaiting(module)){
-      q('#workbench-split-view').classList.add('hidden');dedicated.classList.remove('hidden');dedicated.replaceChildren();
-      const wrap=el('div',null,'max-w-5xl mx-auto p-5');dedicated.append(wrap);
-      const pending=card(q('#page-title').textContent);
-      const failed=!!job.project_id && state.syncError===jobKey(job);
-      pending.append(text(failed?'暂时读不到当前项目。':job.project_id && state.project?.id!==job.project_id?
-        '正在读取当前对话的项目。':'这个阶段的结果还没有生成，生成后这里会自动更新。'),...stageActions(module));
-      if(failed)pending.append(action('重新读取项目',clearStageError));
-      wrap.append(pending);
-      sidebarBody.replaceChildren(...stageActions(module));
-      return true;
-    }
-    if(module==='task-planner'||module==='workbench')return false;
-    q('#workbench-split-view').classList.add('hidden'); dedicated.classList.remove('hidden'); dedicated.replaceChildren();
-    const wrap=el('div',null,'max-w-5xl mx-auto space-y-5 text-xs'); dedicated.append(wrap);
-    if(state.error)wrap.append(text(state.error,'p-3 rounded-lg bg-red-50 text-red-700 text-sm'));
-    if(module==='intake-race' && job){
-      const box=card('需求快照与赛马');
-      box.append(...stageActions(module));
-      box.append(el('pre',job.markdown,'whitespace-pre-wrap text-sm bg-slate-50 p-3 rounded'));
-      if(job.groups.length){
-        box.append(text('主理人安排 '+job.groups.length+' 组，'+job.groups.filter(g=>g.finished).length+' 组已提交。'));
-        for(const g of job.groups.filter(g=>g.status==='running' || g.status==='failed'))box.append(text(g.step));
-        const routes=el('details');
-        routes.append(el('summary','查看分组和提示词','cursor-pointer font-semibold'));
-        for(const group of job.groups) routes.append(text(group.id+' 组 · '+group.focus),text(group.prompt));
-        box.append(routes);
-      }
-      box.append(text('需求快照已经绑定本轮。修改需求或分组时，可回对话或在主理人高级设置中发起下一轮。'));
-      wrap.append(box);
-    }else if(module==='intake-race')renderIntake(wrap);
-    else if(module==='review-synthesis')renderReview(wrap);
-    else if(module==='exp-memory')renderMemory(wrap);
-    else if(module==='model-router')renderModelSettings(wrap);
-    else if(module==='code-review') {
-      const review = Object.values(state.run?.tasks || {}).find(task => task.state === 'review');
-      const box = card('Agent 代码审查');
-      if (review) box.append(action('查看待审产物 ' + review.task_id, () => inspect(review.task_id), true));
-      else box.append(text(state.run ? '当前没有待审任务。' : '启动开发后可查看待审产物。'));
-      if (state.run) box.append(action('查看运行与审查记录', () => open('workbench')));
-      wrap.append(box);
-    }
-    else {
-      const box=card(module==='sqlite-store'?'SQLite 项目存储':'项目记录与数字人上下文');
-      box.append(text('需求、评审版本、任务计划、执行产物与领域经验共用当前项目数据库。'));
-      if(state.project)box.append(action('查看当前项目可见记录',async()=>{
-        try {
-          const records=await get(projectURL('/memory/records'));
-          box.append(el('pre',JSON.stringify(records,null,2),'whitespace-pre-wrap mono text-xs max-h-96 overflow-auto'));
-        }catch(error){toast(error.message);}
-      }));
-      if(state.project)box.append(action('下载当前项目交付记录',()=>operate(async()=>{
-        const data=await get(projectURL());download('project-delivery.json',JSON.stringify(data,null,2),'application/json');
-      })));wrap.append(box);
-    }
-    renderSidebar(module);return true;
+  function canPrepareWorktree(id) {
+    return canStep() && !!state.target?.repo && !!state.runPlan?.plan.base_commit &&
+      state.run.tasks[id]?.state === 'ready' &&
+      state.runPlan.plan.tasks.some(task => task.id === id && task.outputs.some(output => output.kind === 'git_commit'));
   }
+
+  function canStep() {
+    return !state.pending && state.run?.state === 'active' && state.run.mode === 'manual' &&
+      state.run.dispatch === 'active' && permission('workbench') &&
+      Object.values(state.run.tasks).some(task => task.state === 'ready');
+  }
+
+  function jobCommand(job){
+    if(missingDecisions(job))return 'decide';
+    if(steward?.pendingQuestion() && (!job?.spec_return || !state.spec || state.spec.version===job.spec_return.version))return 'answer';
+    return ({running:'pause',failed:'retry',paused:'continue',gate:'continue'})[job?.status];
+  }
+
+  function updateWorkflowControls() {
+    q('#btn-step-sim').disabled = !canStep();
+    const job = linkedJob();
+    const run = state.run;
+    const autoActive = run?.state === 'active' && run.mode === 'auto';
+    const loop=q('#btn-auto-loop');
+    const command=jobCommand(job);
+    loop.textContent=job ? ({decide:'处理待决定议题',answer:'回答方案问题',pause:'暂停流程',retry:'从当前步骤重试',continue:job.gate==='spec'?'继续确认方案':'继续当前流程'})[command] ||
+      ({completed:'已交付',cancelled:'已停止',pausing:'正在暂停'})[job.status] || '等待流程' :
+      autoActive ? (run.dispatch==='paused'?'恢复派发':'暂停派发') : '启动开发';
+    loop.disabled=!!state.pending || (job ? !command : !autoActive && (!getPlan() || isDirty()));
+  }
+
+  function step() {
+    if (canStep()) return operate(() => runAction('advance', {single: true}));
+    toast('当前没有可单步派发的任务。');
+  }
+
+  function toggleLoop() {
+    const job = linkedJob();
+    if(job){
+      const command=jobCommand(job);
+      if(command==='decide'){state.reviewTab='spec';open('review-synthesis');return;}
+      if(command==='answer'){open('steward');return steward.answer();}
+      if(command)return steward.control(command);
+      return toast('当前流程没有可继续的步骤。');
+    }
+    if (state.run?.state === 'active' && state.run.mode === 'auto') {
+      return operate(() => runAction(state.run.dispatch === 'paused' ? 'resume' : 'pause'));
+    }
+    const plan = getPlan();
+    if (plan && !state.pending && !isDirty() && !job && state.run?.state !== 'active') {
+      return operate(() => startNodeRerun(plan));
+    }
+    open(plan ? 'task-planner' : 'steward');
+  }
+
+  function render(module) {
+    state.module = module;
+    renderStatus();
+    updateStageBadges();
+    updateWorkflowControls();
+    const job = linkedJob();
+    if (job?.project_id) syncLinkedProject(job);
+    if (module !== 'steward') steward?.hide();
+    q('#btn-fit-graph').style.display = module === 'workbench' ? '' : 'none';
+    if (module === 'agents-profile') loadProfiles();
+    if (module === 'exp-memory') loadMemory();
+    renderSidebar(module);
+  }
+
   async function initialize() {
     try {
       const defaults=await get('/preview/config');state.extraPrompt=defaults.extra_prompt;
       state.groups=Object.entries(defaults.prompts).map(([id,prompt])=>({id,prompt,status:'idle'}));
       await updateProjects();
-      if(state.projects.length) {
+      if(!steward && state.projects.length) {
         await load(state.projects[0].id);
         state.module=steward?'steward':state.run?'workbench':getPlan()?'task-planner':'review-synthesis';
       }refresh();
@@ -1349,23 +2057,210 @@ window.createWorkspaceLink = function (hooks) {
   initialize();
   setInterval(async()=>{
     renderStatus();
-    if(polling || !state.run || state.run.state!=='active' || state.module!=='workbench' || state.pending)return;
+    updateWorkflowControls();
+    if(polling || !state.run || state.run.state!=='active' || state.pending)return;
     polling=true;
     try {
       const current = state.run, currentEpoch = epoch;
       const run=await get(projectURL('/runs/'+current.id));
       if(epoch !== currentEpoch || state.run !== current) return;
       const changed = run.revision !== current.revision;
+      const traceChanged = run.latest_event_seq !== current.latest_event_seq;
       if (changed) await readRunDetails(run);
       if(epoch !== currentEpoch || state.run !== current) return;
       state.run=run; state.statusError='';
-      if(changed) refresh();
+      const editingForm = document.activeElement?.matches(
+        '#panel-details input, #panel-details textarea, #panel-details select, #storage-after-seq');
+      if ((changed || traceChanged) && !editingForm && ['workbench', 'code-review', 'autogen-resume', 'git-worktree', 'sqlite-store', 'model-router'].includes(state.module)) refresh();
+      else renderStatus();
     }catch(error){state.statusError='状态同步中断，当前画面可能已过时。'; renderStatus();}
     finally{polling=false;}
   },1500);
-  return {render,sidebar:renderSidebar,renderTab,planActions,inspect,
-    executionSnapshot:()=>state.module === 'workbench' ? state.runPlan : null,
-    reworkEdges:()=>state.run?.rework_edges || [],
-    taskStatus:id=>({done:'completed',review:'in_progress',failed:'failed',running:'running'})[state.run?.tasks[id]?.state] ||
-      (state.run?'pending':'planned')};
+  return {render,renderTab,planActions,inspect,step,toggleLoop,intakePage,reviewPage,
+    appendLiveDetails(container, id) {
+      state.selectedTask = id;
+      renderDetails(container);
+    },
+    nodeRunInfo(id) {
+      const attempt = state.run?.tasks[id]?.attempts.at(-1);
+      return {
+        version: state.run?.state === 'active' ? state.run.plan_ref.version : null,
+        worktree: attempt?.checkout_commit ? 'attempt/' + state.run.id + '/' + attempt.id : '',
+      };
+    },
+    canEditPlan: () => permission('task-planner'), canEditNode, checkNodeRerun, startNodeRerun,
+    historicalPlan: () => state.module === 'workbench' ? state.viewedPlan : null,
+    executionSnapshot:()=>state.module === 'workbench' ? state.viewedPlan || state.runPlan : null,
+    monitorState: () => ({snapshot: state.runPlan || getPlan(), run: state.run}),
+    workbenchWaiting: () => !getPlan() || linkedStageWaiting('workbench'),
+    plannerWaiting: () => !getPlan() || linkedStageWaiting('task-planner'),
+    appendWaitingControls,
+    stageSidebar(module) {
+      const plan = (state.runPlan || getPlan())?.plan;
+      const intake = intakePage();
+      const project = state.project;
+      return {
+        title:project?.requirement.items[0]?.title || '当前项目', parallel:plan?.max_parallel,
+        intake, feedback:state.feedback, group:state.feedbackGroup, selection:state.selection,
+        setFeedback:value => { state.feedback = value; },
+        setGroup:value => { state.feedbackGroup = value; },
+        selectRoute:value => { state.selection = value; },
+        canPauseRace:module === 'intake-race' && !intake.managed && !state.pending,
+        toggleRace() {
+          state.paused = !state.paused;
+          refresh();
+          if (!state.paused) race();
+        },
+        rerunGroup(id, note) {
+          if (intake.managed || intake.busy || !intake.locked || state.paused) return;
+          const group = state.groups.find(row => row.id === id);
+          if (!group) return;
+          group.prompt += '\n负责人补充指令：' + note;
+          group.status = 'idle'; group.result = null; state.feedback = '';
+          return runGroup(group);
+        },
+        drafts:project?.drafts || [],
+        canGenerate:!!project?.evaluations.length && !state.pending && (!linkedJob() || permission('review-synthesis')),
+        generate:() => operate(() => reviewAction('propose', {
+          selection:state.selection, expected_version:project.latest_version,
+        })),
+        rework(note) {
+          const group = state.groups[1] || state.groups[0];
+          if (group && !linkedJob()) {
+            group.prompt += '\n评审退回补充：' + note;
+            group.status = 'idle'; group.result = null;
+          }
+          open('intake-race');
+        },
+      };
+    },
+    workbenchSidebar() {
+      const plan = (state.runPlan || getPlan())?.plan;
+      const run = state.run;
+      return {title:state.project?.requirement.items[0]?.title || '当前项目', version:plan?.version,
+        parallel:plan?.max_parallel, paused:run?.dispatch === 'paused',
+        canPause:run?.state === 'active' && !state.pending && permission('workbench'),
+        togglePause:() => operate(() => runAction(run.dispatch === 'paused' ? 'resume' : 'pause')),
+        configure:() => open('task-planner')};
+    },
+    reviewDashboard, showSteward: container => steward?.show(container),
+    memory: () => memory, updateMemory, refreshMemory: () => loadMemory(true),
+    async recallMemory(phrase) {
+      return (await get(projectURL('/memory?recall=' + encodeURIComponent(phrase)))).items;
+    },
+    profiles: () => profiles, refreshProfiles: () => loadProfiles(true),
+    saveProfile,
+    modelRouting() {
+      return { lowCostModel: state.config?.low_cost_model || '', highCapModel: state.config?.high_capability_model || '',
+        budgetLimit: (state.project ? state.modelBudget : null) ?? state.config?.router?.max_cost_usd_per_attempt,
+        canSaveBudget: !!state.project, maxParallel: getPlan()?.plan.max_parallel ?? 2 };
+    },
+    async saveModelBudget(value) {
+      const project = state.project?.id;
+      const result = await write(projectURL('/model-budget'), {model_budget:value});
+      if (state.project?.id === project) state.modelBudget = result.model_budget;
+      return result.model_budget;
+    },
+    showModelSettings() {
+      const backend=steward?.current()?.execution_backend || state.config?.execution_backend;
+      const {body, close} = dialog(backend==='codebuddy'?'本机执行器':'模型 API 配置');
+      renderModelSettings(body);
+      body.append(close);
+    },
+    async saveModelRouting(lowCostModel, highCapModel) {
+      const settings = state.config;
+      if (!settings?.base_url || !settings.discussion_model) throw new Error('请先配置 API 基础地址和赛马模型。');
+      const result = await post('/workspace/model-settings', {action: 'save',
+        base_url: settings.base_url, discussion_model: settings.discussion_model,
+        low_cost_model: lowCostModel, high_capability_model: highCapModel});
+      Object.assign(settings, result);
+      showModelMode();
+      return result;
+    },
+    taskCliNode(id) {
+      return (steward?.current()?.execution_backend || state.config?.execution_backend)==='codebuddy' && state.run?.id ?
+        {scope:'task',owner:state.run.id,node:id} : null;
+    },
+    taskStatusActions(id, {worktree = false} = {}) {
+      const task = state.run?.tasks[id];
+      const {body, close, dismiss} = dialog((worktree ? '纳入上游提交并派发 · ' : '切换任务状态 · ') + id);
+      if (worktree) body.append(text('派发时，执行器会在独立工作区纳入已批准的上游提交，再执行当前任务。'));
+      const label = task ? taskLabels[task.state] || task.state : '未启动';
+      body.append(text('当前状态：' + label));
+      const transition = async (name) => {
+        const buttons = [...body.querySelectorAll('button')];
+        buttons.forEach(button => { button.disabled = true; });
+        try {
+          await runAction(name, {task_id:id, single:true});
+          dismiss();
+          refresh();
+          toast(name === 'retry' ? '任务已重新排队。' : '已派发当前任务。');
+        } catch (error) {
+          body.append(text(error.message, 'text-xs text-red-700'));
+        } finally {
+          buttons.forEach(button => { button.disabled = false; });
+        }
+      };
+      if (task?.state === 'ready' && canStep() && (!worktree || canPrepareWorktree(id))) {
+        body.append(action(worktree ? '纳入上游并派发' : '派发当前任务', () => transition('advance'), true));
+      }
+      if (canRetrySession(id)) body.append(action('重新排队', () => transition('retry'), true));
+      body.append(line(action('查看任务详情', () => { dismiss(); inspect(id); }), close));
+    },
+    retrySession(id) {
+      if (!canRetrySession(id)) return;
+      return operate(() => runAction('retry', {task_id:id}));
+    },
+    storageState() {
+      return {plan: (state.runPlan || getPlan())?.plan, run: state.run,
+        displayStatus: id => taskDisplayStatus[state.run?.tasks[id]?.state] || 'planned',
+        canRetrySession, canPrepareWorktree, worktreeInputs: id => get(projectURL('/runs/' + encodeURIComponent(state.run.id) +
+          '/tasks/' + encodeURIComponent(id) + '/worktree-inputs')),
+        title: state.project?.requirement.items[0]?.title || '当前项目'};
+    },
+    async storageEvents(after) {
+      const project = state.project;
+      const run = state.run;
+      if (!project || !run) return [];
+      const data = await get('/api/v2/projects/' + project.id + '/runs/' + run.id + '/events?after=' + after + '&limit=500');
+      return describeEvents(data.items, (state.runPlan || getPlan())?.plan);
+    },
+    activityRows() {
+      return describeEvents(state.eventTrail, (state.runPlan || getPlan())?.plan);
+    },
+    reworkEdges:()=>state.viewedPlan && state.module === 'workbench' ? [] : state.run?.rework_edges || [],
+    taskReused:id=>!state.viewedPlan && !!state.run?.tasks[id]?.reused_from,
+    taskStatus:id=>state.module === 'workbench' && state.viewedPlan ? 'planned' : taskDisplayStatus[state.run?.tasks[id]?.state] || 'planned'};
+
+  function describeEvents(events, plan) {
+    const labels = {
+      'run.started':'启动开发', 'run.completed':'开发完成', 'run.stopped':'停止运行',
+      'run.paused':'暂停派发', 'run.resumed':'继续派发', 'task.dispatched':'派发任务',
+      'task.failed':'任务失败', 'task.retry_requested':'任务重新排队',
+      'task.reused':'沿用已批准产物',
+      'task.input_required':'等待补充信息', 'task.input_supplied':'已补充信息',
+      'artifact.submitted':'提交产物', 'artifact.approved':'审查放行', 'artifact.rejected':'审查退回',
+      'worker.model_requested':'请求模型', 'worker.checkpoint_saved':'保存检查点',
+      'worker.checkpoint_restored':'恢复检查点', 'worker.checkout_prepared':'工作区已准备',
+    };
+    const names = new Map((plan?.tasks || []).map(task => [task.id, task.title]));
+    return events.map(event => ({
+      seq: event.seq, actor: labels[event.type] || '运行更新',
+      time: event.created_at ? new Date(event.created_at).toLocaleTimeString() : '',
+      text: [names.get(event.task_id) || event.task_id, event.type.startsWith('worker.')
+        ? executionTraceText({...event.payload, type:event.type}) : event.payload?.note ||
+        event.payload?.error?.message].filter(Boolean).join(' · '),
+    }));
+  }
+
+  function executionTraceText(step) {
+    if (step.type === 'worker.checkout_prepared') return step.branch + ' · ' + step.commit.slice(0, 12);
+    if (step.type === 'worker.checkpoint_saved') return '已保存 · ' + step.path;
+    if (step.type === 'worker.checkpoint_restored') return '已恢复 · ' + step.path + ' · 来源 ' + step.from_attempt;
+    const tier = {low_cost:'低成本', high_capability:'高能力'}[step.tier] || step.tier;
+    const profile = step.profile ? step.profile.name + ' ' + step.profile.id + '@v' + step.profile.version : '';
+    const lessons = (step.profile?.applied_lessons || []).map(lesson => '档案经验 ' + lesson.id + '@v' + lesson.version);
+    const cards = (step.experiences || []).map(card => card.id + '@v' + card.version + '（' + card.matched.join('、') + '）');
+    return [step.path, tier, step.model, profile, ...lessons, ...cards].filter(Boolean).join(' · ');
+  }
 };

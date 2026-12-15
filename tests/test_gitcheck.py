@@ -83,6 +83,15 @@ class VerifierTest(GitCase):
     def test_changed_paths_use_the_checkout_as_base(self):
         self.assertEqual(self.verifier.changed_paths(self.c2, self.c1), ["app/status.py"])
 
+    def test_revision_rejects_overwritten_outputs_and_keeps_scope_checks(self):
+        self.assertTrue(self.verifier.same_approved_paths(self.c2, self.c3, ["app/status.py"]))
+        self.assertFalse(self.verifier.same_approved_paths(self.c1, self.c3, ["app/status.py"]))
+        self.assertFalse(self.verifier.same_approved_paths(self.c1, self.c3, ["app/missing.py"]))
+        unrelated = self.repo.commit("app/status.py", "v3\n", "unapproved checkout change")
+        with self.assertRaises(OutputInvalid) as caught:
+            self.verifier.verify_checkout(unrelated, self.c3, [self.c1])
+        self.assertEqual(caught.exception.details["paths"], ["app/status.py"])
+
 
 def task(task_id, writes, depends_on=()):
     return {"id": task_id, "title": task_id, "phase": "development", "role": "develop",
@@ -98,6 +107,69 @@ SPEC = {"id": "SPEC-01", "version": 1, "status": "confirmed", "markdown": "# 规
 
 
 class StoreVerificationTest(GitCase):
+    def test_revision_reuses_only_unchanged_scope_and_dispatches_fresh_verification(self):
+        git(self.repo.path, "switch", "-c", "independent-feature", self.c1)
+        feature = self.repo.commit("app/feature.py", "unchanged feature\n", "implement feature")
+        git(self.repo.path, "merge", "--no-edit", self.c2)
+        joined = git(self.repo.path, "rev-parse", "HEAD")
+        integrated = self.repo.commit("app/main.py", "integration\n", "integrate")
+        release = self.repo.commit("tests/test_main.py", "verification\n", "verify")
+        old_spec = {**SPEC, "decisions":[{"id":"DEC-01", "choice":"状态默认启用"}]}
+        new_spec = {**old_spec, "version":2, "decisions":[{"id":"DEC-01", "choice":"状态默认停用"}]}
+        tasks = [
+            task("T1", "app/feature.py"),
+            dict(task("T2", "app/status.py"), decision_ids=["DEC-01"]),
+            dict(task("T3", "app/main.py", ["T1", "T2"]), phase="integration"),
+            dict(task("T4", "tests/test_main.py", ["T3"]), phase="verification"),
+        ]
+        store = Store(":memory:", verifier=self.verifier)
+        self.addCleanup(store.close)
+        store.create_project("P1")
+        store.save_spec("P1", old_spec)
+        plan = store.create_plan("P1", old_spec, self.c1, 2, tasks)
+        old = store.create_run("P1", plan["id"], plan["version"], "auto")
+        for batch in ({"T1":(feature, self.c1), "T2":(self.c2, self.c1)},
+                      {"T3":(integrated, joined)}, {"T4":(release, integrated)}):
+            requests = store.claim(old["id"], "w1")
+            self.assertEqual({request["task"]["id"] for request in requests}, batch.keys())
+            for request in requests:
+                commit, checkout = batch[request["task"]["id"]]
+                store.submit(old["id"], {"attempt_id":request["attempt_id"], "status":"succeeded",
+                             "checkout_commit":checkout, "artifacts":[{"output_id":"OUT-01", "commit_sha":commit}]}, "w1")
+        self.assertEqual(store.snapshot(old["id"])["state"], "completed")
+
+        store.save_spec("P1", new_spec)
+        plan = store.create_plan("P1", new_spec, release, 2, tasks)
+        source = {"run_id":old["id"], "git_commit":release}
+        new = store.create_run("P1", plan["id"], plan["version"], "auto", revision_source=source)
+        self.assertEqual(new["tasks"]["T1"]["state"], "done")
+        self.assertFalse(new["tasks"]["T1"]["attempts"])
+        self.assertEqual(new["tasks"]["T1"]["reused_from"]["from_run"], old["id"])
+        self.assertEqual(new["tasks"]["T1"]["artifacts"][0]["commit_sha"], feature)
+        ready = store.claim(new["id"], "w1")
+        self.assertEqual([request["task"]["id"] for request in ready], ["T2"])
+        updated = self.repo.commit("app/status.py", "v3\n", "update status")
+        store.submit(new["id"], {"attempt_id":ready[0]["attempt_id"], "status":"succeeded",
+                     "checkout_commit":release, "artifacts":[{"output_id":"OUT-01", "commit_sha":updated}]}, "w1")
+        integration = store.claim(new["id"], "w1")[0]
+        self.assertEqual(integration["task"]["id"], "T3")
+        self.assertEqual([(item["task_id"], item["commit_sha"]) for item in integration["inputs"]],
+                         [("T1", feature), ("T2", updated)])
+        store.submit(new["id"], {"attempt_id":integration["attempt_id"], "status":"succeeded",
+                     "checkout_commit":updated, "artifacts":[{"output_id":"OUT-01", "commit_sha":updated}]}, "w1")
+        verification = store.claim(new["id"], "w1")[0]
+        self.assertEqual(verification["task"]["id"], "T4")
+        self.assertEqual(verification["revision_source"], source)
+        store.submit(new["id"], {"attempt_id":verification["attempt_id"], "status":"succeeded",
+                     "checkout_commit":updated, "artifacts":[{"output_id":"OUT-01", "commit_sha":updated}]}, "w1")
+        notes_spec = {**new_spec, "version":3, "markdown":"# 规格\n\n## 人工补充说明\n\n所有模块应补充操作日志。"}
+        store.save_spec("P1", notes_spec)
+        plan = store.create_plan("P1", notes_spec, updated, 2, tasks)
+        following = store.create_run("P1", plan["id"], plan["version"], "auto",
+                                     revision_source={"run_id":new["id"], "git_commit":updated})
+        self.assertFalse(any(task.get("reused_from") for task in following["tasks"].values()))
+        self.assertEqual(following["tasks"]["T1"]["state"], "ready")
+
     def start(self, plan_tasks, base):
         store = Store(":memory:", now=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc),
                       verifier=self.verifier)

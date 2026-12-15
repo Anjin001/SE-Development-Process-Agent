@@ -52,6 +52,14 @@ class ModelRouter:
 
     def plan(self, task, spec_context=None):
         """返回按顺序执行的步骤，每步含 stage/tier/provider/model。"""
+        repair = (spec_context or {}).get("repair_context") or {}
+        if repair.get("consecutive_failures", 0) >= 2:
+            explicit = task.get("model_tier")
+            tier = explicit if explicit in self.config["tiers"] else "high_capability"
+            return [self._step("implement", tier)]
+        # A scoped fix already has the original boundary, the file and a concrete defect.
+        if repair.get("feedback") or (spec_context or {}).get("targeted_repair"):
+            return [self._step("implement", self.tier_for(task, spec_context))]
         if task.get("role") in self.routing.get("two_stage_roles", []):
             return [self._step("boundary", "high_capability"),
                     self._step("implement", "low_cost")]

@@ -4,15 +4,41 @@
 真实链路走 OpenAI 兼容接口；离线场景由 Worker 的模拟链路完成，不经过这里。
 """
 from .limits import MODEL_TIMEOUT_SECONDS
+from .request_metrics import open_observed
 
 import json
 import os
+import socket
 import ssl
+from ipaddress import ip_address
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from http.client import HTTPException
 from urllib.parse import urlsplit
+
+
+def open_model_request(request, *, timeout, default_open):
+    host = urlsplit(request.full_url).hostname
+    try:
+        loopback = bool(host and ip_address(host).is_loopback)
+    except ValueError:
+        loopback = host == "localhost"
+    if loopback:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return open_observed(opener.open, request, timeout)
+    return open_observed(default_open, request, timeout)
+
+
+def model_connection_issue(error):
+    reason = getattr(error, "reason", error)
+    if isinstance(reason, PermissionError):
+        return "本机阻止了工作台访问外网（连接权限受限）。请检查当前进程的联网权限。"
+    if isinstance(reason, socket.gaierror):
+        return "无法解析 API 地址的域名。请检查域名、DNS 或代理设置。"
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "API 服务的 TLS 证书无法验证。请检查系统时间或代理证书。"
+    return None
 
 
 class ProviderError(RuntimeError):
@@ -21,6 +47,10 @@ class ProviderError(RuntimeError):
 
 class ProviderConnectionError(ProviderError):
     """连接中断，可在当前文件调用内重试。"""
+
+
+class ProviderConfigurationError(ProviderError):
+    """Credentials, endpoint or model must change before generation can proceed."""
 
 
 class ProviderOutputError(ProviderError):
@@ -121,9 +151,9 @@ class OpenAICompatibleProvider(Provider):
             raise ProviderError("模型流式响应格式不完整") from exc
         raise ProviderConnectionError("模型流式响应在完成前中断")
 
-    def complete(self, model, prompt, system=None, max_output_tokens=None, *, file_output=False):
+    def complete(self, model, prompt, system=None, max_output_tokens=None, *, file_output=False, timeout=None):
         if self._api_key is None and not self.api_key:
-            raise ProviderError(f"缺少凭证：请设置环境变量 {self.api_key_env}")
+            raise ProviderConfigurationError(f"缺少凭证：请设置环境变量 {self.api_key_env}")
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": prompt}]
         body = {"model": model, "messages": messages}
@@ -146,24 +176,33 @@ class OpenAICompatibleProvider(Provider):
         if self.api_key:
             request.add_unredirected_header("Authorization", f"Bearer {self.api_key}")
         try:
-            timeout = self.timeout
+            timeout = timeout or self.timeout
             if stream and (max_output_tokens or 0) > 8192:
                 timeout = max(timeout, 240)
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with open_model_request(request, timeout=timeout, default_open=urllib.request.urlopen) as response:
                 payload = self._read_stream(response) if stream else json.loads(response.read().decode("utf-8"))
         except TimeoutError as exc:
             raise ProviderTimeout(f"{model} 调用超时") from exc
         except urllib.error.HTTPError as exc:
             status = exc.code
             exc.close()
-            raise ProviderError(f"{model} 的执行接口返回 HTTP {status}") from None
+            failure = (ProviderConfigurationError if status in (401, 403, 404)
+                       else ProviderConnectionError if status in (408, 429) or status >= 500
+                       else ProviderError)
+            raise failure(f"{model} 的执行接口返回 HTTP {status}") from None
         except urllib.error.URLError as exc:
+            issue = model_connection_issue(exc)
+            if issue:
+                raise ProviderConfigurationError(f"{model} 调用失败：{issue}") from None
             if isinstance(exc.reason, TimeoutError):
                 raise ProviderTimeout(f"{model} 调用超时") from exc
             if isinstance(exc.reason, (ConnectionError, ssl.SSLError, HTTPException)):
                 raise ProviderConnectionError(f"{model} 接收响应时连接中断") from exc
-            raise ProviderError(f"{model} 调用失败：{exc.reason}") from exc
-        except (ssl.SSLError, ConnectionError, HTTPException) as exc:
+            raise ProviderConnectionError(f"{model} 无法连接模型服务，请检查网络和 API 基础地址") from None
+        except (ssl.SSLError, PermissionError, ConnectionError, HTTPException) as exc:
+            issue = model_connection_issue(exc)
+            if issue:
+                raise ProviderConfigurationError(f"{model} 调用失败：{issue}") from None
             raise ProviderConnectionError(f"{model} 接收响应时连接中断") from exc
         try:
             choice = payload["choices"][0]

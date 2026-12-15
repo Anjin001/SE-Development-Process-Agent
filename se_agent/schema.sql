@@ -195,6 +195,11 @@ CREATE TABLE IF NOT EXISTS attempts (
   FOREIGN KEY (run_id, task_id) REFERENCES run_tasks(run_id, task_id)
 );
 
+CREATE TABLE IF NOT EXISTS attempt_validation (
+  attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
+  checks TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS artifacts (
   id             TEXT NOT NULL,                 -- ART-T2-OUT-01, stable across versions
   run_id         TEXT NOT NULL REFERENCES runs(id),
@@ -204,7 +209,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
   version        INTEGER NOT NULL CHECK (version >= 1),
   based_on_version INTEGER,
   kind           TEXT NOT NULL,                 -- git_commit / text
-  origin         TEXT NOT NULL,                 -- agent / human
+  origin         TEXT NOT NULL,                 -- agent / human / reused
   status         TEXT NOT NULL,                 -- draft / approved / rejected / superseded
   commit_sha     TEXT,
   changed_paths  TEXT NOT NULL DEFAULT '[]',

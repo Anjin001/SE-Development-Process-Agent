@@ -7,10 +7,17 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from shutil import copyfileobj
 from threading import RLock
 from urllib.parse import parse_qs, urlsplit
+from zipfile import BadZipFile, ZipFile
 
 from .api_v2 import Router
+from .cli_workbench import CliWorkbench
+from .codebuddy_runtime import CodeBuddy
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound
 from .gitcheck import CommitVerifier
 from .store import Store
@@ -20,6 +27,7 @@ from .workspace import ProjectReviews, Workspace
 from .workspace_experience import Progress, help_answer
 from .steward_pipeline import DEFAULT_RACE_PARALLEL, StewardPipeline
 from .agent_client import MODEL_TIMEOUT_SECONDS, AgentError, ChatAgent, configured_agent
+from . import local_model_settings
 from .env_file import load_env
 from .model_router import ModelRouter
 from .providers import OpenAICompatibleProvider
@@ -37,6 +45,27 @@ class LocalWorkbenchServer(ThreadingHTTPServer):
 
 
 PROJECT = re.compile(r"^/workspace/projects/([^/]+)(?:/(.*))?$")
+RELEASE_FILE = re.compile(r"^/workspace/projects/([a-f0-9]{32})/releases/([a-f0-9]{16})/files/([A-Za-z0-9._-]{1,200})$")
+RELEASE_CONTENTS = re.compile(r"^/workspace/projects/([a-f0-9]{32})/releases/([a-f0-9]{16})/contents$")
+RELEASE_EXAMPLE = re.compile(r"^/workspace/projects/([a-f0-9]{32})/releases/([a-f0-9]{16})/example$")
+
+
+def pdf_example(readme, files):
+    """Only offer documented Python module examples writing a local PDF."""
+    for line in readme.splitlines():
+        tokens = line.strip().split()
+        if len(tokens) < 5 or tokens[:2] != ["python", "-m"]:
+            continue
+        if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", tokens[2]):
+            continue
+        if tokens[2].replace(".", "/") + ".py" not in files:
+            continue
+        if not all(re.fullmatch(r"[\w,.-]+", token) and token not in (".", "..") for token in tokens[3:]):
+            continue
+        outputs = [token for token in tokens[3:] if re.fullmatch(r"[\w-]+\.pdf", token, re.I)]
+        if len(outputs) == 1:
+            return tokens, outputs[0]
+    return None
 
 
 class Handler(WorkbenchHandler):
@@ -45,8 +74,47 @@ class Handler(WorkbenchHandler):
 
     def route(self):
         path = urlsplit(self.path).path
-        if path in ("/workspace-link.js","/steward-link.js") and self.command == "GET":
-            self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), "text/javascript; charset=utf-8")
+        if self.command == "GET" and path == "/cli-workbench":
+            query = parse_qs(urlsplit(self.path).query)
+            from_run = query.get("run", [""])[0]
+            target = "/?cli=1" + ("&run=" + from_run if re.fullmatch(r"[a-f0-9]{32}", from_run) else "")
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/workspace/node-cli":
+            self.node_cli_route()
+            return
+        if path == "/workspace/cli-runs" or path.startswith("/workspace/cli-runs/"):
+            self.cli_run_route(path)
+            return
+        if self.command == "GET" and (released := RELEASE_FILE.fullmatch(path)):
+            self.download_release(*released.groups())
+            return
+        if self.command == "GET" and (released := RELEASE_CONTENTS.fullmatch(path)):
+            self.release_contents(*released.groups())
+            return
+        if self.server.codebuddy and self.command == "POST" and (released := RELEASE_EXAMPLE.fullmatch(path)):
+            try:
+                self.render_release_example(*released.groups())
+            except (DomainError, BadZipFile, OSError) as error:
+                self.problem(error)
+            return
+        if self.command == "GET" and path in ("/", "/classic"):
+            self.respond(200, (PROTOTYPES / PAGES["/"]).read_bytes(), "text/html; charset=utf-8")
+            return
+        if self.command == "GET" and path == "/studio":
+            self.respond(200, (PROTOTYPES / "studio.html").read_bytes(), "text/html; charset=utf-8")
+            return
+        assets = {"/cli-workbench.js": "text/javascript", "/cli-workbench.css": "text/css",
+                  "/studio.js": "text/javascript", "/studio.css": "text/css",
+                  "/workflow-cli-node.js": "text/javascript",
+                  "/workspace-link.js": "text/javascript", "/steward-link.js": "text/javascript",
+                  "/discussion-link.js": "text/javascript", "/project-conversations.js": "text/javascript",
+                  "/discussion.css": "text/css"}
+        if path in assets and self.command == "GET":
+            self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), assets[path] + "; charset=utf-8")
             return
         if path == "/workspace/steward" or path.startswith("/workspace/steward/"):
             self.steward_route(path)
@@ -98,6 +166,157 @@ class Handler(WorkbenchHandler):
             return
         super().route()
 
+    def _local_release_access(self):
+        port = self.server.server_port
+        return (self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
+                and self.headers.get("Sec-Fetch-Site") in (None, "same-origin", "none"))
+
+    def release_contents(self, project_id, release_id):
+        if not self._local_release_access():
+            self.problem(PermissionError("请从本地工作台打开交付文件。"))
+            return
+        workspace = self.server.workspace
+        try:
+            with workspace.database._lock:
+                archive = workspace.delivery.release_file(project_id, release_id, "source.zip")
+            with ZipFile(archive) as source:
+                files = [item.filename for item in source.infolist() if not item.is_dir()]
+                readme = ""
+                if "README.md" in files:
+                    with source.open("README.md") as guide:
+                        readme = guide.read(16000).decode("utf-8-sig", errors="replace")
+            sample = pdf_example(readme, files) if self.server.codebuddy else None
+            self.respond(200, {"files":files[:100], "count":len(files), "readme":readme,
+                               "pdf_example": " ".join(sample[0]) if sample else None})
+        except (BadZipFile, RuntimeError):
+            self.problem(InvalidState("这个版本的源码 ZIP 无法读取。请检查原始交付文件。"))
+        except (DomainError, OSError) as error:
+            self.problem(error)
+
+    def download_release(self, project_id, release_id, name):
+        if not self._local_release_access():
+            self.problem(PermissionError("请从本地工作台打开交付文件。"))
+            return
+        workspace = self.server.workspace
+        try:
+            with workspace.database._lock:
+                path = workspace.delivery.release_file(project_id, release_id, name)
+                file = path.open("rb")
+        except (DomainError, OSError) as error:
+            self.problem(error)
+            return
+        with file:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip" if name.endswith(".zip") else "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Content-Length", str(os.fstat(file.fileno()).st_size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            try:
+                copyfileobj(file, self.wfile, length=256 * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def render_release_example(self, project_id, release_id):
+        from .windows_build_env import build_process_env
+
+        self.require_local_json()
+        workspace = self.server.workspace
+        with workspace.database._lock:
+            archive = workspace.delivery.release_file(project_id, release_id, "source.zip")
+        with TemporaryDirectory(prefix="se-agent-example-") as folder, ZipFile(archive) as source:
+            if "README.md" not in source.namelist():
+                raise InvalidState("交付版本缺少 README.md。")
+            with source.open("README.md") as guide:
+                readme = guide.read(16000).decode("utf-8-sig", errors="replace")
+            sample = pdf_example(readme, source.namelist())
+            if not sample:
+                raise InvalidState("交付说明中缺少可执行的 PDF 示例。")
+            command, filename = sample
+            source.extractall(folder)
+            try:
+                result = subprocess.run([sys.executable, "-B", *command[1:]], cwd=folder,
+                                        capture_output=True, timeout=60, env=build_process_env())
+            except subprocess.TimeoutExpired as error:
+                raise InvalidState("运行交付示例超过 60 秒。") from error
+            output = Path(folder) / filename
+            if (result.returncode or not output.is_file() or output.is_symlink()
+                    or output.resolve().parent != Path(folder).resolve() or output.stat().st_size > 32000000):
+                raise InvalidState("示例生成失败。" + result.stderr.decode("utf8", errors="replace")[-400:])
+            data = output.read_bytes()
+            if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
+                raise InvalidState("示例没有生成完整 PDF。")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def node_cli_route(self):
+        try:
+            runtime = self.server.codebuddy
+            if runtime is None:
+                self.respond(404, {"message": "当前工作台未启用 CodeBuddy CLI。"})
+                return
+            port = self.server.server_port
+            if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+                self.respond(403, {"message": "请从本机工作台访问。"})
+                return
+            if self.command == "GET":
+                data = {key: values[0] for key, values in parse_qs(urlsplit(self.path).query).items()}
+                target = tuple(data.get(key) for key in ("scope", "owner", "node"))
+                after = int(data.get("after", 0))
+                if data.get("view") == "conversation":
+                    self.respond(200, runtime.conversation(target, after))
+                else:
+                    self.respond(200, runtime.events(target, after, data.get("parent")))
+            elif self.command == "POST":
+                self.require_local_json()
+                data = self.body()
+                target = tuple(data.get(key) for key in ("scope", "owner", "node"))
+                self.respond(200, runtime.control(target, data.get("action"), data.get("message")))
+            else:
+                self.respond(405, {"message": "不支持此操作。"})
+        except (ValueError, OSError, AgentError) as error:
+            self.respond(400, {"message": str(error)})
+
+    def cli_run_route(self, path):
+        query = parse_qs(urlsplit(self.path).query)
+        parts = path.split("/")[3:]
+        service = self.server.cli_workbench
+        port = self.server.server_port
+        if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+            self.respond(403, {"message": "请从本机工作台访问。"})
+            return
+        try:
+            if self.command == "POST":
+                self.require_local_json()
+                data = self.body()
+                if not parts:
+                    self.respond(201, service.create(
+                        data.get("goal"), data.get("hold") is True, data.get("parent_id")))
+                    return
+                if len(parts) == 1:
+                    self.respond(200, service.action(parts[0], data.get("action"),
+                                                     data.get("text", ""), data.get("node")))
+                    return
+            if self.command == "GET":
+                if not parts:
+                    self.respond(200, service.list_runs())
+                    return
+                if len(parts) == 1:
+                    self.respond(200, service.detail(parts[0], int(query.get("after", ["0"])[0])))
+                    return
+                if len(parts) == 2 and parts[1] == "pdf":
+                    self.respond(200, service.pdf(parts[0], query.get("path", [""])[0],
+                                                  query.get("commit", [None])[0]), "application/pdf")
+                    return
+            self.respond(404, {"message": "不存在的 CLI 工作台入口"})
+        except (ValueError, RuntimeError, OSError) as error:
+            self.respond(400, {"message": str(error)})
+
     def body(self):
         if self.command == "GET":
             return {}
@@ -132,15 +351,24 @@ class Handler(WorkbenchHandler):
                 payload = self.body()
                 if path == "/workspace/steward":
                     self.respond(202, pipeline.start(payload.get("markdown"), payload.get("settings"),
-                                                     payload.get("project_id")))
+                                                     payload.get("project_id"),
+                                                     source_project_id=payload.get("source_project_id")))
                     return
-                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates)", path)
+                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|locations|discussion|task-repair)", path)
                 if match:
                     key, action = match.groups()
                     if action == "chat":
-                        self.respond(200, pipeline.chat(key, payload.get("message"), payload.get("command"), payload.get("settings")))
-                    else:
+                        self.respond(200, pipeline.chat(key, payload.get("message"), payload.get("command"),
+                                                        payload.get("settings"), payload.get("confirmation")))
+                    elif action == "gates":
                         self.respond(200, pipeline.set_gates(key, payload.get("gates")))
+                    elif action == "locations":
+                        self.respond(200, pipeline.set_locations(key, payload))
+                    elif action == "task-repair":
+                        job, run = pipeline.repair_task(key, payload)
+                        self.respond(200, {"job":job, "run":run})
+                    else:
+                        self.respond(200, pipeline.discussions.command(key, payload))
                     return
             if self.command == "GET":
                 if path == "/workspace/steward":
@@ -181,15 +409,53 @@ class Handler(WorkbenchHandler):
                 raise NotFound("接口不存在")
             project_id, suffix = match.groups()
             workspace.reviews.get(project_id)
+            coordination = re.fullmatch(r"runs/([^/]+)/coordination",suffix or "")
+            if coordination and self.command == "GET":
+                self.respond(200,workspace.coordinate(project_id,coordination[1]))
+                return
+            if coordination and self.command == "POST":
+                self.require_local_json()
+                # Let the model deliberate outside the write lock. The decision rechecks its version.
+                result = workspace.coordinate(project_id, coordination[1], body, self.server.agent)
+                if body.get("action") in ("decide", "arbitrate"):
+                    issue = next(item for item in result["issues"] if item["id"] == body["issue_id"])
+                    result["resume_message"] = self.server.steward.continue_after_arbitration(
+                        project_id, coordination[1], issue)
+                self.respond(200, result)
+                return
             if self.command == "GET":
+                conversation = re.fullmatch(r"runs/([^/]+)/tasks/([^/]+)/conversation", suffix or "")
+                if conversation:
+                    self.respond(200, workspace.task_conversation(project_id, *conversation.groups(), None, None))
+                    return
+                patch = re.fullmatch(r"runs/([^/]+)/tasks/([^/]+)/patch", suffix or "")
+                if patch:
+                    self.respond(200, workspace.review_patch(
+                        project_id, *patch.groups(), output_id=query.get("output", [None])[0],
+                        against=query.get("against", ["checkout"])[0]))
+                    return
+                inputs = re.fullmatch(r"runs/([^/]+)/tasks/([^/]+)/worktree-inputs", suffix or "")
+                if inputs:
+                    self.respond(200, workspace.worktree_inputs(project_id, *inputs.groups()))
+                    return
                 with workspace.database._lock:
                     if suffix is None:
                         result = workspace.project(project_id)
+                    elif suffix == "profiles":
+                        result = dict(items=workspace.profiles(project_id))
+                    elif suffix == "memory" and "recall" in query:
+                        phrase = query["recall"][0]
+                        if len(phrase) > 4000:
+                            raise InvalidReference("召回文本最多 4000 字")
+                        result = dict(items=workspace.execution_context(
+                            project_id, None, phrase, "execution")["experiences"])
                     elif suffix == "memory":
                         terms = query.get("terms", [""])[0].replace("，", ",").split(",")
+                        observations = workspace.memory_observations(project_id)
                         result = dict(items=workspace.experiences(
                             project_id, [term.strip() for term in terms if term.strip()],
-                            query.get("domain", [""])[0]))
+                            query.get("domain", [""])[0]), baseline=workspace.experience_baseline(project_id),
+                                      observations=observations)
                     elif suffix == "memory/records":
                         result = dict(items=workspace.database.memory.list_records(
                             project_id, workspace.actor, "retrospective"))
@@ -203,14 +469,23 @@ class Handler(WorkbenchHandler):
                 return
             if self.command != "POST":
                 raise InvalidReference("方法不被支持")
+            conversation = re.fullmatch(r"runs/([^/]+)/tasks/([^/]+)/conversation", suffix or "")
+            if conversation:
+                self.require_local_json()
+                if body.get("message") is None:
+                    raise InvalidReference("请输入任务问题或建议。")
+                self.respond(200, workspace.task_conversation(
+                    project_id, *conversation.groups(), body.get("message"), self.server.agent))
+                return
             headers = {key.lower(): value for key, value in self.headers.items()}
 
             def write():
                 if suffix in ("target", "export"):
                     self.require_local_json()
                     if suffix == "target":
-                        return 200, workspace.configure_target(project_id, body.get("path"), body.get("real") is True)
-                    return 200, workspace.delivery.export(workspace.project(project_id))
+                        return 200, workspace.configure_target(project_id, body.get("path"), body.get("real") is True,
+                                                               body.get("intent"), delivery_path=body.get("delivery_path"))
+                    return 200, workspace.delivery.export(workspace.delivery_project(project_id))
                 if suffix == "runs":
                     review = workspace.reviews.snapshot(workspace.reviews.get(project_id))
                     spec = review["specification"]
@@ -234,10 +509,19 @@ class Handler(WorkbenchHandler):
                 if suffix and re.fullmatch(r"runs/[^/]+/actions/[a-z-]+", suffix):
                     _, run_id, _, action = suffix.split("/")
                     return 200, workspace.action(project_id, run_id, action, body)
+                if suffix == "model-budget":
+                    self.require_local_json()
+                    return 200, workspace.save_model_budget(project_id, body.get("model_budget"))
+                if suffix == "profiles":
+                    self.require_local_json()
+                    return 200, workspace.save_profile(project_id, body)
                 if suffix == "memory":
                     return 201, workspace.record_experience(project_id, body)
                 if suffix == "memory/baseline":
                     return 200, workspace.refresh_baseline(project_id)
+                if suffix == "memory/publish-cards":
+                    self.require_local_json()
+                    return 200, dict(items=workspace.publish_cards(project_id, body.get("cards")))
                 if suffix == "memory/publish":
                     ref = workspace.publish_experience(
                         project_id, body["ref"], body["expected_version"], body.get("note", ""))
@@ -257,6 +541,8 @@ class Handler(WorkbenchHandler):
         real_available = bool(worker.repo_root) and worker.mode != "mock"
         return dict(mode="real" if real_available else "mock", real_available=real_available,
                     router=worker.router.describe(), discussion_mode="model" if agent else "mock",
+                    saved_settings_unavailable=self.server.saved_settings_unavailable,
+                    execution_backend="codebuddy" if self.server.codebuddy else "api",
                     base_url=agent.base_url if agent else os.environ.get("SE_AGENT_SETUP_BASE_URL", ""),
                     discussion_model=agent.model if agent else os.environ.get("SE_AGENT_SETUP_DISCUSSION_MODEL", ""),
                     key_set=bool(agent and agent.api_key),
@@ -276,21 +562,31 @@ class Handler(WorkbenchHandler):
         if self.command == "GET":
             return self.model_details()
         self.require_local_json()
+        if self.server.codebuddy:
+            if body.get("action") == "test":
+                return {"ok": self.server.codebuddy("connection_probe", {}).get("ok") is True}
+            raise InvalidState("当前主流程使用启动时配置的 CodeBuddy CLI。")
         action = body.get("action")
         if action == "restore":
+            if self.server.model_settings_path is not None:
+                self.server.model_settings_path.unlink(missing_ok=True)
             self.server.agent, self.server.workspace.dispatch.worker = self.server.startup_models
             self.server.store.agent = {"agent": self.server.agent} if self.server.agent else {}
+            self.server.saved_settings_unavailable = False
             return self.model_details()
         if action not in ("test", "save"):
             raise InvalidReference("未知模型设置操作。")
 
         def field(name, limit, required=True):
             value = body.get(name, "")
+            label = {"base_url":"API 基础地址", "discussion_model":"赛马与评审模型",
+                     "api_key":"API Key", "low_cost_model":"低成本执行模型",
+                     "high_capability_model":"高能力执行模型"}[name]
             if not isinstance(value, str):
-                raise InvalidReference("设置项应为文本。", field=name)
+                raise InvalidReference(f"「{label}」应为文本。", field=name)
             value = value.strip()
             if (required and not value) or len(value) > limit or any(ord(char) < 32 or ord(char) == 127 for char in value):
-                raise InvalidReference("设置项为空或格式有误。", field=name)
+                raise InvalidReference(f"请检查「{label}」是否填写正确。", field=name)
             return value
 
         base_url = field("base_url", 500).rstrip("/")
@@ -310,25 +606,41 @@ class Handler(WorkbenchHandler):
 
         agent = ChatAgent(base_url, discussion, key)
         if action == "test":
-            agent("challenge", {"test": "连接测试。请返回一个 question 字符串。"})
+            agent("connection_probe", {"test": "ping"})
             return {"ok": True}
 
         low_cost = field("low_cost_model", 160)
         high_capability = field("high_capability_model", 160)
-        old_worker = self.server.workspace.dispatch.worker
-        config = deepcopy(old_worker.router.config)
-        for tier, model in (("low_cost", low_cost), ("high_capability", high_capability)):
-            config["tiers"][tier].update(model=model, base_url=base_url, provider=OpenAICompatibleProvider.name)
-        provider = OpenAICompatibleProvider(base_url, api_key=key)
-        self.server.workspace.dispatch.worker = Worker(
-            mode=old_worker.mode, repo_root=old_worker.repo_root, worktree_root=old_worker.worktree_root,
-            router=ModelRouter(config), provider=provider, executor=old_worker.executor)
-        self.server.agent = agent
-        self.server.store.agent = {"agent": agent}
+        settings = dict(base_url=base_url, discussion_model=discussion, api_key=key,
+                        low_cost_model=low_cost, high_capability_model=high_capability)
+        try:
+            apply_model_settings(self.server, settings, persist=True)
+        except OSError as error:
+            raise InvalidState("模型设置未保存。本地配置目录不可写，或系统无法加密密钥。",
+                               failure_code="MODEL_SETTINGS_STORAGE_UNAVAILABLE") from error
+        self.server.saved_settings_unavailable = False
         return self.model_details()
 
 
-def make_server(port=8008, db="data/workbench.sqlite3", worker=None):
+def apply_model_settings(server, settings, *, persist=False):
+    base_url, key = settings["base_url"], settings["api_key"]
+    agent = ChatAgent(base_url, settings["discussion_model"], key)
+    old_worker = server.workspace.dispatch.worker
+    config = deepcopy(old_worker.router.config)
+    for tier, model in (("low_cost", settings["low_cost_model"]), ("high_capability", settings["high_capability_model"])):
+        config["tiers"][tier].update(model=model, base_url=base_url, provider=OpenAICompatibleProvider.name)
+    provider = OpenAICompatibleProvider(base_url, api_key=key)
+    worker = Worker(
+        mode=old_worker.mode, repo_root=old_worker.repo_root, worktree_root=old_worker.worktree_root,
+        router=ModelRouter(config), provider=provider, executor=old_worker.executor)
+    if persist:
+        local_model_settings.save(server.model_settings_path, settings)
+    server.workspace.dispatch.worker = worker
+    server.agent = agent
+    server.store.agent = {"agent": agent}
+
+
+def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebuddy=False):
     if db != ":memory:":
         Path(db).resolve().parent.mkdir(parents=True, exist_ok=True)
     repo = os.environ.get("SE_AGENT_REPO")
@@ -338,19 +650,36 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None):
     except OSError:
         database.close()
         raise
-    server.agent = configured_agent()
+    server.codebuddy = None
+    if codebuddy:
+        from importlib.util import find_spec
+        if any(find_spec(package) is None for package in ("langgraph", "autogen_agentchat")):
+            raise AgentError("CodeBuddy 主流程需要 LangGraph 和 AutoGen。请安装 requirements-workbench.txt。")
+        if db == ":memory:":
+            raise ValueError("CodeBuddy 主流程需要可持久化的工作台数据库。")
+        db_path = Path(db).resolve()
+        server.codebuddy = CodeBuddy(db_path.with_name(db_path.stem + "-node-cli.sqlite3"))
+    server.agent = server.codebuddy or configured_agent()
+    if server.codebuddy and worker is None:
+        worker = Worker(native_cli=server.codebuddy)
     server.store = ProjectReviews(database, server.agent)
     server.workspace = Workspace(database, server.store, worker)
     server.startup_models = (server.agent, server.workspace.dispatch.worker)
+    server.model_settings_path = local_model_settings.settings_path(db)
+    server.saved_settings_unavailable = False
+    try:
+        saved = None if server.codebuddy else local_model_settings.load(server.model_settings_path)
+        if saved is not None:
+            apply_model_settings(server, saved)
+    except (OSError, ValueError, KeyError, TypeError):
+        server.saved_settings_unavailable = True
     server.router = Router(database, actor_id=server.workspace.actor)
     server.review_lock = RLock()
     server.progress = Progress()
+    server.cli_workbench = CliWorkbench(Path(db).resolve().parent / (Path(db).stem + "-cli-runs"))
     server.steward = StewardPipeline(server.workspace, lambda: server.agent, server.review_lock)
-    server.pages = {path: (PROTOTYPES / filename).read_bytes() for path, filename in PAGES.items()}
-    page = server.pages["/"].decode("utf-8")
-    server.pages["/"] = page.replace(
-        '<script src="/planner-link.js"></script>',
-        '<script src="/steward-link.js"></script>\n  <script src="/workspace-link.js"></script>\n  <script src="/planner-link.js"></script>').encode("utf-8")
+    server.pages = {path: (PROTOTYPES / filename).read_bytes() for path, filename in PAGES.items()
+                    if path != "/"}
     return server
 
 
@@ -359,9 +688,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8008)
     parser.add_argument("--db", default="data/workbench.sqlite3")
+    parser.add_argument("--codebuddy", action="store_true", help="使用本机 CodeBuddy 执行主流程")
     args = parser.parse_args()
     try:
-        server = make_server(args.port, args.db)
+        server = make_server(args.port, args.db, codebuddy=args.codebuddy)
     except OSError as exc:
         if exc.errno in (98, 10013, 10048):
             parser.exit(1, f"无法独占端口 {args.port}。请关闭占用该端口的旧工作台后再启动。\n")

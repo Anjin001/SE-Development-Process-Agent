@@ -1,5 +1,6 @@
 """SQLite domain memory. Context identities must be supplied by trusted services."""
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -170,6 +171,50 @@ class DomainMemory:
                 raise ValueError('VERSION_CONFLICT')
             self.db.execute('INSERT INTO dm_checkpoints VALUES(?,?,?,?) ON CONFLICT(project,run) DO UPDATE SET revision=excluded.revision,body=excluded.body', (project, run, revision+1, json.dumps(body)))
         return revision+1
+
+    def execution_experiences(self, project, agent, text, stage):
+        """Retrieve relevant published evidence from the project's frozen baseline."""
+        baseline = self.db.execute("SELECT refs FROM dm_baselines WHERE project=?", (project,)).fetchone()
+        if baseline is None:
+            return []
+        self._member(project, agent)
+        normalized = text.casefold()
+
+        def matches(term):
+            token = term.casefold().strip()
+            return bool(token and (re.search((r"" if token.startswith(".") else r"(?<![a-z0-9_])")
+                                            + re.escape(token) + r"(?![a-z0-9_])", normalized)
+                                   if token.isascii() else token in normalized))
+
+        cards = []
+        for ref in json.loads(baseline["refs"]):
+            try:
+                record = self.read(ref["id"], ref["version"], project, agent, stage)
+            except (KeyError, PermissionError):
+                continue
+            body = record["body"]
+            if (record["kind"] != "experience" or record["visibility"] != "published"
+                    or body.get("evidence_state") not in ("walkthrough", "pilot", "production")):
+                continue
+            if body.get("state", "published") != "published":
+                continue
+            status = self.db.execute("SELECT state FROM dm_status WHERE id=? AND version=?",
+                                     (ref["id"], ref["version"])).fetchone()
+            if status and status["state"] != "published":
+                continue
+            tags = set(body.get("tags", []) + body.get("keywords", []))
+            hits = {tag for tag in tags if matches(tag)}
+            hits.update(row["tag"] for row in self.db.execute(
+                "SELECT alias,tag FROM dm_aliases WHERE domain=?", (body.get("domain"),))
+                if row["tag"] in tags and matches(row["alias"]))
+            required = set(body.get("required_tags", []))
+            if not hits or not required <= hits:
+                continue
+            cards.append({**ref, "matched": sorted(hits),
+                          **{field: str(body.get(field, ""))[:500] for field in
+                             ("domain", "problem", "trigger", "correction", "pass_condition", "evidence_state")}})
+        grades = {"walkthrough": 0, "pilot": 1, "production": 2}
+        return sorted(cards, key=lambda c: (-len(c["matched"]), -grades[c["evidence_state"]], c["id"]))[:3]
 
     def resume(self, project, run, agent):
         self._member(project, agent)
@@ -380,6 +425,7 @@ def _store_locked(method):
     return guarded
 
 for _name in ('join','save','read','freeze_baseline','alias','search','checkpoint',
+              'execution_experiences',
               'resume','usage','bootstrap','grant','publish','set_state','revoke',
               'commit_stage','context','history','checklist','audit','backup','list_records'):
     setattr(DomainMemory, _name, _store_locked(getattr(DomainMemory, _name)))

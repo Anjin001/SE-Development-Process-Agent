@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SE-Agent · 研发工作室</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <div class="studio">
+    <aside class="rail">
+      <div class="brand"><span class="brand-mark">S</span> SE-Agent</div>
+      <button class="quiet create" id="new-project" type="button">＋ 新建项目</button>
+      <a class="quiet create" href="/?cli=1">CLI 开发流程</a>
+      <h2>项目</h2>
+      <nav id="projects" aria-label="项目列表"></nav>
+      <div class="rail-bottom">
+        <button class="quiet" id="settings" type="button">模型设置</button>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="top">
+        <div class="title-block"><div id="phase" class="eyebrow">项目工作室</div><h1 id="project-title">选择一个项目</h1></div>
+        <div class="controls" id="controls"></div>
+      </header>
+      <div class="status" id="notice" role="status" aria-live="polite" hidden></div>
+      <section id="page"></section>
+    </main>
+    <aside class="inspector" id="inspector" hidden aria-label="会话面板">
+      <header class="inspector-head"><div><div class="eyebrow" id="room-label">协作</div><h2 id="room-title">项目群聊</h2></div>
+        <button class="quiet close" id="close-room" type="button" aria-label="关闭会话">×</button></header>
+      <nav class="room-tabs" id="room-tabs" aria-label="会话类型"></nav>
+      <div id="thread" class="thread" aria-live="polite"></div>
+      <form class="composer" id="composer">
+        <label for="message" id="message-label">发送消息</label>
+        <textarea id="message" rows="2" maxlength="1500" required></textarea>
+        <div class="composer-actions"><span id="recipient-label"></span><button class="primary" type="submit" id="send">发送</button></div>
+        <p id="message-status" class="message-status" role="status"></p>
+      </form>
+    </aside>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button id="dismiss" type="button" class="quiet close" aria-label="关闭窗口">×</button></div>
+    <div id="dialog-content"></div>
+  </dialog>
+</body>
+</html>

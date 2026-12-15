@@ -1,5 +1,7 @@
 """Proposal assessment, synthesis and explicit confirmation."""
 from .contracts import Conflict
+from .limits import MODEL_TIMEOUT_SECONDS
+from .project_profile import project_profile, profile_support_issue
 from copy import deepcopy
 import re
 
@@ -138,9 +140,12 @@ def validate_evaluation(requirement, draft, evaluation):
            "必须且只能包含 value、feasibility、cost 三项", "evaluation.criteria")
 
 
-def validate_proposal(requirement, drafts, proposal):
+def validate_proposal(requirement, drafts, proposal, *, goal_only=False):
     """Also validate human edits; semantic agreement remains a human review."""
-    validate_handoff(requirement, drafts)
+    if goal_only:
+        validate_requirement(requirement)
+    else:
+        validate_handoff(requirement, drafts)
     _object(proposal, "proposal")
     _text(proposal.get("markdown"), "proposal.markdown")
     known = {item["id"] for item in requirement["items"]}
@@ -155,7 +160,7 @@ def validate_proposal(requirement, drafts, proposal):
         for key in ("scope", "choice", "reason"):
             _text(decision.get(key), path + "." + key)
         _refs(decision.get("requirement_ids"), known, path + ".requirement_ids")
-        _refs(decision.get("draft_ids"), group_ids, path + ".draft_ids")
+        _refs(decision.get("draft_ids"), group_ids, path + ".draft_ids", nonempty=not goal_only)
         covered.update(decision["requirement_ids"])
     for i, item in enumerate(proposal["open_items"]):
         path = f"proposal.open_items[{i}]"
@@ -210,10 +215,19 @@ def _known_behavior_conflict(options):
 
 
 def render_spec_markdown(requirement, decisions, open_items, notes=""):
-    parts = ["# 综合开发方案", "## 需求原文与约束", requirement["markdown"], "## 方案决策"]
+    parts = ["# 综合开发方案", "## 需求原文与约束", requirement["markdown"]]
+    sections = {}
     for row in decisions:
-        parts.append(f"### {row['id']} · {row['scope']}\n{row['choice']}\n\n理由：{row['reason']}\n\n来源："
-                     + "、".join(row["requirement_ids"] + row["draft_ids"]))
+        scope = row["scope"]
+        heading = next((name for name in ("交付形态", "技术选型", "交付验收")
+                        if scope.startswith(name)), "模块设计" if scope.startswith("模块") else "方案决策")
+        sections.setdefault(heading, []).append(row)
+    for heading in ("交付形态", "模块设计", "技术选型", "方案决策", "交付验收"):
+        if heading in sections:
+            parts.append("## " + heading)
+            for row in sections[heading]:
+                parts.append(f"### {row['id']} · {row['scope']}\n{row['choice']}\n\n理由：{row['reason']}\n\n来源："
+                             + "、".join(row["requirement_ids"] + row["draft_ids"]))
     parts.append("## 待处理事项")
     for row in open_items:
         parts.append(f"- {row['id']} · {row['question']}\n  影响：{'、'.join(row['affected_requirement_ids'])}；"
@@ -281,15 +295,32 @@ def mock_agent(stage, context):
     return {"markdown": render_spec_markdown(requirement, decisions, open_items), "decisions": decisions, "open_items": open_items}
 
 
-def evaluate_draft(requirement, draft, *, agent=mock_agent):
+def evaluate_draft(requirement, draft, *, agent=mock_agent, progress=None):
     """Evaluate exactly one draft with an isolated, replaceable Agent context."""
     validate_draft(requirement, draft)
-    result = agent("evaluate", deepcopy({"requirement": requirement, "draft": draft}))
-    validate_evaluation(requirement, draft, result)
-    return deepcopy(result)
+    context = {"requirement": requirement, "draft": draft}
+    for attempt in range(3 if agent is not mock_agent else 1):
+        result = deepcopy(agent("evaluate", deepcopy(context)))
+        criteria = result.get("criteria") if isinstance(result, dict) else None
+        for criterion in criteria if isinstance(criteria, list) else ():
+            score = criterion.get("score") if isinstance(criterion, dict) else None
+            if ((isinstance(score, str) and re.fullmatch("[1-5]", score.strip()))
+                    or (type(score) is float and 1 <= score <= 5 and score.is_integer())):
+                criterion["score"] = int(score)
+        try:
+            validate_evaluation(requirement, draft, result)
+        except SynthesisError as failure:
+            context["validation_error"] = {"path": failure.path, "message": str(failure)}
+            if progress and attempt < 2:
+                progress(f"{draft['id']} 组评审格式有误，正在修正 {failure.path}（{attempt + 1}/2）", MODEL_TIMEOUT_SECONDS)
+            last_error = failure
+        else:
+            return deepcopy(result)
+    raise SynthesisError(f"{draft['id']} 组评审的 {last_error.path} 校验失败：{last_error}",
+                         last_error.path, last_error.code) from last_error
 
 
-def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent):
+def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False):
     """Return content only; the calling service owns identity and confirmation."""
     validate_handoff(requirement, drafts)
     group_ids = {d["id"] for d in drafts}
@@ -303,11 +334,55 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
     for draft in drafts:
         validate_evaluation(requirement, draft, next(e for e in evaluations if e["draft_id"] == draft["id"]))
     context = {"requirement": requirement, "drafts": drafts, "evaluations": evaluations, "selection": selection}
-    result = deepcopy(agent("synthesize", deepcopy(context)))
-    validate_proposal(requirement, drafts, result)
+    if planning_notes is not None:
+        context["poker_suggestions"] = planning_notes
+    if recover_invalid and project_profile(requirement) == "desktop" and not profile_support_issue(requirement):
+        context["desktop_runtime"] = "内置桌面实现、窗口探针和打包均使用 Tkinter。对未指定框架的需求采用 Tkinter。"
+    source = "mock" if agent is mock_agent else "model"
+
+    def ask(extra=None):
+        payload = deepcopy(context)
+        if extra:
+            payload.update(extra)
+        value = deepcopy(agent("synthesize", payload))
+        if agent is not mock_agent and isinstance(value, dict) and isinstance(value.get("open_items"), list):
+            # Model-written answers are drafts, never an accepted resolution.
+            for item in value["open_items"]:
+                if isinstance(item, dict):
+                    if "resolution" in item:
+                        item["resolution"] = None
+                    item.pop("decision_id", None)
+        return value
+
+    def verified_fallback(error):
+        if agent is mock_agent or not recover_invalid:
+            raise error
+        fallback = mock_agent("synthesize", context)
+        validate_proposal(requirement, drafts, fallback)
+        if progress:
+            progress("模型草稿未通过校验，已按需求和已评审草案重建：" + str(error), 0)
+        fallback["markdown"] = ("_本版本由系统按已评审草案重建：模型输出未通过校验。_\n\n"
+                                + fallback["markdown"])
+        fallback["synthesis_source"] = "fallback"
+        return {key: deepcopy(fallback[key]) for key in ("markdown", "decisions", "open_items", "synthesis_source")}
+
+    result = ask()
+    try:
+        validate_proposal(requirement, drafts, result)
+    except SynthesisError as error:
+        if agent is mock_agent or not recover_invalid:
+            return verified_fallback(error)
+        if progress:
+            progress("模型草稿未通过校验，要求定向修正 " + (error.path or "proposal") + "：" + str(error), 0)
+        result = ask({"previous_proposal": result,
+                      "validation_error": {"path": error.path, "message": str(error)}})
+        source = "model_repair"
+        try:
+            validate_proposal(requirement, drafts, result)
+        except SynthesisError as repeated:
+            return verified_fallback(repeated)
+
     if agent is not mock_agent:
-        _check(all(row["resolution"] is None for row in result["open_items"]),
-               "模型不能替人工处置未决事项", "proposal.open_items", "INVALID_OUTPUT")
         guard = mock_agent("synthesize", context)
         for issue in guard["open_items"]:
             if "options" not in issue:
@@ -325,5 +400,9 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
                 number = next(n for n in range(1, len(used) + 2) if f"OPEN-{n:02d}" not in used)
                 result["open_items"].append({**issue, "id": f"OPEN-{number:02d}"})
     result["markdown"] = render_spec_markdown(requirement, result["decisions"], result["open_items"])
-    validate_proposal(requirement, drafts, result)
-    return {key: deepcopy(result[key]) for key in ("markdown", "decisions", "open_items")}
+    try:
+        validate_proposal(requirement, drafts, result)
+    except SynthesisError as error:
+        return verified_fallback(error)
+    result["synthesis_source"] = source
+    return {key: deepcopy(result[key]) for key in ("markdown", "decisions", "open_items", "synthesis_source")}

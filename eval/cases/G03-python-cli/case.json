@@ -1,0 +1,24 @@
+{
+  "id": "G03",
+  "title": "Python CLI 乘法",
+  "timeout": 300,
+  "task": {
+    "id": "T1",
+    "title": "实现 Python 命令行乘法",
+    "phase": "development",
+    "role": "develop",
+    "depends_on": [],
+    "write_paths": ["calc.py", "tests/test_calc.py"],
+    "outputs": [
+      {"id": "OUT-01", "kind": "git_commit", "path": "calc.py"},
+      {"id": "OUT-02", "kind": "git_commit", "path": "tests/test_calc.py"}
+    ],
+    "requirement_ids": ["REQ-01"],
+    "decision_ids": [],
+    "open_item_ids": [],
+    "estimate_seconds": 180,
+    "review_required": false,
+    "completion_condition": "python calc.py 2 3 输出 6；tests/test_calc.py 通过；非法参数退出码非零。"
+  },
+  "hidden_tests": ["hidden_tests/test_cli.py"]
+}

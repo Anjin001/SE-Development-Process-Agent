@@ -13,3 +13,7 @@ __pycache__/
 *.db-wal
 *.db-shm
 .se_agent_worktrees/
+
+/data/*.log
+*.tsbuildinfo
+/eval/reports/

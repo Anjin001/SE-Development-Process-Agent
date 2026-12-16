@@ -61,11 +61,42 @@ def read_git(repo, argv, *, base=None):
     args = argv[1:]
     if args[:2] == ["-C", "."]:
         args = args[2:]
-    if not args or args[0] not in ("status", "log", "diff", "ls-files", "rev-parse"):
+    if not args or args[0] not in (
+        "status",
+        "log",
+        "diff",
+        "ls-files",
+        "rev-parse",
+        "show",
+        "cat-file",
+        "ls-tree",
+        "branch",
+    ):
         raise ValueError(
-            "工作台管理版本写入。请直接修改分支文件，可用 git status、diff、log、ls-files 或 rev-parse HEAD 查看。"
+            "工作台管理版本写入。请直接修改分支文件，可用 git status、diff、log、show、cat-file、ls-tree、ls-files 或 rev-parse HEAD 查看。"
         )
     action, *rest = args
+    options = ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+    if action == "branch" and rest != ["--show-current"]:
+        raise ValueError("可以用 git branch --show-current 查看当前分支，工作台负责创建与合并。")
+    revision = r"(?:HEAD(?:[~^]\d*)?|[0-9a-fA-F]{7,64})"
+
+    def object_name(name):
+        ref, sep, path = name.partition(":")
+        if not re.fullmatch(revision, ref):
+            raise ValueError("请使用本分支中的提交编号或 HEAD。")
+        if sep:
+            project_path(repo, path)
+        return bool(sep)
+
+    if action == "cat-file":
+        if len(rest) != 2 or rest[0] not in ("-t", "-s", "-e", "-p", "blob"):
+            raise ValueError("可查询 Git 对象的类型、大小、是否存在，或用 提交:相对路径 查看文件。")
+        named = object_name(rest[1])
+        if not named and rest[0] in ("-p", "blob"):
+            raise ValueError("读取历史文件请带上项目相对路径，如 git show HEAD:src/app.js。")
+        result = git(repo, *options, action, *rest, check=False)
+        return result.returncode, (result.stdout + result.stderr).decode("utf8", "replace")
     # Read-only flags, no path overrides, external diff drivers or write destinations.
     flags = r"(?:-[sbu]+|-\d{1,3}|--(?:porcelain(?:=v[12])?|short|branch|show-current|untracked-files(?:=\w+)?|name-only|name-status|stat|cached|staged|oneline|no-color|no-patch|abbrev-ref|max-count=\d{1,3})|HEAD(?:~\d+)?|[0-9a-f]{7,64})"
     for i, arg in enumerate(rest):
@@ -73,10 +104,21 @@ def read_git(repo, argv, *, base=None):
             for path in rest[i + 1 :]:
                 project_path(repo, path)
             break
+        if action == "show" and ":" in arg:
+            object_name(arg)
+            continue
+        if action == "ls-tree" and arg in ("-r", "-t", "-l", "--full-tree", "--long"):
+            continue
+        if action in ("show", "ls-tree") and re.fullmatch(revision, arg):
+            kind = git(repo, *options, "cat-file", "-t", arg, check=False)
+            if kind.returncode or kind.stdout.strip() != b"commit":
+                raise ValueError(
+                    "这里需要当前分支可见的提交。请用 git log --oneline 核对提交，查看文件请用 提交:相对路径。"
+                )
+            continue
         if not re.fullmatch(flags, arg):
             raise ValueError("查询请使用分支内的状态或差异，具体文件放在 -- 后。")
-    options = ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
-    safe = ["--no-ext-diff", "--no-textconv"] if action in ("diff", "log") else []
+    safe = ["--no-ext-diff", "--no-textconv"] if action in ("diff", "log", "show") else []
     if action == "log" and not any(x.startswith("--max-count=") for x in rest):
         safe.append("--max-count=30")
     if base and action == "diff" and not rest:

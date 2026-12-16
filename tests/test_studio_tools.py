@@ -86,6 +86,12 @@ print("completed", len(sys.argv))
             (["git", "log", "--oneline"], "initial"),
             (["git.exe", "-C", ".", "rev-parse", "HEAD"], base),
             (["git", "ls-files"], name),
+            (["git", "branch", "--show-current"], git(self.project, "branch", "--show-current")),
+            (["git", "ls-tree", "-r", "--name-only", base], name),
+            (["git", "show", f"{base}:{name}"], "before"),
+            (["git", "show", "--stat", "HEAD"], name),
+            (["git", "cat-file", "-t", base], "commit"),
+            (["git", "cat-file", "-p", f"HEAD:{name}"], "before"),
         ]:
             with self.subTest(query=query):
                 result = self.ask("project_command", argv=query)
@@ -97,6 +103,12 @@ print("completed", len(sys.argv))
             ["diff", "--output=x"],
             ["diff", "--", "../other"],
             ["status", "--porcelain", "-c"],
+            ["branch", "new"],
+            ["show", "--output=x", "HEAD"],
+            ["show", "HEAD:../x"],
+            ["show", "HEAD:.env"],
+            ["cat-file", "--filters", "HEAD"],
+            ["cat-file", "-p", "HEAD:.git/config"],
         ]:
             with self.subTest(tokens=tokens):
                 self.assertTrue(self.ask("project_command", argv=["git", *tokens])["isError"])

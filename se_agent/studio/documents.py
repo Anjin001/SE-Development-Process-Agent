@@ -112,7 +112,9 @@ def create_pair(pipeline, row, cli):
     )
     if row.get("revision_base_run"):
         parent_policy = store.board.info(row["revision_base_run"]) or {}
-        materials["prior_technical_plan"] = read_pinned(store, parent_policy).get("technology")
+        prior = read_pinned(store, parent_policy)
+        materials["prior_product"] = prior.get("product")
+        materials["prior_technical_plan"] = prior.get("technology")
     for kind, title in TITLES.items():
         if kind not in documents:
             if pipeline._current_status(key) != "running":

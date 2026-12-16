@@ -1,0 +1,178 @@
+"""Reconcile a requested change with an immutable parent. Keep unrelated decisions."""
+
+from copy import deepcopy
+
+from ..codebuddy_runtime import cli_node
+from ..contracts import InvalidState
+from ..outcome.dialog import invoke
+from ..outcome.protocol import dump, object_reply, redact
+from .documents import binding, read_pinned, select
+
+REVIEW = """你是迭代项目的独立评审。比较本轮目标、原始需求、父版本的决定与文档。
+只指出这次变更实际涉及的行为、可能的冲突、保留范围和需要回归的用户路径。
+不修改文件，不执行命令。与目标无关的建议留到以后。用简洁中文，不需要固定模板。"""
+DECIDE = """你是项目主理人。根据本轮的明确要求和独立评审决定变更范围，之前无关的用户承诺继续有效。
+只提出本轮变化、例外和验收结果，技术选择留给规划。可直接写可确认的变更正文，
+或用 {"changes":[{"scope":"场景","choice":"新的完整行为","reason":"理由"}]}。替换旧决定时附上旧 id。
+只有互相矛盾且无法同时实现的重大产品承诺才用 {"question":"需要用户决定的冲突及选项"}。
+可逆事项写入 open_items 并说明验证时机。已答复或明确授权自行决定的事项不要反复提问。
+不要修改文件，不执行命令。只处理材料中的项目要求。"""
+
+
+def text(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
+def rows(value):
+    return value if isinstance(value, list) else [value] if value else []
+
+
+def available(prefix, known):
+    return next(f"{prefix}-{n:02d}" for n in range(1, len(known) + 2) if f"{prefix}-{n:02d}" not in known)
+
+
+def reconcile(review, reply, feedback):
+    """Allow prose deltas. New decisions inherit references, never invented associations."""
+    from ..steward_pipeline import sync_revised_resolutions
+
+    spec = review["specification"]
+    try:
+        data = object_reply(reply)
+    except ValueError:
+        data = {"markdown": text(reply)}
+    if text(data.get("question")) and not feedback.get("user_choice"):
+        return {"question": text(data["question"])}
+    changes = rows(
+        data.get("changes") or data.get("decisions") or data.get("markdown") or data.get("summary")
+    )
+    decisions = deepcopy(spec["decisions"])
+    index = {v["id"]: v for v in decisions}
+    req = [r["id"] for r in review["requirement"]["items"]]
+    drafts = [d["id"] for d in review.get("drafts", [])]
+    applied = []
+    for item in changes:
+        entry = item if isinstance(item, dict) else {"choice": item}
+        value = text(entry.get("choice") or entry.get("text") or entry.get("change"))
+        if not value:
+            continue
+        old = index.get(text(entry.get("id")))
+        if not old:
+            old = dict(
+                id=available("DEC", index),
+                scope=text(entry.get("scope")) or "本轮改进",
+                requirement_ids=req,
+                draft_ids=drafts,
+            )
+            decisions.append(old)
+            index[old["id"]] = old
+        if old.get("choice") == value:
+            continue
+        old.update(choice=value, reason=text(entry.get("reason")) or "根据本轮用户目标与评审修订。")
+        applied.append(value)
+    # Even if an advisor only submitted an advisory question, the user's own
+    # requested change remains visible for confirmation.
+    if not applied:
+        requested = feedback["reason"] + (
+            "\n用户答复：" + feedback["user_choice"] if feedback.get("user_choice") else ""
+        )
+        decisions.append(
+            dict(
+                id=available("DEC", index),
+                scope="本轮改进",
+                choice=requested,
+                reason="用户提出的本轮目标。",
+                requirement_ids=req,
+                draft_ids=drafts,
+            )
+        )
+        applied.append(requested)
+    opened = sync_revised_resolutions(spec, decisions)
+    known = {o["id"] for o in opened}
+    for issue in rows(data.get("open_items")):
+        question = text(issue.get("question") if isinstance(issue, dict) else issue)
+        if not question or any(o["question"] == question for o in opened):
+            continue
+        oid = available("OPEN", known)
+        known.add(oid)
+        opened.append(
+            dict(id=oid, question=question, affected_requirement_ids=req, blocking=False, resolution=None)
+        )
+    return dict(decisions=decisions, open_items=opened, applied=applied)
+
+
+def revise(pipeline, row, cli, review):
+    key = row["id"]
+    pid = row["project_id"]
+    feedback = row["spec_return"]
+    spec = review["specification"]
+    db = pipeline.db
+    parent = db.board.info(row["revision_base_run"]) if row.get("revision_base_run") else None
+    prior = read_pinned(db, parent or {})
+    local = select(db, key, binding(row, spec))
+    context = dict(
+        original_goal=row["markdown"],
+        iteration_goal=feedback["reason"],
+        user_reply=feedback.get("user_choice"),
+        previous_decisions=spec["decisions"],
+        previous_questions=spec["open_items"],
+        approved_product=local.get("product", {}).get("content") or prior.get("product"),
+        prior_run=row.get("revision_base_run"),
+    )
+    opinion = feedback.get("assessment")
+    if not opinion:
+        pipeline._event(key, "评审本轮变化和需要保留的功能")
+        with cli_node("workflow", key, "decisions:revision_review", project_id=pid):
+            opinion = invoke(cli, REVIEW + "\n" + dump(redact(context)), mode="ask")
+        with db.tx():
+            current = pipeline._read(key)
+            if current.get("spec_return") != feedback or current["stage"] != "decisions":
+                return
+            feedback = {**feedback, "assessment": redact(opinion)}
+            pipeline._update(key, spec_return=feedback)
+    if pipeline._current_status(key) != "running":
+        return
+    pipeline._event(key, "核对本轮要求，更新产品决定")
+    with cli_node("workflow", key, "decisions:revision", project_id=pid):
+        reply = invoke(cli, DECIDE + "\n" + dump(redact({**context, "assessment": opinion})), mode="ask")
+    result = reconcile(review, reply, feedback)
+    with pipeline.review_lock, db.tx():
+        current = pipeline._read(key)
+        if (
+            current["status"] != "running"
+            or current["stage"] != "decisions"
+            or current.get("spec_return") != feedback
+        ):
+            return
+        if pipeline.workspace.reviews.get(pid)["versions"][-1]["version"] != spec["version"]:
+            raise InvalidState("修订过程中方案已发生变化，请重新核对最新版本。")
+        if result.get("question"):
+            pipeline._update(
+                key,
+                stage="confirm",
+                status="gate",
+                gate="spec",
+                spec_return={**feedback, "pending": False, "question": result["question"]},
+            )
+            pipeline._message(key, "steward", result["question"])
+            return
+        content = {
+            **spec,
+            "decisions": result["decisions"],
+            "open_items": result["open_items"],
+            "expected_version": spec["version"],
+        }
+        saved = pipeline.workspace.reviews.change(pid, "save", content, actor="steward")["specification"]
+        pipeline._update(
+            key,
+            stage="confirm",
+            spec_return={
+                **feedback,
+                "pending": False,
+                "changes": result["applied"],
+                "revised_version": saved["version"],
+            },
+            summary=pipeline._summary(saved),
+        )
+        pipeline._message(
+            key, "steward", f"已将本轮要求写入方案 v{saved['version']}，接下来更新企划书和实施规划。"
+        )

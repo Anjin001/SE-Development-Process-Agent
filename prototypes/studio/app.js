@@ -283,7 +283,7 @@ async function routeNow(){
   try{
     await loadProjects(signal);if(signal.aborted)return;
     setNav();
-    if(old!==s.jobId){s.runId=null;s.job=null;s.run=null;s.docs=null;s.graphState=null;s.docKind=null;s.files=null;s.docOpen=null;}
+    if(old!==s.jobId){s.runId=null;s.job=null;s.run=null;s.docs=null;s.graphState=null;s.docKind=null;s.files=null;s.docOpen=null;s.releases=null;s.currentGroup=null;}
     shell();
     $('#content').className='view-'+s.page;$('#content').scrollTop=0;
     $('#content').innerHTML='<div class="boot"><span class="spin"></span> 读取中…</div>';

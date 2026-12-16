@@ -1,0 +1,153 @@
+"""Drive the shipping desktop pages against Git, SQLite and the offline CLI fixture."""
+
+import os
+import threading
+import unittest
+from zipfile import ZipFile
+
+import test_run_desk as desk
+import test_studio_documents as docs
+
+from se_agent.studio.usage import UsageIndex
+
+
+@unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires a local Playwright browser")
+class StudioUI(unittest.TestCase):
+    setUp = desk.RunDesk.setUp
+    window = desk.RunDesk.window
+    button = desk.RunDesk.button
+
+    def visit(self, path):
+        self.page.goto(self.url + "/desktop#" + path)
+        self.page.wait_for_selector("#rail .brand")
+
+    def tap(self, name):
+        self.page.locator('[data-action="' + name + '"]:visible').first.click()
+
+    def test_project_documents_download_usage_and_iteration(self):
+        w = docs.StudioFlow.studio_wire(self.fixture)
+        self.fixture.server.usage_index = UsageIndex({"codebuddy": self.fixture.home / "offline.sqlite3"})
+        p = self.page
+        self.visit("projects")
+        self.tap("new")
+        p.fill("#panel [name=title]", "我的预约平台")
+        p.fill("#panel [name=goal]", "成员预约实验室里的设备，并查看自己的结果")
+        p.locator("#panel details summary").click()
+        p.fill("#panel [name=directory]", str(self.fixture.home / "experiment"))
+        p.fill("#panel [name=delivery]", str(self.fixture.home / "archive"))
+        self.button("开始讨论").click()
+        p.wait_for_url("**#w/*/home")
+        key = p.url.partition("#w/")[2].split("/")[0]
+        self.fixture.wait(key, "gate")
+        p.locator('a[href$="/proposal"]').first.click()
+        p.locator(".markdown").filter(has_text="验收矩阵").first.wait_for()
+        self.tap("editDoc")
+        p.fill("#panel textarea", "# 本轮企划\n\n预约并查看结果，失败时提供反馈。")
+        p.locator("#panel button[type=submit]").click()
+        p.locator(".markdown").filter(has_text="提供反馈").first.wait_for()
+        self.tap("confirm")
+        self.fixture.wait(key, "completed")
+        p.locator('a[href$="/graph"]').first.click()
+        p.locator(".tile[data-taskid=T3] .nodetitle").click()
+        self.button("进入 Agent 对话").click()
+        self.assertIn(p.locator(".transcript.robot pre").first.text_content(), w.prompts)
+        self.button("实测记录").click()
+        p.locator(".checkcard .filelink").first.click()
+        p.wait_for_selector("#filecontent")
+        self.tap("close")
+        p.locator('a[href$="/usage"]').first.click()
+        self.tap("debit")
+        p.fill("#panel [name=amount]", "2.5")
+        p.fill("#panel [name=note]", "离线账单用例")
+        p.locator("#panel button[type=submit]").click()
+        p.get_by_text("离线账单用例", exact=True).wait_for()
+        self.tap("rates")
+        p.fill("#panel [name=input]", "1")
+        p.fill("#panel [name=output]", "5")
+        p.locator("#panel button[type=submit]").click()
+        p.wait_for_selector("#panel", state="hidden")
+        with p.expect_download() as usage:
+            self.tap("exportUsage")
+        self.assertIn("离线账单用例", usage.value.path().read_text("utf-8-sig"))
+        p.locator('a[href$="/versions"]').first.click()
+        with p.expect_download() as source:
+            p.get_by_role("link", name="下载源码").click()
+        with ZipFile(source.value.path()) as archive:
+            self.assertIn("flow.py", archive.namelist())
+        self.tap("iterate")
+        p.fill("#panel textarea", "可以取消本人的预约")
+        p.locator("#panel button[type=submit]").click()
+        p.wait_for_url("**#w/*/home")
+        second = p.url.partition("#w/")[2].split("/")[0]
+        self.assertNotEqual(key, second)
+        self.assertEqual("spec", self.fixture.wait(second, "gate")["gate"])
+        self.visit("projects")
+        p.get_by_text("我的预约平台", exact=True).first.wait_for()
+        self.assertFalse(self.errors)
+
+    def test_running_graph_operator_handoff_does_not_lose_input(self):
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def block(tid, root, payload):
+            if tid == "T3" and payload["action"] == "implement":
+                (root / "partial.py").write_text("name='first'\n")
+                entered.set()
+                release.wait(70)
+
+        self.team.fail = block
+        old = self.team.run
+
+        def ask(prompt, workdir=None, **kwargs):
+            if prompt.startswith("这是用户向当前节点的只读提问"):
+                return "当前文件 " + (workdir / "partial.py").read_text()
+            return old(prompt, workdir=workdir, **kwargs)
+
+        self.team.run = ask
+        key = self.fixture.begin()
+        self.fixture.wait_entered(key, entered)
+        run = self.pipeline.public(key)["run_id"]
+        p = self.page
+        self.visit("w/" + key + "/graph")
+        p.set_viewport_size({"width": 1140, "height": 740})
+        p.wait_for_selector(".tile[data-taskid=T3]")
+        try:
+            self.tap("zoomOut")
+            self.tap("addTask")
+            p.fill("#panel [name=title]", "检查历史预约")
+            p.fill("#panel [name=completion_condition]", "检查历史预约可以保留")
+            p.fill("#panel [name=text]", "加强回归")
+            self.tap("planPreview")
+            p.locator("#preview").filter(has_text="保留成果").wait_for()
+            self.tap("close")
+            p.locator(".tile[data-taskid=T3] .nodetitle").click()
+            self.button("进入 Agent 对话").click()
+            p.fill("#agentform textarea", "当前文件如何？")
+            p.locator("#agentform button[type=submit]").click()
+            p.locator(".transcript.response").filter(has_text="当前文件").first.wait_for()
+            self.button("人工接管").click()
+            self.tap("takeover")
+            p.locator(".takeintro").filter(has_text="等待当前调用停稳").wait_for()
+        finally:
+            release.set()
+        self.fixture.wait_held(run, "T3")
+        self.tap("reloadNode")
+        self.button("打开文件").click()
+        p.locator('#filetree [data-path="partial.py"]').click()
+        self.tap("editFile")
+        p.fill("#editor textarea", "name='manual'\n")
+        self.tap("reloadNode")
+        p.wait_for_selector('#panel [data-working="1"]', state="hidden")
+        self.assertEqual("name='manual'\n", p.locator("#editor textarea").input_value())
+        p.locator("#editor button[type=submit]").click()
+        p.locator("#filecontent").filter(has_text="manual").wait_for()
+        self.button("人工接管").click()
+        p.fill("#panel [name=command]", 'python -c "import partial; print(partial.name)"')
+        p.locator("[data-form=terminal] button[type=submit]").click()
+        p.locator("#termresult").filter(has_text="manual").wait_for()
+        p.fill("#panel [data-form=handBack] textarea", "保留手工修复，运行集成回归")
+        self.button("交还并复验").click()
+        result = self.fixture.wait(key, "completed")
+        self.assertEqual(run, result["run_id"])
+        self.assertFalse(self.errors)

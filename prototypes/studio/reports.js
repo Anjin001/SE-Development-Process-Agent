@@ -1,1 +1,259 @@
+/* Local usage, immutable releases, and executor preferences. */
+'use strict';
+((S)=>{
+const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,forms:F,views:V,key,pretty,num,duration}=S;
+const {panel,close,foot,toast,get,post,request,refresh,operate,jobLink,link,go,projectRoute,download,block}=S;
+const cli=['codebuddy','codex'];
+const options=selected=>cli.map(id=>`<option value="${id}" ${selected===id?'selected':''}>${e(label(id))}</option>`).join('');
+const money=(n,currency='CNY')=>n==null?'—':(currency==='USD'?'$':'¥')+Number(n).toLocaleString('zh-CN',{maximumFractionDigits:8,minimumFractionDigits:2});
+const total=t=>Object.values(t||{}).reduce((a,b)=>a+b,0);
+const sum=(rows,fn)=>rows.reduce((a,r)=>a+(fn(r)||0),0);
+const provider=()=>s.job?.bound_provider||s.library?.provider||'codebuddy';
+const exact=r=>r.reported_calls?num(total(r.actual)):'—';
+const est=r=>r.estimated_calls?'≈ '+num(total(r.estimated)):'—';
+function usageHeader(job=true){
+  return `<div class="pagetitle"><div><h1>${job?'项目用量':'用量与费用'}</h1>
+   <p>${job?'本轮的讨论、开发、复议与验收':'本机全部项目与历史迭代'} · 以执行器实际返回的数据为准</p></div>
+   <div class="row wrap">${job?b('debit','add','记一笔积分'):''}${b('rates','sliders','计价设置')}${b('exportUsage','download','导出 CSV')}</div></div>`;
+}
+function figures(rows){
+  const all=sum(rows,r=>r.calls),done=sum(rows,r=>r.completed),nr=sum(rows,r=>r.reported_calls),ne=sum(rows,r=>r.estimated_calls);
+  const metric=(name,value,note,icon,cls='')=>`<div class="card metric ${cls}"><div class="between"><span>${name}</span>${i(icon,18)}</div><strong>${value}</strong><small>${note}</small></div>`;
+  const credits=rows.filter(r=>r.credits!=null),creditNote=sum(rows,r=>r.credits_calls);
+  return `<div class="metrics">
+   ${metric('已记录调用',num(all),num(done)+' 次有结束记录','pulse','keymetric')}
+   ${metric('已上报 Token',nr?num(sum(rows,r=>total(r.actual))):'—',nr?'来自 '+num(nr)+' 次调用':'尚未返回用量','chip')}
+   ${metric('估算 Token',ne?'≈ '+num(sum(rows,r=>total(r.estimated))):'—',ne?num(ne)+' 次按可见文本估算':'暂无需要估算的记录','chart')}
+   ${metric('已上报积分',credits.length?num(sum(credits,r=>r.credits)):'—',creditNote?'覆盖 '+num(creditNote)+' 次调用':'未上报不等于零消耗','wallet')}
+   </div>`;
+}
+const disclaimer=`<div class="tip row usagehint">${i('info',18)}<span>未上报 Token 时，按本地可见的提示词和回复长度估算。工具内部上下文、隐藏输出和缓存可能导致误差。估算值不代表账单，手工积分与自动上报分开核对。</span></div>`;
+function priceCard(id,row){
+  const parts=row.actual,approx=row.estimated;
+  return `<div class="card costcard"><div class="between"><h3 class="row"><span class="symbol">${i('terminal')}</span>${e(label(id))}</h3><span class="muted">${num(row.calls)} 次调用</span></div>
+   <div class="pricegrid">
+   ${[['原始费用报告',money(row.usd,'USD'),row.usd_calls?row.usd_calls+' 次返回金额':'执行器未提供'],
+     ['上报 Token 折算',money(row.price_on_reported,row.currency),row.reported_calls?'按当前费率折算':'本轮暂无用量报告'],
+     ['按可见文本估价',money(row.price_on_estimated,row.currency),row.estimated_calls?row.price_on_estimated==null?'可设置每百万 Token 单价':'仅供参考':'无估算记录'],
+     ['手工登记积分',num(row.manual_credits),row.manual_credits==null?'暂无账单记录':'含冲正记录']].map(([k,v,d])=>`<div><small>${k}</small><strong>${v}</strong><small>${d}</small></div>`).join('')}
+   </div>
+   <div class="costsplit">${row.reported_calls?`<p>已上报　输入 ${num(parts.input)}　输出 ${num(parts.output)}　缓存读取 ${num(parts.cached)}　缓存写入 ${num(parts.cache_write)}</p>`:''}
+    ${row.estimated_calls?`<p>按文本估算　输入 ${num(approx.input)}　输出 ${num(approx.output)}</p>`:''}</div></div>`;
+}
+function displayNode(row){
+  const name=row.node||'未分组',match=s.run?.nodes?.find(n=>n.id===name);
+  if(match)return name+' · '+match.title;
+  if(/^race:/.test(name))return '小组 '+name.slice(5);
+  return label(name);
+}
+function usageRows(u){
+  const rows=u.nodes.slice().sort((a,b)=>b.calls-a.calls),peak=rows[0]?.calls||1;
+  return `<section class="card usagetable"><div class="cardhead between"><h3>按节点查看</h3><small>点击节点可追溯原始提示词</small></div>
+   <div class="scrollbox"><table><thead><tr><th>任务或阶段</th><th>执行器</th><th>调用</th><th>已上报 Token</th><th>估算 Token</th><th>上报积分</th><th>上报金额</th></tr></thead>
+   <tbody>${rows.map(row=>`<tr><td><button class="usagejump" data-action="usageNode" data-provider="${e(row.provider)}" data-scope="${e(row.scope)}" data-node="${e(row.node||'')}">${e(displayNode(row))}</button></td>
+    <td>${e(label(row.provider))}</td><td><div class="callcount"><span><i style="width:${100*row.calls/peak}%"></i></span>${num(row.calls)}</div></td>
+    <td>${exact(row)}</td><td>${est(row)}</td><td>${num(row.credits)}</td><td>${money(row.usd,'USD')}</td></tr>`).join('')}</tbody></table></div></section>`;
+}
+A.usageNode=el=>{
+  const row=el.dataset;
+  if(row.scope==='task'&&s.run?.nodes.some(n=>n.id===row.node))return S.showTask(row.node,'chat');
+  return S.prompts({scope:row.scope,provider:row.provider,node:row.node});
+};
+async function renderUsage(signal,keep){
+  const job=s.jobId;
+  const report=await get('usage',{},signal);
+  if(signal?.aborted||s.jobId!==job||s.page!=='usage')return;
+  s.reports=[report];s.rates=report.rates;
+  const list=Object.entries(report.providers);
+  const main=$('#content'),y=keep?main.scrollTop:0,x=keep?$('.usagetable .scrollbox')?.scrollLeft:0;
+  main.innerHTML=`<div class="page costpage">${usageHeader()}${figures(list.map(x=>x[1]))}
+   ${disclaimer}${list.map(([k,r])=>priceCard(k,r)).join('')}
+   ${report.nodes.length?usageRows(report):empty('chart','还没有历史调用','执行器留下本地日志后会在此汇总。')}
+   <div class="card accountlist"><div class="between"><h3>手工积分账本</h3>${b('debit','add','登记','small')}</div>
+   ${report.ledger.map(c=>`<div class="feedrow"><span class="symbol">${i('wallet')}</span><div><b>${e(c.note)}</b><p>${e(label(c.provider))} · ${date(c.created,'full')}</p></div><b>${num(c.amount)} 积分</b></div>`).join('')||'<p class="hint">可对照执行器账单手工记录本轮积分，使用负数冲正。</p>'}
+   </div></div>`;
+  main.scrollTop=y;
+  if(x&&$('.usagetable .scrollbox'))$('.usagetable .scrollbox').scrollLeft=x;
+}
+S.renderUsage=renderUsage;V.usage=signal=>renderUsage(signal,false);
+V.cost=async signal=>{
+  const jobs=s.projects.flatMap(p=>(p.versions?.length?p.versions:[p]).filter(v=>v.id).map(v=>({...v,name:p.title})));
+  const reports=[];
+  for(let j=0;j<jobs.length;j+=4){
+    if(signal.aborted)return;
+    const page=await Promise.all(jobs.slice(j,j+4).map(v=>get('usage',{job:v.id},signal)));
+    reports.push(...page);
+  }
+  const rates=reports[0]?.rates||await get('rates',{},signal);
+  if(signal.aborted)return;
+  s.reports=reports;s.rates=rates;
+  const lines=reports.flatMap((u,n)=>Object.entries(u.providers).map(([provider,r])=>({...r,provider,job:jobs[n]})));
+  $('#content').innerHTML=`<div class="page costpage">${usageHeader(false)}${figures(lines)}${disclaimer}
+   ${lines.length?`<div class="card usagetable"><div class="cardhead"><h3>项目与版本</h3></div><div class="scrollbox">
+   <table><thead><tr><th>项目</th><th>执行器</th><th>调用</th><th>已上报 Token</th><th>估算 Token</th><th>上报积分</th><th>手工积分</th><th>上报金额</th><th>估算费用</th></tr></thead><tbody>
+   ${lines.map(r=>`<tr><td>${link(projectRoute(r.job.id,'usage'),r.job.name+' · 第 '+r.job.phase+' 轮','','usagejump')}</td>
+    <td>${e(label(r.provider))}</td><td>${num(r.calls)}</td><td>${exact(r)}</td><td>${est(r)}</td><td>${num(r.credits)}</td>
+    <td>${num(r.manual_credits)}</td><td>${money(r.usd,'USD')}</td><td>${money(r.price_on_estimated,r.currency)}</td></tr>`).join('')}</tbody></table>
+   </div></div>`:empty('chart','还没有用量记录','在项目中启动讨论或登记实际消耗后，可在这里比较用量。',link('projects','返回项目列表','folder','btn'))}
+   </div>`;
+};
+A.rates=()=>{
+  const rows={input:'输入',output:'输出',cached:'缓存读取',cache_write:'缓存写入'};
+  panel('计价设置',`<form data-form="rates"><div class="diabody formgrid"><div class="two">
+   <label>执行器<select name="provider">${options(provider())}</select></label>
+   <label>币种<select name="currency"><option value="CNY">人民币 CNY</option><option value="USD">美元 USD</option></select></label></div>
+   <div class="two">${Object.entries(rows).map(([k,n])=>`<label>${n} / 百万 Token<input name="${k}" type="number" step="any" min="0" placeholder="未设置"></label>`).join('')}</div>
+   <div class="tip">仅用于本机估价。修改后，这个执行器的历史项目也将按新费率重新计算。缺少相应单价时不计算费用。</div>
+   </div>${foot('保存费率','','save')}</form>`,{symbol:'sliders',kind:'editing'});
+  const f=$('#panel form').elements;
+  f.provider.onchange=()=>{const rate=s.rates[f.provider.value];for(const k of [...Object.keys(rows),'currency'])f[k].value=rate[k]??'';};
+  f.provider.onchange();
+};
+F.rates=async data=>{await post('rates',data);close();await refresh();toast('费率已更新');};
+A.debit=()=>{
+  panel('手工登记积分',`<form data-form="debit"><div class="diabody formgrid"><input type="hidden" name="request_id" value="${key()}">
+   <div class="two"><label>执行器<select name="provider">${options(provider())}</select></label>
+   <label>消耗积分<input name="amount" type="number" required step="any" placeholder="冲正时填负数"></label></div>
+   <label>账单来源或冲正原因<textarea name="note" required rows="3" maxlength="800" placeholder="例如，本轮开始和结束时的余额差额"></textarea></label>
+   <small>账本只影响本轮手工记录，保留原始用量报告。</small></div>${foot('登记到账本')}</form>`,{symbol:'wallet',kind:'editing',focus:'[name=amount]'});
+};
+F.debit=async data=>{await post('debit',data);close();await refresh();toast('积分已登记');};
+A.exportUsage=()=>{
+  const quote=x=>{
+    let text=String(x??'');
+    if(typeof x==='string'&&/^\s*[=+@-]/.test(text))text="'"+text;
+    return '"'+text.replace(/"/g,'""')+'"';
+  };
+  const rows=[['项目','轮次','执行器','来源','节点','开始时间 UTC','结束时间 UTC','结果','上报输入 Token','上报输出 Token','缓存读取','缓存写入','估算输入 Token','估算输出 Token','上报积分','上报金额 USD','手工积分','凭据说明']];
+  for(const report of s.reports){
+    const p=s.projects.find(p=>p.id===report.job||p.versions?.some(v=>v.id===report.job));
+    const prefix=[p?.title||report.job,p?.versions?.find(v=>v.id===report.job)?.phase||p?.phase];
+    for(const c of report.calls)rows.push([...prefix,c.provider,c.scope,c.node,c.started,c.ended,c.error?'失败':c.ended?'已返回':'无结束记录',c.reported?.input,c.reported?.output,c.reported?.cached,c.reported?.cache_write,c.estimated?.input,c.estimated?.output,c.credits,c.usd,null,null]);
+    for(const entry of report.ledger)rows.push([...prefix,entry.provider,'手工账单','',entry.created,...Array(10).fill(null),Number(entry.amount),entry.note]);
+  }
+  download('SE-Agent-用量明细.csv','\ufeff'+rows.map(v=>v.map(quote).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+};
 
+const descriptions={'product-brief.md':'产品企划书','implementation-plan.md':'技术与实施规划','requirement.md':'原始需求','specification.md':'已确认的规格','workflow.json':'工作流快照','task.md':'开发任务与实测记录','source.zip':'完整源码'};
+const releaseURL=(r,f)=>'/workspace/projects/'+encodeURIComponent(r.project_id)+'/releases/'+encodeURIComponent(r.release_id)+'/files/'+encodeURIComponent(f);
+const canIterate=()=>s.job?.status==='completed'&&!s.card?.versions?.some(v=>!['completed','cancelled'].includes(v.status));
+const currentRelease=()=>s.releases?.find(r=>r.run_id===s.job.run_id)||s.run?.releases?.find(r=>r.run_id===s.job.run_id);
+function releaseRow(r,idx,all){
+  const version=s.card?.versions?.find(v=>v.run===r.run_id);
+  const parent=all.find(p=>p.release_id===r.parent_release);
+  const current=s.job.run_id===r.run_id;
+  const file=(name,title,cls='')=>`<a href="${e(releaseURL(r,name))}" download class="btn ${cls}" title="${e(name)}">${i('download',15)} ${e(title)}</a>`;
+  const source=r.source_archive,proof=Object.entries(r.products||{});
+  const names=r.release_files||r.files||[];
+  const hash=r.git_commit||'';
+  const sum=`<b>第 ${version?.phase||all.length-idx} 轮</b> <span class="assetmeta">${e(r.run_id)}</span>`;
+  return `<article class="versionitem ${current?'current':''}"><div class="versiondot">${i(current?'ok':'branch',17)}</div>
+    <div class="card versionbox">
+      <div class="between wrap"><div class="row wrap">${sum}${current?badge('completed','当前查看'):''}
+        <small>${parent?'从 '+e(parent.run_id)+' 迭代':r.parent_release?'上版 '+e(r.parent_release):'起始版本'}</small></div>
+        <div class="row wrap">${source&&names.includes(source)?file(source,'下载源码','small primary'):''}
+        ${canIterate()?b('iterate','branch','基于此版迭代','small',`data-release="${e(r.release_id)}"`):''}
+        ${version?.id&&version.id!==s.jobId?link(projectRoute(version.id),'查看该轮','next','btn small'):''}</div></div>
+      <h3>${e(version?.title||s.title)}</h3>
+      <div class="row wrap versionline"><code title="${e(hash)}">${e(hash.slice(0,10))}</code><span>规格 v${e(r.spec_ref?.version||1)}</span><span>编排 v${e(r.plan_ref?.version||1)}</span>
+        <span>变更 ${num(r.changed_paths?.length||0)} 个文件</span></div>
+      ${proof.length?`<div class="stack"><h4>实测产物</h4><div class="row wrap">${proof.map(([k,name])=>file(k,name,'small')).join('')}</div></div>`:''}
+      <div class="row wrap">${names.filter(k=>!r.products?.[k]&&source!==k).map(k=>file(k,descriptions[k]||(/^release-/.test(k)?'交付清单':k),'small')).join('')}</div>
+      <div class="releasepath"><div class="row"><small>已保存到本机</small>${ib('copy','copy','复制交付目录',`data-for="rpath${idx}"`)}
+       ${window.chrome?.webview?b('openRelease','folder','打开目录','small quiet',`data-id="${e(r.release_id)}"`):''}</div>
+       <code id="rpath${idx}">${e(r.release_directory||r.directory)}</code></div>
+      <details><summary>提交、变更清单和文件校验值</summary><div class="textblock"><pre>${e(pretty({发布标识:r.release_id,分支:r.git_branch,提交:hash,基线:r.baseline,变更:r.changed_paths,'SHA-256':r.hashes}))}</pre></div></details>
+    </div></article>`;
+}
+V.versions=async signal=>{
+  const job=s.jobId;
+  const related=s.card?.versions||[];
+  let r=s.run;
+  if(!r&&s.job.project_id&&related.some(v=>v.run))r=await S.outcome('overview',{run:related.find(v=>v.run).run},signal);
+  if(signal?.aborted||s.jobId!==job||s.page!=='versions')return;
+  const entries=(r?.releases||[]).slice().sort((x,y)=>y.run_id.localeCompare(x.run_id,undefined,{numeric:true}));
+  s.releases=entries;
+  $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>版本与迭代</h1>
+    <p>${entries.length?'从任一已交付版本继续，保留父版本的需求、代码和验收记录。':'每次完成验收，都会在这里生成独立的交付版本。'}</p></div>
+   ${entries.length&&canIterate()?b('iterate','branch','发起新一轮','primary'):jobLink('graph','查看编排','graph')}</div>
+   ${related.length>1?`<div class="row wrap previousrounds">${related.map(v=>link(projectRoute(v.id,'versions'),'第 '+v.phase+' 轮 · '+S.statusLabel(v),'branch','btn small '+(v.id===job?'current':''))).join('')}</div>`:''}
+   ${!entries.length?`<div class="card">${empty('box','还没有发布版本','运行期间可以查看分支文件、实测记录和当前进度。',jobLink('artifacts','查看开发产物','folder'))}</div>`:
+     `<div class="versiontree">${entries.map(releaseRow).join('')}</div>`}
+   </div>`;
+};
+A.openRelease=el=>window.chrome?.webview?.postMessage({action:'release',project:s.job.project_id,release:el.dataset.id});
+A.iterate=el=>{
+  const release=el.dataset.release?s.releases?.find(v=>v.release_id===el.dataset.release):currentRelease();
+  if(!release||!canIterate())throw new Error('请查看当前版本和未完成的迭代。');
+  s.iteration=release;
+  panel('发起新一轮',`<form data-form="iterate"><div class="diabody formgrid">
+   <div class="tip">继承 ${e(release.run_id)} · ${e(release.git_commit?.slice(0,10))} 的代码和确认过的需求。新方案确认后再开发。</div>
+   <label>下一版准备改什么<textarea name="text" rows="6" required placeholder="说明希望新增、调整或移除的功能，哪些行为需要保持…"></textarea></label>
+   ${S.fallbackFields()}</div>${foot('生成迭代方案','','arrow')}</form>`,
+   {symbol:'branch',focus:'textarea',kind:'editing'});
+};
+async function startIteration(text,release=currentRelease(),quota_fallback=null){
+  if(!release||!canIterate())throw new Error('当前已有其他未结束的迭代，或未找到交付版本。');
+  const job=await operate('iterate',{run:release.run_id,release_id:release.release_id,text,studio:true,quota_fallback});
+  close();s.releases=null;go(projectRoute(job.id));
+}
+S.startIteration=startIteration;
+F.iterate=data=>startIteration(data.text,s.iteration,S.fallbackPolicy(data));
+
+const config=(action='list',fields={},signal)=>request('/workspace/cli-config',{action,...fields},signal);
+function checks(cap){
+  const status=(v,desc)=>v===true?badge('done','通过'):v===false?badge('failed','未通过'):badge('waiting',desc);
+  return `<div class="caplist">${[['login','会话登录','user'],['read','读取项目','document'],['write','写入文件','edit'],['terminal','终端执行','terminal'],['browser','浏览器实测','monitor']].map(([v,name,sym])=>`<div class="between">
+     <span class="row">${i(sym,17)}${name}</span>${status(cap?.[v],'未测试')}</div>`).join('')}</div>
+    ${cap?.terminal!=null?`<div class="hint">命令　${e(cap.terminal_by||'工作台代执行')}${cap.browser!=null?`<br>浏览器　${e(cap.browser_by||'工作台代执行')}`:''}</div>`:''}
+    ${cap?.browser_error||cap?.error?`<div class="warningbox"><pre>${e(cap.error||cap.browser_error)}</pre></div>`:''}`;
+}
+V.settings=async signal=>{
+  const result=await config('list',{},signal);
+  if(signal?.aborted||s.page!=='settings')return;
+  const current=result.active,available=cli.includes(current);
+  s.config=result;
+  $('#content').innerHTML=`<div class="page settingspage">
+    <div class="pagetitle"><div><h1>执行器设置</h1><p>选择本机 CLI，检查它在独立工作区内的实际操作能力。</p></div>
+      ${b('classic','panels','原版工作台')}</div>
+    <div class="settingsgrid"><div class="stack">
+    ${result.tools.filter(r=>r.supported).map(r=>`<div class="card pref"><div class="between"><h3 class="row"><span class="symbol">${i('terminal')}</span>${e(r.name)} CLI</h3><div class="row">
+     ${r.key===current?badge('running','正在使用'):''}${r.key===result.default?badge('done','默认'):''}</div></div>
+     <p class="hint">${r.key==='codebuddy'?'使用本机 CodeBuddy 登录状态。':'使用本机 Codex 登录状态，读写范围限定在本轮项目。'}</p>
+     <form data-form="path" class="formgrid"><input type="hidden" name="key" value="${r.key}">
+     <label>程序路径<input name="path" spellcheck="false" value="${e(r.manual)}" placeholder="${e(r.path||'留空自动检测，或填写本机完整路径')}"></label>
+     <div class="between wrap"><small>${r.path?'已找到程序':'尚未找到可执行程序'}</small><div class="row wrap">
+       <button type="submit" class="btn small">保存路径</button>${b('connectTest','pulse','测试连接','small',`data-key="${r.key}"`)}
+       ${b('prefer','check','设为默认','primary small',`data-key="${r.key}"`)}</div></div></form></div>`).join('')}
+    <div class="tip">修改路径或默认执行器后，重启应用生效。连接测试和完整自检都会发送实际请求并消耗用量。</div>
+    <div class="card pref"><h3>数据与历史</h3><p>项目的讨论、实测、接管和版本记录保存在本机。可以在原版工作台中继续查看旧版工作流。</p>
+      <div class="row wrap">${b('classic','history','查看原版数据')}${window.chrome?.webview?b('dataFolder','folder','本机数据目录'):''}</div></div>
+    </div><div class="stack">
+    <div class="card pref"><div class="between"><h3>环境自检</h3>${available?badge('running',label(current)):badge('waiting','未接入')}</div>
+    <p>${e(result.access||'请选择可用执行器。')}</p>${checks(result.capabilities)}
+    <div class="hint">在临时项目读写随机内容，检查命令和浏览器的实际结果。支持项目工具的执行器会同时检查能否在对话中直接操作。</div>
+    ${available?b('fullProbe','shield','执行完整自检','primary'):''}
+    <div id="probeStatus" aria-live="polite"></div></div>
+    <div class="card pref"><h3>项目权限</h3><p>各节点在独立分支中操作完整项目。接管后可修改文件、执行命令和交还复验。</p><p>在新项目的协作设置中，可按项目授权 CodeBuddy 积分耗尽后由指定的 Codex 模型继续。</p></div>
+    </div></div></div>`;
+};
+A.dataFolder=()=>window.chrome?.webview?.postMessage({action:'data'});
+F.path=async data=>{await config('save',data);await refresh();toast('已保存路径，重启应用后生效。');};
+A.prefer=async el=>{
+  await config('select',{key:el.dataset.key,path:el.form.elements.path.value.trim()});
+  await refresh();toast('已保存默认执行器，重启应用后生效。');
+};
+A.connectTest=async el=>{
+  await config('probe',{key:el.dataset.key,path:el.form.elements.path.value.trim()});
+  toast('已收到测试回复。');
+};
+A.fullProbe=async()=>{
+  const status=$('#probeStatus');
+  status.innerHTML=`<span class="row muted"><span class="spin"></span> 正在进行真实自检…</span>`;
+  try{
+    const result=await config('project_probe');
+    if(s.page==='settings')await refresh();
+    toast(result.status||'自检结束',!result.capabilities?.ready||result.capabilities?.browser===false);
+  }finally{status.textContent='';}
+};
+})(Studio);

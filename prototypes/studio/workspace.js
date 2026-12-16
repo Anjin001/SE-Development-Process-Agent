@@ -5,6 +5,13 @@ const {jobRequest,panel,close,foot,toast,get,post,refresh,operate,outcome,status
 const jobLink=(p,name,icon='',cls='btn')=>link(projectRoute(s.jobId,p),name,icon,cls);
 const isSpec=j=>j.gate==='spec'&&!j.clarification&&!j.spec_return?.question;
 const lines=x=>e(x).replace(/\n/g,'<br>');
+const latest=n=>Array.isArray(n?.activity)?n.activity.at(-1):n?.activity;
+S.activity=n=>{
+  const a=latest(n);
+  return typeof a==='string'?a:a?.label||a?.text||a?.message||'';
+};
+S.activityTime=n=>latest(n)?.elapsed_seconds??null;
+const activeKey=run=>run?.nodes?.filter(n=>n.state==='running').map(n=>n.id+S.activity(n)).join('|');
 const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.summary?.version,j.confirmation?.version,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time].join('-');
 async function loadWorkspace(signal){
   const j=await S.request('/workspace/steward/'+s.jobId,null,signal);
@@ -27,7 +34,7 @@ async function updateWorkspace(signal,force){
   if(!j0){await S.routeNow();return;}
   await loadWorkspace(signal);if(signal.aborted)return;
   const changed=force||stKey(j0)!==stKey(s.job)||JSON.stringify(j0.confirmation)!==JSON.stringify(s.job.confirmation)||
-    r0?.revision!==s.run?.revision||r0?.latest_journal!==s.run?.latest_journal||
+    activeKey(r0)!==activeKey(s.run)||r0?.revision!==s.run?.revision||r0?.latest_journal!==s.run?.latest_journal||
     JSON.stringify(f0?.reviews)!==JSON.stringify(s.flow?.reviews);
   if(s.page==='home'){if(changed)renderChat(false);await loadLive(signal);}
   if(s.page==='proposal'&&(changed||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
@@ -143,8 +150,13 @@ async function loadLive(signal){
   const target=$('#live');if(!target||s.job.status!=='running')return;
   const active=runSummary().active;
   if(active.length){
-    const text=active.map(n=>typeof n.activity==='string'?n.activity:n.activity?.text||n.activity?.message||'').filter(Boolean);
-    if(text.length)target.textContent=text.join(' · ');
+    const text=active.map(n=>{
+      const what=S.activity(n)||'正在处理',sec=S.activityTime(n);
+      return n.id+'  '+what+(sec>=60?'（'+duration(sec)+' 前）':'');
+    });
+    target.textContent=text.join('　·　');target.title=target.textContent;
+  }else if(leadText()===s.job.activity){
+    target.textContent='第 '+s.job.phase+' 轮  ·  '+label(s.job.stage)+'  ·  '+label(s.job.bound_provider||s.job.execution_backend);
   }
 }
 V.home=()=>{
@@ -198,7 +210,7 @@ A.confirm=async()=>{
   await chat('确认当前产品方案，开始自动开发与验收。','continue');
   toast('已确认，主理人开始编排。可以留在这里阅读或切换到画布。');
 };
-A.jobMenu=el=>S.popup(el,b('budget','sliders','调整资源预算','menuitem')+b('timeline','history','工作记录','menuitem')+
+A.jobMenu=el=>S.popup(el,(['completed','cancelled'].includes(s.job.status)?'':b('budget','sliders','调整资源预算','menuitem'))+b('timeline','history','工作记录','menuitem')+
   b('prompts','terminal','完整提示词与回复','menuitem')+b('classic','panels','原版工作台','menuitem'));
 A.budget=()=>{
   const u=s.job.resource_usage||s.job.settings;

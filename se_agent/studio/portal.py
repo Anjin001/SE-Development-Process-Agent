@@ -13,6 +13,7 @@ from ..outcome.changes import amend
 from ..outcome.operations import _active, identify
 from ..outcome.protocol import redact
 from . import documents, reconsider, usage
+from .activity import completion, describe
 
 
 def library(pipeline):
@@ -193,8 +194,10 @@ def transcript(server, row, q):
         params.append(node)
     if q.get("stream") == "tools":
         sql += (
-            " AND kind='cli' AND (json_extract(body,'$.message.content[0].type')='tool_use'"
-            " OR json_extract(body,'$.type') IN ('turn.failed','error'))"
+            " AND kind='cli' AND (json_extract(body,'$.message.content[0].type') IN ('tool_use','tool_result')"
+            " OR json_extract(body,'$.type') IN ('turn.failed','error')"
+            " OR (json_extract(body,'$.type')='item.completed' AND json_extract(body,'$.item.type') IN"
+            " ('command_execution','file_change','mcp_tool_call')))"
         )
     else:
         sql += " AND (kind IN ('human','prompt') OR (kind='cli' AND json_extract(body,'$.type')='result'))"
@@ -206,6 +209,7 @@ def transcript(server, row, q):
     events = []
     for seq, name, kind, body, stamp in data[:40]:
         payload = json.loads(body)
+        title = ""
         if kind == "cli":
             if payload.get("type") == "result":
                 kind = "error" if payload.get("is_error") else "reply"
@@ -216,9 +220,27 @@ def transcript(server, row, q):
                     if isinstance(payload.get("message"), dict)
                     else None
                 )
-                payload = content[0] if content else payload
-                kind = "tool" if content else "error"
-        events.append(dict(seq=seq, node=name, kind=kind, body=redact(payload), stamp=stamp))
+                if payload.get("type") == "item.completed":
+                    item = payload.get("item") or {}
+                    failed = item.get("status") in ("failed", "error") or item.get("exit_code") not in (
+                        0,
+                        None,
+                    )
+                    title = completion(
+                        {"is_error": failed}, describe({"name": item.get("type"), "input": item})
+                    )
+                    kind = "error" if failed else "tool"
+                elif content:
+                    payload = content[0]
+                    if payload.get("type") == "tool_result":
+                        kind = "error" if payload.get("is_error") else "tool"
+                        title = completion(payload)
+                    else:
+                        kind = "tool"
+                        title = describe(payload)
+                else:
+                    kind = "error"
+        events.append(dict(seq=seq, node=name, kind=kind, title=title, body=redact(payload), stamp=stamp))
     return dict(events=events, more=len(data) > 40)
 
 

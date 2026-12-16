@@ -7,7 +7,7 @@ from pathlib import Path
 import test_outcome_flow as flow
 
 from se_agent.contracts import InvalidState
-from se_agent.studio import documents
+from se_agent.studio import documents, revisions
 
 
 class StudioFlow(unittest.TestCase):
@@ -32,6 +32,10 @@ class StudioFlow(unittest.TestCase):
 
                         raise AgentError("执行器连接已断开")
                     reply = "# 实施规划\n\n开发与复验分开。"
+            elif prompt.startswith(revisions.REVIEW):
+                reply = "保留查看预约，检查取消他人预约会被拒绝。"
+            elif prompt.startswith(revisions.DECIDE):
+                reply = "可以取消本人未开始的预约，其他人的订单仍受保护。"
             elif "综合各组方案与独立评审" in prompt:
                 reply = json.dumps(
                     dict(
@@ -91,6 +95,38 @@ class StudioFlow(unittest.TestCase):
         self.assertIn("开发与复验分开", old["content"])
         with self.assertRaises(InvalidState):
             documents.edit(self.pipeline, job, {**edit, "confirmation": updated})
+
+    def test_revision_with_prose_updates_two_documents_and_preserves_release(self):
+        from se_agent.outcome.iterations import begin
+
+        wire = self.studio_wire()
+        job = self.start()
+        ready = self.wait(job, "gate")
+        self.pipeline.chat(job, "确认方案", "continue", confirmation=ready["confirmation"])
+        base = self.wait(job, "completed")
+        release = base["delivery"]
+        old = Path(release["release_directory"]) / "source.zip"
+        snapshot = old.read_bytes()
+        nxt = begin(
+            self.pipeline,
+            base["project_id"],
+            base["run_id"],
+            dict(release_id=release["release_id"], text="增加取消自己预约的操作", studio=True),
+        )
+        rev = self.wait(nxt["id"], "gate")
+        self.assertEqual("spec", rev["gate"])
+        self.assertEqual(release["git_commit"], rev["iteration_base"]["commit"])
+        pair = documents.listing(self.pipeline, nxt["id"])
+        self.assertEqual({"product", "technology"}, set(pair["documents"]))
+        self.assertTrue(any("其他人的订单" in d["choice"] for d in pair["specification"]["decisions"]))
+        self.assertTrue(any("预约后可查看" in d["choice"] for d in pair["specification"]["decisions"]))
+        self.assertTrue(
+            any(
+                "prior_product" in p and "验收矩阵" in p and "prior_technical_plan" in p for p in wire.prompts
+            )
+        )
+        self.assertEqual(snapshot, old.read_bytes())
+        self.assertEqual("completed", self.pipeline.public(job)["status"])
 
     def test_resume_keeps_the_completed_document(self):
         wire = self.studio_wire(interrupt=True)

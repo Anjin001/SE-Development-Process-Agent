@@ -82,7 +82,7 @@ function fit(min=.28){
 function tile(n){
   const g=paint(),[x,y]=g.coords[n.id], title=e(n.title),fixed=g.snapshot;
   const ctl=live()?ib('editTask','edit','编辑 '+n.id,`data-task="${n.id}"`,'editnode'):'';
-  const summary=n.state==='running'?(n.activity?.text||n.activity?.message||(typeof n.activity==='string'&&n.activity)||'正在处理'):
+  const summary=n.state==='running'?(S.activity(n)||'正在处理'):
      n.state==='failed'?'查看问题与实测记录':n.hold?'人工接管中':
      n.state==='done'?n.passed+' / '+n.checks+' 项实测通过':n.depends_on.length?'依赖 '+n.depends_on.join('、'):'可独立开始';
   const connector=live()&&n.phase==='development'?`<button type="button" class="outlet" data-link="${n.id}" aria-label="将 ${n.id} 设为前置任务" title="点击后选择下游节点，也可拖到下游节点">${i('add',12)}</button>`:'';

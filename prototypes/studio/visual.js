@@ -59,7 +59,13 @@ window.Studio = (() => {
   const states={running:'执行中',completed:'已交付',cancelled:'已结束',active:'执行中',paused:'已暂停',pausing:'正在暂停',gate:'等你确认',failed:'需要处理',done:'已完成',waiting:'等待前置',ready:'待执行',blocked:'受阻',input_required:'等待补充',review:'待审查',legacy:'历史资料',passed:'通过',skipped:'未执行',pending:'等待中',requested:'接管中',held:'已接管',verified:'已验证',queued:'已排队',applied:'已应用',attempted:'已尝试',returned:'已交还',reviewing:'独立评审中',deciding:'主理人决策中',proposed:'可应用'};
   const stages={goal:'明确目标',groups:'设计讨论方向',intake:'澄清需求',race:'小组提案',evaluate:'交叉评审',merge:'综合方案',discussion:'讨论分歧',decisions:'整理决定',confirm:'企划与规划',plan:'拆分任务',start:'准备工作区',develop:'开发与复验',delivery:'发布版本',boundary:'小组反问',spec:'产品确认',development:'开发',integration:'集成',verification:'验收'};
   const labels={...stages, ...states,product:'产品企划书',technology:'技术与实施规划',codebuddy:'CodeBuddy',codex:'Codex',implement:'实现',repair:'修复',source_review:'核对归档范围',diagnosis:'诊断',prompt:'主理人提示词',reply:'Agent 回复',tool:'工具调用',human:'补充说明',error:'执行错误',note:'补充要求',takeover:'人工接管',return:'交还复验',amend:'调整编排',advisor:'独立评审',lead:'主理人',design:'技术复议',check:'实测',test:'功能检查',browser:'浏览器实测',entry:'用户入口实测',inspect:'诊断',setup:'环境准备',cli:'终端',developRole:'开发',integrate:'集成',steward:'主理人'};
-  const label = value=>Object.hasOwn(labels,value)?labels[value]:String(value||'');
+  const label = value=>{
+    if(Object.hasOwn(labels,value))return labels[value];
+    const text=String(value||''),pair=text.split(':');
+    if(pair[0]==='confirm'&&['technology','product'].includes(pair[1]))return '编写'+labels[pair[1]];
+    if(['race','evaluate','discussion'].includes(pair[0])&&pair[1])return pair[1]+' 组 · '+labels[pair[0]];
+    return text;
+  };
   const badge = (s,t=label(s))=>`<span class="badge ${esc(s)}"><i></i>${esc(t)}</span>`;
   const button = (action,name,text,cls='',attrs='')=>`<button type="button" class="btn ${cls}" data-action="${esc(action)}" ${attrs}>${icon(name,17)}${esc(text)}</button>`;
   const ib = (action,name,title,attrs='',cls='')=>button(action,name,'','ib '+cls,`aria-label="${esc(title)}" title="${esc(title)}" ${attrs}`);

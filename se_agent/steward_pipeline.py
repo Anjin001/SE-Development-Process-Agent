@@ -2555,6 +2555,10 @@ class StewardPipeline:
         spec = review["specification"]
         if spec["version"] != feedback["version"]:
             raise InvalidState("退回的草稿已被编辑，请确认最新方案后重新编排。")
+        if (feedback.get("kind") == "revision" and row["settings"].get("studio")
+                and row.get("execution_policy")=="outcome-v1"):
+            from .studio.revisions import revise
+            return revise(self,row,agent,review)
         if feedback.get("kind") == "revision" and row["settings"].get("goal_only"):
             with self.review_lock, self.db.tx():
                 if self._current_status(key) != "running":

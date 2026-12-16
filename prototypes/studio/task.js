@@ -19,7 +19,7 @@ function block(title,text,id,open=false,extra=''){
   <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;
 }
 function eventBlock(row,prefix='trace'){
-  const {body:x,kind,seq}=row,author=label(kind),tag=kind==='prompt'?'robot':kind==='reply'?'response':'';
+  const {body:x,kind,seq}=row,author=row.title||label(kind),tag=kind==='prompt'?'robot':kind==='reply'?'response':'';
   let text=typeof x==='object'&&x?.text?x.text:pretty(x);
   if(kind==='reply'&&typeof text==='string')try{text=pretty(JSON.parse(text));}catch{}
   return `<article class="transcript ${tag}"><div class="between"><span class="row">${i(kind==='prompt'?'send':kind==='human'?'user':kind==='tool'?'terminal':'chip',16)}
@@ -48,7 +48,7 @@ async function loadEvents(t,signal){
 const activeStream=t=>s.modalId===t.uid&&s.jobId===t.job&&!!$('#streambody');
 const providers=['codebuddy','codex'];
 function defaultProvider(){
-  const candidate=s.job?.outcome_provider||s.provider;
+  const candidate=s.job?.bound_provider||s.library?.provider;
   return providers.includes(candidate)?candidate:'codebuddy';
 }
 async function prompts({scope='workflow',node='',provider=defaultProvider(),stream='full'}={}){
@@ -97,10 +97,11 @@ async function readTask(t,signal,force){
   try{
     const d=await outcome('task',{task:t.id,attempt:t.attempt,after:t.after},signal);
     if(!active(t))return;
-    const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||
+    const activeText=S.activity(node(t.id));
+    const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||t.tab==='detail'&&t.activity!==activeText||
       d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.actions,prev.busy])!==JSON.stringify([d.hold,d.task.state,d.paths,d.actions,d.busy]);
     if(!changed)return;
-    t.detail=d;t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
+    t.activity=activeText;t.detail=d;t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
     const choices=d.task.attempts?.slice().reverse()||[];
     const opts=choices.map((a,n)=>`<option value="${e(a.id)}" ${t.attempt===a.id?'selected':''}>第 ${a.number} 次 · ${e(label(a.state))}</option>`).join('');
     $('#tryMenu').innerHTML=`${choices.length?`<select id="tryPicker" aria-label="执行尝试"><option value="" ${!t.attempt?'selected':''}>跟随最新</option>${opts}</select>`:''}${ib('reloadNode','repeat','刷新节点')}`;
@@ -121,7 +122,8 @@ function neighbor(ids){
 function summary(t){
   const d=t.detail,n=node(t.id),a=d.attempt,c=d.checkpoint;
   const error=a?.error&&a.error!=='{}'?a.error:null;
-  const text=c.summary||n.summary||n.activity?.text||n.activity?.message;
+  const text=c.summary||n.summary||S.activity(n);
+  const recent=(Array.isArray(n.activity)?n.activity:[]).slice(-6).reverse();
   const downstream=s.run.nodes.filter(x=>x.depends_on.includes(n.id)).map(x=>x.id);
   const history=t.attempt&&!isLatest(t);
   const tasks=`<div class="relations"><div><small>先完成</small>${neighbor(n.depends_on)}</div><div>${i('next',16)}</div><div><small>继续到</small>${neighbor(downstream)}</div></div>`;
@@ -130,11 +132,12 @@ function summary(t){
     <p class="prewrap">${e(n.completion_condition)}</p>
     ${text?`<div class="resultsummary"><h4>${c.verified?'已核对的成果':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''}
     ${error?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
+    ${!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map(a=>`<div><span>${e(a.label)}</span><small>${a.elapsed_seconds<5?'刚刚':e(duration(a.elapsed_seconds))+' 前'}</small></div>`).join('')}</div>`:''}
     <h4>前后依赖</h4>${tasks}
     ${d.paths?.length?`<div><h4>本次变化 · ${num(d.paths.length)} 个文件</h4><div class="changedlist">${d.paths.slice(0,10).map(x=>fileButton(x)).join('')}</div></div>`:''}
     </div>
     <aside class="taskfacts"><div class="factgroup"><h4>执行信息</h4>
-    ${[['本次尝试',a?.id||'等待调度'],['执行器',label(a?.provider||s.job.outcome_provider)],['执行模型',a?.model],['开始',a&&date(a.started_at,'full')],['结束',a?.ended_at&&date(a.ended_at,'full')],['分支',c.ref||t.logs.find(r=>r.kind==='checkout'&&r.attempt===a?.id)?.body.branch],['提交',c.candidate||n.commit],['工作区',d.workspace]].filter(x=>x[1]).map(([k,v])=>`<div><small>${e(k)}</small><p>${e(v)}</p></div>`).join('')}
+    ${[['本次尝试',a?.id||'等待调度'],['执行器',label(a?.provider||s.job.bound_provider)],['执行模型',a?.model],['开始',a&&date(a.started_at,'full')],['结束',a?.ended_at&&date(a.ended_at,'full')],['分支',c.ref||t.logs.find(r=>r.kind==='checkout'&&r.attempt===a?.id)?.body.branch],['提交',c.candidate||n.commit],['工作区',d.workspace]].filter(x=>x[1]).map(([k,v])=>`<div><small>${e(k)}</small><p>${e(v)}</p></div>`).join('')}
     </div><div class="factgroup"><div class="between"><h4>实测记录</h4>${ib('taskTab','next','查看测试','data-tab="tests"')}</div>
       <p>${n.checks?`最近一次　${n.passed} / ${n.checks} 项通过`:'尚无实测结果'}</p></div>
     ${block('原始任务定义',d.spec,'rawTask')}</aside></div>`;
@@ -373,7 +376,7 @@ function renderArtifacts(){
   target.innerHTML=rows.map(n=>`<article class="assetrow">
     <header class="between"><button class="assetname" data-action="node" data-task="${n.id}"><span class="symbol">${e(n.id)}</span><b>${e(n.title)}</b></button>${badge(n.hold?.state||n.state)}</header>
     <div class="assetmeta"><span>${e(label(n.phase))} · ${n.count?'第 '+n.count+' 次尝试':'等待开始'}</span>${n.commit?`<code>${short(n.commit)}</code>`:''}</div>
-    <p>${e(smallText(n.summary||n.activity?.text||n.completion_condition))}</p>
+    <p>${e(smallText(n.summary||S.activity(n)||n.completion_condition))}</p>
     <div class="assettags">${n.paths.slice(0,5).map(p=>`<button data-action="assetFile" title="${e(p)}" data-task="${n.id}" data-path="${e(p)}">${i('document',13)}<span class="truncate">${e(p.split('/').at(-1))}</span></button>`).join('')}
       ${n.paths.length>5?`<small>+${num(n.paths.length-5)}</small>`:''}</div>
     <footer class="row">${b('node','folder','分支文件','small',`data-task="${n.id}" data-tab="files"`)}

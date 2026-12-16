@@ -113,7 +113,10 @@ def take_control_pipe():
     control = os.fdopen(os.dup(fd), "rb", buffering=0)
     try:
         with open(os.devnull, "rb") as empty:
-            os.dup2(empty.fileno(), fd, inheritable=False)
+            # Child processes must be able to read EOF from the null device.
+            # Closing fd 0 on exec would instead leave sys.stdin as None on POSIX.
+            # The original control pipe is the non-inheritable duplicate above.
+            os.dup2(empty.fileno(), fd, inheritable=True)
     except BaseException:
         control.close()
         raise

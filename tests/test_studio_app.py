@@ -106,3 +106,19 @@ assert not thread.is_alive()
                     except (OSError, subprocess.TimeoutExpired):
                         proc.kill()
             self.assertEqual(proc.returncode, 0)
+
+    def test_restart_never_adopts_or_removes_an_unbound_git_directory(self):
+        from se_agent.outcome.planning import new_project_directory
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "projects"
+            project = "001122334455667788"
+            claimed = new_project_directory(root, project)
+            self.assertEqual(claimed, root / project[:12])
+            (claimed / ".git").mkdir()
+            (claimed / "kept.txt").write_text("in progress")
+            replacement = new_project_directory(root, project)
+            self.assertEqual(replacement.parent.resolve(), root.resolve())
+            self.assertNotEqual(replacement, claimed)
+            self.assertEqual(list(replacement.iterdir()), [])
+            self.assertEqual((claimed / "kept.txt").read_text(), "in progress")

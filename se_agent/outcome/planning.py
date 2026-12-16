@@ -1,6 +1,7 @@
 """Functional decomposition. The model decides implementation; Git is the handoff."""
 
 from pathlib import Path
+from tempfile import mkdtemp
 
 from ..agent_client import inspection_snapshot
 from ..contracts import InvalidState
@@ -176,6 +177,18 @@ def save_requirements(store, db, pid, review):
         )
 
 
+def new_project_directory(root, pid):
+    """Allocate only unclaimed space. Old directories may predate a saved binding."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    candidate = root / pid[:12]
+    try:
+        candidate.mkdir()
+        return candidate
+    except FileExistsError:
+        return Path(mkdtemp(prefix=pid[:12] + "-", dir=root))
+
+
 def plan_job(pipeline, row, cli):
     key, pid = row["id"], row["project_id"]
     workspace, store, cfg = pipeline.workspace, pipeline.db, row["settings"]
@@ -193,7 +206,12 @@ def plan_job(pipeline, row, cli):
         spec, requirement = review["specification"], review["requirement"]
         if not target["repo"]:
             root = pipeline.output_root or Path.home() / "Documents" / "Codex" / "SE-Agent-Projects"
-            path = cfg["directory"].strip() or str(root / pid[:12])
+            path = cfg["directory"].strip()
+            if not path and cfg.get("repository_intent") != "existing":
+                reserved = new_project_directory(root, pid)
+                path = str(reserved)
+                if reserved.name != pid[:12]:
+                    pipeline._event(key, "默认位置已有未绑定目录，已保留原内容并分配新的项目目录", path)
             target = workspace.delivery.configure(
                 pid,
                 path,

@@ -45,8 +45,11 @@ class Registry:
         self.state = json.loads(self.path.read_text(encoding="utf8")) if self.path and self.path.exists() else {}
 
     def handle(self, body, runtime):
-        with (nullcontext() if body.get("action") in ("probe","permissions") else LOCK):
+        with (nullcontext() if body.get("action") in ("probe","permissions","project_probe") else LOCK):
             action = body.get("action", "list")
+            if action == "project_probe":
+                from .outcome.capabilities import probe
+                return dict(capabilities=probe(runtime, refresh=True), status=runtime.tool_status)
             if action == "permissions":
                 if getattr(runtime,"execution_backend",None) != "codex":
                     raise ValueError("当前没有使用 Codex")
@@ -84,7 +87,8 @@ class Registry:
                 temp.write_text(json.dumps(updated),encoding="utf8")
                 temp.replace(self.path)
                 self.state = updated
-            return dict(access=getattr(runtime,"tool_status",""),active=getattr(runtime,"execution_backend","api"), default=self.state.get("default"),
+            return dict(capabilities=getattr(runtime,"project_capabilities",None),
+                        access=getattr(runtime,"tool_status",""),active=getattr(runtime,"execution_backend","api"), default=self.state.get("default"),
                         tools=[dict(key=k,name=v[0],supported=k in SUPPORTED,
                                     manual=self.state.get(k,""), path=discover(k,self.state.get(k,"")))
                                for k,v in TOOLS.items()])

@@ -1,0 +1,388 @@
+"""Project-local tool adapter shared by self-checks, workers and manual follow-up.
+
+Native execution is for trusted projects, with argument arrays and a clean environment.
+An isolated Git checkout is not an OS sandbox for untrusted programs.
+"""
+
+import hashlib
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from .protocol import Blocked, project_path, redact
+
+
+def clean_env(root):
+    local = Path(root) / ".se-local"
+    if local.is_symlink() or local.resolve() != local:
+        raise Blocked("isolation", "运行缓存不能指向工作区外")
+    local.mkdir(exist_ok=True)
+    keep = {
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "COMSPEC",
+        "LANG",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "NUMBER_OF_PROCESSORS",
+    }
+    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+    for key in (
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PIP_CACHE_DIR",
+        "NPM_CONFIG_CACHE",
+        "CARGO_HOME",
+        "DOTNET_CLI_HOME",
+    ):
+        env[key] = str(local)
+    env.update(
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONUNBUFFERED="1",
+        PYTHONIOENCODING="utf-8",
+        PYTHONNOUSERSITE="1",
+        GIT_TERMINAL_PROMPT="0",
+        PIP_DISABLE_PIP_VERSION_CHECK="1",
+        PIP_TARGET=str(local / "packages"),
+        PYTHONPATH=str(local / "packages"),
+        NPM_CONFIG_PREFIX=str(local / "npm"),
+        CI="true",
+    )
+    return env
+
+
+def command(root, argv):
+    if not isinstance(argv, list) or not argv or any(not isinstance(a, str) or "\0" in a for a in argv):
+        raise ValueError("命令请传非空参数数组，工作目录默认为当前项目")
+    name, *args = argv
+    for arg in args:
+        path = arg.split("=", 1)[-1]
+        if (
+            re.match(r"^(?:[a-zA-Z]:|/|\\|~[/\\])", path)
+            or ".." in path.replace("\\", "/").split("/")
+            or any(part.lower() in (".git", ".ssh", ".env") for part in path.replace("\\", "/").split("/"))
+        ):
+            raise Blocked("isolation", "命令参数只能使用项目内路径")
+    if name in ("python", "python3"):
+        exe = sys.executable
+    elif "/" in name or "\\" in name:
+        exe = str(project_path(root, name.replace("\\", "/").removeprefix("./"), allow_cache=True))
+    else:
+        if not re.fullmatch(r"[\w.+-]+", name) or Path(name).stem.lower() in {
+            "cmd",
+            "powershell",
+            "pwsh",
+            "bash",
+            "sh",
+            "zsh",
+            "wscript",
+            "cscript",
+            "sudo",
+            "runas",
+            "reg",
+            "git",
+        }:
+            raise Blocked("isolation", "请直接请求项目工具，Git 和系统管理由工作台负责")
+        exe = shutil.which(name)
+        if not exe:
+            raise FileNotFoundError("找不到指定工具 " + name)
+    if Path(exe).suffix.lower() in (".cmd", ".bat") and any(
+        re.search(r'[%!&|<>^"\r\n]', arg) for arg in argv
+    ):
+        raise Blocked("isolation", "批处理参数含控制符")
+    return [exe, *args]
+
+
+def stop_child(proc):
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/pid", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=10,
+        )
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait(timeout=10)
+
+
+@contextmanager
+def process(root, argv, env, output):
+    proc = subprocess.Popen(
+        command(root, argv),
+        cwd=root,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=output,
+        stderr=subprocess.STDOUT,
+        shell=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        start_new_session=os.name != "nt",
+    )
+    try:
+        yield proc
+    finally:
+        stop_child(proc)
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _browse(spec, url, folder, progress):
+    from playwright.sync_api import sync_playwright
+
+    steps = spec.get("steps")
+    if not isinstance(steps, list) or not any(
+        isinstance(s, dict) and s.get("action") in ("contains", "visible", "download", "value") for s in steps
+    ):
+        raise ValueError("浏览器场景需要能核对的可见结果或下载")
+    files, messages = [], []
+    origin = urlsplit(url)
+
+    def allowed(route):
+        target = urlsplit(route.request.url)
+        if (target.scheme, target.netloc) == (origin.scheme, origin.netloc):
+            route.continue_()
+        else:
+            route.abort()
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            channel=os.getenv("SE_AGENT_BROWSER", "msedge" if os.name == "nt" else None), headless=True
+        )
+        try:
+            context = browser.new_context(accept_downloads=True, service_workers="block")
+            context.route("**/*", allowed)
+            page = context.new_page()
+            page.set_default_timeout(8000)
+            page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            for step in steps:
+                action = step.get("action")
+                selector = step.get("selector", "")
+                value = str(step.get("value", ""))
+                progress("浏览器实测 " + str(action) + " " + selector)
+                loc = page.locator(selector) if selector else None
+                if action == "reload":
+                    page.reload()
+                elif action in ("click", "check", "uncheck"):
+                    getattr(loc, action)()
+                elif action in ("visible", "hidden"):
+                    loc.wait_for(state=action)
+                elif action == "fill":
+                    loc.fill(value)
+                elif action == "select":
+                    loc.select_option(value)
+                elif action in ("contains", "value"):
+                    from playwright.sync_api import expect
+
+                    expect(loc).to_be_visible()
+                    if action == "value":
+                        expect(loc).to_have_value(value)
+                    elif value:
+                        expect(loc).to_contain_text(value)
+                    else:
+                        raise ValueError("缺少要核对的文本")
+                elif action == "download":
+                    with page.expect_download() as info:
+                        loc.click()
+                    name = step.get("save_as") or info.value.suggested_filename
+                    dest = project_path(folder, name)
+                    if dest.exists():
+                        raise ValueError("下载名重复，请指定 save_as")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    info.value.save_as(str(dest))
+                    if not dest.stat().st_size:
+                        raise ValueError("下载文件为空")
+                    files.append(name)
+                else:
+                    raise ValueError("未知浏览器操作 " + str(action))
+                messages.append(str(action) + " " + selector + " " + value)
+            return "\n".join(messages), files
+        finally:
+            try:
+                if "page" in locals() and not page.is_closed():
+                    page.screenshot(path=str(folder / "screen.png"), full_page=True, timeout=5000)
+            finally:
+                browser.close()
+
+
+def browser_check(root, spec, env, folder, output, progress):
+    argv = spec.get("argv")
+    if not argv:
+        # A static site also gets an isolated loopback origin.
+        argv = ["python", "-m", "http.server", "{port}", "--bind", "127.0.0.1"]
+    port = _free_port()
+    path = spec.get("path") or "/"
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+        raise ValueError("浏览器路径应从本机站点的 / 开始")
+    argv = [s.replace("{port}", str(port)) for s in argv]
+    with process(root, argv, dict(env, PORT=str(port), HOST="127.0.0.1"), output) as proc:
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            if proc.poll() is not None:
+                raise ValueError("本次服务未启动，请检查启动参数")
+            try:
+                with socket.create_connection(("127.0.0.1", port), 0.3):
+                    break
+            except OSError:
+                time.sleep(0.12)
+        else:
+            raise TimeoutError("本次服务启动超时")
+        result = _browse(spec, f"http://127.0.0.1:{port}" + path, folder, progress)
+        if proc.poll() is not None:
+            raise ValueError("本次服务提前退出")
+        return result
+
+
+def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
+    """Run only a supplied action. Keep full redacted output outside the source tree."""
+    root = Path(root).resolve()
+    folder = Path(folder).resolve()
+    folder.mkdir(parents=True, exist_ok=False)
+    spec = {"argv": spec} if isinstance(spec, list) else spec
+    if not isinstance(spec, dict):
+        raise ValueError("检查需要命令或浏览器场景")
+    kind = spec.get("kind", "test")
+    if kind not in ("setup", "inspect", "test", "entry", "browser"):
+        raise ValueError("未知检查种类 " + str(kind))
+    argv = spec.get("argv") or []
+    subdir = spec.get("cwd") or "."
+    cwd = root if subdir == "." else project_path(root, subdir)
+    if not cwd.is_dir():
+        raise ValueError("指定的项目子目录不存在。")
+    requested = spec.get("timeout_seconds", timeout)
+    if isinstance(requested, (int, float)) and 0 < requested <= 3600:
+        timeout = requested
+    outputs = {name: project_path(root, name) for name in spec.get("produces", [])}
+    original = {
+        name: (file.stat().st_mtime_ns, file.stat().st_size)
+        for name, file in outputs.items()
+        if file.is_file()
+    }
+    result = dict(
+        check_id=uuid4().hex,
+        kind=kind,
+        path=spec.get("path") or ".",
+        command=redact(argv),
+        platform=sys.platform,
+        spec=redact(spec),
+        status="failed",
+        exit_code=None,
+        cwd=str(cwd),
+        started=time.time(),
+        files=[],
+    )
+    progress("正在运行 " + ("浏览器场景" if kind == "browser" else redact(str(argv))[:240]))
+    detail = ""
+    env = clean_env(root)
+    log = folder / "output.log"
+    try:
+        with log.open("wb") as output:
+            if kind == "browser":
+                detail, names = browser_check(cwd, spec, env, folder, output, progress)
+                result.update(exit_code=0, downloads=names)
+            else:
+                with process(cwd, argv, env, output) as proc:
+                    deadline = time.monotonic() + timeout
+                    with log.open("rb") as stream:
+                        while proc.poll() is None:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                raise subprocess.TimeoutExpired(argv, timeout)
+                            try:
+                                result["exit_code"] = proc.wait(timeout=min(1.2, remaining))
+                            except subprocess.TimeoutExpired:
+                                # Keep workers responsive without storing large streams in SQLite.
+                                part = stream.read(8192)
+                                if part:
+                                    progress("终端 · " + redact(part.decode("utf8", "replace"))[-1000:])
+                                if log.stat().st_size > 32 * 1024 * 1024:
+                                    raise ValueError("控制台输出已超过 32 MB，请改用精简日志后复验。")
+                        result["exit_code"] = proc.returncode
+        if result["exit_code"] != 0:
+            raise ValueError("命令退出码 " + str(result["exit_code"]))
+        if spec.get("expect") and str(spec["expect"]) not in log.read_text("utf-8", errors="replace"):
+            raise ValueError("输出未包含预期内容 " + str(spec["expect"]))
+        for name in outputs:
+            source = project_path(root, name)
+            if not source.is_file() or not source.stat().st_size:
+                raise ValueError("未生成预期文件 " + name)
+            if original.get(name) == (source.stat().st_mtime_ns, source.stat().st_size):
+                raise ValueError("命令未更新已有产物，不能作为本次生成的证据 " + name)
+            dest = project_path(folder, name)
+            if dest.exists():
+                raise ValueError("产物名重复")
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(source, dest)
+        result["status"] = "passed"
+    except Blocked:
+        raise
+    except Exception as exc:
+        detail = ("执行超时" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)) + "\n" + detail
+        if isinstance(exc, (FileNotFoundError, ImportError)):
+            result["status"] = "blocked"
+    if log.stat().st_size > 32 * 1024 * 1024:
+        result["status"] = "failed"
+        with log.open("rb+") as fp:
+            fp.truncate(32 * 1024 * 1024)
+        detail += "\n输出超限，已截断，请精简日志。"
+    output = redact(log.read_text("utf-8", errors="replace") + "\n" + detail).strip()
+    if kind == "test" and re.search(
+        r"(?im)^\s*(?:Ran 0 tests?\b|# tests 0\b|collected 0 items|no tests (?:ran|found)|# pass 0\b)", output
+    ):
+        result["status"] = "failed"
+        output += "\n没有执行有效测试。"
+    if (
+        kind in ("entry", "test")
+        and argv
+        and (
+            Path(str(argv[0])).stem.lower() in ("echo", "true", "pwd", "ls", "whoami")
+            or len(argv) == 1
+            and argv[0] in ("python", "node")
+            or len(argv) == 2
+            and argv[1] in ("--version", "-V", "-v")
+        )
+    ):
+        result["status"] = "failed"
+        output += "\n环境探测不能作为功能验证。"
+    log.write_text(output, "utf-8")
+    result.update(detail=output[-6000:] or "命令正常退出，无控制台输出", finished=time.time())
+    for file in folder.rglob("*"):
+        if file.is_file():
+            with file.open("rb") as stream:
+                result["files"].append(
+                    dict(
+                        name=file.relative_to(folder).as_posix(),
+                        size=file.stat().st_size,
+                        sha256=hashlib.file_digest(stream, "sha256").hexdigest(),
+                    )
+                )
+    return result

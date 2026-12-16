@@ -1,0 +1,88 @@
+"""Local executables only. The CLI double has no subprocess transport."""
+
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from se_agent.outcome.capabilities import probe
+from se_agent.outcome.protocol import Blocked, project_path, redact, stable_problem
+from se_agent.outcome.runner import run_check
+
+
+class ProbeCLI:
+    execution_backend = "simulated"
+
+    def run(self, prompt, *, workdir, mode):
+        text = (Path(workdir) / "input.txt").read_text()
+        (Path(workdir) / "answer.txt").write_text(text)
+        return text
+
+
+class ToolChecks(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.src = self.root / "src"
+        self.src.mkdir()
+
+    def test_real_files_and_command(self):
+        cli = ProbeCLI()
+        result = probe(cli, browser=False)
+        self.assertTrue(all(result[k] for k in ["login", "read", "write", "terminal", "ready"]))
+        self.assertIsNone(result["browser"])
+        cli.run = lambda *a, **k: "ok"
+        self.assertFalse(probe(cli, refresh=True, browser=False)["ready"])
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "local browser")
+    def test_browser(self):
+        result = probe(ProbeCLI())
+        self.assertTrue(result["browser"], result)
+        (self.src / "index.html").write_text('<button onclick="this.textContent=123">start</button>')
+        spec = dict(
+            kind="browser",
+            steps=[
+                dict(action="click", selector="button"),
+                dict(action="contains", selector="button", value="123"),
+            ],
+        )
+        check = run_check(self.src, spec, self.root / "proof")
+        self.assertEqual("passed", check["status"], check)
+        self.assertTrue((self.root / "proof" / "screen.png").is_file())
+
+    def test_empty_tests_and_timeouts_are_not_passes(self):
+        for i, code in enumerate(["print('Ran 0 tests in 0.01s')", "import time; time.sleep(12)"]):
+            (self.src / "program").write_text(code)
+            check = run_check(self.src, ["python", "program"], self.root / str(i), timeout=1)
+            self.assertEqual("failed", check["status"])
+
+    def test_isolation(self):
+        for path in ["../x", "c:/x", ".git/config", ".env.local", "id_rsa", "a/../../other"]:
+            with self.assertRaises(Blocked):
+                project_path(self.src, path)
+        with self.assertRaises(Blocked):
+            run_check(self.src, ["python", "../a.py"], self.root / "bad")
+        self.assertNotIn("abcd", redact("Authorization: Bearer abcd"))
+        self.assertEqual(stable_problem("duration_ms: 4.03"), stable_problem("duration_ms: 7.2"))
+        self.assertNotEqual(
+            stable_problem("AssertionError: 1 != 2"), stable_problem("AssertionError: 3 != 4")
+        )
+
+    def test_partial_output_and_old_file_are_not_generation_proof(self):
+        work = self.src / "service"
+        work.mkdir()
+        (self.src / "stale.txt").write_text("old")
+        (work / "test.py").write_text("import time\nprint('running')\ntime.sleep(1.6)\n")
+        updates = []
+        check = run_check(
+            self.src,
+            dict(cwd="service", argv=["python", "test.py"], produces=["stale.txt"]),
+            self.root / "report",
+            updates.append,
+        )
+        self.assertTrue(any("running" in item for item in updates))
+        self.assertEqual("failed", check["status"])
+        self.assertIn("未更新", check["detail"])
+        with self.assertRaises(Blocked):
+            run_check(self.src, dict(cwd="../", argv=["python", "test.py"]), self.root / "bad")

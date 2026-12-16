@@ -126,6 +126,8 @@ class CodeBuddy:
                 db.close()
 
     def _record(self, target, kind, value):
+        from .outcome.protocol import redact
+        value = redact(value)
         self._query("INSERT INTO node_events(scope,owner,node,kind,body) VALUES (?,?,?,?,?)",
                     (*target, kind, json.dumps(value, ensure_ascii=False)))
 

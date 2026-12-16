@@ -48,6 +48,21 @@ def rationale(value):
     return ""
 
 
+def change_explanation(response, previous="", text=None):
+    """Surface new rationale to the reviewer without requiring a particular JSON key."""
+    explicit = rationale(response.get("test_change"))
+    if explicit:
+        return explicit, True
+    parts = []
+    if isinstance(text, str) and "```json" in text:
+        parts.append(text.partition("```json")[0].strip())
+    for key in ("reason", "strategy", "summary"):
+        value = rationale(response.get(key))
+        if value and value != previous and value not in parts:
+            parts.append(value)
+    return "\n".join(filter(None, parts)).strip(), False
+
+
 def verified_kinds(records, sha):
     return {
         c.get("kind")

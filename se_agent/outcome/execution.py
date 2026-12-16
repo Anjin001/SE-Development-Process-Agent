@@ -1,5 +1,6 @@
 """Work on the actual branch, measure, repair, review. No file or framework contract."""
 
+from subprocess import SubprocessError
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
@@ -7,7 +8,13 @@ from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, c
 from .branches import Branch, git, is_git_command
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
-from .evidence import changed_inputs, missing_proof, rationale, test_inputs
+from .evidence import (
+    change_explanation,
+    changed_inputs,
+    missing_proof,
+    rationale,
+    test_inputs,
+)
 from .protocol import (
     Blocked,
     agent_task,
@@ -31,12 +38,14 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 以实际运行结果为依据，文档示例仅用于参考。上一轮提出的开放问题不能替代用户当前的明确决定。
 直接在当前目录工作。工作台在该次候选的独立副本代你执行命令，结果会回传。最后给出简短 JSON：
 {"summary":"完成的行为","checks":[{"kind":"test","argv":["工具","参数"]}]}。
-按需使用 setup(项目依赖安装)、inspect(诊断)、test(功能检查)、entry(实际入口验证)、browser(浏览器)。
+按需使用 setup(项目环境与依赖)、inspect(诊断)、test(功能检查)、entry(实际入口验证)、browser(浏览器)。
 可选 expect 为标准输出必须包含的内容。produces 仅列本条命令实际新建或重新生成、需另行打包的文件。
 源码、测试脚本、说明文件会由版本库自动交付，不要把仅读取或验证、没有生成的已有文件填入 produces。
 不要为满足协议而临时改时间戳、复制旧产物或弱化检查。CLI 内部命令受限时直接交给工作台实跑。
 可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
-同批命令按顺序共享目录。可以单独请求 inspect 或 setup，查看真实结果后再决定怎样处理。
+每轮复验从本次提交的干净副本开始，终端里生成但未提交的文件不会自动出现。同一批命令按顺序共享目录。
+如需生成安装包或成品，先在 checks 中给出构建命令并用 produces 标明用户要拿到的文件，再执行依赖它的检查。
+合并回归时先执行 setup，再执行本轮其余命令和继承的上游检查。前置命令请按需列出，可先请求 inspect 或 setup 查看结果。
 可用 git status 或 git diff 对照分支状态，版本写入由工作台负责。这类查询属于诊断。
 单独诊断只执行请求的命令，不触发回归。新副本会重放成功的依赖配置。不能把环境探测当作验证通过。
 浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
@@ -45,7 +54,7 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 需要核对无外部请求可设置 expect_no_external 为 true。浏览器实际打开的协议、拦截记录和截图由工作台留存，
 不要用测试脚本写死协议、网络状态或成功标记来代替实际打开与操作。下载会直接进入检查附件，无需重复声明 produces。
 可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as，按键用 press 和 value。
-回归会继承上游测试。修改过测试、命令或交付声明时，请在 test_change 里直接写明修改依据与等效验证。
+回归会继承上游测试。改过验证文件时，在摘要中说明修改依据和等效验证。如果要替换原先失败的检查命令或产物声明，在 test_change 里说明理由。
 例如检查误把已有源码当做新生成产物，只需解释并更正产生文件的声明，沿用原命令与断言重新验证。不得降低用户要求。
 遇到跨模块问题可直接修复，也可先向同伴核实实际行为。需要咨询时可单独回复
 {"consult":{"target":"节点编号","question":"希望对方核实什么"}}，或用 consult 字符串向主理人提问。
@@ -58,7 +67,7 @@ REVIEW = """你独立审查本次提交。请读取当前副本的真实代码�
 不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
 核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
 若有 runtime_inputs，核实前一命令对后续输入的影响，区分中间数据和临时改写断言。
-若修改过断言或验证路径，对照修改依据、历史失败和替代验证。依据不足或降低原始要求时，指出具体问题。
+若修改过断言或验证路径，对照代码变化、修改说明、历史失败和复验结果。摘要也可说明依据。依据不足或降低原始要求时，拒绝通过并指出具体问题。
 通过时只需回复 OK。需要补充依据时，可将结论单独置于开头或末尾。否则指出可复现的问题和修复建议。不要修改文件。"""
 
 
@@ -461,6 +470,36 @@ class Attempt:
                 break
         return checks
 
+    def test_patch(self, names, sha):
+        """Give the independent reviewer the real diff against the tested revision."""
+        if not names:
+            return ""
+        base = next(
+            (
+                item["commit_sha"]
+                for item in reversed(self.attempt_checks)
+                if item.get("commit_sha") and set(item.get("test_inputs", {})).intersection(names)
+            ),
+            self.branch.checkout,
+        )
+        # A diagnostic excerpt must not become another gate on a large or binary change.
+        try:
+            patch = git(
+                self.branch.path,
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                base,
+                sha,
+                "--",
+                *names,
+                check=False,
+            )
+            data = patch.stdout
+            return redact(data[:6000].decode("utf8", "replace")) + ("\n…（节选）" if len(data) > 6000 else "")
+        except (OSError, ValueError, SubprocessError):
+            return ""
+
     def fail(self, problem, *, sha=None, strategy="", records=None):
         reason = redact(str(problem))
         fault = stable_problem(reason)
@@ -513,6 +552,7 @@ class Attempt:
             ]
         evidence = previous.get("diagnostic_evidence")
         revisions = list(previous.get("test_revisions", []))
+        checked_summary = previous.get("summary")
         adjusted = None
         while True:
             self.guard()
@@ -568,25 +608,32 @@ class Attempt:
                 continue
             exploring = all(s["kind"] in ("setup", "inspect") for s in specs)
             changed = [] if exploring else changed_inputs(branch.path, self.test_inputs)
-            reason = rationale(response.get("test_change"))
+            reason, explicit = change_explanation(response, checked_summary, answer)
             replacing = any(s["kind"] in ("test", "entry", "browser") for s in specs)
             if (changed or response.get("test_change")) and not (reason and replacing):
                 self.fail(
-                    "验证文件有变动，请用 test_change 解释修改依据并提供等效实测，不得降低原始要求。涉及 "
+                    "验证文件有变动，请在摘要或 test_change 中解释修改依据并提供等效实测，不得降低原始要求。涉及 "
                     + "、".join(changed),
                     sha=sha,
                     strategy=strategy,
                 )
                 continue
-            if reason:
+            if reason and (changed or explicit):
                 revision = dict(
-                    reason=reason, files=changed, previous=last_failed, replacement=specs, commit=sha
+                    reason=redact(reason),
+                    files=changed,
+                    previous=last_failed,
+                    replacement=specs,
+                    commit=sha,
+                    explanation_source="test_change" if explicit else "reply",
+                    patch=self.test_patch(changed, sha),
                 )
                 self.log("test_change", revision)
                 revisions.append(revision)
                 # Re-run every other inherited check. Replacing one assertion
                 # cannot remove unrelated coverage.
-                required = [s for s in required if s not in last_failed]
+                if explicit:
+                    required = [s for s in required if s not in last_failed]
                 for name in changed:
                     self.test_inputs.pop(name, None)
                 self.record(test_inputs=self.test_inputs, test_revisions=revisions)
@@ -609,6 +656,8 @@ class Attempt:
                 if tree is None:
                     raise ValueError("无法检出待验证提交")
                 records = self.check(tree, sha, all_checks)
+            if not exploring:
+                checked_summary = summary
             setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] == "passed"]
             failed_setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] != "passed"]
             required = _unique([s for s in [*setup, *required] if s not in failed_setup])

@@ -18,6 +18,47 @@ class Design(unittest.TestCase):
     wait = flow.RealFlow.wait
     begin = flow.RealFlow.begin
 
+    def test_natural_explanation_of_changed_check_keeps_the_original_command_and_shows_diff(self):
+        seen = []
+        note = "独立检出不含报告，先根据实际接口生成，再核实返回值，没有改变成功条件。"
+
+        def repair(tid, folder, payload):
+            if tid != "T3":
+                return
+            seen.append(payload["action"])
+            (folder / "page.py").write_text("path='/booking'\n")
+            verify = (
+                "from pathlib import Path\nimport page,service\n"
+                "assert Path('report').read_text() == service.routes[page.path] == 'ok'\n"
+                "print('booked')\n"
+            )
+            if len(seen) == 1:
+                (folder / "flow.py").write_text(verify)
+                return dict(checks=[["python", "flow.py"]], summary="检查报告及页面路由")
+            (folder / "flow.py").write_text(
+                "import page,service\nopen('report','w').write(service.routes[page.path])\n" + verify
+            )
+            # Natural explanation and a new check, with no field authorizing removal of flow.py.
+            return dict(
+                summary=note,
+                checks=[["python", "-c", "import page; assert page.path=='/booking'"]],
+            )
+
+        self.cli.fail = repair
+        job = self.wait(self.begin(), "completed")
+        self.assertEqual(seen, ["implement", "repair"])
+        journal = self.store.board.journal(job["run_id"], "T3")
+        item = next(r["body"] for r in journal if r["kind"] == "test_change")
+        self.assertEqual(item["explanation_source"], "reply")
+        self.assertEqual(item["reason"], note)
+        self.assertIn("+open('report'", item["patch"])
+        results = [
+            e["body"]["status"]
+            for e in journal
+            if e["kind"] == "check" and e["body"]["command"] == ["python", "flow.py"]
+        ]
+        self.assertEqual(results, ["failed", "passed"])
+
     def test_leading_review_decisions_are_not_sent_back_as_repair_instructions(self):
         from se_agent.outcome.execution import accepted
         from se_agent.outcome.questions import boundary_reply

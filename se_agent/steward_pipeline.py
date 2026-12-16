@@ -246,7 +246,7 @@ def options(body, previous=None):
     if result["engine"] not in ("auto","classic","outcome"):
         raise InvalidReference("请选择可用的编排策略")
     for k in ("max_calls","max_seconds"):
-        if type(result[k]) is not int or result[k]<1:
+        if type(result[k]) is not int or not 0 < result[k] <= 2147483647:
             raise InvalidReference("运行预算需要填写正整数")
     gates = result["gates"]
     if not isinstance(gates, list) or any(not isinstance(x, str) or x not in GATES for x in gates):
@@ -592,6 +592,12 @@ class StewardPipeline:
             output["execution_backend"] = getattr(self.agent(), "execution_backend", "api")
             output["execution_policy"] = record.get("execution_policy","classic")
             output["bound_provider"] = record.get("outcome_provider")
+            if output["execution_policy"]=="outcome-v1":
+                info = self.db.board.info(record["run_id"]) if record["run_id"] else None
+                output["resource_usage"] = (
+                    {name:info[name] for name in ("calls","seconds","max_calls","max_seconds")} if info else
+                    dict(calls=record.get("planning_calls",0),seconds=record.get("planning_seconds",0),
+                         max_calls=record["settings"]["max_calls"],max_seconds=record["settings"]["max_seconds"]))
             if record.get("revision_base_commit"):
                 output["iteration_base"] = {"commit":record["revision_base_commit"],
                                             "run_id":record.get("revision_base_run")}
@@ -2180,7 +2186,9 @@ class StewardPipeline:
                          run_id=None, delivery=None, plan_checkpoint=None, summary=self._summary(confirmed), timeout=0,
                          revision_base_commit=release_commit, revision_base_run=release_run, settings=cfg,
                          activity="方案变更已确认，正在核对受影响的任务",
-                         phase=row["phase"] + (row["status"] == "completed"), returned_plan=seed,
+                         phase=row["phase"] + (row["status"] == "completed"),
+                         planning_calls=0 if row["status"]=="completed" else row.get("planning_calls",0),
+                         planning_seconds=0 if row["status"]=="completed" else row.get("planning_seconds",0), returned_plan=seed,
                          spec_return=feedback, retries={}, stage_retries={}, verification_reviews={},
                          windows_build_signature=None, windows_build_commit=None, manual_verification=None)
             self._message(key, "steward", f"已确认新版方案 v{confirmed['version']}，正在核对受影响的任务。")
@@ -2315,6 +2323,8 @@ class StewardPipeline:
                          revision_intake=None, intake_stage=None, clarification_hold=False, clarification_scope=None,
                          spec_return=feedback, settings=settings, accepted=[], run_id=None, delivery=None, next_iteration_at=None,
                          phase=row["phase"] + (row["status"] == "completed"),
+                         planning_calls=0 if row["status"]=="completed" else row.get("planning_calls",0),
+                         planning_seconds=0 if row["status"]=="completed" else row.get("planning_seconds",0),
                          returned_plan=None,
                          revision_base_commit=release_commit, revision_base_run=release_run,
                          plan_checkpoint=None, retries={}, stage_retries={}, verification_reviews={}, recovery_replans=0,
@@ -4570,14 +4580,42 @@ class StewardPipeline:
                 self._save(row)
         self._pause_run(row)
 
+    def set_budget(self, key, body):
+        """Keep the same limits through discussion, planning, execution and repairs."""
+        with self.db.tx() as db:
+            row = self._read(key)
+            if row.get("execution_policy")!="outcome-v1" or row["status"] in ("completed","cancelled"):
+                raise InvalidState("本轮预算只可在当前自主流程调整。")
+            if body.get("phase")!=row["phase"] or body.get("run_id")!=row.get("run_id"):
+                raise InvalidState("项目已进入新的阶段，请先刷新再调整预算。")
+            old, previous = row["settings"], body.get("previous")
+            keys = ("max_calls","max_seconds")
+            if not isinstance(previous,dict) or any(previous.get(name)!=old[name] for name in keys):
+                raise InvalidState("预算已在其他窗口调整，请刷新后再操作。")
+            limits = {name:body.get(name) for name in keys}
+            row["settings"] = options(limits, old)
+            if row.get("run_id"):
+                from .outcome.operations import adjust_budget
+                adjust_budget(self,row["project_id"],row["run_id"],limits)
+            elif row["stage"]=="start" and row.get("reviewed_plan"):
+                ref = row["reviewed_plan"]
+                db.execute("UPDATE outcome_plans SET settings=json_set(settings,'$.max_calls',?,'$.max_seconds',?) "
+                           "WHERE project=? AND plan=? AND version=?",
+                           (limits["max_calls"],limits["max_seconds"],row["project_id"],ref["id"],ref["version"]))
+            self._save(row)
+            self._event(key, f"调整本轮总预算 · {limits['max_calls']} 次调用，{limits['max_seconds']} 秒执行时间")
+        return self.public(key)
+
     def set_gates(self, key, gates):
         with self.db.tx():
             row = self._read(key)
             settings = options({"gates":gates}, row["settings"])
+            if row.get("execution_policy")=="outcome-v1" and "spec" not in settings["gates"]:
+                settings["gates"].append("spec")
             if row.get("qa_fresh_return_requires_plan_gate") and "plan" not in settings["gates"]:
                 raise InvalidState("隔离复验必须保留开工确认。")
             row["settings"] = settings
-            resume = (row["status"] == "gate" and row["gate"] != "discussion"
+            resume = (row["status"] == "gate" and row["gate"] not in ("discussion","boundary")
                       and row["gate"] not in settings["gates"] and not row.get("clarification_hold"))
             if resume:
                 row.update(status="running", gate=None)

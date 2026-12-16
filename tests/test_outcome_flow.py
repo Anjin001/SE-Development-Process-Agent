@@ -680,3 +680,50 @@ class RealFlow(unittest.TestCase):
         self.assertNotIn(("T4", "implement"), self.cli.events)
         self.assertIs(self.cli, self.server.workspace.dispatch.worker.native_cli)
         self.assertIs(self.cli, self.server.agent)
+
+    def test_budget_and_confirmation_survive_planning_and_two_windows(self):
+        from se_agent.contracts import InvalidState
+
+        gate = self.pipeline.start(
+            "用户预约设备并查看结果", dict(engine="outcome", discussion_mode="classic", gates=["spec"])
+        )
+        key = gate["id"]
+        job = self.wait(key, "gate")
+        self.assertEqual("boundary", self.pipeline.set_gates(key, [])["gate"])
+        limits = dict(
+            phase=job["phase"], run_id=None, max_calls=80, max_seconds=900, previous=job["resource_usage"]
+        )
+        updated = self.pipeline.set_budget(key, limits)
+        self.assertEqual(80, updated["settings"]["max_calls"])
+        self.assertEqual("boundary", updated["gate"])
+        with self.assertRaises(InvalidState):
+            self.pipeline.set_budget(key, dict(limits, max_calls=90))
+        self.pipeline.chat(key, "先锁定", "answer_boundary", confirmation=job["confirmation"])
+        job = self.wait(key, "gate")
+        self.assertEqual("spec", self.pipeline.set_gates(key, ["plan"])["gate"])
+        self.pipeline.chat(key, "确认", "continue", confirmation=job["confirmation"])
+        job = self.wait(key, "gate")
+        self.assertEqual("plan", job["gate"])
+        spent = job["resource_usage"]["calls"]
+        self.assertGreaterEqual(spent, 4)
+        updated = self.pipeline.set_budget(key, dict(limits, max_calls=95, previous=job["resource_usage"]))
+        self.assertEqual("plan", updated["gate"])
+        self.pipeline.chat(key, "开工", "continue", confirmation=job["confirmation"])
+        done = self.wait(key, "completed")
+        policy = self.store.board.info(done["run_id"])
+        self.assertEqual(spent, policy["planning_calls"])
+        self.assertEqual(95, policy["max_calls"])
+        self.assertEqual(len(self.cli.calls), policy["calls"])
+        self.assertEqual(policy["calls"], done["resource_usage"]["calls"])
+
+    def test_out_of_budget_before_run_can_be_extended(self):
+        key = self.begin(max_calls=1)
+        job = self.wait(key, "failed")
+        self.assertIsNone(job["run_id"])
+        self.assertEqual(job["resource_usage"]["calls"], 1)
+        self.pipeline.set_budget(
+            key, dict(max_calls=60, max_seconds=1200, previous=job["resource_usage"], phase=job["phase"])
+        )
+        self.pipeline.chat(key, "继续", "continue")
+        done = self.wait(key, "completed")
+        self.assertEqual(len(self.cli.calls), self.store.board.info(done["run_id"])["calls"])

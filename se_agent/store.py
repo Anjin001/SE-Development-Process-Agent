@@ -1109,7 +1109,8 @@ class Store:
                 if validation_checks is not None:
                     db.execute("INSERT INTO attempt_validation(attempt_id, checks) VALUES(?,?)",
                                (attempt_id, _dump(validation_checks)))
-                    for check in validation_checks:
+                    # Live attempts publish checks as they finish, including pre-repair failures.
+                    for check in ([] if self.board.streamed_checks(attempt_id) else validation_checks):
                         self._emit(db,run_id,"worker.check_finished",task_id,attempt_id,
                                    {key:check[key] for key in ("kind","path","status","exit_code","command","detail")
                                     if key in check})

@@ -339,6 +339,14 @@ def handle(handler):
                 result = dispatch(steward, pid, rid, task, body)
             else:
                 raise InvalidReference("请选择要操作的节点。")
-        handler.respond(200, result)
+        try:
+            handler.respond(200, result)
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            # Navigating to another node cancels in-flight reads. Never try sending
+            # another HTTP response to an already closed socket.
+            handler.close_connection = True
     except (ValueError, TypeError, PermissionError, OSError, KeyError, AgentError) as error:
-        handler.problem(error)
+        try:
+            handler.problem(error)
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            handler.close_connection = True

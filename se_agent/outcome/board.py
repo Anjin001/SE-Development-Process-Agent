@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS outcome_journal(
  seq INTEGER PRIMARY KEY, run TEXT, task TEXT, attempt TEXT,
  kind TEXT, body TEXT, created REAL);
 CREATE INDEX IF NOT EXISTS outcome_journal_lookup ON outcome_journal(run,task,seq);
+CREATE INDEX IF NOT EXISTS outcome_journal_by_attempt ON outcome_journal(attempt,kind);
 """
 
 
@@ -53,8 +54,12 @@ class Board:
         ).fetchone()
         if not row:
             return None
-        db.execute("INSERT INTO outcome_runs(run,settings) VALUES(?,?)", (run, row["settings"]))
-        return json.loads(row["settings"])
+        policy = json.loads(row["settings"])
+        db.execute(
+            "INSERT INTO outcome_runs(run,settings,calls,seconds) VALUES(?,?,?,?)",
+            (run, row["settings"], policy.get("planning_calls", 0), policy.get("planning_seconds", 0)),
+        )
+        return policy
 
     def info(self, run):
         with self.store._lock:
@@ -64,7 +69,7 @@ class Board:
             return {
                 **json.loads(row["settings"]),
                 "calls": row["calls"],
-                "seconds": round(row["seconds"], 1),
+                "seconds": row["seconds"],
                 "stop_reason": row["stop_reason"],
             }
 
@@ -96,10 +101,44 @@ class Board:
 
     def put(self, run, task, attempt, kind, body):
         with self.store.tx() as db:
-            db.execute(
+            clean = redact(body)
+            record = db.execute(
                 "INSERT INTO outcome_journal(run,task,attempt,kind,body,created) VALUES(?,?,?,?,?,?)",
-                (run, task, attempt, kind, dump(redact(body)), time.time()),
+                (run, task, attempt, kind, dump(clean), time.time()),
             )
+            # Publish in the same transaction. Final validation alone would hide
+            # failures fixed during this attempt and all mid-flight progress.
+            fields = {
+                "check": (
+                    "kind",
+                    "path",
+                    "status",
+                    "exit_code",
+                    "command",
+                    "detail",
+                    "check_id",
+                    "commit_sha",
+                ),
+                "change": ("commit", "summary", "files"),
+                "manual": ("action", "file", "command", "exit_code", "status", "error"),
+                "diagnosis": ("strategy", "problem"),
+                "restore": ("source", "paths"),
+                "conflict": ("files",),
+                "blocked": ("reason", "category"),
+                "verified": ("commit", "summary", "paths"),
+            }
+            if kind in fields:
+                event = "worker.check_finished" if kind == "check" else "node." + kind
+                payload = {k: clean[k] for k in fields[kind] if k in clean}
+                self.store._emit(db, run, event, task, attempt, dict(payload, journal_seq=record.lastrowid))
+
+    def streamed_checks(self, attempt):
+        return (
+            self.db.execute(
+                "SELECT 1 FROM outcome_journal WHERE attempt=? AND kind='check' LIMIT 1", (attempt,)
+            ).fetchone()
+            is not None
+        )
 
     def journal(self, run, task=None, *, after=0, limit=100, attempt=None):
         with self.store._lock:

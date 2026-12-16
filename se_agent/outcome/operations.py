@@ -93,6 +93,12 @@ def adjust_budget(pipeline, project, run, body):
     with pipeline.db.tx() as db:
         state, info, job = identify(pipeline, project, run)
         _active(state, info, job)
+        previous = body.get("previous")
+        if previous is not None and (
+            not isinstance(previous, dict)
+            or any(previous.get(k) != info[k] for k in ("max_calls", "max_seconds"))
+        ):
+            raise InvalidState("预算已更新，请先核对当前额度。")
         limits = {}
         for k in ("max_calls", "max_seconds"):
             n = body.get(k, info[k])
@@ -103,6 +109,7 @@ def adjust_budget(pipeline, project, run, body):
             db.execute("SELECT settings FROM outcome_runs WHERE run=?", (run,)).fetchone()[0]
         )
         db.execute("UPDATE outcome_runs SET settings=? WHERE run=?", (dump({**settings, **limits}), run))
+        pipeline._update(job["id"], settings={**job["settings"], **limits})
         pipeline.db._emit(db, run, "budget.adjusted", payload=limits)
         pipeline.db._bump(db, run)
         return limits

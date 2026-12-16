@@ -439,7 +439,7 @@ class Handler(WorkbenchHandler):
                                                      payload.get("project_id"),
                                                      source_project_id=payload.get("source_project_id")))
                     return
-                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|locations|discussion|task-repair|plan-amendment)", path)
+                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|budget|locations|discussion|task-repair|plan-amendment)", path)
                 if match:
                     key, action = match.groups()
                     if action != "chat":
@@ -451,6 +451,8 @@ class Handler(WorkbenchHandler):
                                                         payload.get("settings"), payload.get("confirmation")))
                     elif action == "plan-amendment":
                         self.respond(200, pipeline.request_plan_amendment(key, payload))
+                    elif action == "budget":
+                        self.respond(200, pipeline.set_budget(key, payload))
                     elif action == "gates":
                         self.respond(200, pipeline.set_gates(key, payload.get("gates")))
                     elif action == "locations":

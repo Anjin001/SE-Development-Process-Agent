@@ -275,8 +275,8 @@ def plan_job(pipeline, row, cli):
             job=key,
             browser=proposal.get("browser") is True,
             entry=_text(proposal.get("entry")),
-            max_calls=cfg["max_calls"],
-            max_seconds=cfg["max_seconds"],
+            max_calls=current["settings"]["max_calls"],
+            max_seconds=current["settings"]["max_seconds"],
             planning_calls=current.get("planning_calls", 0),
             planning_seconds=current.get("planning_seconds", 0),
             parent_run=row.get("revision_base_run"),
@@ -295,7 +295,5 @@ def plan_job(pipeline, row, cli):
             plan_checkpoint=None,
             delivery_scope=None,
             stage="start",
-            planning_calls=0,
-            planning_seconds=0,
         )
         progress(f"编排完成，共 {len(tasks)} 项。功能分支独立，合并后从用户入口复验。")

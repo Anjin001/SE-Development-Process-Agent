@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import threading
-from time import monotonic
 
 from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidReference, InvalidState, NotFound
@@ -147,7 +146,7 @@ def _ask(pipeline, item, role, prompt):
         if getattr(cli, "execution_backend", None) != policy["provider"]:
             raise Blocked("capability", "该运行的执行器不可用。")
         board.reserve(run)
-    started = monotonic()
+    started = board.begin(run)
     try:
         with cli_node(
             "task",

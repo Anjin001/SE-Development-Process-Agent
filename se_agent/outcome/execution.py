@@ -1,12 +1,12 @@
 """Work on the actual branch, measure, repair, review. No file or framework contract."""
 
-import time
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from .branches import Branch, git, is_git_command
 from .consultation import confer
+from .diagnostics import coordination_key, recent_failures
 from .evidence import changed_inputs, missing_proof, rationale, test_inputs
 from .protocol import (
     Blocked,
@@ -274,7 +274,7 @@ class Attempt:
         self.board.reserve(self.run)
         self.log("prompt", dict(role=self.role, action=label, text=prompt))
         self.progress("独立核对代码与实测结果" if not write else "正在处理 " + self.task["title"])
-        started = time.monotonic()
+        started = self.board.begin(self.run)
         try:
             usage = self.board.info(self.run)
             with cli_node(
@@ -411,6 +411,7 @@ class Attempt:
                     restored=restored,
                     strategy=old.get("strategy"),
                     checks=handoff(old),
+                    earlier=recent_failures(self.board, self.run, self.tid),
                     resumed_after=old.get("category"),
                 )
             )
@@ -418,6 +419,12 @@ class Attempt:
         self.record(checkout=branch.checkout, merging=None)
         self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
         self.guard()
+
+    def save_candidate(self, sha, paths, **values):
+        # A restore can create a different commit with byte-identical files.
+        tree = git(self.branch.path, "rev-parse", sha + "^{tree}")
+        self.record(candidate=sha, tree=tree, paths=paths, **values)
+        return tree
 
     def check(self, tree, sha, specs):
         checks = []
@@ -427,7 +434,7 @@ class Attempt:
         for spec, tracked in zip(specs, originals):
             self.guard()
             folder = self.branch.home / "evidence" / uuid4().hex
-            started = time.monotonic()
+            started = self.board.begin(self.run)
             try:
                 observed = test_inputs(tree, spec)
                 item = run_check(
@@ -531,7 +538,7 @@ class Attempt:
                     answer = self.ask(WORK, context, label="repair" if self.history else "implement")
                 except RepeatedToolDenial as exc:
                     sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
-                    self.record(candidate=sha, paths=paths)
+                    self.save_candidate(sha, paths)
                     self.fail(exc, sha=sha, strategy="保留分支，改由项目工具或工作台执行")
                     adjusted = None
                     continue
@@ -547,14 +554,14 @@ class Attempt:
             self.record(summary=summary, strategy=strategy)
             if isinstance(response.get("repair"), dict):
                 sha, paths = branch.save("Checkpoint before delegated repair " + self.tid)
-                self.record(proposal=response["repair"], candidate=sha, paths=paths)
+                self.save_candidate(sha, paths, proposal=response["repair"])
                 raise Blocked("reassign", str(response["repair"].get("reason") or summary))
             asking = bool(response.get("consult"))
             if not specs and not asking:
                 self.fail("请提供实际检查命令，也可先请求诊断或向其他节点咨询。", strategy=strategy)
                 continue
             sha, paths = branch.save(self.tid + " " + self.task["title"][:120])
-            self.record(candidate=sha, paths=paths)
+            tree_id = self.save_candidate(sha, paths)
             self.log("change", dict(summary=summary, files=paths, commit=sha))
             if asking and not specs:
                 self.consult(response, sha, strategy)
@@ -589,11 +596,10 @@ class Attempt:
             key = digest(
                 "commands",
                 self.stamp,
-                git(branch.path, "rev-parse", "HEAD^{tree}"),
+                tree_id,
                 all_checks,
                 None if exploring else evidence,
-                self.request.get("retry_feedback"),
-                [r["request_id"] for r in self.board.entries(self.run, self.tid)],
+                coordination_key(self.board.entries(self.run, self.tid)),
             )
             if self.board.repeated(self.run, self.tid, key, stable_problem(strategy)):
                 raise Blocked("stalled", "相同代码和输入已执行过这些检查，请改用新策略或补充诊断。")

@@ -2,7 +2,6 @@
 
 import json
 import re
-import time
 from pathlib import Path
 
 from ..contracts import InvalidReference, InvalidState
@@ -143,7 +142,7 @@ def authorize(pipeline, pid, rid, body):
     if getattr(cli, "execution_backend", None) != key:
         raise InvalidState("所选执行器与实际绑定不一致。")
     store.board.reserve(rid, probe=True)
-    started = time.monotonic()
+    started = store.board.begin(rid)
     try:
         report = probe(cli, refresh=True, browser=info.get("browser", False))
     finally:
@@ -188,7 +187,7 @@ def switch(pipeline, run, info):
             store.board.reserve(rid, probe=True)
             _write(db, rid, fallback_probe_attempted=True)
             pipeline._event(info["job"], "CodeBuddy 额度已用完，正在自检本轮备用执行器", policy["model"])
-        started = time.monotonic()
+        started = store.board.begin(rid)
         try:
             cli = bound_client(pool, policy)
             report = probe(cli, refresh=True, browser=info.get("browser", False))

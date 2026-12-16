@@ -1,11 +1,12 @@
 """Classify failures once. Plan changes, local repair and takeover share the same store."""
 
 import json
-from time import monotonic, sleep
+from time import sleep
 
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState
 from .changes import amend, next_task_number
+from .diagnostics import failure_key, recent_failures, remedy_key
 from .protocol import (
     Blocked,
     category,
@@ -25,6 +26,7 @@ depends_on（目标节点的前置任务数组，或同时调整多处连接的�
 撤回会保留记录、恢复上游连线。集成始终自动汇合所有有效开发分支。仅修改下游依赖不能撤销多余的任务。
 修复任务默认接收失败分支的候选快照并插入目标之前，可直接省略 depends_on。生成物只指命令新生成的文件。
 不要重新生成已有源代码来满足交付声明，源码由版本库自动归档。无安全可行途径时请写 {"blocked":"原因和恢复条件"}。
+核对 history 中之前的方法和后果。若代码与证据未变，请换一个有依据的方法，不能只改措辞或重复同一次派发。
 不得降低用户确认的要求。技术问题无需用户重做方案。
 技术路线与实际条件出现重大冲突时可单独回复 {"review":"待复议的具体技术问题及证据"}，
 主理人将征询独立意见并在本轮修订技术规划。"""
@@ -156,18 +158,20 @@ def _diagnose(pipeline, cli, run, task, error):
                     strategy=candidate.get("strategy"),
                     evidence=candidate.get("last_results"),
                     last_summary=candidate.get("summary"),
+                    history=recent_failures(board, rid, tid),
                     actions=[r["payload"] for r in board.entries(rid, tid)[-6:]],
                 )
             )
         )
     )
+    fingerprint = failure_key(candidate, error)
     current_prompt = prompt
     while True:
         if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
             return None
         board.reserve(rid)
         board.put(rid, tid, aid, "prompt", dict(role="steward", action="diagnosis", text=current_prompt))
-        start = monotonic()
+        start = board.begin(rid)
         try:
             reply = cli.run(current_prompt, workdir=candidate.get("workspace"), mode="ask")
         finally:
@@ -192,6 +196,10 @@ def _diagnose(pipeline, cli, run, task, error):
                         depends_on=decision.get("depends_on"),
                         preview=True,
                     )
+            if not decision.get("blocked") and (decision.get("strategy") or decision.get("review")):
+                solution = remedy_key(decision, tid)
+                if board.seen(rid, tid, fingerprint, solution):
+                    raise ValueError("同一份代码与实测问题已用过该策略，请结合此前的处理结果换一种方法。")
             break
         except (Blocked, InvalidState):
             raise
@@ -219,8 +227,8 @@ def _diagnose(pipeline, cli, run, task, error):
 
         if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
             return None
-        uid = digest(tid, candidate.get("inputs"), stable_problem(error.get("message", "")), decision)
-        if board.repeated(rid, tid, uid, "design-review"):
+        uid = digest(tid, fingerprint, solution)
+        if board.repeated(rid, tid, fingerprint, solution):
             return "同一技术问题已经复议，需新的证据或策略。"
         result = start(
             pipeline,
@@ -237,12 +245,11 @@ def _diagnose(pipeline, cli, run, task, error):
     if target not in run["tasks"]:
         return "主理人指定的节点不在当前运行中，请核对任务。"
     strategy = str(decision["strategy"])
-    fingerprint = digest(candidate.get("inputs"), stable_problem(error.get("message", "")))
-    if board.repeated(rid, tid, fingerprint, digest(decision)):
-        return "同一问题没有新策略，已保留现场。可补充要求或接管后交还。"
     with store.tx():
         if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
             return None
+        if board.repeated(rid, tid, fingerprint, solution):
+            return "同一问题没有新策略，已保留现场。可补充要求或接管后交还。"
         if decision.get("repair") or "depends_on" in decision or decision.get("withdraw"):
             amend(
                 store,

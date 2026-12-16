@@ -877,9 +877,14 @@ class RealFlow(unittest.TestCase):
                 checks=[["python", "flow.py"]],
             )
 
-        self.cli.diagnosis = lambda prompt: dict(
-            strategy="分析上游两个路由，改正实际请求", target="T3", role="steward"
-        )
+        def diagnose(prompt):
+            record = json.loads(prompt.splitlines()[-1])
+            previous = [item for item in record["history"] if item["kind"] == "check"]
+            self.assertEqual(len(previous), 1)
+            self.assertIn("unresolved input", previous[0]["result"])
+            return dict(strategy="分析上游两个路由，改正实际请求", target="T3", role="steward")
+
+        self.cli.diagnosis = diagnose
         self.cli.fail = stale
         job = self.wait(self.begin(), "completed")
         events = self.store.board.journal(job["run_id"], "T3")

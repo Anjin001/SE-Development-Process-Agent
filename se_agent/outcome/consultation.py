@@ -1,7 +1,6 @@
 """Optional, read-only handoffs. A question never has to wait for another worker's slot."""
 
 import json
-import time
 
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import cli_node
@@ -142,7 +141,7 @@ def confer(worker, request, fallback, sha, strategy):
         board.reserve(worker.run)
         worker.log("consult_request", dict(**note, prompt=prompt))
         worker.progress("正在向 " + ("主理人" if tid == "steward" else tid) + " 核实 " + question[:70])
-        started = time.monotonic()
+        started = board.begin(worker.run)
         try:
             # Bind interruption to the requester, never to a peer's live call.
             with cli_node("task", worker.run, worker.tid, project_id=worker.project):

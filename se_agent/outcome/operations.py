@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shutil
-import time
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -110,6 +109,7 @@ def adjust_budget(pipeline, project, run, body):
         )
         db.execute("UPDATE outcome_runs SET settings=? WHERE run=?", (dump({**settings, **limits}), run))
         pipeline._update(job["id"], settings={**job["settings"], **limits})
+        pipeline.db.board.clock.adjust(run, limits["max_seconds"] - info["max_seconds"])
         pipeline.db._emit(db, run, "budget.adjusted", payload=limits)
         pipeline.db._bump(db, run)
         return limits
@@ -262,7 +262,7 @@ def manual(pipeline, project, run, task, body):
             raise InvalidState("当前节点已有人工操作，请等待结束。")
         db.execute("INSERT INTO outcome_commands VALUES (?,?,?,NULL)", (run, key, token))
         board.tool_locks[run, task] = key
-    started = time.monotonic()
+    started = board.begin(run) if action in ("question", "command") else None
     try:
         if action == "question":
             result = _question(pipeline, run, task, aid, folder, data, info, body)
@@ -287,7 +287,7 @@ def manual(pipeline, project, run, task, body):
     finally:
         with store._lock:
             board.tool_locks.pop((run, task), None)
-        if action in ("command", "question"):
+        if started is not None:
             board.charge(run, started)
 
 

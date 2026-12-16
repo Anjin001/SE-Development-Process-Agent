@@ -4,7 +4,6 @@ This adapter only applies inside a new project-bound workflow. It leaves the
 legacy API, imported scorecards and old CLI transcripts untouched.
 """
 
-import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -50,6 +49,8 @@ def account_call():
         yield
         return
     pipeline, key, stage = current
+    clock = pipeline.db.board.clock
+    bucket = ("plan", key)
     with pipeline.db.tx():
         row = pipeline._read(key)
         if stage == "group_question":
@@ -64,17 +65,17 @@ def account_call():
             raise Blocked("operator", "主理流程已暂停。")
         if (
             row.get("planning_calls", 0) >= row["settings"]["max_calls"]
-            or row.get("planning_seconds", 0) >= row["settings"]["max_seconds"]
+            or row.get("planning_seconds", 0) + clock.elapsed(bucket) >= row["settings"]["max_seconds"]
         ):
             raise Blocked("budget", "讨论预算已用完，已保存现有结论。可调整本轮预算后继续。")
         pipeline._update(key, planning_calls=row.get("planning_calls", 0) + 1)
-    start = time.monotonic()
+        span = clock.begin(bucket, row["settings"]["max_seconds"] - row.get("planning_seconds", 0))
     try:
         yield
     finally:
         with pipeline.db.tx():
             row = pipeline._read(key)
-            pipeline._update(key, planning_seconds=row.get("planning_seconds", 0) + time.monotonic() - start)
+            pipeline._update(key, planning_seconds=row.get("planning_seconds", 0) + clock.finish(span))
 
 
 PROMPTS = {

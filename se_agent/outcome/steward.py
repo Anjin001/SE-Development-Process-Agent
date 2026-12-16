@@ -2,7 +2,6 @@
 
 import json
 import re
-import time
 from contextlib import nullcontext
 
 from ..agent_client import AgentError, inspection_snapshot
@@ -205,7 +204,7 @@ def advise(pipeline, row, message, *, question):
             )
             board.reserve(rid)
             board.put(rid, tid, aid, "prompt", dict(role="steward", action="steward_chat", text=request))
-            start = time.monotonic()
+            start = board.begin(rid)
             try:
                 with cli_node("workflow", row["id"], "develop:steward", project_id=row["project_id"]):
                     reply = cli.run(request, workdir=path, mode="ask")

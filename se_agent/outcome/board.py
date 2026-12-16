@@ -9,6 +9,7 @@ import time
 
 from ..contracts import InvalidReference, InvalidState, NotFound
 from .protocol import Blocked, dump, redact
+from .resources import ExecutionTime
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS outcome_plans(
@@ -46,6 +47,7 @@ class Board:
         self.db = store.db
         self.db.executescript(SCHEMA)
         self.tool_locks = {}
+        self.clock = ExecutionTime()
 
     def start(self, db, run, plan):
         row = db.execute(
@@ -69,7 +71,7 @@ class Board:
             return {
                 **json.loads(row["settings"]),
                 "calls": row["calls"],
-                "seconds": row["seconds"],
+                "seconds": row["seconds"] + self.clock.elapsed(run),
                 "stop_reason": row["stop_reason"],
             }
 
@@ -82,11 +84,17 @@ class Board:
                 raise Blocked("budget", "本次运行的调用或执行时间预算已用完，保留候选和所有测试记录。")
             db.execute("UPDATE outcome_runs SET calls=calls+1 WHERE run=?", (run,))
 
+    def begin(self, run):
+        with self.store._lock:
+            row = self.db.execute("SELECT settings,seconds FROM outcome_runs WHERE run=?", (run,)).fetchone()
+            return self.clock.begin(run, json.loads(row["settings"])["max_seconds"] - row["seconds"])
+
     def charge(self, run, started):
         with self.store.tx() as db:
+            seconds = self.clock.finish(started)
             db.execute(
                 "UPDATE outcome_runs SET seconds=seconds+? WHERE run=?",
-                (max(0, time.monotonic() - started), run),
+                (seconds, run),
             )
 
     def suspend(self, run, reason):
@@ -199,6 +207,16 @@ class Board:
             if candidate.get("candidate") != seed["sha"] or not candidate.get("checkout"):
                 return None
             return dict(candidate, attempt=seed["attempt"], seed=seed)
+
+    def seen(self, run, task, fingerprint, solution):
+        with self.store._lock:
+            return (
+                self.db.execute(
+                    "SELECT 1 FROM outcome_failures WHERE run=? AND task=? AND fingerprint=? AND solution=?",
+                    (run, task, fingerprint, solution),
+                ).fetchone()
+                is not None
+            )
 
     def repeated(self, run, task, fingerprint, solution):
         with self.store.tx() as db:

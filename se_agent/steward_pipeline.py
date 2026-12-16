@@ -603,7 +603,8 @@ class StewardPipeline:
                 info = self.db.board.info(record["run_id"]) if record["run_id"] else None
                 output["resource_usage"] = (
                     {name:info[name] for name in ("calls","seconds","max_calls","max_seconds")} if info else
-                    dict(calls=record.get("planning_calls",0),seconds=record.get("planning_seconds",0),
+                    dict(calls=record.get("planning_calls",0),
+                         seconds=record.get("planning_seconds",0)+self.db.board.clock.elapsed(("plan",key)),
                          max_calls=record["settings"]["max_calls"],max_seconds=record["settings"]["max_seconds"]))
             if record.get("revision_base_commit"):
                 output["iteration_base"] = {"commit":record["revision_base_commit"],
@@ -4652,6 +4653,8 @@ class StewardPipeline:
                 db.execute("UPDATE outcome_plans SET settings=json_set(settings,'$.max_calls',?,'$.max_seconds',?) "
                            "WHERE project=? AND plan=? AND version=?",
                            (limits["max_calls"],limits["max_seconds"],row["project_id"],ref["id"],ref["version"]))
+            if not row.get("run_id"):
+                self.db.board.clock.adjust(("plan", key), limits["max_seconds"]-old["max_seconds"])
             self._save(row)
             self._event(key, f"调整本轮总预算 · {limits['max_calls']} 次调用，{limits['max_seconds']} 秒执行时间")
         return self.public(key)

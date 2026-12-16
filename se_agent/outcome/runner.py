@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from .branches import is_git_command, read_git
 from .protocol import Blocked, file_sha256, project_path, redact
+from .resources import active_window
 
 
 def clean_env(root):
@@ -72,6 +73,14 @@ def clean_env(root):
         # enumerating private parent folders to resolve directory links.
         env["NODE_OPTIONS"] = "--preserve-symlinks --preserve-symlinks-main"
     return env
+
+
+def remaining_window():
+    clock = active_window()
+    left = clock() if clock else float("inf")
+    if left <= 0:
+        raise Blocked("budget", "本轮执行时间预算已用完，保留分支与已完成的检查。")
+    return left
 
 
 def command(root, argv):
@@ -244,13 +253,15 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                     trace["page_errors"].append(redact(str(error))[:400])
 
             page.on("pageerror", report_error)
-            page.set_default_timeout(8000)
-            response = page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            response = page.goto(
+                url, wait_until="domcontentloaded", timeout=max(1, min(15000, remaining_window() * 1000))
+            )
             trace["protocol"] = urlsplit(page.url).scheme
             trace["http_status"] = (
                 response.status if response and origin.scheme in ("http", "https") else None
             )
             for step in steps:
+                page.set_default_timeout(max(1, min(8000, remaining_window() * 1000)))
                 action = step.get("action")
                 selector = step.get("selector", "")
                 value = str(step.get("value", ""))
@@ -330,6 +341,7 @@ def browser_check(root, spec, env, folder, output, progress, trace):
     with process(root, argv, dict(env, PORT=str(port), HOST="127.0.0.1"), output) as proc:
         until = time.monotonic() + 20
         while time.monotonic() < until:
+            remaining_window()
             if proc.poll() is not None:
                 raise ValueError("本次服务未启动，请检查启动参数")
             try:
@@ -393,6 +405,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
     log = folder / "output.log"
     try:
         with log.open("wb") as output:
+            remaining_window()
             if kind == "inspect" and is_git_command(argv):
                 result["execution"] = "branch"
                 if subdir != "." or outputs:
@@ -408,7 +421,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
                     deadline = time.monotonic() + timeout
                     with log.open("rb") as stream:
                         while proc.poll() is None:
-                            remaining = deadline - time.monotonic()
+                            remaining = min(deadline - time.monotonic(), remaining_window())
                             if remaining <= 0:
                                 raise subprocess.TimeoutExpired(argv, timeout)
                             try:

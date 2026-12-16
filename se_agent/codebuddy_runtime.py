@@ -69,7 +69,7 @@ class CodeBuddyRecoveryRequired(AgentError):
 def _stop_owned_cli(process, executable):
     if process.poll() is not None:
         return
-    if os.name == "nt" and Path(executable).name.lower() == "cmd.exe":
+    if os.name == "nt":
         tool = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
         try:
             # Only this still-live Popen PID, never all shells or Node processes.
@@ -84,6 +84,30 @@ def _stop_owned_cli(process, executable):
         except ProcessLookupError:
             pass
 
+
+
+@contextmanager
+def _cli_scratch(report):
+    """A late Windows directory handle must not mask the model result or interrupt reason."""
+    folder = TemporaryDirectory(prefix="se-agent-codebuddy-")
+    try:
+        yield folder.name
+    finally:
+        try:
+            folder.cleanup()
+        except OSError:
+            # The CLI may still be releasing its working directory. Only retry
+            # cleaning this call's own TemporaryDirectory, never arbitrary files.
+            def finish():
+                for delay in (0.25, 1.0, 3.0):
+                    Event().wait(delay)
+                    try:
+                        folder.cleanup()
+                        return
+                    except OSError:
+                        continue
+            Thread(target=finish, name="cli-scratch-cleanup", daemon=True).start()
+            report("diagnostic", "Windows 正在释放本次调用的临时目录，稍后重试清理。")
 
 
 def _cli_control_response(event):
@@ -416,12 +440,28 @@ class CodeBuddy:
                 # a long-running agent that is still returning tools or replies.
                 newest = monotonic()
                 deadline = _call_deadline.get()
-                if deadline is None:
-                    deadline = newest + CLI_TIMEOUT_SECONDS
+                # A long document can stay completely silent while the CLI buffers
+                # its first response. Still bound it by the remaining project budget.
+                quiet = CLI_TIMEOUT_SECONDS
+                if target and target[0] == "workflow" and target[2].startswith("confirm:"):
+                    quiet *= 2
+                from .outcome.resources import active_window
+                window = active_window()
+                if window:
+                    # The shared clock follows a live budget adjustment and other active calls.
+                    deadline = float("inf")
+                elif deadline is None:
+                    deadline = newest + quiet
+                depleted = Event()
                 done = Event()
                 def expire():
                     while not done.is_set():
-                        delay = min(deadline, newest + CLI_TIMEOUT_SECONDS) - monotonic()
+                        delay = min(deadline, newest + quiet) - monotonic()
+                        if window:
+                            available = window()
+                            if available <= 0:
+                                depleted.set()
+                            delay = min(delay, available, 1.0)
                         if delay > 0:
                             done.wait(delay)
                             continue
@@ -488,7 +528,7 @@ class CodeBuddy:
         if in_flight and in_flight["interrupted"].is_set():
             raise CodeBuddyRecoveryRequired("已人工停止这个 CLI 调用。候选文件与记录保留，请补充要求后从当前节点重试。")
         if expired.is_set():
-            if _call_deadline.get() is not None and monotonic() >= deadline:
+            if depleted.is_set() or (_call_deadline.get() is not None and monotonic() >= deadline):
                 from .outcome.protocol import Blocked
                 raise Blocked("budget", self.model + " 已用完本轮执行时间预算，保留现场。")
             raise CodeBuddyRecoveryRequired(self.model + " 调用超时，长时间没有收到新的执行结果，已保留现场。")
@@ -546,7 +586,7 @@ class CodeBuddy:
         try:
             if target and self._recovery_pending(target, project_id):
                 self._record(target, "recovery", {"status":"retrying","project_id":project_id,"text":"人工作业恢复，保留之前的记录。"})
-            with TemporaryDirectory(prefix="se-agent-codebuddy-") as empty, ExitStack() as stack:
+            with _cli_scratch(on_event) as empty, ExitStack() as stack:
                 if mode == "craft" and workdir and self.executable.stem.lower() == "buddycn":
                     from .outcome.project_tools import HINT, session as tool_session
                     stack.enter_context(tool_session(workdir, empty, _call_deadline.get()))

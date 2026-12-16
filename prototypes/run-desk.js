@@ -134,10 +134,10 @@
     const recent=box('ow-recent');rail.append(recent);
     const budget=button('本轮预算',()=>editBudget(),'ow-link','clock');
     const notice=box('ow-question');compose.before(notice);
-    const quick=compose.querySelector('.wb-quick')||compose;
-    quick.prepend(budget);
+    api.quick.prepend(budget);
     const specPreview=box('ow-plan-preview');
     const hero=box('ow-jump');rail.prepend(hero);
+    const groupBook=box('ow-group-book');hero.after(groupBook);
     const desk=make('section','ow-page');
     desk.hidden=true;desk.setAttribute('aria-label','运行工作台');root.append(desk);
     const top=box('ow-top'),stats=box('ow-stats'),alert=box('ow-alert'),row=box('ow-tabs');
@@ -179,7 +179,7 @@
     const scopeName=n=>(phases[n.phase]||'任务')+' · '+n.id;
     const describe=n=>{
       if(n.hold)return n.hold.mine?'你正在接管该节点':'此节点正由另一窗口跟进';
-      if(n.state==='failed')return reason(n.error)||'打开实测记录，查看失败原因。';
+      if(n.state==='failed')return n.issue?.title || reason(n.error)||'打开实测记录，查看失败原因。';
       if(n.state==='running')return n.activity?.at?.(-1)?.label ||n.summary||'正在独立分支处理';
       if(n.state==='done')return n.summary||'工作已完成';
       const deps=n.depends_on.map(id=>info.nodes.find(x=>x.id===id)).filter(x=>x&&x.state!=='done');
@@ -212,12 +212,127 @@
 
     // Keep the original messages, draft and send button in one place. Only the
     // contextual material changes when the selected job moves to the next phase.
+    let groupSheet=null;
+    function groupUpdates(s){
+      const rows=s?.groups||[],room=s?.proposal_room||{};
+      const ready=rows.length&&s.execution_policy==='outcome-v1';
+      groupBook.hidden=!ready;
+      if(groupSheet&&groupSheet.job!==s?.id){groupSheet.dialog.close();groupSheet=null;}
+      if(!ready)return;
+      if(groupSheet?.dialog.open)groupSheet.paint(s);
+      const signature=JSON.stringify([s.id,rows,room.drafts?.length,room.evaluations?.length,s.deliberations]);
+      if(groupBook.dataset.key===signature)return;
+      groupBook.dataset.key=signature;
+      const list=box('ow-list');
+      for(const g of rows){
+        const entry=button('',()=>openGroup(g.id),'ow-group');
+        const draft=room.drafts?.find(d=>d.id===g.id);
+        const comment=room.evaluations?.find(d=>d.draft_id===g.id);
+        entry.replaceChildren(txt(g.id,'ow-group-id'),box('ow-grow',title(g.focus||draft?.title||'独立提案'),
+          p(comment?'已收到评审':draft?'草稿已提交':g.step||label(g.status),'ow-muted')),icon('next'));
+        list.append(entry);
+      }
+      const total=between(line(icon('chat'),title('小组讨论')),txt((room.drafts?.length||0)+' / '+rows.length+' 份草稿','ow-muted'));
+      if(s.run_id)groupBook.replaceChildren(details('小组讨论与决策依据 · '+rows.length+' 组',list));
+      else groupBook.replaceChildren(total,list);
+    }
+    function openGroup(gid){
+      const s=api.budget().job;
+      if(!s)return;
+      const m=modal(gid+' 组 · 方案与对话','ow-wide ow-group-dialog');
+      const book=box('ow-group-book'),thread=box('ow-group-thread'),availability=p('','ow-readonly');
+      const tool=box('ow-line');
+      const draftKey='group.'+s.id+'.'+s.phase+'.'+gid;
+      const input=field('向 '+gid+' 组提问','询问方案、例外或取舍的依据…',drafts.get(draftKey)||'',true);
+      let requestId=uniqueId();
+      input.oninput=()=>{drafts.set(draftKey,input.value);requestId=uniqueId();};
+      const error=p('','ow-problem');error.hidden=true;
+      const send=button('向小组提问',async()=>{
+        const text=input.value.trim();if(!text){input.focus();return;}
+        error.hidden=true;send.disabled=true;
+        try{
+          const reply=await api.askGroup(s.id,{text,group_id:gid,phase:s.phase,request_id:requestId});
+          if(input.value.trim()===text){input.value='';drafts.delete(draftKey);requestId=uniqueId();}
+          if(m.dialog.open){paint(reply);input.focus();}
+        }catch(e){error.hidden=false;error.textContent=e.message+' 可直接重发。';}
+        finally{send.disabled=false;}
+      },'ow-primary','chat');
+      const composer=box('ow-compose',input,between(txt('只提问，不代替产品确认。','ow-muted'),send),error);
+      m.body.append(book,tool,caption('与本组的对话'),thread,composer,availability);
+      async function loadPrompts(){
+        const container=modal(gid+' 组 · 完整提示词与回复','ow-wide');
+        try{
+          const base={scope:'workflow',owner:s.id,view:'conversation'};
+          let found=0;
+          container.body.append(p('正在读取各阶段记录…','ow-muted'));
+          for(const key of ['race:'+gid,'evaluate:'+gid,'discussion:'+gid,'decisions:'+gid,'discussion:'+gid+':questions']){
+            let after=0;
+            while(container.dialog.open){
+              const r=await fetch('/workspace/node-cli?'+new URLSearchParams({...base,node:key,after}),{cache:'no-store'});
+              const data=await r.json();
+              if(!r.ok)throw Error(data.message||'找不到对应的节点记录。');
+              const category=key.endsWith(':questions')?'组内答疑':({race:'出案',evaluate:'评审',discussion:'讨论',decisions:'归纳'})[key.split(':')[0]];
+              for(const item of data.events||[]){
+                const label=item.kind==='prompt'?'完整提示词':item.kind==='human'?'人工补充':item.kind==='error'?'错误':'回复';
+                container.body.append(details(category+' · '+label+' #'+item.seq,copyButton(item.body),pre(item.body)));
+                after=item.seq;found++;
+              }
+              if(!data.more||!data.events?.length)break;
+            }
+          }
+          container.body.firstChild.textContent=found?'共 '+found+' 条记录，点击展开原文。':'未采集到本组的 CLI 记录。历史项目或未开始的调用可能没有记录。';
+        }catch(err){container.body.firstChild.textContent=err.message;}
+      }
+      if(['codex','codebuddy'].includes(s.execution_backend))tool.append(button('完整提示词与回复',loadPrompts,'ow-soft','file'));
+      function paint(current){
+        const room=current.proposal_room||{},g=current.groups.find(x=>x.id===gid);
+        if(!g||current.phase!==s.phase){m.dialog.close();return;}
+        const material=room.materials?.[gid]||{};
+        const draft=room.drafts?.find(d=>d.id===gid);
+        const assessment=room.evaluations?.filter(d=>d.draft_id===gid)||[];
+        const notes=current.deliberations?.filter(d=>d.views[gid])||[];
+        const turns=room.turns?.filter(t=>t.group_id===gid)||[];
+        composer.hidden=!!current.run_id||['plan','start','develop','delivery'].includes(current.stage)||['completed','cancelled'].includes(current.status);
+        availability.hidden=!composer.hidden;
+        availability.textContent='这个阶段已交接。后续可以到当前任务提问。';
+        const stamp=JSON.stringify([material,draft,assessment,notes,g]);
+        if(book.dataset.key!==stamp){
+          book.dataset.key=stamp;
+          book.replaceChildren(between(title(g.focus||'本组任务'),pill(g.status,g.step||label(g.status))),p(g.prompt||'按原始需求独立提出方案。'));
+          for(const idea of material.ideas||[])book.append(box('ow-impact',title(idea.role),p(idea.proposal),idea.risk?p(idea.risk,'ow-muted'):null));
+          if(material.challenge)book.append(chapter('组内质疑'),p(material.challenge));
+          if(draft){
+            book.append(caption('本组草稿 · '+draft.title),p(draft.summary,'ow-text'));
+            if(draft.claims?.some(c=>c.text!==draft.summary))book.append(details('具体做法',...draft.claims.map(c=>p(c.text))));
+          }
+          for(const review of assessment){
+            book.append(chapter('独立评审'),review.assessment?p(review.assessment,'ow-text'):details('查看历史评分和理由',pre(review)));
+          }
+          for(const decision of notes){
+            book.append(caption(decision.question),p(decision.views[gid]),decision.choice?p('已采纳　'+decision.choice,'ow-muted'):txt(''));
+          }
+        }
+        if(thread.dataset.key!==JSON.stringify(turns)){
+          thread.dataset.key=JSON.stringify(turns);
+          thread.replaceChildren();
+          if(!turns.length)thread.append(p('还没有向本组提过问题。','ow-muted'));
+          for(const turn of turns){
+            thread.append(box('ow-bubble own',title('你'),p(turn.text)),
+              box('ow-bubble',title(gid+' 组'),p(turn.answer||'正在答复…','ow-text')));
+          }
+        }
+      }
+      groupSheet={job:s.id,dialog:m.dialog,paint};
+      m.dialog.addEventListener('close',()=>{if(groupSheet?.dialog===m.dialog)groupSheet=null;});
+      paint(s);
+    }
     function decorate(s,ctx){
+      groupUpdates(s);
       const isRun=!!(s?.run_id && s.project_id);
       budget.hidden=isRun||!(s?s.execution_policy==='outcome-v1':['codex','codebuddy'].includes(api.executionBackend?.()));
       if(!budget.hidden)budget.querySelector('span').textContent=s?.resource_usage?'预算 '+s.resource_usage.calls+' / '+s.resource_usage.max_calls+' 次':'设置预算';
       const index=phaseIndex(s);
-      const stamp=JSON.stringify([s?.id,index,s?.status,s?.gate,s?.boundary?.id,s?.run_id,s?.execution?.nodes?.map(n=>n.state),s?.confirmation,ctx.busy]);
+      const stamp=JSON.stringify([s?.id,index,s?.status,s?.gate,s?.boundary?.id,s?.run_id,s?.execution?.nodes?.map(n=>n.state),s?.confirmation,s?.failure,s?.activity,ctx.busy]);
       startSteps.hidden=recent.hidden=!!s;
       home.dataset.running=String(isRun);
       home.dataset.native=String(s?.execution_policy==='outcome-v1');
@@ -254,6 +369,7 @@
         }
       }else specPreview.remove();
       home.dataset.waiting=String(s?.gate==='boundary');
+      home.dataset.groups=String(!!s?.groups?.length && !isRun && !s?.summary?.tasks?.length);
       if(!s){
         const items=ctx.history?.slice(0,4)||[];
         const sig=JSON.stringify(items);
@@ -286,7 +402,7 @@
         const finished=s.status==='completed' && s.delivery?.release_id;
         const headline=finished?'交付已就绪':s.status==='failed'?'需要跟进':s.status==='paused'?'运行已暂停':'查看本轮工作';
         hero.append(between(line(icon(finished?'fork':'pulse'),title(headline)),txt(s.run_id,'ow-id')),
-          p(finished?'查看本轮改动、实测结果及下载文件。':s.activity || '打开编排，查看每个节点正在做什么。'),
+          p(finished?'查看本轮改动、实测结果及下载文件。':s.failure?.title?'已保留任务和改动。可打开节点检查，也可以接管处理。':s.activity || '打开编排，查看每个节点正在做什么。'),
           line(button(finished?'查看交付':'查看编排',()=>api.openRun(finished?'versions':'graph'),'ow-primary',finished?'down':'graph'),
             button(finished?'查看编排':'产物',()=>api.openRun(finished?'graph':'files'),'ow-soft',finished?'graph':'folder')));
       }
@@ -323,7 +439,7 @@
       const back=button('主理人',api.goHome,'ow-soft ow-back','back');
       const heading=box('ow-heading',title(job.title||job.markdown?.split('\n')[0]?.replace(/^#+\s*/,'')||'项目运行'),
         txt((selected!==job.run_id?'历史运行 · ':'')+'编排 v'+info.plan_ref.version+'  /  '+(info.outcome?.provider||job.execution_backend||'工作台'),'ow-muted'));
-      const choose=selectRow('切换运行',info.runs.map(r=>[r.id,r.id+' · '+label(r.state)]),selected,r=>api.openRun(tab,null,r));
+      const choose=selectRow('切换运行',info.runs.map(r=>[r.id,r.id+' · '+(r.id===job.run_id && info.job_status==='failed'?'待处理':r.id===job.run_id && info.job_status==='paused'?'已暂停':label(r.state))]),selected,r=>api.openRun(tab,null,r));
       const buttons=line(choose);
       if(info.active){
         const isPaused=['failed','paused'].includes(info.job_status);
@@ -541,8 +657,18 @@
       const n=chosen(),body=box('ow-scroll ow-stack'),data=node.checkpoint||{};
       const inputs=n.depends_on.map(id=>info.nodes.find(a=>a.id===id)).filter(Boolean);
       const outputs=info.nodes.filter(a=>a.depends_on.includes(n.id));
-      const summary=attempt?data.summary:describe(n);
-      if(summary)body.append(box('ow-result',caption(attempt?'当时的进展':'当前进展'),p(summary)));
+      const failed=attempt?data.failure:n.state==='failed';
+      const summary=attempt?(data.failure||data.summary):describe(n);
+      if(failed){
+        const issue=attempt && attempt!==n.attempt?null:n.issue;
+        const problem=box('ow-result ow-attention',caption(issue?.title||'需要跟进'));
+        if(!issue?.title && summary)problem.append(p(summary));
+        if(issue?.guidance)problem.append(p(issue.guidance));
+        if(info.active && !attempt && ['budget','quota'].includes(data.category))problem.append(button('查看环境与预算',resourceDialog,'ow-soft','config'));
+        const raw=data.failure||reason(n.error);
+        if(raw && (issue?.title || raw!==summary))problem.append(details('查看原始错误',pre(raw)));
+        body.append(problem);
+      }else if(summary)body.append(box('ow-result',caption(attempt?'当时的进展':'当前进展'),p(summary)));
       body.append(chapter('要做什么'),p(node.spec.completion_condition||n.title,'ow-text'));
       const group=(name,items,otherwise)=>{
         const row=box('ow-chips');

@@ -22,6 +22,36 @@ depends_on（重排依赖）、agreement（内部约定）。无安全可行途�
 不得降低用户确认的要求。技术问题无需用户重做方案。"""
 
 
+def guidance(kind, in_run=True):
+    """Short, actionable copy. Keep the separate, redacted diagnostic intact."""
+    docs = {
+        "quota": (
+            "当前执行器的额度已用完",
+            "额度恢复后可继续，也可以在「环境与预算」授权备用执行器。"
+            if in_run
+            else "请等额度恢复后从当前步骤继续。",
+        ),
+        "budget": (
+            "本轮已达到预算上限",
+            "如需继续，请在「环境与预算」增加本轮预算。"
+            if in_run
+            else "如需继续，请在输入区下方调整本轮预算。",
+        ),
+        "login": ("执行器需要登录", "请在本机登录已选的 CLI，再从当前步骤继续。"),
+        "permission": ("操作没有获得授权", "请检查原始错误和项目权限，确认授权范围后继续。"),
+        "context": ("当前会话的上下文过长", "请先核对已保存的工作和交接摘要。可在新会话接续。"),
+        "network": ("执行器连接中断", "请先检查连接和限流提示，恢复后从当前步骤继续。"),
+        "operator": ("本次调用已被人工中止", "请核对工作区中的改动，补充说明后再交还复验。"),
+        "capability": ("执行环境需要检查", "请核对 CLI 配置与能力自检记录，解决问题后继续。"),
+        "isolation": ("工作区边界需要检查", "请确认文件位置和分支归属，保留当前改动再继续。"),
+        "environment": ("项目运行环境需要检查", "查看命令和输出，核对依赖、路径和本地服务。"),
+    }
+    if kind in docs:
+        title, action = docs[kind]
+        return dict(title=title, guidance=action)
+    return {}
+
+
 def stage_failure(pipeline, row, error):
     kind = category(error)
     text = redact(str(error))
@@ -34,15 +64,17 @@ def stage_failure(pipeline, row, error):
         sleep(2)
         return
     pipeline._pause_run(row)
+    help_text = guidance(kind, bool(row.get("run_id")))
     pipeline._update(
         key,
         status="failed",
         error=text[:1200],
         timeout=0,
-        failure={"failure_code": "OUTCOME_" + kind.upper(), "category": kind},
+        failure={"failure_code": "OUTCOME_" + kind.upper(), "category": kind, **help_text},
     )
     pipeline._event(key, "已保留进度，请从当前步骤恢复", text[:500])
-    pipeline._message(key, "steward", text[:900])
+    reply = (help_text["title"] + "，进度已保留。" + help_text["guidance"]) if help_text else text[:900]
+    pipeline._message(key, "steward", reply)
 
 
 def resume(pipeline, row, run):

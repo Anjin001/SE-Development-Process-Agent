@@ -108,10 +108,25 @@ class DiscussionWorkflow:
                 raise InvalidReference("找不到指定小组。")
             data = job.get("discussion") or _new()
             turns = data.setdefault("group_turns", [])
-            if len(turns) >= MAX_NOTES:
+            free = job.get("execution_policy")=="outcome-v1"
+            if free:
+                from .outcome.protocol import redact
+                if (job["status"] in ("completed","cancelled") or job["stage"] in ("plan","start","develop","delivery")
+                        or payload.get("phase",job["phase"])!=job["phase"]):
+                    raise InvalidState("本轮讨论已交接，请到当前运行提问。")
+                text = redact(text)
+                message_id = payload.get("request_id") or message_id
+                if not isinstance(message_id,str) or len(message_id)>160:
+                    raise InvalidReference("无效的消息编号。")
+                previous = next((item for item in turns if item["id"]==message_id),None)
+                if previous:
+                    if previous["group_id"]!=group_id or previous["text"]!=text:
+                        raise InvalidState("这条消息已发送给其他小组。")
+                    return self.pipeline.public(key)
+            elif len(turns) >= MAX_NOTES:
                 raise InvalidState("本轮对话已达到记录上限。")
             turns.append(dict(id=message_id, group_id=group_id, text=text, time=time(), state="pending"))
-            if job["settings"].get("discussion_mode") == "poker" and len(data["notes"]) < MAX_NOTES:
+            if not free and job["settings"].get("discussion_mode") == "poker" and len(data["notes"]) < MAX_NOTES:
                 data["notes"].append(dict(text=text, topic_id=None, group_id=group_id, time=time(),
                                           from_round=len(data["rounds"]) + (2 if data["active"] else 1)))
             data["revision"] += 1
@@ -125,9 +140,22 @@ class DiscussionWorkflow:
                            conversation=[deepcopy(item) for item in turns if item["group_id"] == group_id][-8:])
         agent = self.pipeline.agent() if job["settings"].get("mode") != "mock" else None
         try:
-            result = agent("discussion_group_chat", context) if agent else None
-            answer = result.get("answer") if isinstance(result, dict) else None
-        except AgentError:
+            failure = None
+            if free and agent:
+                from .codebuddy_runtime import cli_node
+                from .outcome.dialog import stage_context,invoke
+                from .outcome.protocol import dump
+                scope = ("workflow",key,"discussion:"+group_id+":questions")
+                prompt = "你是当前讨论小组。请依据本组材料直接答复用户的问题，不修改方案、文件或进度。\n"+dump(redact(context))
+                with stage_context(self.pipeline, job, interaction=True), cli_node(*scope):
+                    answer = redact(invoke(agent,prompt,mode="ask"))
+            else:
+                result = agent("discussion_group_chat", context) if agent else None
+                answer = result.get("answer") if isinstance(result, dict) else None
+        except (AgentError, ValueError, OSError) as exc:
+            if not free and not isinstance(exc,AgentError):
+                raise
+            failure = redact(str(exc)) if free else None
             answer = None
         with self.db.tx():
             job = self.pipeline._read(key)
@@ -135,9 +163,9 @@ class DiscussionWorkflow:
             turn = next((item for item in data.get("group_turns", []) if item["id"] == message_id), None)
             if job["phase"] == phase and turn:
                 if isinstance(answer, str) and answer.strip():
-                    turn.update(state="answered", answer=answer.strip()[:4000])
+                    turn.update(state="answered", answer=answer.strip() if free else answer.strip()[:4000])
                 else:
-                    turn.update(state="saved", answer="消息已记录。小组模型暂未回复。")
+                    turn.update(state="saved", answer=failure or "消息已记录。小组模型暂未回复。")
                 data["revision"] += 1
                 self.pipeline._save(job)
         return self.pipeline.public(key)

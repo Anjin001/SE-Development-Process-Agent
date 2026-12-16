@@ -15,9 +15,11 @@ _current = ContextVar("outcome_dialog", default=None)
 
 
 @contextmanager
-def stage_context(pipeline, row):
+def stage_context(pipeline, row, *, interaction=False):
     active = row.get("execution_policy") == "outcome-v1"
-    token = _current.set((pipeline, row["id"], row["stage"]) if active else None)
+    token = _current.set(
+        (pipeline, row["id"], "group_question" if interaction else row["stage"]) if active else None
+    )
     try:
         yield
     finally:
@@ -50,7 +52,15 @@ def account_call():
     pipeline, key, stage = current
     with pipeline.db.tx():
         row = pipeline._read(key)
-        if row["status"] != "running":
+        if stage == "group_question":
+            if row["status"] in ("completed", "cancelled") or row["stage"] in (
+                "plan",
+                "start",
+                "develop",
+                "delivery",
+            ):
+                raise Blocked("operator", "产品讨论已结束，请到运行中的任务继续提问。")
+        elif row["status"] != "running":
             raise Blocked("operator", "主理流程已暂停。")
         if (
             row.get("planning_calls", 0) >= row["settings"]["max_calls"]

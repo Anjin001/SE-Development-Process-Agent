@@ -184,3 +184,48 @@ class RunDesk(unittest.TestCase):
         self.assertEqual(rid, job["run_id"])
         self.assertEqual("name='manual'\n", (self.team.roots["T4"] / "partial.py").read_text())
         self.assertEqual([], self.errors)
+
+    def test_create_from_home_review_group_and_deliver_after_one_confirmation(self):
+        # Drive the production path from the actual home form. A double replaces
+        # _execute so no real CLI can be run and there is no remote model.
+        wire = self.fixture.wire()
+        p = self.page
+        p.goto(self.url + "/?new=1", wait_until="domcontentloaded")
+        self.button("设置预算", p.locator(".wb-home")).wait_for()
+        self.button("流程设置", p.locator(".wb-home")).click()
+        m = p.locator("dialog.ow-modal")
+        m.wait_for()
+        self.assertTrue(m.get_by_text("只确认方案，之后自动交付", exact=True).is_visible())
+        self.button("关闭", m).click()
+        p.locator(".wb-home .sw-compose-row textarea").fill(
+            "用户可预约设备并查看自己的预约，管理员管理预约。"
+        )
+        self.button("发送给主理人").click()
+        p.locator(".ow-question").wait_for(timeout=30000)
+        key = self.pipeline.list()[0]["id"]
+        job = self.pipeline.public(key)
+        self.assertEqual(["spec"], job["settings"]["gates"])
+        p.locator(".ow-group").first.click()
+        self.assertIn("管理员", m.inner_text())
+        m.get_by_label("向 A 组提问").fill("为什么推荐这个做法？")
+        self.button("向小组提问", m).click()
+        m.locator(".ow-bubble").filter(has_text="减少误操作").wait_for()
+        self.button("完整提示词与回复", m).click()
+        logs = p.get_by_role("dialog", name="A 组 · 完整提示词与回复")
+        logs.locator("summary").filter(has_text="答疑").first.wait_for()
+        self.assertIn("答疑", logs.inner_text())
+        self.button("关闭", logs).click()
+        self.button("关闭", m).click()
+        self.button("仅自己管理的设备", p.locator(".ow-question")).click()
+        self.button("发送给主理人").click()
+        p.locator(".ow-plan-preview").wait_for()
+        self.assertIn("仅自己管理的设备", p.locator(".ow-plan-preview").inner_text())
+        self.button("确认方案", p.locator(".wb-home")).click()
+        self.button("查看编排", p.locator(".ow-jump")).wait_for(timeout=35000)
+        self.button("查看编排", p.locator(".ow-jump")).click()
+        p.locator(".ow-task").first.wait_for()
+        self.assertEqual(4, p.locator(".ow-task").count())
+        current = self.fixture.wait(key, "completed")
+        self.assertTrue(current["delivery"]["release_id"])
+        self.assertEqual(len(wire.prompts), current["resource_usage"]["calls"])
+        self.assertEqual([], self.errors)

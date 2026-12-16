@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from se_agent.codebuddy_runtime import CodeBuddy
 from se_agent.workbench import make_server
 from se_agent.worker import Worker
 
@@ -118,6 +119,49 @@ class Team:
         )
 
 
+class OfflineWire(CodeBuddy):
+    """The production adapter and local logs, replacing only its external process."""
+
+    def __init__(self, parent, team):
+        super().__init__(parent / "offline.sqlite3", executable=parent / "no-executable")
+        self.team = team
+        self.prompts = []
+        self.disputed = True
+
+    def _execute(self, workdir, prompt, on_event, **kwargs):
+        self.prompts.append(prompt)
+        if prompt.startswith("你是当前讨论小组"):
+            reply = "只查看本人管理的设备能减少误操作。"
+        elif prompt.startswith("各组方案已汇总"):
+            reply = "保护用户已填信息，管理员只查看该设备的预约。"
+        elif prompt.startswith("请主理人归纳"):
+            reply = '{"question":"管理员能否查看其他设备的预约？","recommendation":"只允许查看所管理设备。","options":["仅自己管理的设备","全部设备"]}'
+        elif "互补的讨论路线" in prompt:
+            reply = '{"groups":["预约操作","权限边界"]}'
+        elif "独立建议和主要风险" in prompt:
+            reply = "保留未提交草稿，防止用户丢失数据。"
+        elif "组内建议" in prompt:
+            reply = "管理员与普通用户的操作如何区分？"
+        elif "简短的产品方案" in prompt:
+            reply = "允许用户预约并查看自己已预约的设备。"
+        elif prompt.startswith("# 小组反问"):
+            reply = "OK"
+        elif "这组方案对用户的价值" in prompt:
+            reply = "流程简短，需要处理管理员管理范围。"
+        elif "综合各组方案与独立评审" in prompt:
+            reply = json.dumps(
+                dict(
+                    decisions=[dict(choice="允许预约并展示预约结果。")],
+                    open_items=["设备管理员的可见范围是什么？"] if self.disputed else [],
+                ),
+                ensure_ascii=False,
+            )
+        else:
+            reply = self.team.run(prompt, workdir=workdir, mode=kwargs["mode"])
+        on_event("cli", dict(type="result", result=reply))
+        return reply, None
+
+
 class RealFlow(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -169,6 +213,46 @@ class RealFlow(unittest.TestCase):
         self.assertEqual("spec", job["gate"])
         self.pipeline.chat(job["id"], "确认方案", "continue", confirmation=job["confirmation"])
         return job["id"]
+
+    def wire(self):
+        wire = OfflineWire(self.home, self.cli)
+        self.server.codebuddy = self.server.agent = wire
+        self.server.store.agent = {"agent": wire}
+        self.server.workspace.dispatch.worker.native_cli = wire
+        return wire
+
+    def test_default_discussion_free_form_then_confirm_once_and_deliver(self):
+        wire = self.wire()
+        start = self.pipeline.start(
+            "用户可预约设备并查看自己的预约，管理员管理预约。",
+            dict(discussion_mode="poker", gates=["spec"], delivery_directory=str(self.home / "output")),
+        )
+        key = start["id"]
+        first = self.wait(key, "gate")
+        self.assertEqual(first["execution_policy"], "outcome-v1")
+        self.assertEqual("boundary", first["gate"])
+        self.assertEqual("deliberation", first["boundary"]["source"])
+        self.assertEqual(2, len(first["deliberations"][0]["views"]))
+        self.assertFalse(first["run_id"])
+        message = dict(action="group_chat", group_id="A", text="为什么只管理自己的设备？", request_id="once")
+        self.pipeline.discussions.command(key, message)
+        reply = self.pipeline.discussions.command(key, message)
+        self.assertEqual(1, len(reply["proposal_room"]["turns"]))
+        self.assertIn("减少误操作", reply["proposal_room"]["turns"][0]["answer"])
+        self.assertEqual(reply["gate"], "boundary")
+        self.pipeline.chat(key, "仅自己管理的设备", "answer_boundary", confirmation=first["confirmation"])
+        ready = self.wait(key, "gate")
+        self.assertEqual("spec", ready["gate"])
+        self.assertIn("仅自己管理的设备", ready["summary"]["markdown"])
+        self.assertEqual(2, len(ready["proposal_room"]["drafts"]))
+        self.assertEqual(2, len(ready["proposal_room"]["evaluations"]))
+        self.assertEqual(2, len([q for q in wire.prompts if q.startswith("各组方案已汇总")]))
+        self.assertEqual(1, len([q for q in wire.prompts if q.startswith("请主理人归纳")]))
+        self.pipeline.chat(key, "确认方案", "continue", confirmation=ready["confirmation"])
+        result = self.wait(key, "completed")
+        self.assertTrue(result["delivery"]["release_id"])
+        self.assertEqual(result["resource_usage"]["calls"], len(wire.prompts))
+        self.assertTrue(any("仅自己管理的设备" in q and "独立分支" in q for q in wire.prompts))
 
     def test_parallel_real_merge_repair_and_release(self):
         job = self.wait(self.begin(), "completed")
@@ -252,6 +336,10 @@ class RealFlow(unittest.TestCase):
         self.cli.fail = fail
         job = self.wait(self.begin(), "failed")
         self.assertEqual(self.cli.events.count(("T3", "implement")), 1, (job.get("error"), self.cli.events))
+        self.assertEqual(job["failure"]["category"], "quota")
+        self.assertIn("额度", job["failure"]["title"])
+        self.assertIn("备用执行器", job["messages"][-1]["text"])
+        self.assertIn("insufficient_quota", job["error"])
         self.assertEqual("paused", self.store.snapshot(job["run_id"])["dispatch"])
         self.cli.fail = None
         self.pipeline.chat(job["id"], "恢复", "continue")

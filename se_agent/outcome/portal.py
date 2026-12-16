@@ -11,6 +11,7 @@ from .branches import changed, git
 from .changes import impact
 from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
 from .protocol import Blocked, project_path, redact
+from .recovery import guidance
 
 TEXT_LIMIT = 384 * 1024
 
@@ -73,6 +74,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     count=len(task["attempts"]),
                     commit=artifact.get("commit_sha") or data.get("candidate"),
                     error=last.get("error"),
+                    issue=guidance(data.get("category")) if task["state"] == "failed" else None,
                     paths=artifact.get("changed_paths") or data.get("paths", []),
                     passed=sum(c.get("status") == "passed" for c in checks),
                     checks=len(checks),

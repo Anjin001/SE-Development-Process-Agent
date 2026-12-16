@@ -58,26 +58,29 @@ def review_drafts(pipeline, row, agent, requirement, drafts):
 
 
 def answer(pipeline, key, message, confirmation):
-    with pipeline.db.tx():
+    with pipeline.review_lock, pipeline.db.tx():
         row = pipeline._read(key)
         issue = row.get("boundary")
         if not issue or row["status"] != "gate" or row["gate"] != "boundary" or confirmation != ref(row):
             raise InvalidState("问题已变化或其他窗口已答复，请查看最新讨论。")
         decision = {**issue, "answer": message}
         history = row.get("boundary_answers", []) + [decision]
-        preserve = {k: v for k, v in row["drafts"].items() if k not in issue["groups"]}
+        extra = {}
+        if issue.get("source") == "deliberation":
+            spec = pipeline.workspace.reviews.get(row["project_id"])["versions"][-1]
+            if spec["version"] != issue["source_version"]:
+                raise InvalidState("方案已在其他窗口更新。请核对新的问题后再提交。")
+            label = "已记录你的决定，将纳入本轮产品方案"
+        else:
+            extra = dict(
+                drafts={k: v for k, v in row["drafts"].items() if k not in issue["groups"]},
+                boundary_rounds=[*row.get("boundary_rounds", []), row["drafts"]],
+                race_progress={},
+            )
+            label = "已把决定发回 " + "、".join(issue["groups"]) + " 组，修订后再交叉评审"
         pipeline._message(key, "user", message)
-        pipeline._update(
-            key,
-            boundary=None,
-            boundary_answers=history,
-            drafts=preserve,
-            boundary_rounds=[*row.get("boundary_rounds", []), row["drafts"]],
-            race_progress={},
-            status="running",
-            gate=None,
-        )
-        pipeline._event(key, "已把决定发回 " + "、".join(issue["groups"]) + " 组，修订后再交叉评审")
+        pipeline._update(key, boundary=None, boundary_answers=history, status="running", gate=None, **extra)
+        pipeline._event(key, label)
     pipeline._spawn(key)
     return pipeline.public(key)
 

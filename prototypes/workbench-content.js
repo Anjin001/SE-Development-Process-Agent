@@ -244,6 +244,7 @@
         const note = context.simulated ? (context.offlineOnly
           ? '不生成源码或 EXE。'
           : '不生成源码。讨论和评审仍可能调用已配置的模型。')
+          : context.native ? '发送后将调用所选执行器。可在下方设置本轮预算与项目位置。'
           : context.modelReady ? '发送后可能调用模型，请先确认代码仓库和交付位置。'
             : context.offlineOnly ? '请先配置执行模型，再提交真实开发需求。' : '请等待执行方式确认后再发送。';
         if (startMode.textContent !== label) startMode.textContent = label;
@@ -398,7 +399,7 @@
       }
     }
     return {
-      root, update,
+      root, update, quick,
       mount() {
         // Reuse the actual controls; never clone inputs or duplicate action handlers.
         progressCard.append(toolbar.progress);

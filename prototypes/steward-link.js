@@ -106,7 +106,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   buttons.append(historyPicker,newButton,action('代码仓库与交付位置',()=>openLocations(selected?.project_id || null)),
     adopt,discussButton);
   const progress=el('section',null,'sw-progress');
-  const locationSummary=el('div',null,'sw-location-summary');
+  const locationSummary=el('details',null,'sw-location-summary');
   locationSummary.hidden=true;
   const log=el('details',null,'border border-slate-200 rounded-xl bg-white p-4 text-xs text-slate-600');
   const eventView=el('ul',null,'ml-4 mt-2 list-disc space-y-1');
@@ -1091,9 +1091,15 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   if (rooms) root.append(rooms.root);
   root.append(productGraph);
   if (home && window.createRunDesk) {
-    runDesk=window.createRunDesk({root,home:home.root,input,send,compose,notify,
+    runDesk=window.createRunDesk({root,home:home.root,quick:home.quick,input,send,compose,notify,
       goHome:()=>switchView('home'),openRun,openNodeActivity,openLocations,openModelSettings,executionBackend,
       budget:()=>({job:selected,limits:selected?.resource_usage||cfg}),
+      askGroup:async(id,payload)=>{
+        if(selected?.id!==id)throw Error('已切换到其他对话，请先返回原来项目。');
+        const data=await post('/workspace/steward/'+id+'/discussion',{action:'group_chat',...payload});
+        if(selected?.id===id && !busy && !savingGates){selected=data;render();}
+        return data;
+      },
       changeBudget:async(id,request)=>{
         if((selected?.id||null)!==id)throw Error('已切换到其他对话。请返回原对话再修改预算。');
         if(!id){Object.assign(cfg,request);return;}
@@ -1731,7 +1737,8 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     const locationKey=locations.join('\n');
     if(locationSummary.dataset.paths!==locationKey){
       locationSummary.dataset.paths=locationKey;
-      locationSummary.replaceChildren(...locations.map(small));
+      locationSummary.open=false;
+      locationSummary.replaceChildren(el('summary','代码与交付位置'),...locations.map(small));
       locationSummary.hidden=!locations.length;
     }
     input.placeholder=clarificationState(s)?(s.clarification.interpretation==='manual'?'写下消息或本题答复…':'在这里回答当前问题…'):pendingQuestion(s)?'回复你的选择，主理人将据此修订方案':
@@ -1825,7 +1832,9 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     const pendingMockPlan=pendingPlan && s.summary?.mode==='mock' && s.settings?.mode==='mock';
     const currentRelease=currentDeliveryFor(s);
     const clarificationCount=s?.clarification?.questions?.length || 0;
-    const current=clarification?.textOnly?(clarification.accepted?'文字草案已接受 · 不开工':
+    const outcome=s?.execution_policy==='outcome-v1';
+    const issue=outcome && s.status==='failed' && s.failure?.title ? s.failure : null;
+    const current=issue?.title || (clarification?.textOnly?(clarification.accepted?'文字草案已接受 · 不开工':
       clarificationCount?'文字草案 · 还有 '+clarificationCount+' 项待确认':'只核对文字草案 · 不开工') :
       clarificationCount ? '开工前澄清 · 还有 '+clarificationCount+' 项待确认' :
       s?.clarification?.ready ? (clarification?.preGroups?'前置澄清 · 等你确认进入讨论':'澄清已答完 · 待确认方案') :
@@ -1841,7 +1850,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       finishedWithoutArchive(s) ? '流程已完成 · 未生成交付包' :
       s ? (statuses[s.status] || s.status) + ' · ' +
         (/LangGraph|AutoGen/.test(s.activity||'') ? (phases[index]?.[1]||'正在衔接上一步') : s.activity || phases[index]?.[1]) :
-      busy ? '正在交接给主理人' : '等待你的需求';
+      busy ? '正在交接给主理人' : '等待你的需求');
     let duration='';
     if(s?.status==='running'){
       duration='当前步骤已用 '+elapsed(Date.now()/1000-s.activity_at);
@@ -1862,7 +1871,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     const mockExeHelp = mockExeBlocked ?
       '模拟任务已完成，但没有生成 EXE。选择交付目录或重试不会改变本轮的模拟模式。如果需要 EXE，请另开真实开发流程，配置 Windows 构建环境和交付目录。' : '';
     const offlineSavedRevision=offlineRevisionNeedsManualReview(s);
-    const explanation=(offlineSavedRevision?offlineRevisionHelp:'') || mockExeHelp || (contractReadError ? contractReadError[1] + ' 在读取上游交接文档时中断。打开失败任务可以查看原因、提交修复并复验。' : s?.error) || restartHelp || (s?.waiting_for_verification
+    const explanation=issue?.guidance || (offlineSavedRevision?offlineRevisionHelp:'') || mockExeHelp || (contractReadError ? contractReadError[1] + ' 在读取上游交接文档时中断。打开失败任务可以查看原因、提交修复并复验。' : s?.error) || restartHelp || (s?.waiting_for_verification
       ? '在开发流程工作台打开该任务，记录实测结果后审批。'
       : s?.waiting_for_dispatch ? '请点击右上角「单轮推进」。'
       : s?.gate==='discussion' ? '在版本图中打开当前版本，查看待议事项或补充建议。'
@@ -1875,11 +1884,12 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     const profileHint = viewportProfileHint(s);
     const cliDiagnostic = cliRecognition(s);
     const cliDiagnosticKey = cliDiagnostic?.tag || '';
-    if(activity.dataset.title!==mainText || activity.dataset.detail!==explanation ||
+    if(activity.dataset.raw!==(issue?s.error:'') || activity.dataset.title!==mainText || activity.dataset.detail!==explanation ||
        activity.dataset.profileHint!==profileHint || activity.dataset.cliDiagnostic!==cliDiagnosticKey || activity.dataset.htmlNotice!==String(htmlNotice)){
       const earlierDetails=activity.querySelector('[data-cli-recognition-notice] details');
       const keepOpen=activity.dataset.cliDiagnostic===cliDiagnosticKey && earlierDetails?.open;
       activity.dataset.title=mainText;
+      activity.dataset.raw=issue?s.error:'';
       activity.dataset.detail=explanation;
       activity.dataset.profileHint=profileHint;
       activity.dataset.cliDiagnostic=cliDiagnosticKey;
@@ -1897,6 +1907,11 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
           details.append(el('summary','查看完整原因'),small(explanation));
           activity.append(details);
         }else activity.append(small(explanation));
+        if(issue && s.error){
+          const raw=el('details',null,'ow-original');
+          raw.append(el('summary','查看原始错误'),small(s.error));
+          activity.append(raw);
+        }
       }
       if (profileHint) {
         const note = small(profileHint);
@@ -1950,6 +1965,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       busy,canReplan,s?.waiting_for_verification,fontFailure,locationBlocked,mockExeBlocked,waitingForModel,!!repository,s?.gate,Boolean(question),!!clarification,s?.releases?.length,s?.settings?.gates?.length,Boolean(offlineRevision),offlineSavedRevision]);
     if(key!==activeKey){
       activeKey=key;controls.replaceChildren();
+      progressActions.append(workflowLink);
       if(s?.status==='gate' && s.stage==='start' && s.gate==='plan' && !s.run_id &&
          s.summary?.mode==='real' && s.summary?.tasks?.some(t=>t.outputs?.includes('app/cli.py'))) {
         const panel=document.createElement('section');
@@ -2039,6 +2055,16 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
           controls.append(mode,revisionAction,revisionNote);
         }
       }
+      if(outcome && s.run_id){
+        const more=el('details',null,'ow-more');
+        const group=line();
+        for(const btn of Array.from(controls.children)){
+          if(['按模块重新拆分','编辑当前方案'].includes(btn.textContent)) group.append(btn);
+        }
+        group.append(workflowLink);
+        more.append(el('summary','更多操作'),group);
+        controls.append(more);
+      }
     }
     const modelReady = ['codex','codebuddy'].includes(executionBackend?.()) || modelMode()==='model';
     const offlineOnly = !modelReady && modelMode()==='mock';
@@ -2086,10 +2112,18 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       } else {
         msgs.replaceChildren(...incoming.map(createCard));
       }
+      const changedThread=displayedMessageScope!==scope;
       displayedMessageScope = scope;
       displayedMessageKeys = keys;
       if (readerY !== null && focus.isConnected) msgs.scrollTop += focus.getBoundingClientRect().top - readerY;
-      else msgs.scrollTop=atBottom?msgs.scrollHeight:previousTop;
+      else if(changedThread || atBottom){
+        msgs.scrollTop=msgs.scrollHeight;
+        const pos=msgs.scrollTop;
+        requestAnimationFrame(()=>{
+          if(displayedMessageScope===scope && displayedMessages===messagesKey && msgs.scrollTop===pos)
+            msgs.scrollTop=msgs.scrollHeight;
+        });
+      }else msgs.scrollTop=previousTop;
     }
     renderProductGraph(s);
     const changes=JSON.stringify([s?.id,s?.events,s?.summary,s?.target,s?.delivery,s?.groups]);
@@ -2146,7 +2180,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     discussButton.disabled=busy || savingGates;
     const roomReleases=scopedReleaseRecords(s);
     const visibleJob=s && roomReleases.length !== (s.releases?.length || 0) ? {...s,releases:roomReleases} : s;
-    if (home) home.update(visibleJob,{mode:modeLabel, gates:gateSummary, simulated, offlineOnly, modelReady, busy:busy || savingGates});
+    if (home) home.update(visibleJob,{mode:modeLabel, gates:gateSummary, simulated, offlineOnly, modelReady, native:['codex','codebuddy'].includes(executionBackend?.()), busy:busy || savingGates});
     else sendBtn.textContent=busy?'正在处理…':'发送给主理人';
     renderClarification(s);
     returnPrompt.hidden=!currentReturn;

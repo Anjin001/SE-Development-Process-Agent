@@ -592,6 +592,8 @@ class StewardPipeline:
             output["execution_backend"] = getattr(self.agent(), "execution_backend", "api")
             output["execution_policy"] = record.get("execution_policy","classic")
             output["bound_provider"] = record.get("outcome_provider")
+            if record.get("deliberations"):
+                output["deliberations"] = list(record["deliberations"].values())
             if output["execution_policy"]=="outcome-v1":
                 info = self.db.board.info(record["run_id"]) if record["run_id"] else None
                 output["resource_usage"] = (
@@ -1152,6 +1154,9 @@ class StewardPipeline:
                 else:
                     forward("decisions")
         elif stage == "discussion":
+            if row.get("execution_policy")=="outcome-v1" and not cfg["discussion_pause"]:
+                from .outcome.deliberation import converge
+                return converge(self,row,agent)
             self.discussions.run(row, agent)
         elif stage == "decisions":
             if row.get("clarification_hold"):
@@ -1160,6 +1165,9 @@ class StewardPipeline:
             if (row.get("spec_return") or {}).get("pending"):
                 self._repair_returned_spec(row, agent)
                 return
+            if row.get("execution_policy")=="outcome-v1" and not cfg["discussion_pause"]:
+                from .outcome.deliberation import converge
+                return converge(self,row,agent)
             event("主理人处理开放项，形成可执行的原型规则", budget)
             with self.review_lock:
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
@@ -1192,11 +1200,12 @@ class StewardPipeline:
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
                 disc = row.get("discussion") or {}
                 spec = review["specification"]
-                if cfg["mode"]!="mock" and disc.get("mode") == "model":
+                if (row.get("execution_policy")!="outcome-v1" or cfg["discussion_pause"]) and cfg["mode"]!="mock" and disc.get("mode") == "model":
                     reopened = legacy_unbound_rows(spec,disc.get("topics"))
                     if reopened and self._open_issue_questions(row,spec,reopened=reopened):
                         return
-                require_ready_decisions(spec)
+                if row.get("execution_policy")!="outcome-v1":
+                    require_ready_decisions(spec)
                 if self._gate(row, "spec"):
                     return
                 event("规格已整理，主理人发布确认版")
@@ -1240,7 +1249,8 @@ class StewardPipeline:
                     forward("confirm", plan_checkpoint=None,
                             accepted=[gate for gate in row["accepted"] if gate != "plan"])
                     return
-                require_ready_decisions(spec)
+                if row.get("execution_policy")!="outcome-v1":
+                    require_ready_decisions(spec)
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
                 interface = (row.get("spec_return") or {}).get("interface")
                 outcome = row.get("execution_policy")=="outcome-v1"

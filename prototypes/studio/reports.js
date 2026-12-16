@@ -203,7 +203,7 @@ F.iterate=data=>startIteration(data.text,s.iteration,S.fallbackPolicy(data));
 const config=(action='list',fields={},signal)=>request('/workspace/cli-config',{action,...fields},signal);
 function checks(cap){
   const status=(v,desc)=>v===true?badge('done','通过'):v===false?badge('failed','未通过'):badge('waiting',desc);
-  return `<div class="caplist">${[['login','会话登录','user'],['read','读取项目','document'],['write','写入文件','edit'],['terminal','终端执行','terminal'],['browser','浏览器实测','monitor']].map(([v,name,sym])=>`<div class="between">
+  return `<div class="caplist">${[['login','会话登录','user'],['read','读取项目','document'],['write','写入文件','edit'],['terminal','终端执行','terminal'],['browser','浏览器实测','monitor'],...(cap?.isolation!=null?[['isolation','相邻目录隔离','shield']]:[])].map(([v,name,sym])=>`<div class="between">
      <span class="row">${i(sym,17)}${name}</span>${status(cap?.[v],'未测试')}</div>`).join('')}</div>
     ${cap?.terminal!=null?`<div class="hint">命令　${e(cap.terminal_by||'工作台代执行')}${cap.browser!=null?`<br>浏览器　${e(cap.browser_by||'工作台代执行')}`:''}</div>`:''}
     ${cap?.browser_error||cap?.error?`<div class="warningbox"><pre>${e(cap.error||cap.browser_error)}</pre></div>`:''}`;

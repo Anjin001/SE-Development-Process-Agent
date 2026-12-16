@@ -22,6 +22,51 @@ class ProjectTools(unittest.TestCase):
         req = {"id": 3, "method": "tools/call", "params": {"name": name, "arguments": args}}
         return respond(req, self.project, self.folder, 0)["result"]
 
+    @unittest.skipUnless(os.name == "nt", "Windows restricted process")
+    def test_commands_and_their_children_cannot_open_a_sibling_project(self):
+        sibling = self.folder / "other"
+        sibling.mkdir()
+        marker = sibling / "private.txt"
+        marker.write_text("private", encoding="utf8")
+        code = """from pathlib import Path
+import os,sys,subprocess,sqlite3
+outside=Path(__file__).resolve().parent.parent/"other"/"private.txt"
+for mode in ("r","a"):
+    try:
+        with outside.open(mode): pass
+    except PermissionError:
+        continue
+    raise RuntimeError("unexpected access")
+assert sqlite3.connect("own.db").execute("select 42").fetchone()[0]==42
+if len(sys.argv)==1:
+    Path("local.txt").write_text("works")
+    subprocess.run([sys.executable,"worker.py","child"],check=True)
+print("completed", len(sys.argv))
+"""
+        (self.project / "worker.py").write_text(code, encoding="utf8")
+        result = self.ask("project_command", argv=["python", "worker.py"])
+        self.assertFalse(result["isError"], result)
+        text = json.loads(result["content"][0]["text"])["detail"]
+        self.assertIn("completed 1", text)
+        self.assertIn("completed 2", text)
+        self.assertEqual((self.project / "local.txt").read_text(), "works")
+        self.assertEqual(marker.read_text("utf8"), "private")
+
+    @unittest.skipUnless(os.name == "nt", "Windows restricted process")
+    def test_private_process_does_not_outlive_its_parent(self):
+        import time
+
+        (self.project / "fork.py").write_text(
+            "import subprocess,sys\nsubprocess.Popen([sys.executable,'timer.py'])\n"
+        )
+        (self.project / "timer.py").write_text(
+            "import time,pathlib\ntime.sleep(1.2)\npathlib.Path('late').touch()\n"
+        )
+        result = self.ask("project_command", argv=["python", "fork.py"])
+        self.assertFalse(result["isError"], result)
+        time.sleep(1.4)
+        self.assertFalse((self.project / "late").exists())
+
     def test_stdio_is_scoped_to_a_single_invocation(self):
         cli = CodeBuddy(self.folder / "cli.db", executable="buddycn.cmd")
         (self.project / "main.py").write_text("print(7*9)")

@@ -112,6 +112,34 @@ def probe(cli, *, refresh=False, browser=True, progress=lambda *_: None):
                 result["terminal"] = check["status"] == "passed"
                 if not result["terminal"]:
                     raise Blocked("capability", check["detail"])
+                if sys.platform == "win32":
+                    progress("在两个临时目录中核对项目命令的读写边界")
+                    neighbor = Path(temp) / "neighbor"
+                    neighbor.mkdir()
+                    marker = neighbor / "marker"
+                    marker.write_text("outside", encoding="utf8")
+                    (root / "boundary.py").write_text(
+                        "from pathlib import Path\n"
+                        "p=Path.cwd().parent/'neighbor'/'marker'\n"
+                        "for mode in ('r','a'):\n"
+                        "    try: p.open(mode).close()\n"
+                        "    except PermissionError: continue\n"
+                        "    raise RuntimeError('unexpected access')\n"
+                        "print('isolated')\n",
+                        encoding="utf8",
+                    )
+                    audit = run_check(
+                        root,
+                        {"argv": ["python", "boundary.py"], "expect": "isolated"},
+                        Path(temp) / "boundary",
+                    )
+                    result["isolation"] = (
+                        audit["status"] == "passed" and marker.read_text("utf8") == "outside"
+                    )
+                    if not result["isolation"]:
+                        raise Blocked(
+                            "isolation", "项目命令没有通过相邻目录隔离检查。请在专用的本地用户目录中运行。"
+                        )
                 result["ready"] = True
                 if browser:
                     progress("用本机浏览器访问一次性测试页面并核对随机内容")

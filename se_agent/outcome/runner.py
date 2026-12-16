@@ -1,7 +1,7 @@
 """Project-local tool adapter shared by self-checks, workers and manual follow-up.
 
-Native execution is for trusted projects, with argument arrays and a clean environment.
-An isolated Git checkout is not an OS sandbox for untrusted programs.
+Run trusted projects with argument arrays, a clean environment and a Windows restricted
+child for tool commands. Public resources and the network remain available to the child.
 """
 
 import os
@@ -66,6 +66,10 @@ def clean_env(root):
         NPM_CONFIG_PREFIX=str(local / "npm"),
         CI="true",
     )
+    if os.name == "nt":
+        # The module resolver should follow our checked project paths, without
+        # enumerating private parent folders to resolve directory links.
+        env["NODE_OPTIONS"] = "--preserve-symlinks --preserve-symlinks-main"
     return env
 
 
@@ -81,8 +85,10 @@ def command(root, argv):
             or any(part.lower() in (".git", ".ssh", ".env") for part in path.replace("\\", "/").split("/"))
         ):
             raise Blocked("isolation", "命令参数只能使用项目内路径")
-    if name in ("python", "python3"):
+    if name in ("python", "python3", "pip", "pip3"):
         exe = sys.executable
+        if name in ("pip", "pip3"):
+            args = ["-m", "pip", *args]
     elif "/" in name or "\\" in name:
         exe = str(project_path(root, name.replace("\\", "/").removeprefix("./"), allow_cache=True))
     else:
@@ -133,8 +139,17 @@ def stop_child(proc):
 
 @contextmanager
 def process(root, argv, env, output):
+    args = command(root, argv)
+    if os.name == "nt":
+        package = Path(__file__).resolve().with_name("windows_child.py")
+        base = Path(env["HOME"]).parent
+        if Path(args[0]).suffix.lower() in (".cmd", ".bat"):
+            # command() validates batch metacharacters before selecting cmd.
+            system = Path(os.environ["SYSTEMROOT"]) / "System32" / "cmd.exe"
+            args = [str(system), "/d", "/c", *args]
+        args = [sys.executable, "-I", "-S", "-B", str(package), str(base), *args]
     proc = subprocess.Popen(
-        command(root, argv),
+        args,
         cwd=root,
         env=env,
         stdin=subprocess.DEVNULL,
@@ -354,6 +369,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
         path=spec.get("path") or ".",
         command=redact(argv),
         platform=sys.platform,
+        execution="windows-restricted" if os.name == "nt" else "native",
         spec=redact(spec),
         status="failed",
         exit_code=None,

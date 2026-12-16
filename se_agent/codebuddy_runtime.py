@@ -334,7 +334,13 @@ class CodeBuddy:
 
     def _send_prompt(self, stream, prompt):
         stream.write(json.dumps({"type":"user","message":{"role":"user","content":prompt}}, ensure_ascii=False)+"\n")
-        stream.flush()
+        # The CodeBuddy CN desktop launcher buffers all non-TTY input for
+        # --print before it starts its agent. Standalone CodeBuddy instead
+        # needs the pipe left open for control_request replies.
+        if self.executable.stem.lower() == "buddycn":
+            stream.close()
+        else:
+            stream.flush()
 
     def _execute(self, workdir, prompt, on_event, *, mode, session, permissions):
         command, executable = self._arguments(mode=mode, session=session, permissions=permissions)
@@ -387,6 +393,9 @@ class CodeBuddy:
                             if request_id in answered:
                                 raise AgentError("CodeBuddy repeated a control request ID.")
                             if process.stdin.closed:
+                                if final is None:
+                                    on_event("cli", event)
+                                    raise AgentError("CodeBuddy 桌面版单次调用无法交互授权。请使用工作台代执行项目命令。")
                                 raise AgentError("CodeBuddy requested permission after the result.")
                             process.stdin.write(json.dumps(response) + "\n")
                             process.stdin.flush()

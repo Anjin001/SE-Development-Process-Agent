@@ -68,6 +68,30 @@ class CodeBuddyRuntimeTest(TestCase):
             return self.runtime._execute(workdir, "test", lambda *e: events.append(e),
                                          mode="craft", session=None, permissions=())
 
+    def test_desktop_print_launch_reads_through_eof_before_it_can_answer(self):
+        self.runtime.executable = Path("buddycn.CMD")
+        with patch("se_agent.codebuddy_runtime.CLI_TIMEOUT_SECONDS", 4):
+            answer = self._wire_cli("""
+import json, sys
+packet = json.loads(sys.stdin.read())
+assert packet == {"type":"user", "message":{"role":"user", "content":"test"}}
+print(json.dumps(dict(type="result", result="read to EOF")), flush=True)
+""", [])
+        self.assertEqual(answer, ("read to EOF", None))
+
+    def test_desktop_print_permissions_fail_without_granting_access(self):
+        from se_agent.agent_client import AgentError
+        self.runtime.executable = Path("buddycn.cmd")
+        events = []
+        with patch("se_agent.codebuddy_runtime.CLI_TIMEOUT_SECONDS", 4):
+            with self.assertRaisesRegex(AgentError, "无法交互授权"):
+                self._wire_cli("""
+import sys
+sys.stdin.read()
+print('{"type":"control_request","request_id":"x","request":{"subtype":"can_use_tool"}}', flush=True)
+""", events)
+        self.assertEqual(events[0][1]["request_id"], "x")
+
     def test_stream_answers_permissions_before_result_and_closes_afterward(self):
         events = []
         answer = self._wire_cli("""

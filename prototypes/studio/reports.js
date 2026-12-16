@@ -145,20 +145,34 @@ function releaseRow(r,idx,all){
   const file=(name,title,cls='')=>`<a href="${e(releaseURL(r,name))}" download class="btn ${cls}" title="${e(name)}">${i('download',15)} ${e(title)}</a>`;
   const source=r.source_archive,proof=Object.entries(r.products||{});
   const names=r.release_files||r.files||[];
+  const meta=r.result_meta||{};
+  const products=proof.filter(([key])=>meta[key]?.kind==='product');
+  const evidence=proof.filter(([key])=>meta[key]?.kind!=='product');
+  const bundle=names.includes(r.product_archive)?r.product_archive:null;
+  const delivery=bundle||products.length===1&&products[0][0];
+  const attachment=([key,name],order)=>{
+    const item=meta[key];
+    const n=item?.check?'检查 '+item.check:'附件 '+(order+1);
+    return file(key,n+' · '+name,'small');
+  };
   const hash=r.git_commit||'';
   const sum=`<b>第 ${version?.phase||all.length-idx} 轮</b> <span class="assetmeta">${e(r.run_id)}</span>`;
   return `<article class="versionitem ${current?'current':''}"><div class="versiondot">${i(current?'ok':'branch',17)}</div>
     <div class="card versionbox">
       <div class="between wrap"><div class="row wrap">${sum}${current?badge('completed','当前查看'):''}
         <small>${parent?'从 '+e(parent.run_id)+' 迭代':r.parent_release?'上版 '+e(r.parent_release):'起始版本'}</small></div>
-        <div class="row wrap">${source&&names.includes(source)?file(source,'下载源码','small primary'):''}
+        <div class="row wrap">${delivery?file(delivery,bundle?'下载成品包':'下载成品','small primary'):''}
+        ${source&&names.includes(source)?file(source,'下载源码',delivery?'small':'small primary'):''}
         ${canIterate()?b('iterate','branch','基于此版迭代','small',`data-release="${e(r.release_id)}"`):''}
         ${version?.id&&version.id!==s.jobId?link(projectRoute(version.id),'查看该轮','next','btn small'):''}</div></div>
-      <h3>${e(version?.title||s.title)}</h3>
+      <h3>${e(s.title)}${version?.phase>1&&version.title?`<small>${e(version.title)}</small>`:''}</h3>
       <div class="row wrap versionline"><code title="${e(hash)}">${e(hash.slice(0,10))}</code><span>规格 v${e(r.spec_ref?.version||1)}</span><span>编排 v${e(r.plan_ref?.version||1)}</span>
         <span>变更 ${num(r.changed_paths?.length||0)} 个文件</span></div>
-      ${proof.length?`<div class="stack"><h4>实测产物</h4><div class="row wrap">${proof.map(([k,name])=>file(k,name,'small')).join('')}</div></div>`:''}
-      <div class="row wrap">${names.filter(k=>!r.products?.[k]&&source!==k).map(k=>file(k,descriptions[k]||(/^release-/.test(k)?'交付清单':k),'small')).join('')}</div>
+      ${products.length?`<section class="deliveryset"><h4>交付成品 <small>${num(products.length)} 个文件</small></h4>
+        <div class="row wrap">${products.map(([k,name])=>file(k,name,'small')).join('')}</div></section>`:''}
+      ${evidence.length?`<details class="evidenceset"><summary>实测附件 · ${num(evidence.length)} 份</summary>
+        <div class="row wrap">${evidence.map(attachment).join('')}</div></details>`:''}
+      <div class="row wrap">${names.filter(k=>!r.products?.[k]&&source!==k&&k!==bundle).map(k=>file(k,descriptions[k]||(/^release-/.test(k)?'交付清单':k),'small')).join('')}</div>
       <div class="releasepath"><div class="row"><small>已保存到本机</small>${ib('copy','copy','复制交付目录',`data-for="rpath${idx}"`)}
        ${window.chrome?.webview?b('openRelease','folder','打开目录','small quiet',`data-id="${e(r.release_id)}"`):''}</div>
        <code id="rpath${idx}">${e(r.release_directory||r.directory)}</code></div>
@@ -172,6 +186,11 @@ V.versions=async signal=>{
   if(!r&&s.job.project_id&&related.some(v=>v.run))r=await S.outcome('overview',{run:related.find(v=>v.run).run},signal);
   if(signal?.aborted||s.jobId!==job||s.page!=='versions')return;
   const entries=(r?.releases||[]).slice().sort((x,y)=>y.run_id.localeCompare(x.run_id,undefined,{numeric:true}));
+  if(entries.some(r=>r.products&&!r.result_meta)){
+    const info=await get('result_info',{},signal).catch(()=>({}));
+    if(signal?.aborted||s.jobId!==job)return;
+    for(const release of entries)release.result_meta??=info[release.release_id]||{};
+  }
   s.releases=entries;
   $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>版本与迭代</h1>
     <p>${entries.length?'从任一已交付版本继续，保留父版本的需求、代码和验收记录。':'每次完成验收，都会在这里生成独立的交付版本。'}</p></div>

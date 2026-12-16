@@ -186,3 +186,8 @@
 #fileChanged{color:var(--blue);background:var(--wash)}
 #assetJump{flex-shrink:0}
 .caplist .healthitem .between{padding:0;border:0}.healthitem{display:grid;gap:6px;overflow-wrap:anywhere;border-bottom:1px solid var(--line);padding:0 0 10px}.healthitem:last-child{border:0;padding:0}.healthitem small{white-space:pre-wrap;line-height:1.6}
+
+.versionbox h3 small{display:block;margin-top:4px;font-weight:400}
+.deliveryset{display:grid;gap:9px;border:1px solid #d8e7fc;border-radius:11px;background:#f5f9ff;padding:13px 15px}
+.deliveryset small{font-weight:400;margin-left:7px}
+.evidenceset>.row{padding-top:11px}

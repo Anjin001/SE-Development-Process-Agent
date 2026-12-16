@@ -1,10 +1,12 @@
 """Prepare → archive → compare-and-set ref → receipt. Each step can be replayed."""
 
 import json
+import posixpath
 import re
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copyfileobj
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from ..contracts import InvalidState
 from .branches import git, names
@@ -57,12 +59,87 @@ def _publish_ref(repo, branch, tip):
     git(repo, "update-ref", ref, tip, "0" * len(tip))
 
 
+def _result_meta(check, item, index):
+    name = item["name"]
+    if name in (check.get("spec") or {}).get("produces", []):
+        kind = "product"
+    elif name in (check.get("downloads") or []):
+        kind = "download"
+    else:
+        kind = "evidence"
+    return dict(kind=kind, check=index, size=item.get("size"), sha256=item["sha256"])
+
+
+def result_info(store, receipt):
+    """Recover the roles of historical attachments without rewriting an old release."""
+    if "result_meta" in receipt:
+        return receipt["result_meta"]
+    labels = receipt.get("products") or {}
+    if not labels or not receipt.get("verification_attempt"):
+        return {}
+    attempt = store.db.execute(
+        "SELECT data FROM outcome_attempts WHERE run=? AND attempt=?",
+        (receipt["run_id"], receipt["verification_attempt"]),
+    ).fetchone()
+    if not attempt:
+        return {}
+    meta = {}
+    for index, check in enumerate(json.loads(attempt[0]).get("verified_checks") or [], 1):
+        for item in check.get("files") or []:
+            for target, name in labels.items():
+                if (
+                    target.startswith(f"result-{index}-")
+                    and name == item["name"]
+                    and receipt.get("hashes", {}).get(target) == item["sha256"]
+                ):
+                    meta[target] = _result_meta(check, item, index)
+    return meta
+
+
+def _bundle_entries(labels, meta):
+    """Keep relative links intact. Don't mix tool attachments or overwrite conflicting outputs."""
+    chosen = {}
+    for target, name in labels.items():
+        if meta[target]["kind"] != "product":
+            continue
+        key = name.casefold()
+        if key in chosen:
+            prior = chosen[key]
+            if name != labels[prior] or meta[prior]["sha256"] != meta[target]["sha256"]:
+                return {}
+        chosen[key] = target
+    if len(chosen) < 2:
+        return {}
+    if any(parent in chosen for path in chosen for parent in _parents(path)):
+        return {}
+    shared = posixpath.commonpath([labels[key] for key in chosen.values()])
+    return {key: posixpath.relpath(labels[key], shared or ".") for key in chosen.values()}
+
+
+def _parents(path):
+    while path and "/" in path:
+        path = path.rsplit("/", 1)[0]
+        yield path
+
+
+def _zip_products(folder, entries):
+    # Stable metadata makes an interrupted archive reproducible on the next start.
+    with ZipFile(folder / "deliverables.zip", "x") as archive:
+        for target, member in sorted(entries.items()):
+            item = ZipInfo(member)
+            item.create_system = 3
+            item.compress_type = ZIP_DEFLATED
+            item.external_attr = 0o100644 << 16
+            with (folder / target).open("rb") as source, archive.open(item, "w") as out:
+                copyfileobj(source, out)
+
+
 def _evidence_files(store, proof, parent):
     checkpoint = store.board.get(proof["attempt_id"])
     workspace = Path(checkpoint["workspace"])
     if workspace.parent.parent != Path(parent) / ".se_agent_worktrees" or workspace.resolve() != workspace:
         raise InvalidState("验证工作区与仓库不匹配")
-    result, labels = {}, {}
+    result, labels, meta = {}, {}, {}
     for index, c in enumerate(checkpoint["verified_checks"], 1):
         for item in c["files"]:
             name = item["name"]
@@ -79,7 +156,8 @@ def _evidence_files(store, proof, parent):
             target = f"result-{index}-{len(result) + 1}-{short}"
             result[target] = source
             labels[target] = name
-    return result, labels
+            meta[target] = _result_meta(c, item, index)
+    return result, labels, meta
 
 
 def publish(service, project, settings, *, rebuild=False):
@@ -160,14 +238,20 @@ def publish(service, project, settings, *, rebuild=False):
     if receipt and folder.is_dir():
         verify(folder, receipt["hashes"])
     else:
-        products, labels = _evidence_files(store, proof, repo)
+        products, labels, meta = _evidence_files(store, proof, repo)
+        # Honour pre-upgrade publication intents byte-for-byte.
+        modern = not receipt or "result_meta" in receipt
+        entries = _bundle_entries(labels, meta) if modern else {}
+        details = {"result_meta": meta} if modern else {}
+        if entries:
+            details.update(product_archive="deliverables.zip", bundle_entries=entries)
         files = {
             "requirement.md": settings["goal"],
             "specification.md": spec["markdown"],
             "task.md": project["planning"]["task_markdown"],
             "workflow.json": dump(plan),
             "release-" + release_id + ".json": json.dumps(
-                {**manifest, "products": labels}, ensure_ascii=False, indent=2
+                {**manifest, "products": labels, **details}, ensure_ascii=False, indent=2
             ),
         }
         if settings.get("documents"):
@@ -183,6 +267,10 @@ def publish(service, project, settings, *, rebuild=False):
                 (staging / name).write_text(redact(text), "utf8")
             for name, source in products.items():
                 copyfile(source, staging / name)
+                if file_sha256(staging / name) != meta[name]["sha256"]:
+                    raise InvalidState("归档过程中实测产物发生变化，请重新验证：" + labels[name])
+            if entries:
+                _zip_products(staging, entries)
             git(repo, "archive", "--format=zip", "-o", str(staging / "source.zip"), tip)
             hashes = {f.name: file_sha256(f) for f in staging.iterdir()}
             receipt = dict(
@@ -205,6 +293,7 @@ def publish(service, project, settings, *, rebuild=False):
                 hashes=hashes,
                 products=labels,
                 verification_attempt=proof["attempt_id"],
+                **details,
             )
             if intent and json.loads(intent["payload"])["hashes"] != hashes:
                 raise InvalidState("恢复发布时发现内容变化，保留原始记录。")

@@ -352,6 +352,15 @@ def read(server, q):
     if view in ("usage", "meter"):
         report = usage.report(store, server.usage_index, key)
         return report["providers"] if view == "meter" else report
+    if view == "result_info":
+        from ..outcome.delivery import result_info
+
+        with store._lock:
+            return {
+                item["release_id"]: result_info(store, item)
+                for item in pipeline.workspace.delivery.releases(row["project_id"])
+                if item.get("products") and "result_meta" not in item
+            }
     if view == "workflow":
         return redact(workflow(pipeline, key))
     if view == "transcript":

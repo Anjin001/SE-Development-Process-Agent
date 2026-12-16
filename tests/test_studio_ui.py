@@ -147,6 +147,10 @@ class StudioUI(unittest.TestCase):
             self.tap("exportUsage")
         self.assertIn("离线账单用例", usage.value.path().read_text("utf-8-sig"))
         p.locator('a[href$="/versions"]').first.click()
+        with p.expect_download() as product:
+            p.get_by_role("link", name="下载成品", exact=True).click()
+        self.assertEqual(product.value.suggested_filename, "sample.txt")
+        self.assertEqual(product.value.path().read_text(), "booked")
         with p.expect_download() as source:
             p.get_by_role("link", name="下载源码").click()
         with ZipFile(source.value.path()) as archive:
@@ -271,6 +275,7 @@ class StudioUI(unittest.TestCase):
         row.locator('[data-action="assetFile"][data-path="partial.py"]').click()
         p.locator("#filecontent").filter(has_text="first").wait_for()
         self.tap("close")
+
         def old_activity(route):
             response = route.fetch()
             data = response.json()

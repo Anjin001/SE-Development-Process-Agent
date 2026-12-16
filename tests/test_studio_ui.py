@@ -24,6 +24,16 @@ class StudioUI(unittest.TestCase):
     def tap(self, name):
         self.page.locator('[data-action="' + name + '"]:visible').first.click()
 
+    def test_local_check_from_settings_shows_runtime_results(self):
+        self.visit("settings")
+        self.tap("localCheck")
+        p = self.page
+        p.locator("#runtimeHealth .healthitem").first.wait_for(timeout=30000)
+        text = p.locator("#runtimeHealth").inner_text()
+        for item in ("版本管理", "终端与数据读写", "本地服务与浏览器", "Node.js"):
+            self.assertIn(item, text)
+        self.assertTrue(p.locator('[data-action="localCheck"]').is_enabled())
+
     def test_live_document_is_a_preview_until_the_reply_is_saved(self):
         w = docs.StudioFlow.studio_wire(self.fixture)
         self.fixture.server.usage_index = UsageIndex({"codebuddy": self.fixture.home / "offline.sqlite3"})

@@ -173,6 +173,7 @@ namespace SeAgent
                 var psi=new ProcessStartInfo(python,"-I -B -u "+Quote(launch)+" --profile "+Quote(Program.Profile));
                 if (Program.SelectedDatabase != null) psi.Arguments+=" --db "+Quote(Program.SelectedDatabase);
                 if (Program.Protect) psi.Arguments+=" --protect";
+                if (Program.Verify) psi.Arguments+=" --verify-runtime";
                 psi.CreateNoWindow=true;psi.UseShellExecute=false;psi.WorkingDirectory=Program.Profile;
                 psi.WindowStyle=ProcessWindowStyle.Hidden;
                 psi.RedirectStandardInput=true;psi.RedirectStandardOutput=true;psi.RedirectStandardError=true;

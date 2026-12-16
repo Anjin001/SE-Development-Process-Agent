@@ -169,6 +169,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", required=True)
     parser.add_argument("--db")
+    parser.add_argument("--verify-runtime", action="store_true")
     parser.add_argument("--protect", action="store_true")
     args = parser.parse_args()
     os.environ.setdefault("SE_AGENT_BROWSER", "msedge")
@@ -177,6 +178,17 @@ def main():
     control = take_control_pipe()
     ticket = control.readline().decode("ascii").strip()
     with desktop_server(args.profile, ticket, db=args.db, protect=args.protect) as server:
+        if args.verify_runtime:
+            import json
+
+            from .studio.doctor import local_check
+
+            report = local_check()
+            (Path(args.profile) / "runtime-check.json").write_text(
+                json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8"
+            )
+            if not report["ready"]:
+                raise RuntimeError("本机运行环境检查未通过，请查看 runtime-check.json。")
 
         def watch():
             # A normal exit sends a single stop line. Losing the parent pipe

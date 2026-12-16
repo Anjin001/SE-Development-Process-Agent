@@ -365,6 +365,10 @@ def write(server, body):
     action = body.get("action")
     if action == "rates":
         return usage.rates(store, body)
+    if action == "local_check":
+        from .doctor import local_check
+
+        return local_check()
     key = body.get("job")
     with store._lock:
         row = pipeline._read(key)

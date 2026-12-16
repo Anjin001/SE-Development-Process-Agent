@@ -234,6 +234,9 @@ V.settings=async signal=>{
     <div class="hint">在临时项目读写随机内容，检查命令和浏览器的实际结果。支持项目工具的执行器会同时检查能否在对话中直接操作。</div>
     ${available?b('fullProbe','shield','执行完整自检','primary'):''}
     <div id="probeStatus" aria-live="polite"></div></div>
+    <div class="card pref"><div class="between wrap"><h3>本机环境</h3>${b('localCheck','pulse','检查本机环境','small')}</div>
+      <p class="hint">使用临时项目验证 Git、终端、数据库和浏览器，不调用模型。可选工具按项目需要安装。</p>
+      <div id="runtimeHealth" aria-live="polite">${s.runtimeHealth?runtimeCard(s.runtimeHealth):''}</div></div>
     <div class="card pref"><h3>项目权限</h3><p>各节点在独立分支中操作完整项目。接管后可修改文件、执行命令和交还复验。</p><p>在新项目的协作设置中，可按项目授权 CodeBuddy 积分耗尽后由指定的 Codex 模型继续。</p></div>
     </div></div></div>`;
 };
@@ -246,6 +249,18 @@ A.prefer=async el=>{
 A.connectTest=async el=>{
   await config('probe',{key:el.dataset.key,path:el.form.elements.path.value.trim()});
   toast('已收到测试回复。');
+};
+function runtimeCard(report){
+  return `<div class="caplist">${report.items.map(r=>`<div class="healthitem"><div class="between"><strong>${e(r.label)}</strong>${r.ok?badge('done','通过'):r.optional?badge('waiting','可选'):badge('failed','未通过')}</div><small>${e(r.detail)}</small></div>`).join('')}</div>`;
+}
+A.localCheck=async()=>{
+  const box=$('#runtimeHealth');
+  if(!box)return;
+  box.innerHTML=`<p class="row"><span class="spin"></span> 正在用临时项目实测…</p>`;
+  try{
+    s.runtimeHealth=await post('local_check');
+    if(box.isConnected)box.innerHTML=runtimeCard(s.runtimeHealth);
+  }catch(err){box.textContent=err.message;}
 };
 A.fullProbe=async()=>{
   const status=$('#probeStatus');

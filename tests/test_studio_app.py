@@ -1,6 +1,7 @@
 """The desktop listener accepts only its host's requests and keeps data out of the package."""
 
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -97,6 +98,18 @@ class DesktopHost(unittest.TestCase):
                 self.fail("not a workbench")
             self.assertEqual(before, db.read_bytes())
             self.assertFalse((root / "copy" / "Backups").exists())
+
+    @unittest.skipUnless(os.environ.get("SE_AGENT_CLI_UI_TEST"), "local browser")
+    def test_local_runtime_check_never_starts_an_agent(self):
+        from unittest.mock import patch
+
+        from se_agent.studio.doctor import local_check
+
+        with patch("se_agent.codebuddy_runtime.CodeBuddy.run", side_effect=AssertionError("Unexpected CLI")):
+            state = local_check()
+        self.assertTrue(state["ready"], state)
+        self.assertEqual(len(state["items"]), 5 if os.name == "nt" else 4)
+        self.assertTrue(state["items"][-1]["optional"])
 
     def test_unknown_session_does_not_initialize_profile(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -162,6 +162,30 @@ class StudioUI(unittest.TestCase):
         second = p.url.partition("#w/")[2].split("/")[0]
         self.assertNotEqual(key, second)
         self.assertEqual("spec", self.fixture.wait(second, "gate")["gate"])
+
+        def new_feature(tid, root, context):
+            if tid == "T1":
+                (root / "本次改动.py").write_text("owner_may_cancel=True\n", "utf8")
+
+        self.team.fail = new_feature
+        self.visit("w/" + second + "/versions")
+        p.locator(".revisionchip").nth(1).wait_for()
+        self.assertIn("继承第 1 轮", p.locator(".revisionchip").nth(1).get_attribute("title"))
+        self.visit("w/" + second + "/proposal")
+        self.tap("confirm")
+        self.fixture.wait(second, "completed")
+        p.set_viewport_size({"width": 986, "height": 616})
+        self.visit("w/" + second + "/versions")
+        p.locator(".revisionchip").first.click()
+        p.wait_for_selector("#published-1:focus")
+        self.tap("compare")
+        p.locator(".compareList button").filter(has_text="本次改动.py").first.click()
+        p.locator(".patchline.added").filter(has_text="owner_may_cancel").wait_for()
+        p.locator("#cmpSwap").click()
+        p.locator(".compareList button").filter(has_text="本次改动.py").first.click()
+        p.locator(".patchline.removed").filter(has_text="owner_may_cancel").wait_for()
+        self.assertTrue(p.locator(".comparebox").evaluate("v=>v.clientWidth>=v.scrollWidth-1"))
+        p.keyboard.press("Escape")
         self.visit("projects")
         p.get_by_text("我的预约平台", exact=True).first.wait_for()
         self.assertFalse(self.errors)

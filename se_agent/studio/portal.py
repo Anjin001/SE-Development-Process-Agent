@@ -72,6 +72,7 @@ def library(pipeline):
                             phase=j["phase"],
                             status=j["status"],
                             run=j["run_id"],
+                            parent_release=j.get("revision_parent_release"),
                             created=j["created"],
                         )
                         for j in group
@@ -352,6 +353,10 @@ def read(server, q):
     if view in ("usage", "meter"):
         report = usage.report(store, server.usage_index, key)
         return report["providers"] if view == "meter" else report
+    if view == "compare":
+        from .comparison import compare
+
+        return compare(pipeline, row["project_id"], q)
     if view == "result_info":
         from ..outcome.delivery import result_info
 

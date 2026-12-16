@@ -191,3 +191,47 @@
 .deliveryset{display:grid;gap:9px;border:1px solid #d8e7fc;border-radius:11px;background:#f5f9ff;padding:13px 15px}
 .deliveryset small{font-weight:400;margin-left:7px}
 .evidenceset>.row{padding-top:11px}
+
+/* Published ancestry stays compact, even when a release has several descendants. */
+.lineage{margin-bottom:24px;overflow:hidden;padding:18px 22px 11px}
+.lineage h3{font-size:15px}.lineagescroll{overflow:auto;max-height:250px;margin:8px -6px 0;padding:7px}
+.lineagetrack{position:relative}.lineagetrack svg{position:absolute;inset:0;fill:none;stroke:#8baddf;stroke-width:1.6;stroke-linejoin:round}
+.revisionchip{position:absolute;height:64px;width:164px;display:grid;text-align:left;align-content:center;border-radius:10px;border:1px solid var(--border);background:white;padding:8px 12px;gap:3px;color:var(--ink)}
+.revisionchip span,.revisionchip small{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.revisionchip small{justify-content:flex-start;font:12px/1.5 var(--mono);color:var(--muted)}
+.lineagetrack .revisionchip svg{position:static;stroke:currentColor}
+.revisionchip em{font-size:12px;font-style:normal;color:var(--blue)}
+.revisionchip em.done{color:var(--green)}
+.revisionchip.selected,.revisionchip:hover{background:var(--pale);border-color:#6a9eff;box-shadow:0 0 0 3px #1464ef0c}
+.versionitem:focus{outline:0}.versionitem{scroll-margin-top:20px}
+.versionitem:focus .versionbox{box-shadow:0 0 0 2px #94beff}
+#panel.comparepanel{width:min(1190px,96vw);height:min(90vh,880px);max-height:95vh}
+.comparepanel .diahead{padding-block:14px}
+.comparebox{min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr);flex:1}
+.comparisonControls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:14px 22px}
+.comparisonControls label{display:flex;align-items:center;gap:9px;white-space:nowrap}
+.comparisonControls select{font-size:13px;padding-block:7px;min-height:35px;width:auto}
+#cmpSwap{font:20px/1 var(--mono)}
+#cmpStats{margin-left:auto}
+.comparisonBody{display:grid;grid-template-columns:minmax(0,29%) minmax(0,1fr);min-height:0}
+.comparisonBody:not(:has(aside)){display:block;color:var(--muted);padding:26px 22px}
+.comparisonBody aside{display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;background:var(--soft);border-right:1px solid var(--line);padding:15px 12px;gap:8px}
+.comparisonBody aside input{background:white;min-width:0;width:100%}
+.compareList{overflow:auto;min-height:0}
+.compareList button{display:flex;width:100%;text-align:left;padding:10px 8px;gap:8px;align-items:flex-start;overflow-wrap:anywhere;font-size:13px;line-height:1.6;color:var(--text);border-radius:8px}
+.compareList button:hover,.compareList button[aria-current]{background:var(--wash);color:var(--strong)}
+.compareList button[aria-current]{box-shadow:inset 0 0 0 1px #d2e2fd}
+.chg{display:inline-block;white-space:nowrap;border-radius:5px;padding:2px 6px;font-size:12px;line-height:1.45;font-weight:500}
+.chg.added{background:#dcf7ed;color:#05715b}.chg.changed{background:#e3eeff;color:#1656ae}.chg.removed{background:#ffebe7;color:#a73b32}
+.patch{overflow:auto;overflow-wrap:anywhere}
+.patch>header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line);padding:13px 18px;position:sticky;top:0;background:white;color:var(--ink)}
+.patch>header small{flex-shrink:0}
+.patch pre{margin:0;padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;font:13px/1.7 var(--mono)}
+.patchline{display:block;padding:0 14px;min-height:1.7em}
+.patchline.added{color:#07644f;background:#e4f9ef}
+.patchline.removed{color:#8a2c25;background:#ffebe7}
+.patchline.context{color:#295da5;background:#eaf3ff}
+.comparisonNote{padding:10px 18px;color:var(--muted);background:var(--soft);font-size:13px}
+@media(max-width:930px){.comparisonControls{padding:9px 14px;gap:6px}#cmpStats{margin-left:0}.comparisonBody{grid-template-columns:minmax(195px,29%) minmax(0,1fr)}.comparepanel .diahead small{display:none}}
+@media(max-width:620px){.comparisonBody{grid-template-columns:minmax(0,1fr);grid-template-rows:32% 68%}.comparisonBody aside{padding:6px 12px}.comparisonControls{gap:4px}.comparisonControls select{max-width:32vw;font-size:12px}.lineage{padding-inline:14px}}
+.lineage+.versiontree .versionitem:not(:last-child):after{display:none}

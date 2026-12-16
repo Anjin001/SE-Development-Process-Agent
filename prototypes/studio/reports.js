@@ -150,6 +150,14 @@ function releaseRow(r,idx,all){
   const evidence=proof.filter(([key])=>meta[key]?.kind!=='product');
   const bundle=names.includes(r.product_archive)?r.product_archive:null;
   const delivery=bundle||products.length===1&&products[0][0];
+  const ambiguous=new Set(),counts=new Map();
+  products.forEach(([,name])=>counts.set(name,(counts.get(name)||0)+1));
+  for(const [name,count] of counts)if(count>1)ambiguous.add(name);
+  const product=([k,name])=>{
+    if(!ambiguous.has(name))return file(k,name,'small');
+    const item=meta[k],digest=(item?.sha256||r.hashes?.[k]||'').slice(0,8);
+    return file(k,'检查 '+item?.check+' · '+name+(digest?' · '+digest:''),'small');
+  };
   const attachment=([key,name],order)=>{
     const item=meta[key];
     const n=item?.check?'检查 '+item.check:'附件 '+(order+1);
@@ -157,11 +165,12 @@ function releaseRow(r,idx,all){
   };
   const hash=r.git_commit||'';
   const sum=`<b>第 ${version?.phase||all.length-idx} 轮</b> <span class="assetmeta">${e(r.run_id)}</span>`;
-  return `<article class="versionitem ${current?'current':''}"><div class="versiondot">${i(current?'ok':'branch',17)}</div>
+  return `<article id="published-${idx}" tabindex="-1" class="versionitem ${current?'current':''}"><div class="versiondot">${i(current?'ok':'branch',17)}</div>
     <div class="card versionbox">
       <div class="between wrap"><div class="row wrap">${sum}${current?badge('completed','当前查看'):''}
         <small>${parent?'从 '+e(parent.run_id)+' 迭代':r.parent_release?'上版 '+e(r.parent_release):'起始版本'}</small></div>
         <div class="row wrap">${delivery?file(delivery,bundle?'下载成品包':'下载成品','small primary'):''}
+        ${names.includes('source.zip')&&all.some(other=>other!==r&&other.release_files?.includes('source.zip'))?b('compare','branch','对比版本','small',`data-target="${e(r.release_id)}"`):''}
         ${source&&names.includes(source)?file(source,'下载源码',delivery?'small':'small primary'):''}
         ${canIterate()?b('iterate','branch','基于此版迭代','small',`data-release="${e(r.release_id)}"`):''}
         ${version?.id&&version.id!==s.jobId?link(projectRoute(version.id),'查看该轮','next','btn small'):''}</div></div>
@@ -169,7 +178,8 @@ function releaseRow(r,idx,all){
       <div class="row wrap versionline"><code title="${e(hash)}">${e(hash.slice(0,10))}</code><span>规格 v${e(r.spec_ref?.version||1)}</span><span>编排 v${e(r.plan_ref?.version||1)}</span>
         <span>变更 ${num(r.changed_paths?.length||0)} 个文件</span></div>
       ${products.length?`<section class="deliveryset"><h4>交付成品 <small>${num(products.length)} 个文件</small></h4>
-        <div class="row wrap">${products.map(([k,name])=>file(k,name,'small')).join('')}</div></section>`:''}
+        ${ambiguous.size?'<small>同名成品来自多次检查，文件名后标注了校验值的前 8 位。</small>':''}
+        <div class="row wrap">${products.map(product).join('')}</div></section>`:''}
       ${evidence.length?`<details class="evidenceset"><summary>实测附件 · ${num(evidence.length)} 份</summary>
         <div class="row wrap">${evidence.map(attachment).join('')}</div></details>`:''}
       <div class="row wrap">${names.filter(k=>!r.products?.[k]&&source!==k&&k!==bundle).map(k=>file(k,descriptions[k]||(/^release-/.test(k)?'交付清单':k),'small')).join('')}</div>
@@ -195,10 +205,15 @@ V.versions=async signal=>{
   $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>版本与迭代</h1>
     <p>${entries.length?'从任一已交付版本继续，保留父版本的需求、代码和验收记录。':'每次完成验收，都会在这里生成独立的交付版本。'}</p></div>
    ${entries.length&&canIterate()?b('iterate','branch','发起新一轮','primary'):jobLink('graph','查看编排','graph')}</div>
-   ${related.length>1?`<div class="row wrap previousrounds">${related.map(v=>link(projectRoute(v.id,'versions'),'第 '+v.phase+' 轮 · '+S.statusLabel(v),'branch','btn small '+(v.id===job?'current':''))).join('')}</div>`:''}
+   ${related.length>1?S.lineage(related,entries):''}
    ${!entries.length?`<div class="card">${empty('box','还没有发布版本','运行期间可以查看分支文件、实测记录和当前进度。',jobLink('artifacts','查看开发产物','folder'))}</div>`:
      `<div class="versiontree">${entries.map(releaseRow).join('')}</div>`}
    </div>`;
+  const focus=$('.lineagetrack .selected'),area=$('.lineagescroll');
+  if(focus&&area){
+    area.scrollLeft=focus.offsetLeft+focus.offsetWidth/2-area.clientWidth/2;
+    area.scrollTop=focus.offsetTop+focus.offsetHeight/2-area.clientHeight/2;
+  }
 };
 A.openRelease=el=>window.chrome?.webview?.postMessage({action:'release',project:s.job.project_id,release:el.dataset.id});
 A.iterate=el=>{

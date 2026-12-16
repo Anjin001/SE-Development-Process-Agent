@@ -22,8 +22,17 @@
 | 问一个问题 | 主理人或节点的只读提问 | 基于当前进展和可读的副本回答。发送追加要求或定向修复才会改变工作安排 |
 | 处理卡住的节点 | 接管节点 → 停稳后检查文件、终端 → 交还并复验 | 已写入内容保留。可只停止当前可中止的 CLI 调用。另一个窗口接手前需显式移交，防止两边同时写 |
 | 调整工作 | 节点 → 协作 | 查看受到影响和保留的任务，补入临时修复、调整依赖或分工。改编排会保留旧计划，避免重复运行无关节点 |
+| 看节点间怎样协商 | 进入对话 → 查看协商提示词或对方的对话 | 提问方、答复方、所查版本和建议均可追踪。建议不直接改变代码或验收结论 |
 | 查过去的问题 | 执行记录 → 异常与冲突 | 可筛选节点、尝试及关键字。历史失败保留，已修复的节点标明后续通过情况 |
 | 管理资源 | 环境与预算 | 查看实际探测结果、已使用调用与累计执行时间。备用执行器由用户按本轮授权并通过自检后才可接手 |
+
+## 节点怎样协商
+
+执行者可以自行修复，也可以在需要核实时使用 `consult` 向同一运行内的节点或主理人提问。可直接给主理人一段文字，或提供目标和问题。一次可以询问多方。即使对方正在执行，也不会等待对方交出工作区。工作台通过本轮绑定的执行器，以对方角色单独发起只读会话，提供其职责、已确认目标、检查结果和版本快照。优先使用对方已批准的提交。对方尚无可用成果时，明确说明当前副本来自提问方。
+
+咨询双方都能看到问答，近期建议进入共享黑板。相同问题、版本和证据可复用答复。答复是建议，不能解锁权限、代替实测、替用户做产品决定或直接写入另一条分支。执行者可据此修复、申请主理人改派或安排其他验证。咨询计入同一运行预算，整段协商无需用户逐次确认。
+
+例如页面和服务约定了不同路径。集成节点可以直接读两边源码，也能让服务节点核实当前路由。收到建议后，可在合并分支修正请求并复跑原失败场景，或由主理人调整上游。选择哪条路由实际执行者判断。只发起环境诊断时，系统返回工具的真实结果，保留既有回归要求，等进入验证再重跑。已读过的人工补充随下一次处理保留，不重复派工。
 
 ## 故障和恢复
 
@@ -60,7 +69,7 @@ python -m unittest discover -s tests -p 'test_outcome*.py' -v
 python -m unittest discover -s tests -p 'test_run_desk.py' -v
 ```
 
-其中 `test_outcome_browser_product.py` 从自然语言预约需求开始，覆盖六节点协作、错误断言修订、实际 HTTP 服务、SQLite 唯一性、浏览器提交和重载、中文 CSV 导出、源码与下载校验。要核对旧版 Docker 路径，可在具备 Docker 及对应基础镜像的机器上另行设置 `SE_AGENT_RUN_DOCKER_E2E=1` 并运行 `test_live_delivery.py`。Docker 属于可选测试环境。
+其中 `test_outcome_browser_product.py` 从自然语言预约需求开始，覆盖六节点协作、错误断言修订、实际 HTTP 服务、SQLite 唯一性、浏览器提交和重载、中文 CSV 导出、源码与下载校验。`test_outcome_consultation.py` 覆盖双向提问、查阅服务节点提交、错误目标、本地依赖缺失及项目内离线安装。要核对旧版 Docker 路径，可在具备 Docker 及对应基础镜像的机器上另行设置 `SE_AGENT_RUN_DOCKER_E2E=1` 并运行 `test_live_delivery.py`。Docker 属于可选测试环境。
 
 GitHub Actions 在 push 和 pull request 时执行完整的 unittest 发现。查看对应提交和作业末尾的通过、失败、跳过数量。CI 与上述本地测试都无法代替真实登录的 CodeBuddy 无人值守验收。
 
@@ -71,7 +80,7 @@ GitHub Actions 在 push 和 pull request 时执行完整的 unittest 发现。�
 | P0 | Git 基线与工作台存储 | 备份仓库、未提交改动、数据库和交付目录。兼容旧对话，保留经典执行策略 |
 | P1 | `se_agent/outcome/capabilities.py`、`runner.py` | 实测选中的执行器，提供项目命令、浏览器和证据记录 |
 | P2 | `dialog.py`、`deliberation.py`、`questions.py`、`planning.py` | 讨论支持自然语言。反问原则随项目保存在 `clarification.md`。解除新流程的固定文件、业务模板和评分表限制 |
-| P3 | `steward.py`、`board.py`、`operations.py`、`changes.py` | 主理人读现场、协调与派工。操作有唯一编号、影响范围和执行回执 |
+| P3 | `steward.py`、`board.py`、`operations.py`、`consultation.py`、`changes.py` | 主理人读现场、协调与派工。操作有唯一编号、影响范围和执行回执 |
 | P4 | `branches.py`、`execution.py`、`evidence.py`、`delivery.py` | 版本绑定、冲突处理、实际执行、独立复核、发布校验 |
 | P5 | `recovery.py`、`executors.py`、`iterations.py` | 按根因恢复、总预算、按运行授权切换、版本继承 |
 | P6 | `portal.py`、`prototypes/run-desk.js`、`prototypes/run-desk.css`、`prototypes/steward-link.js` | 原工作台接入节点、对话、实时记录、项目文件、接管与交付版本 |

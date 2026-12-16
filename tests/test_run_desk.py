@@ -135,6 +135,34 @@ class RunDesk(unittest.TestCase):
         self.assertEqual(p.evaluate("document.documentElement.scrollWidth"), 390)
         self.assertFalse(self.errors)
 
+    def test_consultation_is_visible_in_both_node_transcripts(self):
+        try:
+            from .test_outcome_consultation import route_question
+        except ImportError:
+            from test_outcome_consultation import route_question
+
+        asked, _ = route_question(self.team)
+        key = self.fixture.begin()
+        self.fixture.wait(key, "completed")
+        self.assertEqual(1, len(asked))
+        self.visit(key, "&ow=graph&node=T3&panel=chat")
+        p = self.page
+        request = p.locator(".ow-consult").filter(has_text="T3 向 T2 请教")
+        request.locator("summary").click()
+        self.assertIn("endpoint mismatch", request.locator("pre").text_content())
+        self.assertIn("服务端接收 /booking", p.locator(".ow-chats").inner_text())
+        self.assertIn("后续复验通过", p.locator(".ow-chats").inner_text())
+        self.button("查看 T2 的对话").click()
+        peer = p.locator(".ow-consult").filter(has_text="T2 给 T3 的建议")
+        peer.wait_for()
+        self.assertIn("服务端实际接收哪个路径", peer.inner_text())
+        self.assertIn("服务端接收 /booking", peer.inner_text())
+        self.assertIn("node=T2", p.url)
+        self.button("执行记录", p.locator(".ow-tabs")).click()
+        event = p.locator(".ow-event").filter(has_text="节点协商").filter(has_text="服务端接收 /booking")
+        event.first.wait_for()
+        self.assertFalse(self.errors)
+
     def test_manual_interruption_edit_terminal_and_return_in_same_run(self):
         entered = threading.Event()
         release = threading.Event()

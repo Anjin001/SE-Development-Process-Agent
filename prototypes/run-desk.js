@@ -745,6 +745,9 @@
         records.push({kind:'user',attempt:a.attempt,created:a.created,body:a});
       }
       records.sort((a,b)=>a.created-b.created);
+      const checkKey=b=>JSON.stringify(b.spec||[b.kind,b.command,b.path]);
+      const lastSuccess=new Map();
+      for(const row of records)if(row.kind==='check'&&row.body.status==='passed')lastSuccess.set(checkKey(row.body),row.seq);
       let aid;
       for(const r of records){
         const b=r.body||{},text=b.text||'',question=b.action==='question';
@@ -762,9 +765,22 @@
           const raw=details('查看完整提示词 · '+text.length+' 字符',copyButton(text),pre(text));
           bubble=box('ow-bubble prompt',line(icon('chat'),title((question?'用户':'主理人')+' · '+name)),
             p(b.question||first),raw);
+        }else if(r.kind==='consult_request'){
+          const target=b.target==='steward'?'主理人':b.target;
+          bubble=box('ow-bubble prompt ow-consult',line(icon('chat'),title(b.source+' 向 '+target+' 请教')),
+            p(b.question,'ow-text'),details('查看协商提示词',copyButton(b.prompt),pre(b.prompt)));
+        }else if(r.kind==='consultation'||r.kind==='peer_reply'){
+          const target=b.target==='steward'?'主理人':b.target;
+          const other=b.source===task?b.target:b.source;
+          const peer=info.nodes.find(n=>n.id===other);
+          const goto=peer?button('查看 '+peer.id+' 的对话',()=>selectNode(peer.id,'chat',true),'ow-link','next'):null;
+          bubble=box('ow-bubble ow-consult',line(icon('chat'),title(target+' 给 '+b.source+' 的建议')),
+            r.kind==='peer_reply'?p('问题　'+b.question,'ow-muted'):null,p(b.answer,'ow-text'),
+            txt('查阅 '+b.snapshot_owner+' 的提交 '+short(b.examined)+' · 建议仅供参考','ow-muted'),goto);
         }else if(r.kind==='reply'){
           const obj=pick(text,null);
-          const result=obj?.summary || obj?.reason || obj?.answer || obj?.reply || obj?.instruction || (text==='OK'?'审查通过':text);
+          const result=obj?.summary || obj?.reason || obj?.answer || obj?.reply || obj?.instruction ||
+            (obj?.consult?'先向同伴核实，再决定怎样处理。':text==='OK'?'审查通过':typeof text==='string'?text:'已返回处理方案');
           const large=result?.length>600;
           bubble=box('ow-bubble',title((b.role==='steward'?'项目主理人':talkName(chosen()))+' · '+name),
             p(large?result.slice(0,520)+'…':result,'ow-text'),
@@ -774,7 +790,8 @@
           bubble=box('ow-bubble own',title('人工操作 · '+(intentNames[b.action]||b.action)),
             p(b.file||b.command?.join(' ')||b.error),details('操作结果',pre(b)));
         }else if(r.kind==='check'){
-          bubble=box('ow-small-log',pill(b.status),txt((checks[b.kind]||b.kind)+' · '+(b.command?.join(' ')||b.path||'')),
+          const resolved=b.status!=='passed'&&lastSuccess.get(checkKey(b))>r.seq;
+          bubble=box('ow-small-log',pill(b.status),resolved?pill('passed','后续复验通过'):null,txt((checks[b.kind]||b.kind)+' · '+(b.command?.join(' ')||b.path||'')),
             button('详情',()=>switchPanel('checks'),'ow-link'));
         }else if(['diagnosis','conflict','resolution','test_change','verified','change','error','restore','blocked','regression'].includes(r.kind)){
           const titleText={diagnosis:'诊断与下一步',conflict:'合并冲突',resolution:'保留人工解决结果',test_change:'调整测试的依据与替代验证',
@@ -1075,7 +1092,7 @@
       'run.started':'本轮开始','run.completed':'本轮完成','task.dispatched':'分配任务','task.failed':'任务未通过',
       'task.retry':'发起修复','task.retried':'重新派发','task.started':'执行任务','worker.check_finished':'实测结束',
       'worker.progress':'工作进展','worker.repair_scope':'确认改动范围','worker.failed':'执行失败','artifact.approved':'成果已采纳',
-      'node.change':'工作区产生改动','node.diagnosis':'诊断失败原因','node.conflict':'合并遇到冲突','node.restore':'恢复中断前的文件',
+      'node.consultation':'节点协商','node.change':'工作区产生改动','node.diagnosis':'诊断失败原因','node.conflict':'合并遇到冲突','node.restore':'恢复中断前的文件',
       'node.resolution':'人工解决冲突','node.test_change':'调整测试','plan.adjusted':'修改依赖或编排','task.reopened':'重新验证受影响的任务',
       'node.verified':'完成复验','node.manual':'人工操作','node.blocked':'当前节点受阻','artifact.submitted':'提交成果','release.completed':'交付已生成','budget.adjusted':'调整预算','executor.authorized':'授权备用执行器',
       'executor.revoked':'撤回备用授权','executor.switched':'切换执行器','plan.amended':'调整任务编排','run.paused':'暂停派发','run.resumed':'恢复派发'
@@ -1104,6 +1121,7 @@
         case 'task.dispatched':return (roleNames[n?.role]||'Agent')+' 已收到任务，正在准备工作区。';
         case 'node.verified':return (d.summary||'检查通过')+(d.commit?' · 提交 '+short(d.commit):'');
         case 'node.change':return [d.summary,d.files?.length?d.files.length+' 个路径发生变化':null,d.commit?'提交 '+short(d.commit):null].filter(Boolean).join(' · ');
+        case 'node.consultation':return d.source+' 向 '+(d.target==='steward'?'主理人':d.target)+' 提问　'+d.question+'\n答复　'+d.answer;
         case 'node.conflict':return '文件冲突　'+(d.files||[]).join('、');
         case 'node.diagnosis':return [d.strategy?'处理思路　'+d.strategy:'',shortProblem(d.problem)].filter(Boolean).join(' · ');
         case 'node.resolution':return '已保留人工解决的冲突，将继续联调。'+(d.files||[]).join('、');

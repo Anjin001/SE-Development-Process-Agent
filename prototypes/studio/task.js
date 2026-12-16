@@ -76,7 +76,7 @@ const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',
 const tabButtons=t=>Object.entries(tabLabels).map(([tab,name])=>b('taskTab','',name,'tab '+(tab===t.tab?'active':''),`data-tab="${tab}" aria-pressed="${tab===t.tab}"`)).join('');
 async function showTask(id,tab='detail',attempt=null,openPath=null){
   const n=node(id);if(!n)throw new Error('这个任务已变更，请刷新编排。');
-  const t=s.inspector={uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,logs:[],after:0,path:openPath,folder:'',limit:120};
+  const t=s.inspector={uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,logs:[],after:0,path:openPath,folder:openPath?.split('/').slice(0,-1).join('/')||'',limit:120};
   panel(id+' · '+n.title,`<div class="between nodebar"><nav class="tabs" id="nodeTabs">${tabButtons(t)}</nav><div id="tryMenu" class="row"></div></div>
    <div id="nodebody"><div class="boot"><span class="spin"></span> 正在读取任务…</div></div><div id="nodefoot"></div>`,
    {kind:'inspector editing',sub:label(n.phase)+' · '+label(n.role)+' · 编排 v'+s.run.plan_ref.version,symbol:n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code'});
@@ -99,7 +99,7 @@ async function readTask(t,signal,force){
     if(!active(t))return;
     const activeText=S.activity(node(t.id));
     const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||t.tab==='detail'&&t.activity!==activeText||
-      d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.actions,prev.busy])!==JSON.stringify([d.hold,d.task.state,d.paths,d.actions,d.busy]);
+      d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.recent_files,prev.actions,prev.busy])!==JSON.stringify([d.hold,d.task.state,d.paths,d.recent_files,d.actions,d.busy]);
     if(!changed)return;
     t.activity=activeText;t.detail=d;t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
     const choices=d.task.attempts?.slice().reverse()||[];
@@ -237,7 +237,16 @@ async function renderTab(t,reset,force=false){
     if(reset){
       body.innerHTML='<div class="nodefiles"><div id="filetree"></div><div id="fileview"></div></div>';
       await Promise.all([loadTree(t),t.path?openFile(t,t.path,t.seq,t.fileAttempt):fileWelcome(t)]);
-    }else if(!$('#editor'))await loadTree(t);
+    }else if(!$('#editor')){
+      await loadTree(t);
+      if(!active(t)||t.tab!=='files'||$('#editor'))return;
+      if(!t.path)fileWelcome(t);
+      else if(!t.seq&&t.fileRef?.attempt===t.detail.attempt?.id){
+        const recent=t.detail.recent_files?.find(x=>x.path===t.path);
+        const updated=$('#fileChanged');
+        if(updated&&recent)updated.hidden=recent.deleted?!t.file?.exists:recent.updated===t.file?.updated;
+      }
+    }
     return;
   }
   if(tab==='control'){
@@ -348,6 +357,7 @@ async function openFile(t,path,seq='',attempt=''){
   if(!f.exists)preview=empty('document','文件已移除','可以通过改动记录查看原有内容。');
   pane.innerHTML=`<div class="filehead"><div class="between"><h4>${e(path)}</h4><div class="row">
     ${download}${f.content!=null&&f.exists?ib('copy','copy','复制所示文本','data-for="filecontent"'):''}
+    <button id="fileChanged" data-action="readAgain" class="btn small" hidden>文件有变化，重新读取</button>
     ${ib('readAgain','repeat','重新读取')}
     ${same&&f.editable?b('editFile','edit','编辑','small'):''}</div></div>
     <small>${seq?'实测附件 · ':''}${bytes(f.size)}${f.sha256?'　SHA-256　'+short(f.sha256):''}${f.truncated?'　内容过长，仅显示开头部分':''}</small></div>
@@ -380,30 +390,64 @@ async function writeFile(intent,data){
   t.path=data.path;t.seq='';t.fileAttempt='';t.folder=t.path.split('/').slice(0,-1).join('/');
   await Promise.all([loadTree(t),intent==='write'?A.readAgain():fileWelcome(t)]);
 }
+function fileSet(n){
+  const w=s.working?.run===s.run.id?s.working.nodes[n.id]:null;
+  if(w?.attempt===n.attempt&&!w?.pending&&w?.files)
+    return {...n,changing:true,files:w.files,fileCount:w.count};
+  return {...n,files:n.paths.map(path=>({path})),fileCount:n.paths.length};
+}
+function fileChip(n,f){
+  const p=f.path,meta=f.deleted?'已删除':bytes(f.size);
+  return `<button data-action="assetFile" title="${e(p+(meta?' · '+meta:''))}" data-task="${e(n.id)}" data-attempt="${e(n.attempt||'')}" data-path="${e(p)}">
+    ${i(f.deleted?'minus':'document',13)}<span class="truncate">${e(p.split('/').at(-1))}</span>${meta?`<small>${e(meta)}</small>`:''}</button>`;
+}
+function fileSummary(n){
+  if(!n.fileCount)return '';
+  const first=n.files[0],time=first?.updated?new Date(first.updated).toLocaleTimeString('zh-CN',{hour12:false}):'';
+  const status=n.changing?(n.state==='running'?'实时改动':'暂存改动'):n.state==='done'?'已通过复核':'候选改动';
+  return `<div class="filemeta ${n.changing?'current':''}"><b>${status} · ${num(n.fileCount)} 个文件</b>
+   ${time?`<small>最近写入 ${e(time)}</small>`:''}</div>`;
+}
 function renderArtifacts(){
   const target=$('#artifactsList'),r=s.run;
   if(!target)return;
   if(!r){target.innerHTML=empty('folder','产物将随开发进度出现','项目确认后，即可打开节点查看分支文件与实测证据。',jobLink('proposal','查看企划与规划','document'));return;}
-  const rows=r.nodes.filter(n=>!s.artFilter||s.artFilter==='tests'&&n.checks||s.artFilter==='files'&&n.paths.length);
-  target.innerHTML=rows.map(n=>`<article class="assetrow">
-    <header class="between"><button class="assetname" data-action="node" data-task="${n.id}"><span class="symbol">${e(n.id)}</span><b>${e(n.title)}</b></button>${badge(n.hold?.state||n.state)}</header>
+  const rows=r.nodes.map(fileSet).filter(n=>!s.artFilter||s.artFilter==='tests'&&n.checks||s.artFilter==='files'&&n.fileCount);
+  const html=rows.map(n=>`<article class="assetrow">
+    <header class="between"><button class="assetname" data-action="node" data-task="${e(n.id)}"><span class="symbol">${e(n.id)}</span><b>${e(n.title)}</b></button>${badge(n.hold?.state||n.state)}</header>
     <div class="assetmeta"><span>${e(label(n.phase))} · ${n.count?'第 '+n.count+' 次尝试':'等待开始'}</span>${n.commit?`<code>${short(n.commit)}</code>`:''}</div>
-    <p>${e(smallText(n.summary||S.activity(n)||n.completion_condition))}</p>
-    <div class="assettags">${n.paths.slice(0,5).map(p=>`<button data-action="assetFile" title="${e(p)}" data-task="${n.id}" data-path="${e(p)}">${i('document',13)}<span class="truncate">${e(p.split('/').at(-1))}</span></button>`).join('')}
-      ${n.paths.length>5?`<small>+${num(n.paths.length-5)}</small>`:''}</div>
-    <footer class="row">${b('node','folder','分支文件','small',`data-task="${n.id}" data-tab="files"`)}
-    ${b('node','shield',n.checks?'最近实测 '+n.passed+' / '+n.checks:'实测记录','small',`data-task="${n.id}" data-tab="tests"`)}
-    ${ib('node','chat','进入对话',`data-task="${n.id}" data-tab="chat"`)}</footer></article>`).join('')||empty('search','暂无匹配的产物');
+    <p>${e(smallText((n.state==='running'&&S.activity(n))||n.summary||S.activity(n)||n.completion_condition))}</p>
+    <div class="assetbody">${fileSummary(n)}<div class="assettags">${n.files.slice(0,5).map(f=>fileChip(n,f)).join('')}
+      ${n.fileCount>5?b('node','','另有 '+num(n.fileCount-5)+' 个','small',`data-task="${e(n.id)}" data-tab="files"`):''}</div></div>
+    <footer class="row">${b('node','folder','分支文件','small',`data-task="${e(n.id)}" data-tab="files"`)}
+    ${b('node','shield',n.checks?'最近实测 '+n.passed+' / '+n.checks:'实测记录','small',`data-task="${e(n.id)}" data-tab="tests"`)}
+    ${ib('node','chat','进入对话',`data-task="${e(n.id)}" data-tab="chat"`)}</footer></article>`).join('')||empty('search','暂无匹配的产物');
+  if(target._last!==html){target.innerHTML=html;target._last=html;}
 }
-A.assetFile=el=>showTask(el.dataset.task,'files',null,el.dataset.path);
+A.assetFile=el=>showTask(el.dataset.task,'files',el.dataset.attempt||null,el.dataset.path);
 A.assetFilter=el=>{s.artFilter=el.dataset.filter;$$('[data-action=assetFilter]').forEach(x=>x.classList.toggle('active',el===x));renderArtifacts();};
-V.artifacts=()=>{
-  s.artFilter='';
-  $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>产物与测试</h1><p>按任务查看已写入的文件、检查命令和实测附件。</p></div>
-   ${s.run?.releases?.length?jobLink('versions','下载交付','download','btn primary'):jobLink('graph','查看画布','graph')}</div>
+V.artifacts=async signal=>{
+  s.artFilter='';s.working=null;
+  $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>产物与测试</h1><p>点开文件看内容和改动。运行中的分支会自动更新，交付版本以验收结果为准。</p></div>
+   <div id="assetJump"></div></div>
    <nav class="seg assetnav">${[['','全部节点'],['files','有文件改动'],['tests','有实测记录']].map(([v,title])=>b('assetFilter','',title,'small '+(!v?'active':''),`data-filter="${v}"`)).join('')}</nav>
-   <div id="artifactsList"></div></div>`;renderArtifacts();
+   <div id="artifactsList"></div></div>`;
+  renderArtifacts();
+  await S.refreshArtifacts(signal);
 };
-S.refreshArtifacts=renderArtifacts;
+S.refreshArtifacts=async signal=>{
+  const run=s.run,target=$('#assetJump');
+  if(!target)return;
+  const hasRelease=!!run?.releases?.length;
+  if(target._hasRelease!==hasRelease){
+    target.innerHTML=hasRelease?jobLink('versions','下载交付','download','btn primary'):jobLink('graph','查看画布','graph');
+    target._hasRelease=hasRelease;
+  }
+  const live=run?.nodes.some(n=>n.attempt&&['running','failed','blocked'].includes(n.state));
+  const data=live?await outcome('working',{},signal):null;
+  if(signal?.aborted||!target.isConnected||run!==s.run)return;
+  s.working=data;
+  renderArtifacts();
+};
 Object.assign(S,{bytes,block});
 })(Studio);

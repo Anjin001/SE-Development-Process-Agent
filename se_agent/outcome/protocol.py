@@ -14,6 +14,11 @@ def dump(data):
     return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
+def agent_task(task):
+    """Keep storage-only fields out of instructions to workers and their advisers."""
+    return {k: v for k, v in task.items() if k not in {"write_paths", "outputs", "review_required"}}
+
+
 def digest(*values):
     return hashlib.sha256(dump(values).encode()).hexdigest()
 

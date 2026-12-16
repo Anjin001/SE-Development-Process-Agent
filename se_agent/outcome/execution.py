@@ -10,6 +10,7 @@ from .consultation import confer
 from .evidence import changed_inputs, missing_proof, rationale, test_inputs
 from .protocol import (
     Blocked,
+    agent_task,
     category,
     digest,
     dump,
@@ -22,6 +23,7 @@ from .protocol import (
 from .runner import run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
+分支内自行选择和新增文件及目录。交付时由工作台记录实际变更清单，无需申请目录或自行申报源码路径。
 遵守已确认的用户行为。实现方法由你决定。不要改 Git、密钥、项目外文件或系统配置。
 开发仅为本任务自测，集成负责合并、补联调与复验，验收从真实入口验证全部用户要求。
 结合黑板核对本分支的职责与前置成果，不替并行同伴从零重做相同模块。若只有一项开发任务，可直接实现完整成品。
@@ -254,7 +256,7 @@ class Attempt:
                     dict(
                         action=label,
                         role=self.role,
-                        task=self.task,
+                        task=agent_task(self.task),
                         confirmed={
                             k: self.policy.get(k)
                             for k in ("goal", "decisions", "answers", "clarification", "entry", "browser")

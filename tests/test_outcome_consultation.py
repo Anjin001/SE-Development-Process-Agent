@@ -70,6 +70,10 @@ class ConsultationTests(unittest.TestCase):
         note, mode = asked[0]
         self.assertEqual("ask", mode)
         self.assertEqual("T2", note["snapshot_owner"])
+        for task in (note["requester"], attempts[0]["task"]):
+            self.assertNotIn("write_paths", task)
+            self.assertNotIn("outputs", task)
+            self.assertIn("completion_condition", task)
         self.assertEqual("T3", note["source"])
         self.assertIn("endpoint mismatch", note["checks"][0]["result"])
         self.assertEqual("failed", note["checks"][0]["status"])

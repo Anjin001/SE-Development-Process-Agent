@@ -3,6 +3,7 @@
 import difflib
 import shutil
 from base64 import b64encode
+from subprocess import TimeoutExpired
 from urllib.parse import parse_qs, quote, urlsplit
 
 from ..agent_client import AgentError
@@ -115,7 +116,7 @@ def overview(pipeline, pid, rid, owner, after=0):
             and job["run_id"] == rid
             and job["stage"] == "develop"
             and state["state"] == "active"
-            and job["status"] in ("paused", "failed", "running")
+            and job["status"] in ("paused", "pausing", "failed", "running")
         )
         result.update(
             nodes=nodes,
@@ -136,6 +137,43 @@ def overview(pipeline, pid, rid, owner, after=0):
             ).fetchone()[0],
         )
         return redact(result)
+
+
+def branch_changes(folder, base):
+    """List working files without disclosing private paths or following links."""
+    result = []
+    for name in changed(folder, base):
+        try:
+            path = project_path(folder, name)
+            if path.is_file():
+                info = path.stat()
+                result.append(dict(path=name, size=info.st_size, updated=int(info.st_mtime * 1000)))
+            elif not path.exists():
+                result.append(dict(path=name, deleted=True))
+        except (Blocked, OSError):
+            continue
+    return sorted(result, key=lambda f: (-f.get("updated", 0), f["path"]))
+
+
+def working(pipeline, pid, rid):
+    """Only queried by the open assets view. No filesystem walk under a DB lock."""
+    state, _, _ = identify(pipeline, pid, rid)
+    result = {}
+    for tid, node in state["tasks"].items():
+        if not node["attempts"] or node["state"] not in ("running", "failed", "blocked"):
+            continue
+        aid = node["attempts"][-1]["id"]
+        try:
+            _, data, folder = locate(pipeline, pid, rid, tid, aid)
+            base = data.get("checkout") or data.get("base")
+            if not folder or not base or not (folder / ".git").is_dir():
+                continue
+            files = branch_changes(folder, base)
+            result[tid] = dict(attempt=aid, count=len(files), files=files[:8])
+        except (NotFound, InvalidState, TimeoutExpired, OSError, ValueError):
+            # A checkout may be replaced between the snapshot and the Git read.
+            result[tid] = dict(attempt=aid, pending=True)
+    return redact(dict(run=rid, nodes=result))
 
 
 def detail(pipeline, pid, rid, task, attempt, owner, after):
@@ -177,8 +215,10 @@ def detail(pipeline, pid, rid, task, attempt, owner, after):
         try:
             base = data.get("checkout") or data.get("base")
             if base and (folder / ".git").is_dir():
-                result["paths"] = changed(folder, base)
-        except (OSError, ValueError):
+                files = branch_changes(folder, base)
+                result["paths"] = [f["path"] for f in files]
+                result["recent_files"] = files[:8]
+        except (OSError, TimeoutExpired, ValueError):
             result["listing_pending"] = True
     return redact(result)
 
@@ -247,7 +287,13 @@ def read_file(pipeline, pid, rid, task, attempt, seq, name, handler=None):
             shutil.copyfileobj(fp, handler.wfile)
         return
     size = path.stat().st_size if exists else 0
-    response = dict(name=name, size=size, exists=exists, sha256=file_hash(path))
+    response = dict(
+        name=name,
+        size=size,
+        exists=exists,
+        sha256=file_hash(path),
+        updated=int(path.stat().st_mtime * 1000) if exists else None,
+    )
     if exists:
         with path.open("rb") as fp:
             raw = fp.read(4 * 1024 * 1024 + 1)
@@ -296,6 +342,8 @@ def handle(handler):
             after = max(0, int(q.get("after", 0)))
             if view == "overview":
                 result = overview(steward, pid, rid, owner, after)
+            elif view == "working":
+                result = working(steward, pid, rid)
             elif view == "task" and task:
                 result = detail(steward, pid, rid, task, aid, owner, after)
             elif view == "tree" and task:

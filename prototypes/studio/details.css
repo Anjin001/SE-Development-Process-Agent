@@ -175,3 +175,13 @@
 .browserfacts {margin:12px 0;background:#f3f7ff;border-radius:10px;padding:12px 14px;overflow-wrap:anywhere}
 .browserfacts small{color:#415d82;display:block;line-height:1.8;margin-top:6px}
 .browserfacts p {color:#9c5919;font-size:13px}
+
+.assetbody{margin-top:auto}
+.filemeta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12px;color:var(--muted);margin-bottom:9px}
+.filemeta.current b{color:var(--blue)}
+.filemeta small,.assettags small{font-size:11px;color:var(--muted);flex-shrink:0}
+.assettags button{max-width:min(100%,220px);text-align:left}
+.assettags span{min-width:0}
+.filehead .row{flex-wrap:wrap}
+#fileChanged{color:var(--blue);background:var(--wash)}
+#assetJump{flex-shrink:0}

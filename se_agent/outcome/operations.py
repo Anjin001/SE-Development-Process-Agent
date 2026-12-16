@@ -35,7 +35,7 @@ def _active(state, policy, job):
         or job["run_id"] != state["id"]
         or job["project_id"] != state["project_id"]
         or job["stage"] != "develop"
-        or job["status"] not in ("paused", "failed", "running")
+        or job["status"] not in ("paused", "pausing", "failed", "running")
     ):
         raise InvalidState("仅能修改本轮活动节点。历史交付可作为新版本的起点。")
 

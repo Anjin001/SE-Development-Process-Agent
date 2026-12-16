@@ -40,7 +40,7 @@ async function updateWorkspace(signal,force){
   if(s.page==='proposal'&&(changed||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
   if(s.page==='graph')S.refreshGraph?.(changed);
   if(s.page==='usage'&&changed)await S.renderUsage(signal,true);
-  if(s.page==='artifacts'&&changed)S.refreshArtifacts?.();
+  if(s.page==='artifacts')await S.refreshArtifacts?.(signal);
   if(s.page==='versions'&&changed)V.versions(signal);
   if($('#panel').open&&s.modalId)await S.refreshDrawer?.(signal,force);
 }

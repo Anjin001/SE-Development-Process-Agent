@@ -100,6 +100,45 @@ class StudioUI(unittest.TestCase):
         p.get_by_text("我的预约平台", exact=True).first.wait_for()
         self.assertFalse(self.errors)
 
+    def test_pausing_preserves_takeover_and_stop_for_the_current_call(self):
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def block(tid, root, context):
+            if tid == "T3" and context["action"] == "implement":
+                entered.set()
+                release.wait(60)
+
+        def stop(scope, action, **fields):
+            calls.append((scope, action, fields["call_token"]))
+            release.set()
+
+        self.team.interruptible = lambda scope, project: {"stop_token": "specific-invocation"}
+        self.team.control = stop
+        self.team.fail = block
+        key = self.fixture.begin()
+        self.fixture.wait_entered(key, entered)
+        rid = self.pipeline.public(key)["run_id"]
+        p = self.page
+        try:
+            self.visit("w/" + key + "/graph")
+            self.tap("pause")
+            p.locator('[data-action="pause"]').first.wait_for(state="hidden")
+            self.assertEqual("pausing", self.pipeline.public(key)["status"])
+            p.locator(".tile[data-taskid=T3] .nodetitle").click()
+            self.button("人工接管").click()
+            self.tap("takeover")
+            self.tap("stopCall")
+            self.assertTrue(release.wait(8))
+            self.assertEqual(calls, [(("task", rid, "T3"), "stop_call", "specific-invocation")])
+            self.fixture.wait_held(rid, "T3")
+            self.fixture.wait(key, "paused")
+            self.assertFalse(self.errors)
+        finally:
+            release.set()
+
     def test_running_graph_operator_handoff_does_not_lose_input(self):
         entered = threading.Event()
         release = threading.Event()
@@ -124,6 +163,12 @@ class StudioUI(unittest.TestCase):
         self.fixture.wait_entered(key, entered)
         run = self.pipeline.public(key)["run_id"]
         p = self.page
+        self.visit("w/" + key + "/artifacts")
+        row = p.locator(".assetrow").filter(has=p.locator('[data-task="T3"]'))
+        row.locator(".filemeta.current").filter(has_text="实时改动").wait_for()
+        row.locator('[data-action="assetFile"][data-path="partial.py"]').click()
+        p.locator("#filecontent").filter(has_text="first").wait_for()
+        self.tap("close")
         self.visit("w/" + key + "/graph")
         p.set_viewport_size({"width": 1140, "height": 740})
         p.wait_for_selector(".tile[data-taskid=T3]")

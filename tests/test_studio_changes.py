@@ -98,9 +98,14 @@ class Design(unittest.TestCase):
                 return {"summary": "原分支复验", "checks": [["python", "check-page"]]}
 
         self.cli.fail = handoff
-        self.cli.diagnosis = lambda _: dict(
-            target="T1", strategy="复用当前原型并修正地址", repair="纠正接口地址"
-        )
+
+        def diagnose(prompt):
+            if "上次建议尚未应用" not in prompt:
+                return dict(target="T100", strategy="复用当前原型，提交给不存在的节点")
+            self.assertIn("目标不是当前运行中的节点", prompt)
+            return dict(target="T1", strategy="复用当前原型并修正地址", repair="纠正接口地址")
+
+        self.cli.diagnosis = diagnose
         result = self.wait(self.begin(), "completed")
         run = result["run_id"]
         self.assertEqual(2, self.store.snapshot(run)["plan_ref"]["version"])
@@ -165,6 +170,38 @@ class Design(unittest.TestCase):
         self.assertEqual([], tasks["T5"]["depends_on"])
         self.assertEqual({"T2", "T5"}, set(tasks["T3"]["depends_on"]))
         self.assertEqual(["T3"], tasks["T4"]["depends_on"])
+
+    def test_steward_can_split_a_repair_and_rewire_dependents_in_one_revision(self):
+        job = self.wait(self.begin(max_calls=3), "failed")
+        pid, run = job["project_id"], job["run_id"]
+        first = amend(self.store, run, "T1", reason="先修复验证声明", repair="核实测试")
+        self.assertEqual("T5", first["new_task"])
+        with self.assertRaises(ValueError):
+            amend(
+                self.store,
+                run,
+                "T5",
+                reason="循环输入",
+                repair="拆分任务",
+                depends_on={"T6": ["T5"], "T5": ["T6"]},
+            )
+        self.assertEqual(2, self.store.snapshot(run)["plan_ref"]["version"])
+        second = amend(
+            self.store,
+            run,
+            "T5",
+            reason="拆开检查与生成",
+            repair="验证产物",
+            depends_on={"T6": ["T5"], "T1": ["T6"]},
+        )
+        self.assertEqual(3, second["version"])
+        self.assertEqual(["T2"], second["retained"])
+        plan = self.store.snapshot(run)["plan_ref"]
+        current = {t["id"]: t["depends_on"] for t in self.store.plan_tasks(pid, plan["id"], 3)}
+        self.assertEqual([], current["T5"])
+        self.assertEqual(["T5"], current["T6"])
+        self.assertEqual(["T6"], current["T1"])
+        self.assertEqual(["T3"], current["T4"])
 
     def test_fix_bad_output_declaration_without_changing_the_source_or_the_assertion(self):
         original = self.cli.run

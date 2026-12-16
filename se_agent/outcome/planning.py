@@ -297,6 +297,10 @@ def plan_job(pipeline, row, cli):
             clarification=[*(row.get("intake_answers") or []), *row.get("boundary_answers", [])],
             environment=capabilities,
         )
+        if cfg.get("quota_fallback") and cli.execution_backend == "codebuddy":
+            settings.update(fallback="codex", deferred_fallback=cfg["quota_fallback"])
+        if current.get("switched_executor"):
+            settings["switched_executor"] = current["switched_executor"]
         if documents:
             settings["documents"] = documents
         db.execute("INSERT INTO outcome_plans VALUES(?,?,?,?)", (pid, plan["id"], 1, dump(redact(settings))))

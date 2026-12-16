@@ -106,7 +106,7 @@ def category(error):
     for key, pattern in (
         (
             "quota",
-            r"out of credit|insufficient[_ ]quota|quota (?:exceeded|exhausted)|usage limit|billing limit|额度.{0,6}(?:耗尽|用完|不足|上限)|余额不足|用量限制|用量.{0,6}上限",
+            r"out of credit|insufficient[_ ](?:quota|credits?)|credits? (?:exceeded|exhausted|depleted)|quota (?:exceeded|exhausted)|usage limit|billing limit|(?:额度|积分|点数).{0,6}(?:耗尽|用完|不足|已达上限|超出上限)|余额不足|用量限制|用量.{0,6}上限",
         ),
         (
             "login",

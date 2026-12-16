@@ -52,6 +52,7 @@ def begin(pipeline, pid, rid, body):
             cfg = dict(
                 engine="outcome",
                 studio=body.get("studio", parent_settings.get("studio", False)),
+                quota_fallback=body.get("quota_fallback"),
                 parallel=parent_settings.get("parallel", 0),
                 max_calls=parent_settings.get("max_calls", 160),
                 max_seconds=parent_settings.get("max_seconds", 14400),

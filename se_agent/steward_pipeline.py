@@ -231,7 +231,7 @@ def _clarification_requested(markdown):
 
 def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
-                  engine="auto", max_calls=160, max_seconds=14400, studio=False,
+                  engine="auto", max_calls=160, max_seconds=14400, studio=False, quota_fallback=None,
                   guidance="", directory="", delivery_directory="", repository_intent=None,
                   mode="auto", discussion_mode="classic",
                   discussion_rounds=3, discussion_pause=False, delivery_strategy="full", goal_only=False,
@@ -280,6 +280,9 @@ def options(body, previous=None):
     for field, minimum, maximum in (("auto_iterations",0,5),("feedback_seconds",10,600)):
         if type(result[field]) is not int or not minimum <= result[field] <= maximum:
             raise InvalidReference(f"{field} 须介于 {minimum} 和 {maximum}。")
+    if result["quota_fallback"] is not None:
+        from .outcome.executors import fallback_policy
+        result["quota_fallback"] = fallback_policy(result["quota_fallback"])
     if type(result["studio"]) is not bool:
         raise InvalidReference("文档工作区设置须为布尔值。")
     if type(result["goal_only"]) is not bool:
@@ -916,12 +919,14 @@ class StewardPipeline:
                 self._pause_run(record)
                 self._update(key, status="failed", error="主理流程遇到内部错误，使用「重试」从当前检查点继续。", timeout=0)
         finally:
-            with self.worker_lock:
-                self.threads.discard(key)
+            # Keep the job registered until the worker's last database read. A
+            # shutdown observes this set before closing the shared connection.
             with self.db._lock:
                 state = self._read(key)["status"]
-            if state in RUNNING:
-                self._spawn(key)
+                with self.worker_lock:
+                    self.threads.discard(key)
+                if state in RUNNING:
+                    self._spawn(key)
 
     def _confirmation_ref(self, row, name):
         if name=="boundary" and row.get("boundary"):
@@ -1081,6 +1086,9 @@ class StewardPipeline:
         pid = row["project_id"]
         cfg = row["settings"]
         agent = self.agent()
+        if row.get("switched_executor") and not row.get("run_id"):
+            from .outcome.executors import for_job
+            agent = for_job(self, row)
         budget = MODEL_TIMEOUT_SECONDS if agent else 0
         event = lambda title, sec=0: self._event(key, title, timeout=sec)
         forward = lambda following, **fields: self._update(key, stage=following, **fields)
@@ -1318,6 +1326,8 @@ class StewardPipeline:
                 if reused:
                     self._event(key, "沿用上一轮已批准的产物",
                                 "、".join(reused) + "。受影响任务和集成验收继续执行。")
+                if row.get("switched_executor"):
+                    self.workspace.dispatch.project_runtimes[run["id"]] = agent
                 forward("develop", run_id=run["id"])
         elif stage == "develop":
             if self._development(row, agent):

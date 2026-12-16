@@ -1,0 +1,92 @@
+"""Offline doubles prove when a real executor would, or would not, be selected."""
+
+import unittest
+
+import test_outcome_flow as flow
+
+from se_agent.agent_client import AgentError
+from se_agent.contracts import InvalidReference
+from se_agent.outcome.executors import fallback_policy
+from se_agent.outcome.protocol import category
+
+OPTION = dict(provider="codex", authorized=True, model="gpt-6.2-sol")
+
+
+class Deferred(unittest.TestCase):
+    close_server = flow.RealFlow.close_server
+    wait = flow.RealFlow.wait
+    begin = flow.RealFlow.begin
+
+    def setUp(self):
+        flow.RealFlow.setUp(self)
+        self.cli.execution_backend = "codebuddy"
+        self.spare = flow.Team()
+        self.spare.execution_backend = "codex"
+        self.bound = []
+
+        def choose(key):
+            self.bound.append(key)
+            return self.spare
+
+        self.server.workspace.dispatch.runtime_factory = choose
+
+    def test_non_credit_errors_never_qualify(self):
+        for message in ("timeout", "429 rate_limit", "connection reset", "额度管理", "积分面板", "缺少依赖"):
+            self.assertNotEqual("quota", category(message))
+        for message in (
+            "积分不足",
+            "您的积分已耗尽",
+            "out of credits",
+            "quota exhausted",
+            "insufficient credits",
+        ):
+            self.assertEqual("quota", category(message))
+        for pin in (
+            None,
+            {},
+            dict(OPTION, authorized=False),
+            dict(OPTION, model="--default"),
+            dict(OPTION, model=""),
+        ):
+            with self.assertRaises(InvalidReference):
+                fallback_policy(pin)
+
+    def test_no_eager_call(self):
+        key = self.begin(quota_fallback=OPTION)
+        self.wait(key, "completed")
+        self.assertEqual([], self.bound)
+        self.assertEqual([], self.spare.calls)
+
+    def test_credit_exhaustion_at_integration_keeps_work(self):
+        def fail(tid, p, payload):
+            if tid == "T3" and payload["action"] == "implement":
+                raise AgentError("CodeBuddy 积分已耗尽")
+
+        self.cli.fail = fail
+        key = self.begin(quota_fallback=OPTION)
+        done = self.wait(key, "completed")
+        self.assertEqual(["codex"], self.bound)
+        self.assertEqual(OPTION["model"], self.spare.model_id)
+        self.assertEqual(("T3", "repair"), self.spare.events[0])
+        self.assertNotIn(("T3", "implement"), self.spare.events)
+        self.assertFalse(any(t in ("T1", "T2") for t, a in self.spare.events))
+        info = self.store.board.info(done["run_id"])
+        self.assertEqual("codex", info["provider"])
+        self.assertIs(self.pipeline.agent(), self.cli)
+
+    def test_credit_exhaustion_before_run_selects_only_this_job(self):
+        old = self.cli.run
+
+        def fail(prompt, **kw):
+            if "按可独立验证" in prompt:
+                raise AgentError("本月积分不足")
+            return old(prompt, **kw)
+
+        self.cli.run = fail
+        key = self.begin(quota_fallback=OPTION)
+        done = self.wait(key, "completed")
+        self.assertEqual(["codex"], self.bound)
+        self.assertEqual(OPTION["model"], self.spare.model_id)
+        self.assertEqual("codex", self.store.board.info(done["run_id"])["provider"])
+        self.assertIn(("T1", "implement"), self.spare.events)
+        self.assertIs(self.pipeline.agent(), self.cli)

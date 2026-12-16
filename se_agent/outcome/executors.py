@@ -1,6 +1,7 @@
 """Explicit per-run fallback. A change never silently reconfigures another project."""
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -25,6 +26,67 @@ def factory(registry, dbpath, key):
     return (Codex if key == "codex" else CodeBuddy)(state, executable=executable)
 
 
+def fallback_policy(value):
+    """Keep an explicit model pin. Opting in never creates a client or spends a call."""
+    model = value.get("model") if isinstance(value, dict) else None
+    if (
+        not isinstance(model, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}", model)
+        or value.get("authorized") is not True
+        or value.get("provider") != "codex"
+    ):
+        raise InvalidReference("请选择备用执行器并指定本轮授权使用的模型。")
+    return dict(provider="codex", model=model, authorized=True)
+
+
+def bound_client(pool, policy):
+    policy = fallback_policy(policy)
+    cli = pool.runtime_factory(policy["provider"])
+    if getattr(cli, "execution_backend", None) != policy["provider"]:
+        raise InvalidState("备用执行器与授权的类型不匹配。")
+    cli.model_id = policy["model"]
+    cli.model = "Codex · " + policy["model"]
+    return cli
+
+
+def for_job(pipeline, row):
+    pool = pipeline.workspace.dispatch
+    key = "discussion:" + row["id"]
+    if key not in pool.project_runtimes:
+        pool.project_runtimes[key] = bound_client(pool, row["switched_executor"])
+    return pool.project_runtimes[key]
+
+
+def switch_discussion(pipeline, row):
+    """Continue the saved step on explicit credit exhaustion, never on an idle timeout."""
+    policy = row["settings"].get("quota_fallback")
+    if not policy or row.get("outcome_provider") != "codebuddy" or row.get("switched_executor"):
+        return False
+    from .dialog import stage_context
+
+    key = row["id"]
+    with pipeline.db.tx():
+        current = pipeline._read(key)
+        if current["status"] != "running" or current.get("run_id") or current.get("fallback_probe_attempted"):
+            return False
+        pipeline._update(key, fallback_probe_attempted=True)
+        pipeline._event(key, "CodeBuddy 额度已用完，正在自检本轮备用执行器", policy["model"])
+    pool = pipeline.workspace.dispatch
+    cli = bound_client(pool, policy)
+    with stage_context(pipeline, row):
+        report = probe(cli, refresh=True)
+    if not report["ready"]:
+        raise InvalidState(report.get("error") or "备用执行器未通过实测")
+    with pipeline.db.tx():
+        current = pipeline._read(key)
+        if current["status"] != "running" or current.get("run_id") or current["stage"] != row["stage"]:
+            return False
+        pool.project_runtimes["discussion:" + key] = cli
+        pipeline._update(key, outcome_provider="codex", switched_executor=policy)
+        pipeline._event(key, "切换到本轮授权的 Codex，继续当前步骤", policy["model"])
+    return True
+
+
 def for_run(pipeline, rid):
     return pipeline.workspace.dispatch.project_runtimes.get(rid) or pipeline.agent()
 
@@ -43,7 +105,7 @@ def authorize(pipeline, pid, rid, body):
     if not key:
         with store.tx() as db:
             pool.spares.pop(rid, None)
-            _write(db, rid, fallback=None)
+            _write(db, rid, fallback=None, deferred_fallback=None)
             store._emit(db, rid, "executor.revoked")
         return dict(fallback=None)
     if body.get("authorized") is not True:
@@ -71,7 +133,7 @@ def authorize(pipeline, pid, rid, body):
             _write(db, rid, environment=report)
         else:
             pool.spares[rid] = cli
-            _write(db, rid, fallback=key)
+            _write(db, rid, fallback=key, deferred_fallback=None)
         store._emit(db, rid, "executor.authorized", payload=dict(provider=key))
     return dict(fallback=key, environment=report)
 
@@ -86,6 +148,36 @@ def switch(pipeline, run, info):
     if any(t["state"] == "running" for t in run["tasks"].values()):
         return True
     store = pipeline.db
+    policy = info.get("deferred_fallback")
+    if policy and rid not in pool.spares:
+        with store.tx() as db:
+            current = store.board.info(rid)
+            if (
+                current.get("deferred_fallback") != policy
+                or current.get("fallback_probe_attempted")
+                or pipeline._current_status(info["job"]) != "running"
+            ):
+                return False
+            store.board.reserve(rid, probe=True)
+            _write(db, rid, fallback_probe_attempted=True)
+            pipeline._event(info["job"], "CodeBuddy 额度已用完，正在自检本轮备用执行器", policy["model"])
+        started = time.monotonic()
+        try:
+            cli = bound_client(pool, policy)
+            report = probe(cli, refresh=True, browser=info.get("browser", False))
+            if not report["ready"] or info.get("browser") and not report["browser"]:
+                raise InvalidState(
+                    report.get("error") or report.get("browser_error") or "备用执行器自检未通过"
+                )
+        except Exception as exc:
+            raise Blocked("capability", "备用执行器未通过实测。" + str(exc)) from exc
+        finally:
+            store.board.charge(rid, started)
+        with store.tx() as db:
+            info = store.board.info(rid)
+            if info.get("deferred_fallback") != policy or category(info["stop_reason"]) != "quota":
+                return False
+            pool.spares[rid] = cli
     with store.tx() as db:
         cli = pool.spares.get(rid)
         if getattr(cli, "execution_backend", None) != provider:
@@ -99,7 +191,17 @@ def switch(pipeline, run, info):
             or info["seconds"] >= info["max_seconds"]
         ):
             return False
-        _write(db, rid, provider=provider, fallback=None, environment=cli.project_capabilities)
+        _write(
+            db,
+            rid,
+            provider=provider,
+            fallback=None,
+            deferred_fallback=None,
+            switched_executor=policy,
+            environment=cli.project_capabilities,
+        )
+        if policy:
+            pipeline._update(info["job"], switched_executor=policy, outcome_provider=provider)
         db.execute("UPDATE outcome_runs SET stop_reason='' WHERE run=?", (rid,))
         store._emit(db, rid, "executor.switched", payload=dict(previous=before, provider=provider))
         pipeline._event(info["job"], f"{before} 额度已用完，切换到本轮已授权的 {provider}")

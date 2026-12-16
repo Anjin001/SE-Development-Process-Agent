@@ -18,7 +18,9 @@ from .protocol import (
 DIAGNOSE = """当前节点受阻。对照输入、失败输出和已尝试策略定位根因，提出不同且可执行的处理方式。
 可以自己接手、交给其他角色、派回责任节点、插入临时修复任务、修改依赖或内部约定。
 请返回 {"strategy":"诊断依据与具体操作","target":"节点编号"}，可选 role、repair（新增任务标题）、
-depends_on（重排依赖）、agreement（内部约定）。无安全可行途径时请写 {"blocked":"原因和恢复条件"}。
+depends_on（目标节点的前置任务数组，或同时调整多处连接的节点到依赖数组映射）、agreement（内部约定）。
+修复任务默认接收失败分支的候选快照并插入目标之前，可直接省略 depends_on。生成物只指命令新生成的文件。
+不要重新生成已有源代码来满足交付声明，源码由版本库自动归档。无安全可行途径时请写 {"blocked":"原因和恢复条件"}。
 不得降低用户确认的要求。技术问题无需用户重做方案。
 技术路线与实际条件出现重大冲突时可单独回复 {"review":"待复议的具体技术问题及证据"}，
 主理人将征询独立意见并在本轮修订技术规划。"""
@@ -56,6 +58,25 @@ def guidance(kind, in_run=True):
 
 def stage_failure(pipeline, row, error):
     kind = category(error)
+    if kind == "quota" and row.get("run_id"):
+        info = pipeline.db.board.info(row["run_id"])
+        if (
+            info
+            and info.get("fallback")
+            and not info["stop_reason"]
+            and pipeline._current_status(row["id"]) == "running"
+        ):
+            pipeline.db.board.suspend(row["run_id"], redact(str(error)))
+            return
+    if kind == "quota" and not row.get("run_id"):
+        from .executors import switch_discussion
+
+        try:
+            if switch_discussion(pipeline, row):
+                return
+        except Exception as exc:
+            error = Blocked("capability", "原执行器额度已用完，备用自检未成功。" + str(exc))
+            kind = category(error)
     text = redact(str(error))
     key = row["id"]
     problem = digest(row["stage"], kind, stable_problem(text))
@@ -135,15 +156,58 @@ def _diagnose(pipeline, cli, run, task, error):
             )
         )
     )
-    board.reserve(rid)
-    board.put(rid, tid, aid, "prompt", dict(role="steward", action="diagnosis", text=prompt))
-    start = monotonic()
-    try:
-        reply = cli.run(prompt, workdir=candidate.get("workspace"), mode="ask")
-    finally:
-        board.charge(rid, start)
-    board.put(rid, tid, aid, "reply", dict(role="steward", action="diagnosis", text=reply))
-    decision = object_reply(reply)
+    current_prompt = prompt
+    while True:
+        if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
+            return None
+        board.reserve(rid)
+        board.put(rid, tid, aid, "prompt", dict(role="steward", action="diagnosis", text=current_prompt))
+        start = monotonic()
+        try:
+            reply = cli.run(current_prompt, workdir=candidate.get("workspace"), mode="ask")
+        finally:
+            board.charge(rid, start)
+        board.put(rid, tid, aid, "reply", dict(role="steward", action="diagnosis", text=reply))
+        try:
+            decision = object_reply(reply)
+            target = decision.get("target") or tid
+            if not (decision.get("blocked") or decision.get("review")):
+                if not isinstance(target, str) or target not in run["tasks"]:
+                    raise ValueError(
+                        "目标不是当前运行中的节点，将新增任务的标题放在 repair，target 写已存在的节点。"
+                    )
+                if decision.get("repair") or "depends_on" in decision:
+                    amend(
+                        store,
+                        rid,
+                        target,
+                        reason=str(decision.get("strategy") or "修订编排"),
+                        repair=decision.get("repair"),
+                        depends_on=decision.get("depends_on"),
+                        preview=True,
+                    )
+            break
+        except (Blocked, InvalidState):
+            raise
+        except ValueError as exc:
+            issue = stable_problem(str(exc))
+            if board.repeated(rid, tid, digest(aid, "diagnosis", issue), "explain-plan"):
+                return "同一调整仍无法应用，已保留原编排。" + str(exc)
+            current_prompt = (
+                prompt
+                + "\n上次建议尚未应用。请根据实际错误纠正目标或依赖，也可以只给出新的本地处理策略。\n"
+                + dump(
+                    redact(
+                        dict(
+                            correction=str(exc),
+                            previous=str(reply)[-3200:],
+                            existing=list(run["tasks"]),
+                            next_id=f"T{len(run['tasks']) + 1}",
+                        )
+                    )
+                )
+            )
+            board.put(rid, tid, aid, "correction", dict(problem=str(exc)))
     if decision.get("review"):
         from ..studio.reconsider import start
 

@@ -80,7 +80,7 @@ function statusPanel(){
     <ol class="phases">${phases.map(([name],n)=>`<li class="${complete||n<at?'past':n===at?'now':''}"><span>${complete||n<at?i('check',13):n+1}</span>${name}${!complete&&n===at?`<small>${e(statusLabel(j))}</small>`:''}</li>`).join('')}</ol>
     ${nodes.length?`<div class="between"><b>${done} / ${nodes.length} 项完成</b>${jobLink('graph','查看画布','','btn small flat')}</div><progress max="${nodes.length}" value="${done}"></progress>
     ${active.map(n=>b('node','pulse',n.id+' · '+n.title,'active-task',`data-task="${e(n.id)}" title="${e(n.title)}"`)).join('')}`:''}
-    ${u?`<hr><div class="between"><b>资源预算</b>${b('budget','sliders','调整','small flat')}</div>
+    ${u?`<hr><div class="between"><b>资源预算</b>${!['completed','cancelled'].includes(j.status)?b('budget','sliders','调整','small flat'):''}</div>
        <div class="metricpair"><span>CLI 调用</span><span>${num(u.calls)} / ${num(u.max_calls)}</span></div>
        <div class="metricpair"><span>累计耗时</span><span>${e(duration(u.seconds))}</span></div>
        ${jobLink('usage','用量与费用','chart','btn small flat costlink')}`:''}</div>
@@ -134,17 +134,23 @@ function renderChat(initial){
   const j=s.job,body=$('#thread');if(!body)return;
   const sticky=initial||body.scrollHeight-body.scrollTop-body.clientHeight<64;
   const autoKey=[j.status,j.gate,j.messages.at(-1)?.time,j.confirmation?.version,j.failure?.title,j.boundary?.id,s.docs?.history?.length].join('|');
-  if(body.dataset.key!==autoKey){
+  const newMessages=body.dataset.key!==autoKey;
+  if(newMessages){
     const old=body.scrollTop;
     body.innerHTML=j.messages.map(chatMessage).join('')+choiceCard();body.dataset.key=autoKey;
-    body.scrollTop=sticky?body.scrollHeight:old;
+    if(!sticky)body.scrollTop=old;
     if(j.gate&&!initial&&!sticky)$('#toLatest').hidden=false;
   }
   const input=$('#compose');input.placeholder=placeholder(j);
   $('#submitText').textContent=j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
   $('#statuspanel').innerHTML=statusPanel();
   $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
-    <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.activity)}</div></div>${s.run?jobLink('graph','画布','graph','btn small'):jobLink('proposal','查看讨论','people','btn small')}`;
+    <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):jobLink('proposal','查看讨论','people','btn small')}`;
+  if(sticky&&newMessages){
+    const decision=$('.decision',body);
+    body.scrollTop=decision&&decision.offsetHeight>body.clientHeight-16?Math.max(0,decision.offsetTop-10):body.scrollHeight;
+    $('#toLatest').hidden=true;
+  }
 }
 async function loadLive(signal){
   const target=$('#live');if(!target||s.job.status!=='running')return;
@@ -174,7 +180,16 @@ V.home=()=>{
   </div>`;
   const input=$('#compose');input.value=sessionStorage['draft-'+s.jobId]||'';
   input.oninput=()=>{sessionStorage['draft-'+s.jobId]=input.value;};
-  renderChat(true);
+  renderChat(true);loadLive();
+  const body=$('#thread');
+  let bottom=body.scrollHeight-body.scrollTop-body.clientHeight<16;
+  body.onscroll=()=>{
+    bottom=body.scrollHeight-body.scrollTop-body.clientHeight<16;
+    if(bottom)$('#toLatest').hidden=true;
+  };
+  const observer=new ResizeObserver(()=>{if(bottom)body.scrollTop=body.scrollHeight;});
+  observer.observe(body);
+  S.disposeView=()=>observer.disconnect();
 };
 A.latest=()=>{$('#thread').scrollTop=$('#thread').scrollHeight;$('#toLatest').hidden=true;};
 A.focusInput=()=>$('#compose').focus();

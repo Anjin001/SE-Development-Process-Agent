@@ -75,3 +75,44 @@ textarea.doceditor{height:53vh;font-family:var(--mono);line-height:1.85}
 @media(max-width:1130px){.deskgrid{padding:16px 12px 16px 18px;gap:15px;grid-template-columns:minmax(0,1fr) 251px}#statuspanel .pad{padding:16px}.decision{margin-left:8px}#thread{padding:16px}.groupview{gap:18px;grid-template-columns:180px minmax(0,1fr)}.sheet{padding:25px}.conversation .cardhead{padding:14px 16px}.composer{margin:7px 15px 14px}.view-proposal .tab{padding-inline:7px}}
 @media(max-width:940px){.deskgrid{display:block;height:auto}.conversation{height:calc(100vh - 98px);min-height:470px}#statuspanel{margin-top:16px;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}.locations{grid-column:1/-1}.doclayout.hasoutline,.groupview{grid-template-columns:1fr}.outline{position:static;max-height:145px}.groupview nav{display:flex;flex-wrap:wrap}.groupoption{max-width:200px}.groupoption small{display:none}}
 @media(max-width:720px){.deskgrid{padding-inline:10px}.composer small{font-size:0}.composer small::after{content:"Ctrl + Enter";font-size:11px}#statuspanel{grid-template-columns:1fr}.signoff,.sheet{padding:16px}.now{padding:12px}.conversation .cardhead .symbol{display:none}.conversation .cardhead{padding-inline:10px}.decision{margin-inline:0;padding:13px}.bubble{padding:10px}.message{gap:7px}#thread{padding:13px}.doclayout{gap:13px}}
+
+.docs .toolbar{position:sticky;top:0;z-index:3;padding-block:8px;background:var(--bg);box-shadow:0 4px 6px var(--bg)}
+.docs .outline{top:65px;max-height:calc(100vh - 150px)}
+.docbody :is(h1,h2,h3,h4,h5){scroll-margin-top:72px}
+.sheet{min-width:0}
+@media(max-width:940px){.docs .outline{max-height:145px;top:auto}.docbody :is(h1,h2,h3,h4,h5){scroll-margin-top:110px}}
+@media(max-height:805px){
+ .railprogress{margin:15px 4px 3px;padding:9px 11px;gap:4px}.railprogress progress{margin-top:3px}
+ .deskgrid{padding-block:15px;min-height:445px}
+ .conversation .cardhead{padding:11px 16px}
+ .now{padding:10px 15px}.message+.message{margin-top:16px}.composer{margin:6px 14px 14px;padding:10px 12px}
+ .composer textarea,.composer textarea:focus{min-height:41px;line-height:1.55}
+ .phases{margin-block:14px 17px;gap:13px}.phases li:not(:last-child)>span:after{height:10px}
+ .statuspanel hr{margin-block:13px}
+ .signoff{padding:13px 15px}
+ .docs .toolbar{margin-block:10px 8px}
+}
+@media(max-height:675px){
+ .railprogress{margin:10px 2px 2px;padding:8px 11px;gap:2px}
+ .railprogress progress{height:4px;margin-block:3px}
+ .railprogress strong{font-size:13px}
+ .deskgrid{padding:11px 8px 11px 14px;gap:12px}
+ .card.conversation .cardhead{padding:9px 14px}.conversation .symbol{width:33px;height:33px}
+ .conversation .cardhead h2{font-size:15px}.now{padding:8px 14px;gap:10px}
+ #thread{padding:12px 13px}.message+.message{margin-top:13px}.message{gap:9px}
+ .bubble{padding:9px 12px}.decision{padding:13px;margin:14px 0 0 8px}
+ .composer{margin:5px 12px 10px;padding:8px 10px}
+ .composer textarea,.composer textarea:focus{min-height:32px;height:36px;line-height:1.5}
+ .composer textarea:focus{height:57px}
+ .composer button{min-height:29px;padding:5px 11px;font-size:13px}.composer small{font-size:11px}
+ .phases{gap:10px;margin-block:11px 14px}.phases li:not(:last-child)>span:after{height:7px}
+ #statuspanel .pad{padding:13px}.metricpair{margin-block:4px}
+ .statuspanel hr{margin-block:10px}
+ .docs .pagetitle p{display:none}.docs .signoff{padding:10px 14px;gap:8px}
+ .docs .toolbar{margin-block:6px}
+ .doclayout{gap:14px}.sheet{padding:18px 21px}.docmeta{margin-bottom:15px;padding-bottom:12px}
+ .docs .outline{max-height:calc(100vh - 128px);padding:12px 9px}
+ .toc{font-size:12px;padding:5px 7px}
+}
+@media(max-height:675px) and (max-width:940px){.docs .outline{max-height:105px}}
+@media(max-height:570px){.railprogress strong,.railprogress .between{display:none}}

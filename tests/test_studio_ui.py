@@ -47,6 +47,21 @@ class StudioUI(unittest.TestCase):
         p.locator(".markdown").filter(has_text="提供反馈").first.wait_for()
         self.tap("confirm")
         self.fixture.wait(key, "completed")
+        size = p.viewport_size
+        p.set_viewport_size({"width": 986, "height": 616})
+        self.visit("w/" + key + "/home")
+        p.locator("#thread .decision.success").wait_for()
+        p.wait_for_function(
+            """() => {
+            const box = document.querySelector('#thread').getBoundingClientRect();
+            const row = document.querySelector('#thread .decision.success').getBoundingClientRect();
+            const nav = document.querySelector('.navbody');
+            return row.top >= box.top - 1 && row.bottom <= box.bottom + 1 &&
+                nav.scrollHeight <= nav.clientHeight + 1;
+        }""",
+            timeout=5500,
+        )
+        p.set_viewport_size(size)
         p.locator('a[href$="/graph"]').first.click()
         p.locator(".tile[data-taskid=T3] .nodetitle").click()
         self.button("进入 Agent 对话").click()

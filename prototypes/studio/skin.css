@@ -183,3 +183,42 @@ pre.code,.codebox{background:#f3f6fa;color:#354b66;padding:14px;border-radius:10
 @media(max-width:740px){.intro{grid-template-columns:1fr}.welcome>div{max-width:none}.welcome img{display:none}.two{grid-template-columns:1fr}.pagetitle{align-items:flex-start;gap:14px;flex-wrap:wrap}.profile strong{max-width:100px}.crumb .vline,.crumb .vline+span,.crumb .vline+a,.crumb .vline+span+svg,.crumb .vline+a+svg{display:none}.projectcard.list{grid-template-columns:36px minmax(80px,1fr) auto auto}.projectcard.list .cardprogress{display:none}}
 @media(max-width:610px){:root{--rail:0px}#rail{display:none}body.mini{--rail:60px}body.mini #rail{display:flex}.page{padding-inline:14px}#main{grid-template-rows:54px minmax(0,1fr)}.diahead,.diabody,.diafoot{padding-inline:15px}#top{padding-inline:12px}.quick{display:none}.pagetitle h1{font-size:22px}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* Short desktop windows and Windows display scaling. Keep primary actions visible. */
+@media (max-height:805px){
+ #main{grid-template-rows:55px minmax(0,1fr)}
+ #rail{padding-bottom:10px;overflow:hidden}
+ .brand{padding-block:16px 17px}
+ .navbody{min-height:0;overflow:auto;overscroll-behavior:contain}
+ .railbottom{padding-top:9px}
+ .navlabel{padding-block:11px 6px}
+ .navlabel.split{padding-top:12px;margin-top:13px}
+ .railcreate{margin-bottom:15px}.navstack,.recent{gap:3px}
+ .navitem{padding-block:9px}
+ .profile{padding-block:10px 0;margin-top:6px}
+ .page{padding-block:21px 33px}
+ .pagetitle{margin-bottom:19px}.pagetitle h1{font-size:23px}
+ .toolbar{margin-block:16px 12px}
+}
+@media (max-height:675px){
+ .brand{padding-block:13px}.brand small{display:none}
+ .brand img{width:30px;height:30px}
+ .navitem,.backlink{padding-block:7px}
+ .navlabel{padding-block:8px 5px}
+ .railcreate{margin-bottom:10px}
+ .navlabel.split{padding-top:9px;margin-top:9px}
+ .railbottom{padding-top:5px}
+ .profile{padding-block:8px 0;margin-top:6px}
+ .page{padding-block:16px 28px}
+ .pagetitle{margin-bottom:14px}
+ .pagetitle p{margin-top:2px}
+ .toolbar{margin-block:11px 10px}
+}
+@media(min-width:956px) and (max-width:1099px){
+ :root{--rail:174px}
+ .brand{font-size:18px;gap:9px}
+ #rail{padding-inline:10px}
+ .profile>.ico{display:none}.quick span{display:none}
+ .page{padding-inline:20px}.profile strong{font-size:12px}
+}
+@media(max-height:580px){.navlabel:not(.split){display:none}.profile{margin-top:4px;padding-top:6px}.backlink{margin-bottom:9px}}

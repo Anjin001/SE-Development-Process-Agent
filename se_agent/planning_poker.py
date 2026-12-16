@@ -2,6 +2,8 @@
 from collections import Counter
 from copy import deepcopy
 
+from .decision_readiness import unresolved_rule
+from .issue_grounding import local_options
 from .synthesis import _cancellation_suggestion, render_spec_markdown
 
 CARDS = (1, 2, 3, 5, 8, 13)
@@ -9,22 +11,27 @@ TOPICS_PER_CALL = 8
 MAX_OPTIONS = 10
 
 
-def make_topics(specification, drafts, requirement=None):
+def make_topics(specification, drafts, requirement=None, *, grounded=False):
     """Bring the real draft alternatives into each unresolved issue."""
     topics = []
+    grounded_choices = local_options(specification,drafts) if grounded else None
     requirements = {item["id"]: item["text"] for item in requirement["items"]} if requirement else {}
     for issue in specification["open_items"]:
         if issue["resolution"] is not None:
             continue
         refs = set(issue["affected_requirement_ids"])
-        candidates = list(issue.get("options", []))
-        if len(candidates) < 2:
+        candidates = (grounded_choices.get(issue["id"], []) if grounded else
+                      [o for o in issue.get("options", []) if not unresolved_rule(o["text"])])
+        if not grounded and len(candidates) < 2:
             candidates.extend(dict(claim_id=claim["id"], draft_id=draft["id"], text=claim["text"])
                               for draft in drafts for claim in draft["claims"]
                               if refs.intersection(claim["requirement_ids"]))
         by_text = {}
         for candidate in candidates:
             text = candidate["text"].strip()
+            # Asking for a decision is distinct from resolving the issue.
+            if unresolved_rule(text):
+                continue
             if text in by_text:
                 option = by_text[text]
                 if candidate["draft_id"] not in option["groups"]:
@@ -35,6 +42,8 @@ def make_topics(specification, drafts, requirement=None):
                 by_text[text] = dict(id=candidate["claim_id"], text=text, groups=[candidate["draft_id"]],
                                      claim_ids=[candidate["claim_id"]], source="draft",
                                      needs_human=bool(requirement and _cancellation_suggestion(requirement, {"text":text})))
+                if grounded:
+                    by_text[text]["bound_open_id"] = issue["id"]
         question = issue["question"]
         if question.startswith("多组对该需求提出了不同做法") and refs <= requirements.keys():
             excerpt = "、".join(requirements[ref].strip(" 。？") for ref in issue["affected_requirement_ids"])
@@ -129,10 +138,11 @@ def checked_recommendations(raw, results):
                     not isinstance(refs, list) or not refs
                     or any(not isinstance(key, str) or key not in sources for key in refs)):
                 raise ValueError("新增做法需要引用本议题的真实选项")
-            option = dict(text=text.strip(), groups=list(dict.fromkeys(
-                          group for ref in refs for group in sources[ref]["groups"])),
-                          claim_ids=list(dict.fromkeys(claim for ref in refs for claim in sources[ref]["claim_ids"])),
-                          source="steward")
+            if not unresolved_rule(text):
+                option = dict(text=text.strip(), groups=list(dict.fromkeys(
+                              group for ref in refs for group in sources[ref]["groups"])),
+                              claim_ids=list(dict.fromkeys(claim for ref in refs for claim in sources[ref]["claim_ids"])),
+                              source="steward")
         recommendations[id_] = dict(summary=summary.strip()[:850], option=option)
     return recommendations
 

@@ -1,5 +1,6 @@
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from unittest import TestCase
@@ -9,6 +10,167 @@ from se_agent.codebuddy_runtime import CodeBuddy, cli_node
 
 
 class CodeBuddyRuntimeTest(TestCase):
+    def test_model_preferences_survive_restart_and_limit_arguments(self):
+        from se_agent.codebuddy_models import parse_models
+        from se_agent.agent_client import AgentConfigurationError
+
+        self.runtime._catalog = parse_models({"availableModels": [
+            {"modelId":"hy4flash-free", "_meta":{"effortOptions":[{"value":"high"}]}},
+            {"modelId":"bad & cmd"}]})
+        self.assertEqual(len(self.runtime.catalog()["models"]), 1)
+        for model, depth in [("hy4flash-free", "max"), ("bad & cmd", "high"), ("", "high")]:
+            with self.assertRaises(AgentConfigurationError):
+                self.runtime.configure("save", model, depth)
+        self.runtime.configure("save", "hy4flash-free", "high")
+        restored = CodeBuddy(self.runtime.database_path, executable="codebuddy")
+        for mode in ("ask", "craft"):
+            args, _ = restored._arguments(mode=mode)
+            self.assertEqual(args[args.index("--model")+1], "hy4flash-free")
+            self.assertEqual(args[args.index("--effort")+1], "high")
+        restored.configure("save", "", "")
+        self.assertNotIn("--model", restored._arguments(mode="ask")[0])
+
+    def test_test_connection_does_not_overwrite_preference(self):
+        self.runtime._catalog = {"models":[{"id":"demo", "levels":["high"]}]}
+        def probe(*args, **kwargs):
+            command, _ = self.runtime._arguments(mode="ask")
+            self.assertIn("demo", command)
+            return {"ok":True}
+        with patch.object(self.runtime, "_call_json", side_effect=probe):
+            self.assertTrue(self.runtime.configure("test", "demo", "high")["ok"])
+        self.assertNotIn("--model", self.runtime._arguments(mode="ask")[0])
+
+    def test_standalone_review_and_edit_modes(self):
+        args, _ = self.runtime._arguments(mode="ask")
+        self.assertNotIn("--agent-mode", args)
+        self.assertEqual(args[args.index("--tools")+1], "Read,Glob,Grep")
+        self.assertNotIn("acceptEdits", args)
+        self.assertEqual(args.count("stream-json"), 2)
+        args, _ = self.runtime._arguments(mode="craft", permissions=["Bash(pytest)"])
+        self.assertNotIn("--agent-mode", args)
+        self.assertIn("acceptEdits", args)
+        self.assertNotIn("Bash(pytest)", args)
+        self.assertEqual(args[args.index("--tools")+1], "Read,Glob,Grep,Write,Edit")
+        self.assertIn("Bash", args[args.index("--disallowedTools")+1].split(","))
+
+    def test_windows_cli_and_desktop_use_distinct_arguments(self):
+        self.runtime.executable = Path("codebuddy.cmd")
+        command, _ = self.runtime._arguments(mode="ask")
+        self.assertNotIn("--agent-mode", command)
+        self.assertIn("--output-format stream-json", command)
+        self.runtime.executable = Path("buddycn.cmd")
+        command, _ = self.runtime._arguments(mode="ask")
+        self.assertIn("--cli -- -p --agent-mode ask", command)
+
+    def _wire_cli(self, code, events):
+        workdir = Path(self.runtime.database_path).parent
+        with patch.object(self.runtime, "_arguments", return_value=([sys.executable, "-u", "-c", code], sys.executable)):
+            return self.runtime._execute(workdir, "test", lambda *e: events.append(e),
+                                         mode="craft", session=None, permissions=())
+
+    def test_stream_answers_permissions_before_result_and_closes_afterward(self):
+        events = []
+        answer = self._wire_cli("""
+import json, sys
+def emit(x): print(json.dumps(x), flush=True)
+assert json.loads(sys.stdin.readline())["type"] == "user"
+for i, name in enumerate(("Bash", "PowerShell")):
+    request_id = str(i)
+    emit(dict(type="control_request", request_id=request_id,
+              request=dict(subtype="can_use_tool", tool_name=name, tool_use_id="t"+request_id,
+                           input=dict(command="pwd && ls -la"))))
+    p = json.loads(sys.stdin.readline())
+    assert p["type"] == "control_response"
+    r = p["response"]
+    assert r["request_id"] == request_id and r["subtype"] == "success"
+    assert r["response"]["allowed"] is False and r["response"]["tool_use_id"] == "t"+request_id
+emit(dict(type="result", result="file ready", session_id="1"*24))
+assert sys.stdin.readline() == ""
+""", events)
+        self.assertEqual(answer, ("file ready", "1" * 24))
+        self.assertEqual(sum(kind == "status" for kind, _ in events), 2)
+
+    def test_stream_answers_unknown_controls_and_rejects_duplicate_ids(self):
+        from se_agent.agent_client import AgentError
+        with self.assertRaisesRegex(AgentError, "repeated"):
+            self._wire_cli("""
+import json, sys
+sys.stdin.readline()
+packet = json.dumps(dict(type="control_request", request_id="r", request=dict(subtype="unknown")))
+print(packet, flush=True)
+response = json.loads(sys.stdin.readline())["response"]
+assert response["subtype"] == "error" and response["request_id"] == "r"
+print(packet, flush=True)
+sys.stdin.readline()
+""", [])
+
+    def test_invalid_control_id_fails_closed(self):
+        from se_agent.agent_client import AgentError
+        with self.assertRaisesRegex(AgentError, "valid request ID"):
+            self._wire_cli("""
+import sys, time
+sys.stdin.readline()
+print('{"type":"control_request","request":{}}', flush=True)
+time.sleep(20)
+""", [])
+
+    def test_manual_stop_is_bound_to_active_task_and_preserves_recovery_note(self):
+        from se_agent.codebuddy_runtime import CodeBuddyRecoveryRequired
+        target = ("task", "RUN-01", "T1")
+        project = "a" * 32
+        folder = Path(self.runtime.database_path).parent
+        errors = []
+        code = """
+import json, sys, time
+from pathlib import Path
+sys.stdin.readline()
+Path('candidate.txt').write_text('checkpoint',encoding='utf8')
+print(json.dumps(dict(type='system',subtype='started')),flush=True)
+time.sleep(60)
+"""
+        def run():
+            try:
+                with cli_node(*target, project_id=project):
+                    self.runtime.run("work", workdir=folder, mode="craft")
+            except BaseException as exc:
+                errors.append(exc)
+        with patch.object(self.runtime, "_arguments", return_value=([sys.executable,"-u","-c",code],sys.executable)):
+            t=Thread(target=run,daemon=True)
+            t.start()
+            from time import monotonic,sleep
+            deadline=monotonic()+5
+            while not (folder/"candidate.txt").is_file() and monotonic()<deadline:
+                sleep(.02)
+            current=self.runtime.events(target,project_id=project)
+            token=current["stop_token"]
+            self.assertTrue(token)
+            self.assertIsNone(self.runtime.events(target,project_id="b"*32)["stop_token"])
+            with self.assertRaises(ValueError):
+                self.runtime.control(target,"stop_call",project_id="b"*32,call_token=token)
+            with self.assertRaises(ValueError):
+                self.runtime.control(target,"stop_call",project_id=project,call_token="obsolete")
+            self.runtime.control(target,"stop_call",project_id=project,call_token=token)
+            t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual((folder/"candidate.txt").read_text(),"checkpoint")
+        self.assertIsInstance(errors[0],CodeBuddyRecoveryRequired)
+        self.assertTrue(self.runtime.events(target,project_id=project)["recovery_pending"])
+        self.assertFalse(self.runtime.events(target,project_id="b"*32)["recovery_pending"])
+        self.runtime.control(target,"note","preserve the candidate",project_id=project)
+        with cli_node(*target,project_id=project):
+            self.assertEqual(self.runtime._notes(target)[-1][1],"preserve the candidate")
+
+    def test_timeout_returns_recovery_required(self):
+        from se_agent.codebuddy_runtime import CodeBuddyRecoveryRequired
+        with patch("se_agent.codebuddy_runtime.CLI_TIMEOUT_SECONDS", .15):
+            with self.assertRaises(CodeBuddyRecoveryRequired):
+                self._wire_cli("import sys,time; sys.stdin.readline(); time.sleep(30)", [])
+
+    def test_error_result_with_exit_zero_reports_login(self):
+        event = {"is_error": True, "errors": ["Authentication required. Please use /login"]}
+        self.assertIn("/login", self.runtime._failure_message(0, event))
+        self.assertIn("stream-json", self.runtime._failure_message(1, None))
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)

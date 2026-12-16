@@ -1,14 +1,37 @@
+/* Keep the conversation, run summary and evidence consistent. Never stringify diagnostics here. */
+window.readTaskFailure = function (raw) {
+  let failure = raw;
+  if (typeof raw === 'string') {
+    try { failure = JSON.parse(raw); }
+    catch {
+      // A truncated diagnostic object belongs in the raw disclosure, not the summary.
+      if (/^\s*(?:\{|\[\s*[{"])/.test(raw)) failure = null;
+    }
+  }
+  const text = value => typeof value === 'string' ? value.trim() : '';
+  const direct = text(failure) || text(failure?.message);
+  const code = text(failure?.code);
+  let message = direct;
+  if (!message) {
+    // Store can report plain validation errors or {message, details} records.
+    const problems = failure?.problems;
+    for (const problem of Array.isArray(problems) ? problems : [problems]) {
+      const reason = text(problem) || text(problem?.message);
+      if (reason) { message = reason.split(/\r?\n/,1)[0]; break; }
+    }
+  }
+  return {code, details:failure?.details, direct, message:message || code};
+};
+
 /* Build a readable summary from the stored check. Preserve full output as evidence. */
 window.describeTaskIssue = function (attempt) {
   if (!attempt?.error && !attempt?.validation_checks?.some(check => ['failed','blocked'].includes(check.status))) return null;
-  let failure = attempt.error || {};
-  if (typeof failure === 'string') {
-    try { failure = JSON.parse(failure); } catch { failure = {message:failure}; }
-  }
+  const failure = window.readTaskFailure(attempt.error);
   const checks = attempt.validation_checks || [];
   const check = checks.find(item => item.status === 'blocked') || checks.find(item => item.status === 'failed');
-  const message = failure.message || failure.code || '执行器未记录具体原因。';
-  const raw = [check?.detail, message].filter(Boolean).join('\n');
+  const message = failure.message || '执行器未记录具体原因。';
+  // Nested output validation problems are not a test transcript.
+  const raw = [check?.detail, failure.direct].filter(Boolean).join('\n');
   const counts = /Ran\s+(\d+)\s+tests?/i.exec(raw);
   const failed = /failures=(\d+)/i.exec(raw);
   const errors = /errors=(\d+)/i.exec(raw);
@@ -124,7 +147,7 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
   function divider(label) {
     thread.append(el('h3', label, 'project-room-divider'));
   }
-  function snapshotLink(label, load, render) {
+  function snapshotLink(label, load, render, originalRevision = false) {
     const action = el('details', null, 'project-room-version');
     const summary = el('summary', label);
     const body = el('div');
@@ -139,12 +162,13 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
         render(body, snapshot);
       } catch(error) {
         delete body.dataset.loaded;
-        body.textContent = error.message;
+        body.textContent = originalRevision && error.message==='服务返回 503。请确认工作台已正常启动后重试。'
+          ? '暂时无法读取原版本。可收起后再展开重新读取。' : error.message;
       }
     };
     return action;
   }
-  function specLink(version, id, label = '查看方案 v' + version) {
+  function specLink(version, id, label = '查看方案 v' + version, originalRevision = false) {
     const projectId = job?.project_id;
     const spec = id || job?.discussion?.latest?.id;
     if (!version || !projectId || !spec) return null;
@@ -155,9 +179,9 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
       }
       if (value.notes_markdown) body.append(el('strong', '方案备注'), el('p', value.notes_markdown));
       if (!body.childElementCount) body.append(el('p',value.markdown || '此版本没有已记录的决策。'));
-    });
+    }, originalRevision);
   }
-  function planLink(ref, label) {
+  function planLink(ref, label, originalRevision = false) {
     if (!ref || !job?.project_id) return null;
     const path = '/api/v2/projects/' + job.project_id + '/plans/' + ref.id + '/versions/' + ref.version;
     return snapshotLink(label + ' · ' + ref.id + ' v' + ref.version, () => get(path), (body, {plan}) => {
@@ -166,7 +190,7 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
         body.append(el('strong', task.id + ' · ' + task.title));
         body.append(el('p', task.completion_condition));
       }
-    });
+    }, originalRevision);
   }
   function taskLink(id) {
     if (!id || !selectedRun || !job?.project_id) return null;
@@ -260,6 +284,18 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
       if (conclusion) message('讨论主理人', conclusion, {links:[specLink(row.version)]});
     }
   }
+  function unappliedRevision(item) {
+    const current=job?.spec_return;
+    return job?.status==='failed' && job.stage==='decisions' && !job.run_id &&
+      job.error==='方案退回意见已保存，请配置模型后重试，或在方案页修改。' &&
+      current?.kind==='revision' && current.pending===true && item?.kind==='revision' && item.pending===true &&
+      !current.confirmed_version && !current.revised_version && !current.result_plan &&
+      typeof current.handoff_id==='string' && current.handoff_id && item.handoff_id===current.handoff_id &&
+      current.spec_id && item.spec_id===current.spec_id &&
+      Number.isSafeInteger(current.source_version) && item.source_version===current.source_version &&
+      current.source_plan?.id && item.source_plan?.id===current.source_plan.id &&
+      Number.isSafeInteger(current.source_plan.version) && item.source_plan.version===current.source_plan.version;
+  }
   function returnMessages() {
     const transfers = job?.spec_handoffs || (job?.spec_return ? [job.spec_return] : []);
     if (transfers.length) divider('方案版本与处理回执');
@@ -268,13 +304,14 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
       const before = item.source_plan?.version ? '计划 v' + item.source_plan.version + ' → ' : '';
       const version = before + '原方案 v' + item.source_version +
         (revised ? ' → 新方案 v' + revised : item.version !== item.source_version ? ' → 待处理草稿 v' + item.version : '');
-      const links = [planLink(item.source_plan, '查看原编排'), specLink(item.source_version,item.spec_id),
+      const links = [planLink(item.source_plan, '查看原编排',true), specLink(item.source_version,item.spec_id,undefined,true),
         item.version !== item.source_version && !revised ? specLink(item.version,item.spec_id) : null];
       message(['revision','manual_revision','inheritance'].includes(item.kind) ? '你' : '编排复核', version + '\n' + item.reason,
         {kind:'return', to:'方案主理人', time:item.created_at, links});
       const state = item.result_plan ? '规格 v' + item.confirmed_version + ' 已同步到新编排' :
         item.confirmed_version ? '规格 v' + item.confirmed_version + ' 已确认，交回编排' :
         item.revised_version ? (item.kind === 'inheritance' ? '已生成继承草稿 v' : '已修订为方案 v') + item.revised_version + '，等待确认' :
+        unappliedRevision(item) ? '修改要求已保存，尚未应用到规格。' :
         item.question || (item.pending ? '已接收，正在按反馈修订。' : '等待在方案页保存修改。');
       message('方案主理人', [state, ...(item.changes || [])].join('\n'),
         {links:[specLink(revised,item.spec_id), planLink(item.result_plan,'查看新编排')]});
@@ -285,17 +322,30 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
       message('编排复核', row.detail, {kind:'return', to:'任务编排', time:row.time});
     }
   }
+  // Only a matching run can inherit the current mode. Older releases may belong to another run.
+  function releaseOverview(item) {
+    const simulated = !!item.run_id && job?.run_id === item.run_id && job?.summary?.mode === 'mock';
+    const files = item.release_files || item.files || [];
+    const executable = files.filter(name=>/\.exe$/i.test(name));
+    const readyArchive = !!(item.source_archive && item.release_directory && job?.project_id);
+    const formats = [readyArchive && '源码 ZIP', executable.length && 'Windows 程序'].filter(Boolean);
+    const label = simulated ? '演示记录' : formats.length ? '交付包' : '交付资料';
+    const summary = simulated && !formats.length ? '仅有流程文件，不含可运行产品。' :
+      formats.length ? '已登记：' + formats.join('、') : '未登记可下载的程序或源码包。';
+    return {simulated,files,executable,readyArchive,label,summary};
+  }
+
   function releaseStatus() {
     const status = el('p', '', 'project-room-meta');
     status.setAttribute('role','status');
     return status;
   }
-  function releaseLinks(item, status) {
+  function releaseLinks(item, status, {includeSource = true} = {}) {
     const files = item.release_files || item.files || [];
     const links = [];
     if (item.release_directory && job?.project_id) {
       const executable = files.filter(name => /\.exe$/i.test(name));
-      for (const name of [item.source_archive, ...executable].filter(Boolean)) {
+      for (const name of [includeSource && item.source_archive, ...executable].filter(Boolean)) {
         const link = el('a', name === item.source_archive ? '下载源码 ZIP' : '下载 ' + name, 'project-room-ref');
         link.href = '/workspace/projects/' + job.project_id + '/releases/' + item.release_id + '/files/' + encodeURIComponent(name);
         link.download = name;
@@ -316,77 +366,350 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
     }));
     return links;
   }
+  const releaseCheckStates = Object.freeze({passed:'通过',failed:'未通过',blocked:'环境受阻',not_run:'未运行'});
+  function releaseSection(name) {
+    const panel = el('section',null,'wb-release-section');
+    panel.setAttribute('aria-label',name);
+    panel.append(el('h3',name));
+    const content = el('div',null,'wb-release-section-body');
+    panel.append(content);
+    return {panel,content};
+  }
+  function readReleaseSection(content, open, read, failureLabel, focusResult = null) {
+    let pending=false;
+    async function load(event) {
+      if(pending || !open())return;
+      pending=true;
+      const retained=focusResult && event?.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+      const waiting = el('p','正在读取…','wb-soft');
+      waiting.setAttribute('role','status');
+      if(retained){
+        retained.setAttribute('aria-disabled','true');
+        retained.previousElementSibling?.remove();
+        retained.before(waiting);
+      }else content.replaceChildren(waiting);
+      try {
+        const children = await read();
+        if (open()) {
+          const restore=retained && document.activeElement===retained;
+          content.replaceChildren(...children);
+          if(restore)focusResult()?.focus({preventScroll:true});
+        }
+      } catch (error) {
+        if (!open()) return;
+        const warning = el('p',typeof failureLabel==='function' ? failureLabel(error) : failureLabel,'wb-release-warning');
+        warning.setAttribute('role','status');
+        if(retained){
+          retained.removeAttribute('aria-disabled');
+          if(waiting.isConnected)waiting.replaceWith(warning);
+        }else{
+          const retry = button('重新读取',load);
+          retry.classList.add('wb-chip');
+          content.replaceChildren(warning,retry);
+        }
+      } finally {pending=false;}
+    }
+    return load();
+  }
+  function evidenceCounts(checks) {
+    const nodes = el('ul',null,'wb-check-counts');
+    const counts = {};
+    for (const check of checks) {
+      const status = Object.hasOwn(releaseCheckStates,check.status) || check.status==='no_cases' ? check.status : 'unknown';
+      counts[status] = (counts[status] || 0) + 1;
+    }
+    for (const [status,label] of [...Object.entries(releaseCheckStates),['no_cases','未见通过用例'],['unknown','证据不足或未知状态']]) {
+      if (!counts[status]) continue;
+      const row = el('li');
+      row.dataset.status = status;
+      row.dataset.count = String(counts[status]);
+      row.append(el('span',label),el('strong',String(counts[status])));
+      nodes.append(row);
+    }
+    return nodes;
+  }
+  const releaseBehaviorKinds = new Set(['unit_tests','browser','desktop_gui_test']);
+  function releaseBehaviorState(check) {
+    const detail = typeof check.detail === 'string' ? check.detail.trim() : '';
+    const explicitNoTests = /(?:^|\n)\s*Ran 0 tests?\s+in\b/i.test(detail) ||
+      /^(?:没有|未)观测到实际通过的(?:行为测试|测试用例|用例)(?:[。？！:：\s]|$)/.test(detail);
+    const tapNoTests = /^TAP version \d+\s*$/mi.test(detail) &&
+      /^\s*(?:1\.\.0|#\s*(?:tests|pass)\s+0)\s*$/mi.test(detail) &&
+      !/^\s*#\s*pass\s+[1-9]\d*\s*$/mi.test(detail);
+    if (check.kind==='unit_tests' && ['passed','failed'].includes(check.status) &&
+        (explicitNoTests || tapNoTests)) return {...check,status:'no_cases'};
+    // Browser probes report a successful browser result, not a subprocess code.
+    const browserProbe = check.kind==='browser' && check.exit_code==null;
+    if (check.status==='passed' && !browserProbe && check.exit_code!==0) return {...check,status:'unknown'};
+    return check;
+  }
+  function releaseEvidenceGroups(checks) {
+    const behavior = checks.filter(check=>releaseBehaviorKinds.has(check.kind)).map(releaseBehaviorState);
+    const others = checks.filter(check=>!releaseBehaviorKinds.has(check.kind));
+    const parts = [];
+    if (behavior.length) {
+      parts.push(el('strong','行为测试记录 · '+behavior.length+' 组'),evidenceCounts(behavior));
+    } else {
+      const noEvidence = others.some(check=>check.kind==='test_environment' && check.status==='blocked') ?
+        '测试环境受阻，未取得行为测试结果。' :
+        others.some(check=>['test_environment','windows_acceptance_pending'].includes(check.kind) && check.status==='not_run') ?
+          '已有未运行记录，未取得行为测试结果。' :
+          '没有行为测试结果；语法、入口等检查通过不等于功能通过。';
+      parts.push(el('p',noEvidence,'wb-soft'));
+    }
+    if (others.length) parts.push(el('strong','其他检查 · '+others.length+' 项'),evidenceCounts(others));
+    return parts;
+  }
+  async function readReleaseEvidence(projectId,item,simulated) {
+    if (!projectId || !item.run_id || !item.plan_ref?.id || item.plan_ref.version == null) {
+      return [el('p','这份交付没有关联可查阅的运行记录。','wb-soft')];
+    }
+    const ref = item.plan_ref;
+    const project = encodeURIComponent(projectId);
+    const [run, snapshot] = await Promise.all([
+      get('/workspace/projects/' + project + '/runs/' + encodeURIComponent(item.run_id)),
+      get('/api/v2/projects/' + project + '/plans/' + encodeURIComponent(ref.id) + '/versions/' +
+        encodeURIComponent(ref.version)),
+    ]);
+    if (run.id!==item.run_id || run.project_id!==projectId ||
+        run.plan_ref?.id!==ref.id || run.plan_ref?.version!==ref.version ||
+        snapshot.plan?.id!==ref.id || snapshot.plan?.version!==ref.version) {
+      return [el('p','运行和交付绑定的计划版本不一致，不能把这份检查当作本版证据。','wb-release-warning')];
+    }
+    const rows = snapshot.plan.tasks.flatMap(task => {
+      const stored = run.tasks[task.id];
+      const attempt = stored?.attempts?.at(-1);
+      return attempt?.validation_checks?.length ? [{task,attempt,checks:attempt.validation_checks}] : [];
+    });
+    if (!rows.length) {
+      return [el('p',simulated?'本轮为模拟开发，未记录实测结果。':'本版没有记录自动检查，交付完成不等于验证通过。','wb-soft')];
+    }
+    rows.sort((a,b) => Number(b.checks.some(c=>c.status==='failed' || c.status==='blocked')) -
+      Number(a.checks.some(c=>c.status==='failed' || c.status==='blocked')));
+    const all = rows.flatMap(row=>row.checks);
+    const intro = el('div',null,'wb-release-section-body');
+    const recorded = new Set(rows.map(row=>row.task.id));
+    const missing = snapshot.plan.tasks.filter(task=>!recorded.has(task.id));
+    intro.append(el('strong',rows.length+' / '+snapshot.plan.tasks.length+' 个任务有检查记录 · 共 '+all.length+' 项检查'));
+    if (missing.length) {
+      const absent = missing.slice(0,5).map(task=>task.id).join('、')+(missing.length>5?' 等 '+missing.length+' 个任务':'');
+      intro.append(el('p','最近一次执行未附检查：'+absent,'wb-soft'));
+    }
+    intro.append(el('p',simulated ? '模拟记录，不作为实测结果。' :
+      '下方为最近执行记录，行为测试按组计，不是用例数，也不证明交付包已独立验收。','wb-soft'));
+    const overview = el('div',null,'wb-release-section-body');
+    if (!simulated) overview.append(...releaseEvidenceGroups(all));
+    const list = el('ul',null,'wb-release-checks');
+    for (const {task,attempt,checks} of rows) {
+      const row = el('li',null,'wb-release-check');
+      row.dataset.task = task.id;
+      const openTask = button('查看 '+task.id+' 检查记录',()=>openTaskThread(projectId,item.run_id,task.id,true,'evidence',ref));
+      openTask.classList.add('wb-link');
+      const header = el('div',null,'wb-release-check-head');
+      header.append(el('strong',task.id+' · '+task.title),openTask);
+      const paths = [...new Set(checks.map(c=>c.path).filter(Boolean))];
+      const location = el('p','第 '+attempt.number+' 次执行'+(paths.length?' · '+paths.slice(0,2).join('、'):'')+
+        (paths.length>2?' 等 '+paths.length+' 个路径':''),'wb-soft');
+      const evidence = el('div',null,'wb-release-section-body');
+      evidence.append(...(simulated ? [evidenceCounts(checks)] : releaseEvidenceGroups(checks)));
+      row.append(header,location,evidence);
+      list.append(row);
+    }
+    return [intro,simulated ? evidenceCounts(all) : overview,list];
+  }
+  function releasePdfExample(payload,item,url,status) {
+    if (!payload.pdf_example) return null;
+    const sample = button('运行示例并下载 PDF',async()=>{
+      sample.disabled=true;
+      status.textContent='正在临时目录运行本版示例…';
+      try {
+        const response=await fetch(url+'/example',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        if(!response.ok){
+          const issue=await response.json();
+          throw new Error(issue.error?.message || '示例生成失败');
+        }
+        const link=el('a','下载 PDF');
+        link.href=URL.createObjectURL(await response.blob());
+        link.download=item.run_id+'-example.pdf';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+        status.textContent='已生成本版 PDF 并请求下载。';
+      } catch(error) { status.textContent=error.message; }
+      finally { sample.disabled=false; }
+    });
+    const tools=el('div',null,'wb-release-section-body');
+    tools.append(el('pre',payload.pdf_example,'project-room-bubble'),sample);
+    return tools;
+  }
   async function showRelease(item = job?.releases?.[0]) {
     if (!item) return;
     const projectId = job?.project_id;
-    const {body, close} = dialog('交付包 · ' + (item.run_id || item.release_id));
-    const status = releaseStatus();
-    const files = item.release_files || item.files || [];
-    if (item.release_directory || item.directory) body.append(el('p', item.release_directory || item.directory, 'project-room-bubble'));
-    const actions = el('div', null, 'project-room-refs');
-    actions.append(...releaseLinks(item,status));
-    body.append(actions,status);
-    const list = el('ul', null, 'list-disc pl-5 text-sm');
-    list.append(...files.map(name=>el('li',name)));
-    body.append(el('h3','交付文件','font-semibold'),list);
-    const contents = el('div',null,'space-y-3');
-    body.append(contents,close);
-    if (!item.source_archive || !item.release_directory || !projectId) return;
-    contents.append(el('p','正在读取源码包内容…'));
-    try {
-      const payload = await get('/workspace/projects/' + projectId + '/releases/' + item.release_id + '/contents');
-      if (!contents.isConnected) return;
-      contents.replaceChildren();
-      if(payload.pdf_example){
-        const sample=button('运行示例并下载 PDF',async()=>{
-          sample.disabled=true;
-          status.textContent='正在临时目录运行本版示例…';
-          try{
-            const response=await fetch('/workspace/projects/'+projectId+'/releases/'+item.release_id+'/example',
-              {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-            if(!response.ok){
-              const issue=await response.json();
-              throw new Error(issue.error?.message || '示例生成失败');
-            }
-            const link=el('a','下载 PDF');
-            link.href=URL.createObjectURL(await response.blob());
-            link.download=item.run_id+'-example.pdf';
-            link.click();
-            setTimeout(()=>URL.revokeObjectURL(link.href),60000);
-            status.textContent='已生成本版 PDF 并请求下载。';
-          }catch(error){status.textContent=error.message;}
-          finally{sample.disabled=false;}
-        });
-        contents.append(el('pre',payload.pdf_example,'project-room-bubble'),sample);
-      }
-      if (payload.readme) {
-        contents.append(el('h3','使用说明','font-semibold'),
-          el('pre',payload.readme,'project-room-bubble max-h-64 overflow-auto text-xs'));
-      }
-      const paths = el('details',null,'project-room-version');
-      const entries = el('ul',null,'list-disc pl-5');
-      entries.append(...payload.files.map(name=>el('li',name)));
-      const label = '源码包内文件 · ' + payload.count + ' 个' +
-        (payload.files.length < payload.count ? '，显示前 ' + payload.files.length + ' 个' : '');
-      paths.append(el('summary',label),entries);
-      contents.append(paths);
-    } catch(error) {
-      contents.replaceChildren(el('p',error.message,'text-red-700 text-sm'));
+    const {simulated,files,executable,label,summary} = releaseOverview(item);
+    const readyArchive = !simulated && item.source_archive==='source.zip' && files.includes('source.zip') &&
+      Boolean(item.release_directory) && /^[a-f0-9]{32}$/.test(projectId || '') &&
+      /^[a-f0-9]{16}$/.test(item.release_id || '');
+    const {body,close} = dialog(label+' · '+(item.run_id || item.release_id));
+    const modal = body.closest('dialog');
+    modal.classList.add('wb-release-dialog');
+    body.className = 'wb-release';
+    const releaseKey = item.release_id || item.run_id;
+    modal.addEventListener('close', () => {
+      // The home shortcut changes views before opening this dialog; its original button
+      // can be hidden by the time native focus restoration runs. Use only this release's card.
+      if (!releaseKey || job?.project_id !== projectId || active !== 'releases' ||
+          document.querySelector('dialog[open]')) return;
+      const focus = document.activeElement;
+      if (focus && focus !== document.body && focus !== document.documentElement &&
+          focus.isConnected && focus.getClientRects().length) return;
+      const target = [...thread.querySelectorAll('[data-release-open]')]
+        .find(entry => entry.dataset.releaseOpen === releaseKey && entry.getClientRects().length && !entry.disabled);
+      target?.focus();
+    }, {once:true});
+    const open = () => modal.open && body.isConnected;
+    const heading = el('header',null,'wb-release-head');
+    const title = body.firstElementChild;
+    close.className = 'wb-chip';
+    const context = el('div',null,'min-w-0');
+    const attribution = [simulated ? '已保存的演示记录' : '已保存的交付记录'];
+    if (/^[a-f0-9]{32}$/i.test(projectId || '')) attribution.push('项目 '+projectId.slice(0,8));
+    const planRef=item.plan_ref;
+    if (/^PLAN-[A-Za-z0-9_-]{1,36}$/.test(planRef?.id || '') &&
+        Number.isSafeInteger(planRef?.version) && planRef.version>0) {
+      attribution.push('编排 '+planRef.id+' v'+planRef.version);
     }
+    const subtitle=el('p',attribution.join(' · '),'wb-soft text-xs break-words');
+    subtitle.dataset.releaseAttribution='';
+    context.append(title,subtitle);
+    heading.append(context,close);
+    const main = el('div',null,'wb-release-main');
+    const status = releaseStatus();
+    const path = item.release_directory || item.directory;
+    const actions = el('div', null, 'project-room-refs wb-release-actions');
+    actions.append(...releaseLinks(item,status,{includeSource:readyArchive}));
+    // Assign no new download target: prioritize the already-authorized download link.
+    const downloads = [...actions.children].filter(child=>child.matches('a[download]'));
+    const first = downloads.find(link=>/\.exe$/i.test(link.download)) || downloads[0];
+    first?.classList.add('wb-release-primary');
+    const contents = releaseSection(simulated ? '模拟流程 · 非实测交付' :
+      executable.length ? '如何打开 Windows 程序' : readyArchive ? '如何打开源码 ZIP' : '本版资料');
+    const checks = releaseSection(simulated ? '模拟验收说明' : '本版验收记录');
+    const filesList = el('details',null,'wb-release-disclosure');
+    const filePanel = el('ul',null,'wb-release-files');
+    filePanel.append(...files.map(name=>el('li',name)));
+    filesList.append(el('summary',(simulated ? '流程文件' : '交付目录文件')+' · '+files.length+' 个'),filePanel);
+    if (path) {
+      const saved = el('p',null,'wb-release-location');
+      saved.append(el('span','本地交付目录'),el('code',path));
+      filesList.append(saved);
+    }
+    if (readyArchive || executable.length) contents.panel.append(actions,status);
+    else if (path) filesList.append(actions,status);
+    main.append(contents.panel,checks.panel,filesList);
+    body.append(heading,main);
+    if (executable.length) {
+      const label = executable.length===1 ? executable[0] : executable.join('、');
+      contents.content.append(el('p',label,'wb-release-filename'),
+        el('p','下载后在 Windows 中打开。具体启动条件见交付说明。','wb-soft'));
+    } else if (!readyArchive) {
+      contents.content.append(el('strong',summary),
+        el('p',simulated ? '展开下方流程文件可查阅需求、方案和任务记录。需要真实产品时，请使用真实开发模式。' :
+          '展开下方文件列表查看已登记的资料。','wb-soft'));
+    }
+    const loads = [readReleaseSection(checks.content,open,
+      ()=>readReleaseEvidence(projectId,item,simulated),'验收记录暂时无法读取。下载和使用说明不受影响。')];
+    if (readyArchive) {
+      const url = '/workspace/projects/'+encodeURIComponent(projectId)+'/releases/'+encodeURIComponent(item.release_id);
+      const archive = executable.length ? el('div',null,'wb-release-archive') : contents.content;
+      if (executable.length) filesList.append(archive);
+      const sourceLink = downloads.find(link => link.download === item.source_archive);
+      const sourceSlot = document.createComment('source-download-slot');
+      if(sourceLink)sourceLink.replaceWith(sourceSlot);
+      const sameArchive=()=>open() && job?.project_id===projectId &&
+        job.releases?.some(release=>release.release_id===item.release_id && release.run_id===item.run_id &&
+          release.source_archive===item.source_archive && release.release_directory===item.release_directory);
+      let archiveMissing = false;
+      const setArchiveMissing = missing => {
+        archiveMissing = missing;
+        if (!sourceLink) return;
+        if (missing) {
+          sourceLink.remove();
+          if (status.textContent.startsWith('已向浏览器请求下载 ' + item.source_archive + '。'))
+            status.textContent = '';
+        } else if (!sourceLink.isConnected && sourceSlot.isConnected) {
+          sourceSlot.after(sourceLink);
+        }
+      };
+      loads.push(readReleaseSection(archive,sameArchive,async ()=>{
+        const payload = await get(url+'/contents');
+        const entries=payload?.files;
+        if(!Array.isArray(entries) || !Number.isSafeInteger(payload?.count) || payload.count<1 ||
+           entries.length!==Math.min(payload.count,100) ||
+           !entries.every(name=>typeof name==='string' && name.trim()) || typeof payload.readme!=='string') {
+          throw new Error('源码 ZIP 内容尚未确认。');
+        }
+        if(sameArchive())setArchiveMissing(false);
+        const start = entries.find(name=>/^index\.html?$/i.test(name)) ||
+          entries.find(name=>/^(?:web|public|dist)\/index\.html?$/i.test(name));
+        const intro = el('div',null,'wb-release-section-body');
+        if (!executable.length) {
+          if (start) intro.append(el('p',start,'wb-release-filename'),
+            el('p','下载并解压源码 ZIP，在浏览器中打开此文件。若项目需要本地服务，先按使用说明启动。','wb-soft'));
+          else intro.append(el('p','下载并解压源码 ZIP，再按使用说明启动项目。','wb-soft'));
+        }
+        const paths = el('details',null,'wb-release-disclosure');
+        const names = el('ul',null,'wb-release-files');
+        names.append(...entries.map(name=>el('li',name)));
+        const count = Number.isInteger(payload.count) ? payload.count : entries.length;
+        const label = '源码包内文件 · '+count+' 个'+(entries.length<count?'，显示前 '+entries.length+' 个':'');
+        paths.append(el('summary',label),names);
+        const guide = el('details',null,'wb-release-disclosure wb-release-guide');
+        const example = releasePdfExample(payload,item,url,status);
+        guide.append(el('summary','使用说明（项目生成）'));
+        if (payload.readme) guide.append(el('pre',payload.readme,'project-room-bubble max-h-64 overflow-auto text-xs'));
+        if (example) guide.append(example);
+        // Keep details next to their subject without replacing usable entry/download controls.
+        if (open()) {
+          main.querySelector('.wb-release-archive-details')?.remove();
+          const metadata = el('div',null,'wb-release-archive-details');
+          if (payload.readme || example) metadata.append(guide);
+          metadata.append(paths);
+          filesList.before(metadata);
+        }
+        return intro.childElementCount ? [intro] : [];
+      },error=>{
+        if (error.httpStatus===404) {
+          setArchiveMissing(true);
+          return '找不到源码 ZIP。将原文件放回交付目录后，重新读取。';
+        }
+        return archiveMissing
+          ? '暂时无法确认源码 ZIP 是否已恢复。请重新读取。'
+          : '暂时无法确认源码 ZIP，下载入口尚未开放。请重新读取。';
+      },()=>sourceLink?.isConnected ? sourceLink : close));
+    }
+    await Promise.all(loads);
   }
   function releaseMessages() {
     for (const item of job?.releases || []) {
       const path = item.release_directory || item.directory;
       const description = [item.run_id || '历史交付', item.spec_ref && '方案 v' + item.spec_ref.version,
         item.plan_ref && '编排 ' + item.plan_ref.id + ' v' + item.plan_ref.version].filter(Boolean).join(' · ');
-      const links = [specLink(item.spec_ref?.version, item.spec_ref?.id), planLink(item.plan_ref, '查看交付编排')];
+      const {label,summary,simulated,files} = releaseOverview(item);
       const status = releaseStatus();
-      const files = item.release_files || item.files;
-      links.push(button('打开这版交付包',()=>showRelease(item)),...releaseLinks(item,status));
-      message('交付主理人', [description, path, item.source_archive && '源码包 ' + item.source_archive,
-        files?.length && '文件 ' + files.join('、'),
-        item.git_commit && '交付提交 ' + item.git_commit, item.baseline && '基于提交 ' + item.baseline]
-        .filter(Boolean).join('\n'), {links,status});
+      const launch = button('打开这版'+label,()=>showRelease(item));
+      launch.dataset.releaseOpen = item.release_id || item.run_id || '';
+      const links = [launch,...releaseLinks(item,status,{includeSource:false}),
+        specLink(item.spec_ref?.version, item.spec_ref?.id), planLink(item.plan_ref, '查看交付编排')];
+      const metadata = [path, item.source_archive && '源码包 ' + item.source_archive,
+        files.length && '文件 ' + files.join('、'),
+        item.git_commit && '交付提交 ' + item.git_commit, item.baseline && '基于提交 ' + item.baseline].filter(Boolean);
+      if (metadata.length) {
+        const details = el('details',null,'project-room-version');
+        const body = el('div');
+        body.append(...metadata.map(line=>el('p',line)));
+        details.append(el('summary','目录与版本信息'),body);
+        links.push(details);
+      }
+      message(simulated ? '模拟流程' : '交付主理人', [summary,description].join('\n'), {links,status});
     }
   }
   function runMessages() {
@@ -563,7 +886,7 @@ window.createProjectConversations = function ({el, get, submit, steward, openTas
     }
     topic.value = drafts.get(active)?.topic || '';
     const fingerprint = JSON.stringify([active, round, job?.id, job?.events, job?.spec_return, job?.spec_handoffs,
-      job?.discussion, job?.messages, job?.releases, selectedRun, runContext?.run.revision, eventRows.length, eventError]);
+      job?.discussion, job?.messages, job?.releases, active==='returns' && Boolean(unappliedRevision(job?.spec_return)), selectedRun, runContext?.run.revision, eventRows.length, eventError]);
     if (shown !== fingerprint) {
       shown = fingerprint;
       const bottom = thread.scrollHeight-thread.scrollTop-thread.clientHeight<40;

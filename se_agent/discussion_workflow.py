@@ -9,6 +9,7 @@ from uuid import uuid4
 from .agent_client import AgentError
 from .contracts import InvalidReference, InvalidState, VersionConflict
 from .limits import MODEL_TIMEOUT_SECONDS
+from .issue_grounding import eligible
 from .planning_poker import (CARDS, MAX_OPTIONS, TOPICS_PER_CALL, checked_ballot, checked_recommendations,
                              compare, make_topics, offline_ballot, specification_update)
 from .synthesis import _cancellation_suggestion
@@ -30,6 +31,12 @@ def _text(value, name, limit=1500):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise InvalidReference(f"请填写{name}（最多 {limit} 字）。")
     return value.strip()
+
+
+def _grounded_discussion(job, data):
+    # Explicit simulation keeps its original demo/discussion behavior even
+    # if a test or caller supplies a compatible synthetic agent function.
+    return data.get("mode")=="model" and job.get("settings",{}).get("mode")!="mock"
 
 
 class DiscussionWorkflow:
@@ -155,7 +162,7 @@ class DiscussionWorkflow:
             job = self.pipeline._read(key)
             data = job.get("discussion") or _new()
             job["discussion"] = data
-            data.update(step="agenda", topics=make_topics(review["specification"], review["drafts"], review["requirement"]),
+            data.update(step="agenda", topics=make_topics(review["specification"], review["drafts"], review["requirement"],grounded=bool(agent and job["settings"].get("mode")!="mock")),
                         latest=_proposal(review["specification"]), evaluations=review["evaluations"],
                         version_marks=[dict(version=review["latest_version"], label="综合草稿")],
                         mode="model" if agent else "mock", revision=data["revision"] + 1)
@@ -201,7 +208,8 @@ class DiscussionWorkflow:
                 votes = row["votes"]
                 ranked = sorted(((sum(v["option_id"] == opt["id"] for v in votes), opt)
                                  for opt in topic["options"]), key=lambda pair:pair[0], reverse=True)
-                if ranked and ranked[0][0] > len(votes)/2 and not ranked[0][1].get("needs_human"):
+                if (ranked and ranked[0][0] > len(votes)/2
+                        and eligible(ranked[0][1],topic["id"],_grounded_discussion(job,data))):
                     count, option = ranked[0]
                     choices[topic["id"]] = dict(**option, reason=f"讨论轮数已到，主理人采用 {count}/{len(votes)} 组支持的做法；工作量估算保留各组原牌。")
             if choices:
@@ -212,8 +220,8 @@ class DiscussionWorkflow:
                         topic["resolved"] = choices[topic["id"]]
                 pending = [t for t in pending if not t["resolved"]]
                 exhausted = bool(pending)
-        if exhausted and not settings["discussion_pause"] and all(
-                t["options"] and not any(o.get("needs_human") for o in t["options"]) for t in pending):
+        if exhausted and not settings["discussion_pause"] and (_grounded_discussion(job,data) or all(
+                t["options"] and not any(o.get("needs_human") for o in t["options"]) for t in pending)):
             # Keep the original ballots available to the decisions stage.
             self._current_spec(job)
             data["step"] = "handoff"
@@ -425,6 +433,11 @@ class DiscussionWorkflow:
                 id_ = row["id"]
                 if row["agreed"]:
                     option = next(o for o in row["options"] if o["id"] == row["selected"])
+                    if not eligible(option,id_,_grounded_discussion(current,data)):
+                        # An old checkpoint or a new moderator suggestion can
+                        # still contain options without a same-issue source.
+                        row.update(agreed=False, selected=None, finding="没有这条问题的具体依据，不能作为规则。")
+                        continue
                     choices[id_] = dict(**option, reason=f"第 {active['number']} 轮 · {row['finding']} "
                                         + "；".join(f"{v['group_id']} 组：{v['reason']}" for v in row["votes"])[:700])
                     current_topics[id_]["resolved"] = choices[id_]
@@ -561,7 +574,7 @@ class DiscussionWorkflow:
                 parent = dict(job_id=key, version=version)
                 branch = _new()
                 branch.update(parent=parent, step="agenda", latest=_proposal(child["specification"]),
-                              topics=make_topics(child["specification"], child["drafts"], child["requirement"]),
+                              topics=make_topics(child["specification"], child["drafts"], child["requirement"],grounded=_grounded_discussion(job,data)),
                               version_marks=[dict(version=1,label="分支起点")],
                               mode=data["mode"] or ("model" if job["settings"].get("mode") != "mock"
                                                     and self.pipeline.agent() else "mock"),
@@ -571,7 +584,8 @@ class DiscussionWorkflow:
                     if item["resolution"] is None:
                         continue
                     open_item = dict(item, resolution=None, decision_id=None)
-                    topic = make_topics({"open_items":[open_item]},child["drafts"],child["requirement"])[0]
+                    topic = make_topics({"open_items":[open_item],"decisions":[]},child["drafts"],child["requirement"],
+                                        grounded=_grounded_discussion(job,data))[0]
                     topic["resolved"] = dict(text=item["resolution"], source="baseline")
                     branch["topics"].append(topic)
                 settings = dict(job["settings"], discussion_mode="poker", discussion_pause=True,
@@ -621,7 +635,7 @@ class DiscussionWorkflow:
                 if {draft["id"] for draft in review["drafts"]} != {group["id"] for group in job["groups"]}:
                     raise InvalidState("参评小组已变化，请从评审页接管最新方案。")
                 data.update(step="checkpoint" if data["rounds"] else "agenda", latest=_proposal(spec),
-                            topics=make_topics(spec, review["drafts"], review["requirement"]), active=None,
+                            topics=make_topics(spec, review["drafts"], review["requirement"],grounded=_grounded_discussion(job,data)), active=None,
                             evaluations=review["evaluations"])
                 job["drafts"] = {draft["id"]:draft for draft in review["drafts"]}
                 data.setdefault("version_marks", []).append(dict(version=spec["version"], label="评审页同步"))
@@ -644,7 +658,8 @@ class DiscussionWorkflow:
                     issue = dict(id=f"OPEN-{index:02d}", question=question, blocking=True, resolution=None,
                                  affected_requirement_ids=decision["requirement_ids"])
                     requirement = self.reviews.get(job["project_id"])["requirement"]
-                    topic = make_topics({"open_items":[issue]}, list(job["drafts"].values()), requirement)[0]
+                    topic = make_topics({"open_items":[issue],"decisions":[]}, list(job["drafts"].values()), requirement,
+                                        grounded=_grounded_discussion(job,data))[0]
                     if not any(o["text"] == decision["choice"] for o in topic["options"]):
                         topic["options"] = [dict(id="BASE-"+decision["id"], text=decision["choice"],
                                                  groups=decision["draft_ids"], claim_ids=[], source="baseline",

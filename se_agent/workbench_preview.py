@@ -13,6 +13,12 @@ from .planner_preview import PlanPreviewStore
 from .synthesis_preview import PreviewError, PreviewHandler as ReviewHandler, PreviewStore
 
 PROTOTYPES = Path(__file__).resolve().parent.parent / "prototypes"
+WORKBENCH_SKIN = {
+    "/workbench-shell.css": "text/css",
+    "/workbench-shell.js": "text/javascript",
+    "/workbench-content.css": "text/css",
+    "/workbench-content.js": "text/javascript",
+}
 PAGES = {"/": "se-development-process-agent-ui.html", "/legacy-preview": "workbench.html",
          "/intake": "intake-race.html", "/review": "review-synthesis.html",
          "/planner-link.js": "planner-link.js",
@@ -28,6 +34,8 @@ class WorkbenchHandler(ReviewHandler):
         if self.command == "GET" and path in PAGES:
             kind = "text/javascript" if path.endswith(".js") else "text/html"
             self.respond(200, self.server.pages[path], kind + "; charset=utf-8")
+        elif self.command == "GET" and path in WORKBENCH_SKIN and (PROTOTYPES / path[1:]).is_file():
+            self.respond(200, (PROTOTYPES / path[1:]).read_bytes(), WORKBENCH_SKIN[path] + "; charset=utf-8")
         elif path in {"/preview/config", "/preview/snapshot", "/preview/group"}:
             IntakeHandler.route(self)
         elif self.command == "POST" and path in {"/preview/plans", "/preview/plans/edit"}:

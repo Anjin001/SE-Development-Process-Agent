@@ -18,6 +18,13 @@ window.createWorkspaceLink = function (hooks) {
   primaryNav.classList.add('nav-item','w-full');
   if (window.createStewardLink && !nav.querySelector('[data-module=steward]')) nav.prepend(primaryNav);
   const sidebarBody = q('#steward-sidebar-body');
+  const workflowLoop=q('#btn-auto-loop');
+  const revisionHeaderStatus=el('span','修改未应用','wb-soft text-xs');
+  revisionHeaderStatus.id='wb-offline-revision-status';
+  revisionHeaderStatus.hidden=true;
+  revisionHeaderStatus.tabIndex=-1;
+  revisionHeaderStatus.setAttribute('role','status');
+  workflowLoop.after(revisionHeaderStatus);
   const cardClass = 'bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs';
   const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-xs text-slate-800';
   const oldPicker = q('#select-project');
@@ -25,10 +32,43 @@ window.createWorkspaceLink = function (hooks) {
   picker.style.display = '';
   picker.setAttribute('aria-label', '当前项目');
   oldPicker.replaceWith(picker);
+  const projectIdentity = action('项目名', showProjectIdentity);
+  projectIdentity.id = 'wb-project-identity';
+  projectIdentity.setAttribute('aria-label','查看当前项目全名');
+  projectIdentity.setAttribute('aria-haspopup','dialog');
+  projectIdentity.hidden = true;
+  const pickerLoading = el('span','', 'wb-soft text-xs');
+  pickerLoading.id = 'wb-project-loading';
+  pickerLoading.setAttribute('role','status');
+  pickerLoading.setAttribute('aria-live','polite');
+  picker.after(projectIdentity,pickerLoading);
+  const pickerIssue = el('section',null,'wb-project-read-issue');
+  pickerIssue.id='wb-project-read-issue';
+  pickerIssue.hidden=true;
+  const pickerIssueText=el('p','项目资料未同步。对话可能已打开，工作区尚未同步。');
+  pickerIssueText.setAttribute('role','status');
+  const pickerRetry=action('重试读取',()=>changeProject(failedProject,true));
+  pickerIssue.append(pickerIssueText,pickerRetry);
+  q('#wb-workspace').before(pickerIssue);
+  let failedProject=null, failedJob=null, failedFromHistory=false;
+  function showPickerIssue(id,fromHistory=false) {
+    const job=steward?.current();
+    failedFromHistory=Boolean(id && job?.project_id===id && (fromHistory ||
+      failedFromHistory && failedProject===id && failedJob===job.id));
+    failedProject=id;
+    failedJob=id ? job?.id : null;
+    pickerRetry.hidden=false;
+    pickerIssue.hidden=!id;
+    // The linked-stage waiting panel already protects history navigation.
+    // Keep that panel visible while adding the same scoped top retry.
+    if(failedFromHistory)state.syncError=jobKey(job);
+    document.body.toggleAttribute('data-wb-project-read-failed',Boolean(id && !failedFromHistory));
+  }
   const originalVersion = q('#select-engine');
   const versionPicker = originalVersion.cloneNode(false);
   versionPicker.style.display = '';
   versionPicker.disabled = true;
+  versionPicker.setAttribute('aria-label','计划版本');
   originalVersion.replaceWith(versionPicker);
   const state = {
     module: 'steward', config: null, project: null, run: null, runPlan: null, reviewTab: 'handoff',
@@ -36,20 +76,138 @@ window.createWorkspaceLink = function (hooks) {
     markdown: '# 设备预约系统\n\n- 用户可以查看设备并提交预约。\n- 管理员可以停用设备，停用后不能新增预约。\n- 用户可以在我的预约中查看状态。',
     version: 1, frozen: null, groups: [], extraPrompt: '', paused: false, queue: false,
     simulateFailure: false, selectedTask: null, edits: new Map(), feedback: '', feedbackGroup: '',
-    target: null, runQuestions: [], activity: null, eventTrail: [], statusError: '',
+    target: null, runQuestions: [], activity: null, eventTrail: [], runSync:blankRunSync(),
     projects: [],
     followSteward: true, selectedJobId: null, syncedJob: '', syncInFlight: null, syncError: '',
   };
   const specDrafts = new Map();
   let epoch = 0;
-  let polling = false;
+
+  // One browser-local, same-origin reading position; no content or drafts.
+  const resumeStorage = 'se-agent.workbench.reading-position.v1';
+  const resumeTabs = new Map([
+    ['graph','依赖图'], ['details','任务详情'], ['monitor','排期监控'],
+    ['activity','活动记录'], ['review','代码审查'],
+  ]);
+  const projectIdPattern = /^[a-f0-9]{32}$/;
+  const initialRoute = new URLSearchParams(location.search);
+  const resumeBar = el('section',null,'wb-reading-position');
+  resumeBar.setAttribute('aria-label','上次查看');
+  resumeBar.id = 'wb-reading-position';
+  resumeBar.hidden = true;
+  const resumeProject = el('p');
+  resumeProject.id = 'wb-reading-position-project';
+  const resumeButton = action('接着查看',resumeLastView);
+  resumeButton.className = 'wb-chip';
+  resumeButton.setAttribute('aria-describedby',resumeProject.id);
+  resumeBar.append(resumeProject,resumeButton);
+  q('#wb-header').after(resumeBar);
+  let readingPosition = null, resumeGeneration = 0;
+  try {
+    const value = JSON.parse(localStorage.getItem(resumeStorage));
+    if (typeof value?.projectId==='string' && projectIdPattern.test(value.projectId) && resumeTabs.has(value.tab)) {
+      readingPosition = {projectId:value.projectId,tab:value.tab};
+    }
+  } catch (_) {}
+
+  function saveReadingPosition(tab) {
+    const projectId = state.project?.id;
+    // The loaded snapshot is authoritative here; a project created in this tab
+    // may not be in the original catalogue until the next launch.
+    if (!projectIdPattern.test(projectId || '') || !resumeTabs.has(tab) || state.viewedPlan) return;
+    if (readingPosition?.projectId===projectId && readingPosition.tab===tab) return;
+    readingPosition = {projectId,tab};
+    try { localStorage.setItem(resumeStorage,JSON.stringify(readingPosition)); } catch (_) {}
+  }
+
+  function resumeCandidate() {
+    if (!readingPosition || document.body.dataset.wbView!=='steward') return null;
+    if (['new','configure','view','room','cli','run'].some(key=>initialRoute.has(key)) ||
+        new URLSearchParams(location.search).has('new')) return null;
+    if (initialRoute.has('discussion') && steward?.current()?.project_id!==readingPosition.projectId) return null;
+    return state.projects.find(project=>project.id===readingPosition.projectId);
+  }
+
+  function renderReadingPosition() {
+    const candidate = resumeCandidate();
+    resumeBar.hidden = !candidate;
+    if (!candidate) return;
+    const name = '上次查看 · '+candidate.title;
+    if (resumeProject.textContent!==name) resumeProject.textContent = resumeProject.title = name;
+    const label = '接着查看 · '+resumeTabs.get(readingPosition.tab);
+    if (resumeButton.textContent!==label) resumeButton.textContent=label;
+    resumeButton.disabled = state.pending;
+  }
+
+  async function resumeLastView() {
+    const candidate = resumeCandidate();
+    if (!candidate || state.pending) return;
+    if (state.dirty || isDirty()) { toast('请先保存当前编辑再返回上次查看的位置。'); return; }
+    const {projectId,tab} = readingPosition;
+    const generation = ++resumeGeneration;
+    const current = () => generation===resumeGeneration && document.body.dataset.wbView==='steward'
+      && !state.dirty && !isDirty();
+    let opened = false;
+    state.pending = true;
+    renderReadingPosition();
+    try {
+      if (steward && steward.current()?.project_id!==projectId) {
+        const selected = await steward.selectProject(projectId,current);
+        if (!selected || (steward.current() && steward.current().project_id!==projectId)) {
+          if (current()) toast('暂时读不到上次查看的项目对话，请先核对项目再试。');
+          return;
+        }
+      }
+      if (!current() || !await load(projectId,current) || !current()) return;
+      if (!getPlan()) { toast('这个项目现在没有可查看的任务计划。'); return; }
+      state.followSteward = true;
+      const job = linkedJob();
+      if (job?.project_id===projectId) state.syncedJob=jobKey(job);
+      state.syncError = '';
+      opened = true;
+    } catch (error) { if (current()) toast(error.message); }
+    finally { state.pending=false; renderReadingPosition(); }
+    if (!opened) return;
+    open('workbench');
+    const button = q('#wb-tab-'+tab);
+    if (button && !button.disabled) {
+      button.click();
+      if (!button.getBoundingClientRect().width) return;
+      button.focus({preventScroll:true});
+    }
+  }
+
+  document.addEventListener('wb:view',()=>{
+    const {wbView,wbTab,wbWaiting} = document.body.dataset;
+    if (wbView!=='steward') resumeGeneration++;
+    if (wbView==='workbench' && wbWaiting==='false' && !state.pending) saveReadingPosition(wbTab);
+    renderReadingPosition();
+  });
+  // Persistent banner sits outside any optional rail and never clears cached evidence.
+  const runSyncBanner = el('div',null,'wb-run-sync');
+  runSyncBanner.id='wb-run-sync';
+  runSyncBanner.hidden=true;
+  const runSyncText = el('p');
+  runSyncText.setAttribute('role','status');
+  const runSyncButton = action('立即重读',()=>pollRun(true));
+  runSyncButton.className='wb-chip';
+  runSyncButton.setAttribute('aria-describedby','wb-run-sync-message');
+  runSyncText.id='wb-run-sync-message';
+  runSyncBanner.append(runSyncText,runSyncButton);
+  q('#wb-header').after(runSyncBanner);
   const statusBar = el('div', null, 'p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs');
   statusBar.id = 'workspace-live-status';
   const targetButton = action('代码仓库与交付位置', () => showTarget());
   const helpButton = action('使用答疑 AI', () => showHelp());
+  targetButton.id = 'wb-target';
+  helpButton.id = 'wb-help';
+  let pickerNavigationEpoch = 0;
   const steward = window.createStewardLink?.({
     q,el,action,get,post,open,dialog,modelMode:()=>state.config?.discussion_mode,executionBackend:()=>state.config?.execution_backend,limits:()=>state.config?.limits,
-    existingProject:()=>state.project, views:stewardViews,
+    qaPlanReviewEnabled:()=>state.config?.qa_plan_review_status_enabled===true,
+    existingProject:()=>state.project, pickerNavigationEpoch:()=>pickerNavigationEpoch, views:stewardViews,
+    runEvidence:job => job?.project_id && job.project_id===state.project?.id && job.run_id===state.run?.id
+      ? state.run : null,
     visibleConfirmation:(gate, projectId)=>{
       if(state.project?.id!==projectId || state.syncInFlight) return {};
       const artifact=gate==='spec'?state.spec:(state.viewedPlan || getPlan())?.plan;
@@ -57,7 +215,7 @@ window.createWorkspaceLink = function (hooks) {
     },
     openDocument:()=>{state.reviewTab='spec';open('review-synthesis');},
     editSpec:showSpecDraft,
-    openLocations:showTarget, openTaskThread:showTaskThread,
+    openLocations:showTarget, openTaskThread:showTaskThread, openModelSettings:showModelSettings,
     onJobChange:handleJobChange, notify:toast, startNew:()=>{picker.value='';picker.onchange();},
     canContinue:()=>!(state.dirty || isDirty()),
     openProject: (id, taskId)=>{
@@ -87,23 +245,39 @@ window.createWorkspaceLink = function (hooks) {
     const row = el('div', null, 'flex flex-wrap items-center gap-2');
     row.append(...nodes); return row;
   };
-  async function get(path) {
-    const response = await fetch(path, { cache: 'no-store' });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error?.message || data.error || '读取失败');
+  async function request(path, options) {
+    const writing = options.method === 'POST';
+    let response;
+    try {
+      response = await fetch(path, options);
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+      const failure = new Error(writing
+        ? '与本地工作台的连接已断开。提交结果未知，请恢复连接并核对进度后再试，不要重复提交。'
+        : '未连接到本地工作台。请确认服务仍在运行，然后重新读取。');
+      if (writing) failure.submissionOutcomeUnknown = true;
+      throw failure;
+    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      const detail = data?.error;
+      const reason = typeof detail === 'string' ? detail : detail?.message;
+      const status = response.ok ? '返回内容无法读取' : '服务返回 ' + response.status;
+      const error = new Error(reason || status + (writing ? '。请核对当前进度，避免重复提交。' : '。请确认工作台已正常启动后重试。'));
+      if (!writing && !response.ok) error.httpStatus = response.status;
+      if (writing && (response.ok || response.status >= 500)) error.submissionOutcomeUnknown = true;
+      throw error;
+    }
     return data;
   }
-  async function post(path, body, headers = {}) {
-    const response = await fetch(path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
+  function get(path) {
+    return request(path, {cache:'no-store'});
+  }
+  function post(path, body, headers = {}) {
+    return request(path, {
+      method:'POST', headers:{'Content-Type':'application/json', ...headers},
+      body:JSON.stringify(body),
     });
-    if (!response.ok) {
-      const data = await response.json().catch(() => null);
-      const error = data?.error;
-      throw new Error(typeof error === 'string' ? error : error?.message || '操作失败，请重试。');
-    }
-    return response.json();
   }
   function write(path, body) {
     return post(path, body, { 'Idempotency-Key': crypto.randomUUID() });
@@ -150,36 +324,67 @@ window.createWorkspaceLink = function (hooks) {
     const job=linkedJob();
     if(job?.project_id && !state.dirty && !isDirty()) syncLinkedProject(job);
     if(job && state.module!=='steward' && stageBounds[state.module] && !state.dirty && !isDirty()) refresh();
+    renderReadingPosition();
   }
   function updateStageBadges() {
     const job=linkedJob();
-    const phase=job?stages.indexOf(job.stage):-1;
+    // The initial question gate shares confirm/spec with the post-race gate,
+    // but the backend marks only the former pre_groups. Empty event/group
+    // lists during a reload are not evidence that the workflow moved back.
+    const preGroups=job?.stage==='confirm' && job.clarification?.pre_groups===true;
+    const intake=job?.stage==='intake' || preGroups;
+    const phase=job?stages.indexOf(intake?'groups':job.stage):-1;
     for(const [module,badge] of stageBadges){
       if(!job){badge.textContent='';continue;}
       const [start,end]=stageBounds[module];
-      const done=phase>end || job.status==='completed';
+      const done=phase>end || (!intake && job.status==='completed');
       const current=phase>=start && phase<=end && !done;
-      badge.textContent=done?'完成':current?(job.status==='gate'?'待确认':job.status==='paused'?'暂停':
-        job.status==='failed'?'卡住':job.status==='cancelled'?'停止':job.status==='pausing'?'收尾':'进行中'):'待开始';
+      const pendingIntake=preGroups && job.status==='gate'
+        ? (job.clarification.ready===true ? '待进入讨论' : '待澄清') : '';
+      badge.textContent=done?'完成':current?(pendingIntake || (job.status==='gate'?'待确认':job.status==='paused'?'暂停':
+        job.status==='failed'?'卡住':job.status==='cancelled'?'停止':job.status==='pausing'?'收尾':intake?'澄清中':'进行中')):'待开始';
       badge.className='sb-hide-on-collapse text-[10px] shrink-0 rounded px-1 '+(done?'text-emerald-700 bg-emerald-50':
         current?'text-indigo-700 bg-indigo-50':'text-slate-500');
     }
   }
   function syncLinkedProject(job) {
     if(!job?.project_id || state.dirty || isDirty() || state.pending) return;
+    const previousFailure=failedProject;
+    if(previousFailure && (job.project_id===previousFailure || job.id===failedJob))return;
+    if(previousFailure)pickerRetry.hidden=true;
+    if(job.project_id!==state.project?.id){
+      picker.value=Array.from(picker.options).some(option=>option.value===job.project_id) ? job.project_id : '';
+      syncProjectIdentity();
+    }
     const key=jobKey(job);
     if(state.syncedJob===key || state.syncInFlight || state.syncError===key) return;
-    const current=()=>linkedJob()?.id===job.id && linkedJob()?.project_id===job.project_id &&
-      !state.dirty && !isDirty() && !state.pending;
+    const current=()=>{
+      const latest=linkedJob();
+      return latest?.id===job.id && latest.project_id===job.project_id && jobKey(latest)===key &&
+        !state.dirty && !isDirty() && !state.pending;
+    };
     state.syncInFlight=key;
     load(job.project_id,current).then(loaded=>{
-      if(loaded)state.syncedJob=key;
-    }).catch(()=>{if(current())state.syncError=key;}).finally(()=>{
+      if(loaded && current()){
+        state.syncedJob=key;
+        if(previousFailure && failedProject===previousFailure)showPickerIssue(null);
+      }
+    }).catch(()=>{
+      if(current()){
+        state.syncError=key;
+        if(failedProject===previousFailure)showPickerIssue(job.project_id,true);
+      }
+    }).finally(()=>{
       state.syncInFlight=null;
       if(linkedJob() && !state.dirty && !isDirty() && !state.pending) refresh();
     });
   }
-  function clearStageError() {state.syncError='';refresh();}
+  function clearStageError() {
+    const job=linkedJob();
+    if (failedProject && job?.project_id===failedProject && job.id===failedJob)
+      return changeProject(failedProject,true);
+    state.syncError='';refresh();
+  }
   function permission(module) {
     const job=linkedJob();
     if(!job) return true;
@@ -199,7 +404,7 @@ window.createWorkspaceLink = function (hooks) {
     const job=linkedJob();
     if(!job) return [];
     const display=({running:'主理人正在推进',gate:'已停在你设置的确认点',paused:'主理人已暂停',
-      pausing:'主理人正在收尾',failed:'执行遇到问题',completed:'本轮已交付',cancelled:'本轮已停止'})[job.status] || job.status;
+      pausing:'主理人正在收尾',failed:'执行遇到问题',completed:job.summary?.mode==='mock'?'模拟流程完成 · 未生成真实源码':'本轮已完成',cancelled:'本轮已停止'})[job.status] || job.status;
     const controls=[text(display+' · '+job.activity,'text-xs font-semibold text-indigo-800')];
     if(permission(module)) {
       controls.push(text(module==='review-synthesis'?'可编辑方案，保存后主理人会使用新版本。':
@@ -241,6 +446,12 @@ window.createWorkspaceLink = function (hooks) {
   function appendWaitingControls(parent, module) {
     const job = linkedJob();
     const failed = job?.project_id && state.syncError === jobKey(job);
+    if (window.workbenchContent) return window.workbenchContent.waiting({
+      parent, module, failed, job, controls:job ? stageActions(module) : [],
+      retry:clearStageError, start:() => open('steward'),
+      intake:() => open('intake-race'), review:() => open('review-synthesis'),
+      planner:() => open('task-planner'), hasProject:!!state.project, hasSpec:state.spec?.status==='confirmed',
+    });
     parent.append(text(failed ? '暂时读不到当前项目。' :
       module !== 'review-synthesis' ? '任务计划生成后会显示在这里。' : '等待赛马草案交接。'));
     if (job) parent.append(...stageActions(module));
@@ -279,6 +490,37 @@ window.createWorkspaceLink = function (hooks) {
     setProject(await tracked(labels[name] || '核对方案修改', path, body));
     state.reviewTab = name === 'evaluate' ? 'eval' : 'spec';
   }
+  function projectOption(id, title) {
+    const fullName = title || '未命名项目';
+    const option = el('option', id.slice(0,6) + ' · ' + fullName);
+    option.value = id;
+    option.dataset.projectTitle = fullName;
+    return option;
+  }
+  function identityInScope(id) {
+    const linked=linkedJob()?.project_id;
+    return !!id && id===state.project?.id && (!linked || linked===id) && !state.pending &&
+      !(failedProject===id && failedJob===linkedJob()?.id);
+  }
+  function syncProjectIdentity() {
+    const current = picker.selectedOptions[0];
+    const name = current?.dataset.projectTitle;
+    projectIdentity.hidden = !name;
+    projectIdentity.disabled = !identityInScope(current?.value);
+    if (name) picker.title = name;
+    else picker.removeAttribute('title');
+  }
+  function showProjectIdentity() {
+    const current = picker.selectedOptions[0];
+    if (!current?.dataset.projectTitle || !identityInScope(current.value)) return;
+    const {body,close} = dialog('当前项目全名');
+    const name = el('p',current.dataset.projectTitle,'text-sm leading-relaxed text-slate-900 break-words');
+    name.dataset.currentProjectName = '';
+    name.style.overflowWrap = 'anywhere';
+    const code = el('p','项目编号 · '+current.value.slice(0,6),'text-sm font-semibold text-slate-600');
+    body.append(name,code,close);
+    close.focus();
+  }
   async function load(projectId, current = () => true) {
     const data = await get('/workspace/projects/' + projectId);
     const runPlan = data.run ? await get('/api/v2/projects/' + projectId + '/plans/' +
@@ -288,7 +530,8 @@ window.createWorkspaceLink = function (hooks) {
     setProject(data.review); clearPlan();
     if (data.planning) accept(data.planning);
     state.run = data.run; state.target = data.target || null;
-    state.selectedTask = null; state.runQuestions = []; state.eventTrail = []; state.statusError = ''; state.activity = null;
+    state.selectedTask = null; state.runQuestions = []; state.eventTrail = []; state.activity = null;
+    resetRunSync(state.run);
     state.runPlan = runPlan;
     state.modelBudget = data.model_budget;
     state.planVersions = data.plan_versions || [];
@@ -301,41 +544,88 @@ window.createWorkspaceLink = function (hooks) {
       status: 'done', result: { draft, ideas: [], challenge: '' },
     }));
     if (!Array.from(picker.options).some(option=>option.value===projectId)) {
-      const option=el('option',data.review.requirement.items[0].title+' · '+projectId.slice(0,6));
-      option.value=projectId;picker.append(option);
+      picker.append(projectOption(projectId,data.review.requirement.items[0]?.title));
     }
     picker.value = projectId;
+    syncProjectIdentity();
     if (state.run) await readRunDetails(state.run);
     return true;
   }
-  async function updateProjects() {
-    state.config = await get('/workspace/config');
+  let configRead = null, configUnreadable = false, configReadError = null;
+  function updateProjects() {
+    if(configRead)return configRead;
+    configRead=readWorkspaceConfig().catch(error=>{
+      if(!state.config){configUnreadable=true;configReadError=error.message;}
+      throw error;
+    }).finally(()=>{configRead=null;});
+    return configRead;
+  }
+  async function readWorkspaceConfig() {
+    const data=await get('/workspace/config');
+    if (!data || !Array.isArray(data.projects) || !data.projects.every(item=>
+          typeof item?.id==='string' && typeof item?.title==='string') ||
+        !['model','mock'].includes(data.discussion_mode) || !['api','codebuddy'].includes(data.execution_backend) ||
+        typeof data.real_available!=='boolean' || typeof data.key_set!=='boolean' ||
+        !['base_url','discussion_model','low_cost_model','high_capability_model'].every(field=>typeof data[field]==='string')) {
+      throw new Error('执行配置暂时无法确认。');
+    }
+    configUnreadable=false;configReadError=null;
+    state.config=data;
     showModelMode();
     state.projects = state.config.projects;
     picker.replaceChildren();
     const blank = el('option', '＋ 新建需求'); blank.value = ''; picker.append(blank);
     for (const project of state.projects) {
-      const option = el('option', project.title + ' · ' + project.id.slice(0, 6));
-      option.value = project.id; picker.append(option);
+      picker.append(projectOption(project.id,project.title));
     }
     picker.value = state.project?.id || '';
+    syncProjectIdentity();
   }
   function showModelMode() {
     const badge = q('#planner-model-mode');
     const backend = steward?.current()?.execution_backend || state.config?.execution_backend;
     badge.textContent = backend === 'codebuddy' ? '主流程 · CodeBuddy CLI' : state.config?.discussion_mode === 'model' ? '真实使用 · 模型已配置' : '工作台 · 配置 API';
   }
-  picker.onchange = () => {
-    const id = picker.value;
+  picker.onchange = () => changeProject(picker.value);
+  function changeProject(id,retry=false) {
+    if(retry && (!id || failedProject!==id || steward?.current()?.id!==failedJob))return;
     if ((state.dirty || isDirty()) && !confirm('切换项目会清除当前未保存的编辑，是否继续？')) {
-      picker.value = state.project?.id || ''; return;
+      picker.value = state.project?.id || ''; syncProjectIdentity(); return;
     }
+    if (state.pending) return;
+    const wasRetryFocused=retry && document.activeElement===pickerRetry;
+    let retryJob=steward?.current()?.id;
+    const retryCurrent=()=>!retry || failedProject===id && steward?.current()?.id===retryJob;
+    function discardRetry(){
+      if(failedProject===id && steward?.current()?.project_id && steward.current().project_id!==id)pickerRetry.hidden=true;
+    }
+    pickerRetry.disabled=true;
+    const view = state.module;
+    const wasFocused = document.activeElement===picker;
+    let moved = false;
+    const noteMove = event => { if (event.target!==picker && event.target!==pickerRetry) moved = true; };
+    if (wasFocused || wasRetryFocused) {
+      document.addEventListener('focusin',noteMove,true);
+      document.addEventListener('pointerdown',noteMove,true);
+    }
+    picker.disabled = true;
+    picker.setAttribute('aria-describedby',pickerLoading.id);
+    pickerLoading.textContent = '正在切换项目…';
     operate(async () => {
+      try {
       if (id) {
-        if(steward && steward.current()?.project_id!==id)await steward.selectProject(id);
+        const option=picker.selectedOptions[0];
+        if(id!==state.project?.id && option?.value===id && !option.disabled)pickerNavigationEpoch++;
+        if(steward && steward.current()?.project_id!==id){
+          const opened=await steward.selectProject(id,retryCurrent,true);
+          if(retry && steward.current()?.project_id===id)retryJob=steward.current().id;
+          if(!retryCurrent()){discardRetry();return;}
+          if(opened===false){showPickerIssue(id);return;}
+        }
         state.followSteward=true;
         state.syncedJob='';state.syncError='';
-        await load(id);
+        if(!await load(id,retryCurrent) || !retryCurrent()){discardRetry();return;}
+        showPickerIssue(null);
         if(state.module!=='steward') state.module = state.run ? 'workbench' : getPlan() ? 'task-planner' : 'review-synthesis';
       }
       else {
@@ -343,10 +633,29 @@ window.createWorkspaceLink = function (hooks) {
         epoch++; state.project = state.viewedPlan = state.run = state.runPlan = state.spec = state.frozen = null;
         state.version = 1; state.target = null;
         state.runQuestions = []; state.eventTrail = []; state.selectedTask = null; state.activity = null;
+        resetRunSync(null);
         state.groups.forEach(group => { group.status = 'idle'; group.result = null; });
         clearPlan(); setSpecification(null); state.module = steward ? 'steward' : 'intake-race';
         steward?.newProject();
+        showPickerIssue(null);
       }
+      }catch(error){
+        if(!id)throw error;
+        if(!retryCurrent()){discardRetry();return;}
+        showPickerIssue(id);
+      }
+    }).finally(()=>{
+      document.removeEventListener('focusin',noteMove,true);
+      document.removeEventListener('pointerdown',noteMove,true);
+      picker.disabled = false;
+      pickerRetry.disabled=false;
+      if(wasRetryFocused && !moved && (document.activeElement===document.body || document.activeElement===pickerRetry)){
+        (failedProject?pickerRetry:picker).focus({preventScroll:true});
+      }
+      picker.removeAttribute('aria-describedby');
+      pickerLoading.textContent = '';
+      if (wasFocused && !moved && view===state.module && document.activeElement===document.body &&
+          !q('dialog[open]') && picker.isConnected) picker.focus({preventScroll:true});
     });
   };
   async function runGroup(group) {
@@ -387,6 +696,7 @@ window.createWorkspaceLink = function (hooks) {
       setProject(await tracked('保存赛马记录并交接评审', '/preview/projects', payload));
       clearPlan(); state.run = state.runPlan = state.target = null;
       state.runQuestions = []; state.eventTrail = []; state.selectedTask = null;
+      resetRunSync(null);
     }
     await updateProjects(); state.reviewTab = 'handoff'; state.module = 'review-synthesis';
   }
@@ -513,7 +823,16 @@ window.createWorkspaceLink = function (hooks) {
       };
     }
     if(discussionCheckpoint(job) && state.reviewTab==='spec')return discussionReview(job);
-    const editable = !state.pending && !!spec && spec.status !== 'confirmed' && permission('review-synthesis');
+    const ref = job?.confirmation;
+    const clarification = job?.clarification;
+    const draftGuard = clarification?.ready && !clarification.pre_groups &&
+      !clarification.pending_answer && job.status === 'gate' && job.stage === 'confirm' &&
+      job.gate === 'spec' && !job.run_id && job.project_id === project.id &&
+      ref?.project_id === project.id && ref?.gate === 'spec' &&
+      spec?.id === ref.id && spec?.version === ref.version
+        ? {job_id:job.id, spec:{...ref}} : null;
+    const editable = !state.pending && !!spec && spec.status !== 'confirmed' &&
+      permission('review-synthesis') && (!clarification || !!draftGuard);
     const evaluations = Object.fromEntries(project.evaluations.map(evaluation => [
       evaluation.draft_id, {
         ...Object.fromEntries(evaluation.criteria.map(item => [item.criterion, item.score])),
@@ -569,6 +888,7 @@ window.createWorkspaceLink = function (hooks) {
       save: () => operate(() => reviewAction('save', {
         expected_version:spec.version, markdown:spec.markdown, notes_markdown:spec.notes_markdown || '',
         decisions:spec.decisions, open_items:spec.open_items,
+        ...(draftGuard ? {draft_guard:draftGuard} : {}),
       })),
       confirm: () => operate(async () => {
         if (state.dirty) throw new Error('请先保存人工编辑。');
@@ -578,6 +898,7 @@ window.createWorkspaceLink = function (hooks) {
       }),
       appendControls: parent => {
         parent.append(...stageActions('review-synthesis'));
+        if (draftGuard) parent.append(text('只保存草稿：可修改非答复类决定的措辞。已保存答复和来源不会改动，也不会开始编排。'));
         if (spec?.status !== 'confirmed' || state.run?.state === 'active') return;
         if (job && (job.project_id !== project.id ||
             !['confirm','plan','start','delivery'].includes(job.stage) ||
@@ -602,6 +923,7 @@ window.createWorkspaceLink = function (hooks) {
     const previous = state.run;
     state.run = await write(projectURL('/runs/' + previous.id + '/actions/' + name),
       {...body,expected_revision:previous.revision});
+    resetRunSync(state.run);
     await readRunDetails(state.run);
   }
   function canEditNode() {
@@ -634,11 +956,9 @@ window.createWorkspaceLink = function (hooks) {
       throw new Error('新版计划已保存。启动失败：' + error.message);
     }
     state.runPlan = structuredClone(snapshot);
-    try {
-      await readRunDetails(state.run);
-    } catch {
-      state.statusError = '新一轮已启动，暂时无法读取运行详情。';
-    }
+    state.runQuestions=[]; state.eventTrail=[];
+    resetRunSync(state.run);
+    await readRunDetails(state.run);
   }
 
   function planActions(parent, snapshot, draftDirty) {
@@ -673,7 +993,9 @@ window.createWorkspaceLink = function (hooks) {
       state.run = await localStep('绑定计划版本并启动开发', () => write(projectURL('/runs'), {
         plan_ref:{id:snapshot.plan.id,version:snapshot.plan.version}, mode, steward:mode==='auto',
       }));
-      state.selectedTask = null; await readRunDetails(state.run);
+      state.selectedTask = null; state.runQuestions=[]; state.eventTrail=[];
+      resetRunSync(state.run);
+      await readRunDetails(state.run);
       state.runPlan = structuredClone(snapshot);
       state.module = 'workbench';
     });
@@ -687,6 +1009,8 @@ window.createWorkspaceLink = function (hooks) {
   function inspect(id) { state.selectedTask = id; showTask(id); }
   const taskThreads = new Map();
   const taskTabs = new Map();
+  const readOnlyEvidenceRefresh = new WeakMap();
+  const taskEvidenceOpen = new Map();
 
   function cliHistory(run,task,chat,panel) {
     const target={scope:'task',owner:run.id,node:task.id};
@@ -858,6 +1182,7 @@ window.createWorkspaceLink = function (hooks) {
           run.mode==='manual' ? '已记录修复要求，等待单步派发。' : '修复要求已发给 ' + task.id + '，任务已重新排队。';
         if (state.project?.id === projectId && state.run?.id === run.id) {
           state.run = result;
+          resetRunSync(result);
           await readRunDetails(result);
           refresh();
         }
@@ -996,39 +1321,103 @@ window.createWorkspaceLink = function (hooks) {
     }
   }
 
-  async function showTaskThread(projectId,runId,id,historical) {
-    const {body,close,dismiss} = dialog('任务会话 · ' + id + ' · ' + runId);
+  async function showTaskThread(projectId,runId,id,historical,initialTab,releaseRef) {
+    const fromRelease = initialTab==='evidence' && historical;
+    const {body,close,dismiss} = dialog((fromRelease ? '验收证据' : '任务会话') + ' · ' + id + ' · ' + runId);
     const room = el('div', null, 'task-thread-dialog');
     room.append(text('正在读取任务记录…'));
-    body.append(room,close);
-    try {
-      const run = await get('/workspace/projects/' + projectId + '/runs/' + runId);
-      const ref = run.plan_ref;
-      const {plan} = await get('/api/v2/projects/' + projectId + '/plans/' + ref.id + '/versions/' + ref.version);
-      if (!body.isConnected) return;
-      const task = plan.tasks.find(item=>item.id===id);
-      if (!task || !run.tasks[id]) throw new Error('该版本没有这个节点。');
-      const panes = taskWorkspace(room,task,run.tasks[id],run,projectId);
-      const context = {run,plan,projectId,historical,
-        editNode:()=>{dismiss();editTask(id);},
-        openTask:other=>{dismiss();showTaskThread(projectId,runId,other,historical);}};
-      renderTaskConversation(panes.chat,task,run.tasks[id],context);
-      renderAttemptEvidence(panes.evidence,run.tasks[id],run,plan);
-      renderTaskArtifactsSummary(panes.outputs,task,run.tasks[id]);
-      if (!historical) panes.outputs.append(action('在工作台审查产物',()=>{dismiss();inspect(id);}));
-    } catch (error) {
-      if (body.isConnected) room.replaceChildren(text(error.message));
+    if (fromRelease) {
+      body.closest('dialog').classList.add('wb-release-dialog');
+      body.className='wb-release';
+      const head=el('header',null,'wb-release-head');
+      close.className='wb-chip';
+      close.textContent='返回交付包';
+      head.append(body.firstElementChild,close);
+      room.classList.add('wb-release-task-room');
+      body.append(head,room);
+    } else body.append(room,close);
+    const modal = body.closest('dialog');
+    const open = () => modal.open && body.isConnected;
+    const loading = () => {
+      const status = text('正在读取任务记录…');
+      status.setAttribute('role','status');
+      return status;
+    };
+    async function read({restoreFocus = false} = {}) {
+      room.replaceChildren(loading());
+      if (restoreFocus) close.focus({preventScroll:true});
+      try {
+        const project = encodeURIComponent(projectId), runKey = encodeURIComponent(runId);
+        const run = await get('/workspace/projects/' + project + '/runs/' + runKey);
+        if (!open()) return;
+        const ref = run.plan_ref;
+        if (fromRelease && (!ref || run.id!==runId || run.project_id!==projectId ||
+            (releaseRef && (ref.id!==releaseRef.id || ref.version!==releaseRef.version)))) {
+          throw new Error('返回的运行不属于这份交付保存的编排版本。');
+        }
+        const {plan} = await get('/api/v2/projects/' + project + '/plans/' + encodeURIComponent(ref.id) +
+          '/versions/' + encodeURIComponent(ref.version));
+        if (!open()) return;
+        if (fromRelease && (plan?.id!==ref.id || plan?.version!==ref.version)) {
+          throw new Error('返回的编排与这份交付保存的编排版本不一致。');
+        }
+        const task = plan.tasks.find(item=>item.id===id);
+        if (!task || !run.tasks[id]) throw new Error('该版本没有这个节点。');
+        room.replaceChildren();
+        const panes = taskWorkspace(room,task,run.tasks[id],run,projectId,initialTab);
+        const context = {run,plan,projectId,historical,
+          editNode:()=>{dismiss();editTask(id);},
+          openTask:other=>{dismiss();showTaskThread(projectId,runId,other,historical);}};
+        renderTaskConversation(panes.chat,task,run.tasks[id],context);
+        renderAttemptEvidence(panes.evidence,run.tasks[id],run,plan);
+        renderTaskArtifactsSummary(panes.outputs,task,run.tasks[id]);
+        if (!historical) panes.outputs.append(action('在工作台审查产物',()=>{dismiss();inspect(id);}));
+        if (restoreFocus && document.activeElement===close)
+          room.querySelector('button[aria-pressed="true"]')?.focus({preventScroll:true});
+      } catch (error) {
+        if (!open()) return;
+        const warning = el('p',fromRelease ? '验收记录读取失败。' + error.message : error.message,'wb-release-warning');
+        warning.setAttribute('role','status');
+        room.replaceChildren(warning);
+        if (fromRelease) {
+          const retry = action('重新读取验收记录',()=>read({restoreFocus:true}),true);
+          retry.dataset.evidenceRetry = '';
+          room.append(retry);
+          if (restoreFocus && document.activeElement===close) retry.focus({preventScroll:true});
+        }
+      }
     }
+    if (fromRelease) close.focus({preventScroll:true});
+    return read();
+
   }
-  function taskWorkspace(parent,task,taskRun,run,projectId) {
+  function taskWorkspace(parent,task,taskRun,run,projectId,initialTab) {
     const room = el('section', null, 'task-workspace');
     const header = el('header', null, 'task-workspace-heading');
     const title = el('h2', task.id + ' · ' + task.title);
     const label = taskRun ? taskLabels[taskRun.state] || taskRun.state : '尚未启动';
     const badge = el('span',label,'task-workspace-status');
     badge.dataset.state = taskRun?.state || '';
-    header.append(text(run ? run.id + ' · 计划 v' + run.plan_ref.version + (run.state==='stopped' ? ' · 已停止' : '') : '任务计划'),
-      line(title,badge));
+    const runMetadata = record => record ? '计划 v' + record.plan_ref.version + ' · 运行 ' + record.id.slice(0,8) +
+      (record.state==='stopped' ? ' · 已停止' : record.state==='completed' ? ' · 已完成' : '') : '任务计划';
+    const runLabel = text(runMetadata(run));
+    if (run) runLabel.title = '运行编号：' + run.id;
+    header.append(runLabel, line(title,badge));
+    const stats = el('div',null,'wb-task-stats');
+    const checks = taskRun?.attempts?.at(-1)?.validation_checks || [];
+    const counts = [
+      ['前置', task.depends_on?.length ? task.depends_on.join('、') : '无'],
+      ['执行', (taskRun?.attempts?.length || 0) + ' 次'],
+      ['产物', (taskRun?.artifacts?.length || 0) + ' 份'],
+    ];
+    const values = counts.map(([name,value]) => {
+      const row = el('span');
+      const number = el('strong',value);
+      row.append(el('span',name),number);
+      stats.append(row);
+      return number;
+    });
+    header.append(stats);
     const rail = el('nav',null,'task-workspace-tabs');
     rail.setAttribute('aria-label','任务详情分区');
     const sections = el('div',null,'task-workspace-content');
@@ -1041,17 +1430,47 @@ window.createWorkspaceLink = function (hooks) {
       rail.append(tabs[id]);
       sections.append(panes[id]);
     }
-    function select(id) {
-      taskTabs.set(scope,id);
+    function select(id,remember = true) {
+      if (remember) taskTabs.set(scope,id);
       for (const key of Object.keys(panes)) {
         panes[key].hidden = key!==id;
         tabs[key].setAttribute('aria-pressed',String(key===id));
       }
     }
-    select(taskTabs.get(scope) || 'chat');
+    const latest = el('div',null,'wb-task-validation');
+    const evidenceButton = action('查看记录',()=>{
+      select('evidence');
+      tabs.evidence.focus({preventScroll:true});
+    });
+    evidenceButton.className = 'wb-link wb-selftest-link';
+    evidenceButton.setAttribute('aria-label','查看节点自测与重试记录');
+    tabs.evidence.dataset.nodeEvidenceFocus = '';
+    let testBadge = selfTestBadge(nodeSelfTest(taskRun));
+    latest.append(el('span','节点自测','wb-selftest-label'),testBadge,evidenceButton);
+    header.append(latest);
+    function selectDefault() {
+      const preferred = taskTabs.get(scope);
+      const hasIssue = checks.some(c=>['failed','blocked'].includes(c.status));
+      // A fresh failed task opens its evidence by default; explicit tab choices win.
+      select(initialTab || preferred || (hasIssue ? 'evidence' : 'chat'),false);
+    }
+    selectDefault();
     room.append(header,rail,sections);
     parent.append(room);
-    return panes;
+    return { ...panes, evidenceTab:tabs.evidence, showPlanConditions(details) {
+      select('outputs');
+      details.open = true;
+      details.querySelector('summary')?.focus();
+    }, updateEvidenceHeader(next,nextRun) {
+      runLabel.textContent = runMetadata(nextRun);
+      badge.textContent = taskLabels[next.state] || next.state;
+      badge.dataset.state = next.state;
+      values[1].textContent = next.attempts.length + ' 次';
+      values[2].textContent = next.artifacts.length + ' 份';
+      const latest = selfTestBadge(nodeSelfTest(next));
+      testBadge.replaceWith(latest);
+      testBadge = latest;
+    }};
   }
 
   function renderTaskArtifactsSummary(parent,task,taskRun) {
@@ -1065,10 +1484,106 @@ window.createWorkspaceLink = function (hooks) {
     }
   }
 
-  function renderAttemptEvidence(parent, taskRun, run, plan) {
-    if (!taskRun.attempts.length) parent.append(text('这个任务还没有执行记录。'));
-    if (!taskRun.attempts.length) return;
-    const section = el('section', null, 'space-y-2');
+  const CHECK_STATUSES = Object.freeze({passed:'通过', failed:'未通过', blocked:'环境受阻', not_run:'未运行'});
+  const CHECK_KINDS = Object.freeze({
+    unit_tests:'单元测试', browser:'浏览器场景测试', desktop_gui_test:'桌面交互测试',
+    web_health:'网页启动验证', cli_help:'命令行启动验证', library_import:'库入口导入验证',
+    desktop_window:'桌面窗口启动验证', syntax:'语法检查', json:'格式检查', json_parse:'JSON 格式检查',
+    python_compile:'Python 语法检查', python_upstream:'上游接口核对', source_validation:'源码检查',
+    reportlab_api:'PDF 库接口检查', test_environment:'测试环境检查',
+    test_environment_before_repair:'环境修复前记录', windows_acceptance_pending:'Windows 实机验收',
+    agent_cli:'本机执行器',
+  });
+  const BEHAVIOR_CHECKS = new Set(['unit_tests','browser','desktop_gui_test']);
+  const SELFTEST_STATUS = Object.freeze({
+    waiting:'等待执行', running:'执行中，暂无结果', no_cases:'未见通过用例',
+    passed:'自测通过', failed:'自测未通过', blocked:'环境受阻',
+    not_run:'自测未运行', unknown:'自测状态未知', unrecorded:'无自测记录',
+  });
+  function missingTestEvidence(check) {
+    // Recognize only recorded, unsuccessful unit-test evidence. Exit 0 by itself says nothing.
+    if (check.kind!=='unit_tests' || check.status!=='failed' || typeof check.detail!=='string') return false;
+    return /^(?:没有|未)观测到实际通过的(?:行为测试|测试用例|用例)(?:[。？！:：\s]|$)/.test(check.detail.trim()) ||
+      /(?:^|\r?\n)\s*Ran 0 tests?\s+in\b/i.test(check.detail);
+  }
+  function nodeSelfTest(taskRun, attempt = taskRun?.attempts?.at(-1)) {
+    const checks = attempt?.validation_checks || [];
+    const results = checks.filter(check=>BEHAVIOR_CHECKS.has(check.kind));
+    if (results.length) {
+      const counts = new Map();
+      for (const check of results) {
+        const key = missingTestEvidence(check) ? 'no_cases' :
+          (Object.hasOwn(CHECK_STATUSES,check.status) ? check.status : 'unknown');
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      if (checks.some(check=>check.kind==='test_environment' && check.status==='blocked') && !counts.has('blocked'))
+        counts.set('setup_blocked',1);
+      const order = ['failed','no_cases','blocked','setup_blocked','not_run','unknown','passed'];
+      const titles = {failed:'未通过',no_cases:'未见通过用例',blocked:'环境受阻',setup_blocked:'另有环境阻断记录',
+        not_run:'未运行',unknown:'状态未知',passed:'通过'};
+      const key = order.find(id=>counts.has(id));
+      const summary = order.filter(id=>counts.has(id)).map(id=>id==='setup_blocked' ? titles[id] :
+        titles[id]+' '+counts.get(id)+' 组').join(' · ');
+      return {state:key==='setup_blocked' ? 'blocked' : key, detail:summary+'。只统计本次的行为检查组，不是用例数。'+
+        (results.some(check=>missingTestEvidence(check) && check.exit_code===0) ? ' 命令退出正常不等于有通过的用例。' : '')};
+    }
+    if (checks.some(check=>check.kind==='test_environment' && check.status==='blocked'))
+      return {state:'blocked',detail:'测试环境有阻断记录，未收到行为自测结果。'};
+    if (checks.some(check=>['test_environment','windows_acceptance_pending'].includes(check.kind) && check.status==='not_run'))
+      return {state:'not_run',detail:'有明确的测试未运行记录，尚未获得行为自测结果。'};
+    if (attempt?.state==='running' || (!attempt && taskRun?.state==='running'))
+      return {state:'running',detail:'节点正在执行，尚未记录自测结果。'};
+    if (!attempt && (!taskRun || ['waiting','ready','blocked','input_required'].includes(taskRun.state)))
+      return {state:'waiting',detail:'尚无本节点的执行记录。'};
+    if (!attempt && taskRun?.reused_from)
+      return {state:'unrecorded',detail:'沿用既有产物，不表示本次再次执行了自测。'};
+    return {state:'unrecorded',detail:checks.length
+      ? '只有其他检查记录；语法或入口通过不能代替行为自测。' : '这次没有可核对的行为自测记录。'};
+  }
+  function selfTestBadge({state}) {
+    const badge = el('strong',SELFTEST_STATUS[state],'wb-selftest-state');
+    badge.dataset.status = state;
+    return badge;
+  }
+
+  function evidenceDisclosure(scope,key,label,cls = '') {
+    const details = el('details',null,cls);
+    const open = taskEvidenceOpen.get(scope)?.has(key);
+    details.open = !!open;
+    details.append(el('summary',label));
+    if (!scope) return details;
+    details.addEventListener('toggle', () => {
+      if (!details.isConnected) return;
+      const expanded = taskEvidenceOpen.get(scope) || new Set();
+      if (details.open) expanded.add(key);
+      else expanded.delete(key);
+      if (expanded.size) taskEvidenceOpen.set(scope,expanded);
+      else taskEvidenceOpen.delete(scope);
+    });
+    return details;
+  }
+
+  function renderAttemptEvidence(parent, taskRun, run, plan, selected = null) {
+    const attempts = selected ? [selected] : [...taskRun.attempts].reverse();
+    if (!attempts.length) {
+      parent.append(text(selfTestSummary(taskRun).text,'wb-selftest-note'));
+      const blockers = (taskRun.blockers || []).filter(item=>typeof item?.message === 'string' && item.message.trim());
+      if (blockers.length) {
+        const reason = el('section',null,'wb-check-issues');
+        reason.setAttribute('aria-label','为什么还没执行');
+        const list = el('ul',null,'wb-check-problems');
+        for (const item of blockers) {
+          const ref = typeof item.ref_id === 'string' && item.ref_id.trim() ? item.ref_id.trim()+' · ' : '';
+          list.append(el('li',ref + item.message.trim(),'wb-check-diagnosis'));
+        }
+        reason.append(el('h4','为什么还没执行'),list);
+        parent.append(reason);
+      }
+      return;
+    }
+    const scope = selected ? null : run.project_id + '/' + run.id + '/' + taskRun.task_id;
+    const section = el('section', null, 'wb-attempts');
+    section.setAttribute('aria-label','任务检查证据');
     const inputsById = new Map();
     for (const task of plan.tasks) {
       for (const artifact of run.tasks[task.id]?.artifacts || []) {
@@ -1077,45 +1592,238 @@ window.createWorkspaceLink = function (hooks) {
         if (name) inputsById.set(artifact.id,task.id + ' · ' + name);
       }
     }
-    const states = {running:'执行中', succeeded:'已提交', failed:'失败', cancelled:'已停止'};
-    const checkStates = {passed:'通过', failed:'未通过', blocked:'环境受阻', not_run:'未运行'};
-    const kinds = {unit_tests:'单元测试', web_health:'启动验证', cli_help:'命令行启动验证',
-                   syntax:'语法检查', json:'格式检查', python_compile:'Python 语法检查',
-                   python_upstream:'上游接口核对', source_validation:'源码检查', reportlab_api:'PDF 库接口检查'};
-    for (const attempt of [...taskRun.attempts].reverse()) {
-      const trace = el('details', null, 'rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2');
-      trace.append(el('summary', '第 ' + attempt.number + ' 次 · ' + (states[attempt.state] || attempt.state) +
-        (attempt.model ? ' · ' + attempt.model : ''), 'cursor-pointer text-xs font-semibold text-slate-700'));
-      trace.open = attempt === taskRun.attempts.at(-1);
+    const states = {running:'执行中', succeeded:'已提交', failed:'失败', cancelled:'已停止',
+      input_required:'等待业务确认'};
+    const titleOf = check => Object.hasOwn(CHECK_KINDS,check.kind) ? CHECK_KINDS[check.kind] : '其他检查';
+    const attemptLabel = attempt => '第 ' + attempt.number + ' 次 · ' + (states[attempt.state] || attempt.state);
+    const previous = attempts.slice(1);
+    // Only subsequent recorded attempts count. Never infer a retry from an error, a lease or a model request.
+    const recordedRetries = new Set(attempts.filter(attempt=>attempt.id && Number.isInteger(attempt.number) &&
+      attempt.number>1).map(attempt=>attempt.id)).size;
+    // Count prior attempts, not checks; the current result remains separate.
+    const previousIssues = previous.filter(attempt=>attempt.state === 'failed' ||
+      (attempt.validation_checks || []).some(check=>check.status === 'failed' || check.status === 'blocked')).length;
+    const history = previous.length ? evidenceDisclosure(scope,'history',
+      '历史尝试 · ' + previous.length + ' 次' +
+      (previousIssues ? '（其中 ' + previousIssues + ' 次有异常）' : ''),'wb-attempt-history') : null;
+
+    function metadata(attempt) {
+      const details = evidenceDisclosure(scope,attempt.id+'/metadata','执行信息与产物','wb-attempt-meta');
       const inputs = (attempt.input_versions || []).flatMap(ref => {
         const label = inputsById.get(ref.id) || [ref.task_id,ref.output_id].filter(Boolean).join(' · ') || ref.id;
         return label ? [label + (ref.version != null ? ' · v' + ref.version : '')] : [];
       });
-      if (inputs.length) trace.append(text('接收的上游产物 ' + inputs.join('、')));
       const artifacts = taskRun.artifacts.filter(artifact => artifact.attempt_id === attempt.id);
-      for (const artifact of artifacts) {
+      if (attempt.model) details.append(text('执行模型：' + attempt.model));
+      if (inputs.length) details.append(text('接收的上游产物：' + inputs.join('、')));
+      if (artifacts.length) {
         const approved = {approved:'已批准', rejected:'已退回', superseded:'已被新版替换', draft:'待审查'};
-        trace.append(text(artifact.output_id + '@v' + artifact.version + ' · ' + (approved[artifact.status] || artifact.status)));
+        for (const artifact of artifacts) {
+          details.append(text(artifact.output_id + '@v' + artifact.version + ' · ' + (approved[artifact.status] || artifact.status)));
+        }
       }
-      if (attempt.error) {
-        const raw = el('details',null,'task-proof');
-        raw.append(el('summary','查看原始错误'),el('pre',errorMessage(attempt.error),'task-proof-log'));
-        trace.append(raw);
+      return details.childElementCount > 1 ? details : null;
+    }
+
+    function renderCheck(check, key, problem) {
+      const report = evidenceDisclosure(scope,key,'','wb-check-row');
+      report.dataset.check = check.status;
+      const summary = report.firstElementChild;
+      summary.append(el('span',missingTestEvidence(check) ? '未见通过用例' :
+        (CHECK_STATUSES[check.status] || '状态未知'),'wb-check-state'), el('strong',titleOf(check)));
+      if (check.path) summary.append(el('code',check.path,'wb-check-path'));
+
+      // Keep command lines and untrusted logs behind an explicit disclosure.
+      const payload = el('div',null,'wb-check-payload');
+      if (Number.isInteger(check.exit_code))
+        payload.append(text('命令退出码：' + check.exit_code + (check.exit_code===0 && check.status==='failed'
+          ? '（命令退出正常，但不代表验证通过）' : '')));
+      if (Array.isArray(check.command)) payload.append(text(check.command.join(' '),'mono text-xs break-words'));
+      if (check.detail) payload.append(el('pre',check.detail,'task-proof-log'));
+      if (!payload.childElementCount) payload.append(text('这项检查没有附加日志。'));
+      report.append(payload);
+
+      if (!problem) return report;
+      const wrapper = el('li',null,'wb-check-problem');
+      // A one-line diagnosis only; full output, commands and later lines require opening the row.
+      const firstLine = typeof check.detail==='string' ? check.detail.split(/\r?\n/).find(line=>line.trim())?.trim() : '';
+      const hint = firstLine ? firstLine.slice(0,210)+(firstLine.length>210?'…':'') :
+        (check.status==='blocked' ? '检查无法执行。展开查看环境记录。' : '检查未通过。展开查看原始证据。');
+      wrapper.append(report,text(hint,'wb-check-diagnosis'));
+      return wrapper;
+    }
+
+    attempts.forEach((attempt,index) => {
+      const checks = attempt.validation_checks || [];
+      const issues = checks.map((check,i)=>({check,i})).filter(({check})=>['failed','blocked'].includes(check.status));
+      issues.sort((left,right)=>Number(left.check.status!=='failed')-Number(right.check.status!=='failed'));
+      const rest = checks.map((check,i)=>({check,i})).filter(({check})=>!['failed','blocked'].includes(check.status));
+      const observation = nodeSelfTest(taskRun,attempt);
+      const box = index===0 ? el('article',null,'wb-attempt-latest') :
+        evidenceDisclosure(scope,attempt.id+'/attempt','','wb-attempt-previous');
+      if (index===0) {
+        const h = el('div',null,'wb-attempt-heading');
+        const state = el('span',states[attempt.state] || attempt.state,'wb-attempt-state');
+        state.dataset.state = attempt.state;
+        h.append(el('h3',selected ? '本次执行' : '最近一次执行'),state,el('span','第 '+attempt.number+' 次','wb-soft'));
+        if (recordedRetries && previous.length) h.append(el('span','已记录重试 '+recordedRetries+' 次','wb-attempt-retry'));
+        box.append(h);
+      } else {
+        box.firstElementChild.append(el('span',attemptLabel(attempt)),selfTestBadge(observation));
       }
-      if (!attempt.validation_checks?.length) trace.append(text('本次尝试没有可查阅的实测记录。'));
-      for (const check of attempt.validation_checks || []) {
-        const report = el('details', null, 'rounded border border-slate-200 bg-white p-2 space-y-1');
-        report.append(el('summary', (kinds[check.kind] || '验证') + ' · ' +
-          (checkStates[check.status] || check.status) + (check.path ? ' · ' + check.path : ''),
-          'cursor-pointer text-xs font-medium'));
-        if (Array.isArray(check.command)) report.append(text(check.command.join(' '), 'mono text-xs break-words'));
-        if (check.detail) report.append(el('pre',check.detail,'task-proof-log'));
-        trace.append(report);
+      box.append(text(selfTestSummary(taskRun,attempt).text,'wb-selftest-note'));
+      if (issues.length) {
+        const list = el('ul',null,'wb-check-problems');
+        for (const {check,i} of issues) list.append(renderCheck(check,attempt.id+'/check/'+i,true));
+        const issueGroup = el('section',null,'wb-check-issues');
+        issueGroup.setAttribute('aria-label','异常检查');
+        issueGroup.append(el('h4','优先查看 · 异常检查'),list);
+        box.append(issueGroup);
       }
-      section.append(trace);
+      if (rest.length) {
+        const other = evidenceDisclosure(scope,attempt.id+'/checks',
+          (issues.length ? '其余检查' : '查看检查详情') + ' · ' + rest.length + ' 项','wb-check-results');
+        for (const {check,i} of rest) other.append(renderCheck(check,attempt.id+'/check/'+i,false));
+        box.append(other);
+      }
+      let parsedError = attempt.error;
+      if (typeof parsedError === 'string') {
+        try { parsedError = JSON.parse(parsedError); } catch { /* Keep plain-text errors. */ }
+      }
+      const hasError = parsedError && (typeof parsedError !== 'object' || Object.keys(parsedError).length > 0);
+      if (hasError) {
+        const raw = evidenceDisclosure(scope,attempt.id+'/error','查看原始执行错误','task-proof');
+        raw.append(el('pre',typeof attempt.error==='string' ? attempt.error :
+          JSON.stringify(attempt.error,null,2),'task-proof-log'));
+        if (!issues.length) {
+          const message = selected ? activityFailureReason({error:attempt.error}) || '具体原因请查看原始执行错误。'
+            : errorMessage(attempt.error);
+          box.append(text(message.length > 175 ? message.slice(0,175)+'…' : message,'wb-note'));
+        }
+        box.append(raw);
+      }
+      const info = metadata(attempt);
+      if (info) box.append(info);
+      if (index===0) section.append(box);
+      else history.append(box);
+    });
+    if (history) {
+      const historyLink = action('跳到历史尝试（' + previous.length + ' 次）',()=>{
+        const summary = history.firstElementChild;
+        history.open = true;
+        summary.focus({preventScroll:true});
+        summary.scrollIntoView({block:'nearest'});
+      });
+      historyLink.className = 'wb-link wb-selftest-link';
+      historyLink.dataset.nodeHistoryJump = '';
+      section.prepend(historyLink);
+      section.append(history);
     }
     parent.append(section);
   }
+  function renderNodeEvidence(pane,taskRun,run,plan) {
+    renderAttemptEvidence(pane,taskRun,run,plan);
+    const trace = taskRun.attempts.at(-1)?.execution_trace || [];
+    if (trace.length) {
+      const details = el('details', null, 'space-y-1 text-xs');
+      details.append(el('summary', '本次模型、经验和检查点', 'cursor-pointer text-indigo-700'));
+      for (const step of trace) details.append(text(executionTraceText(step)));
+      pane.append(details);
+    }
+  }
+
+  function currentNodeSources(plan, task) {
+    const current = getPlan(), job = linkedJob(), ref = job?.confirmation;
+    const spec = state.project?.specification, req = state.project?.requirement;
+    const id = state.project?.id;
+    if (!id || state.dirty || state.run || state.runPlan || state.viewedPlan ||
+        current?.review_id!==id || current.plan!==plan ||
+        job?.project_id!==id || job.status!=='gate' || job.gate!=='plan' ||
+        ref?.project_id!==id || ref.gate!=='plan' || ref.id!==plan.id || ref.version!==plan.version ||
+        spec?.status!=='confirmed' || !spec.id || spec.id!==plan.spec_ref?.id ||
+        !Number.isInteger(spec.version) || spec.version!==plan.spec_ref?.version ||
+        !req?.id || req.id!==spec.requirement_ref?.id ||
+        !Number.isInteger(req.version) || req.version!==spec.requirement_ref?.version) return null;
+    const pick = (ids, rows, key) => {
+      if (!Array.isArray(ids) || !Array.isArray(rows)) return null;
+      const matches = [...new Set(ids)].map(id => rows.filter(row => row?.id===id));
+      if (matches.some(items => items.length!==1 || typeof items[0][key]!=='string' || !items[0][key].trim())) return null;
+      return matches.map(items=>items[0]);
+    };
+    const requirements = pick(task.requirement_ids,req.items,'text');
+    const decisions = pick(task.decision_ids,spec.decisions,'choice');
+    if (!requirements || !decisions || !requirements.length && !decisions.length) return null;
+    const details = el('details', null, 'space-y-2 text-xs');
+    details.append(el('summary','查看需求来源','cursor-pointer text-indigo-700'));
+    details.append(text('仅表示关联，不是计划检查或通过证明。','wb-selftest-note'));
+    const list = el('dl',null,'space-y-1');
+    for (const [rows,label,key] of [[requirements,'需求','text'],[decisions,'已确认决策','choice']]) {
+      for (const row of rows) {
+        list.append(el('dt',label+' '+row.id,'font-semibold'),el('dd',row[key],'break-words'));
+      }
+    }
+    details.append(list);
+    return details;
+  }
+
+  function historicalNodeSources(plan, task) {
+    const run = state.run, project = state.project?.id, binding = state.runPlan;
+    const spec = plan?.spec_ref;
+    if (!project || !/^[a-f0-9]{32}$/.test(project) || !run?.id ||
+        !['completed','stopped'].includes(run.state) || run.project_id!==project ||
+        state.viewedPlan || state.dirty || binding?.plan!==plan || binding.review_id && binding.review_id!==project ||
+        run.plan_ref?.id!==plan.id || run.plan_ref.version!==plan.version ||
+        !/^SPEC-[a-f0-9]{8}$/.test(spec?.id || '') ||
+        !Number.isInteger(spec.version) || spec.version<1 ||
+        !Array.isArray(task.requirement_ids) || !Array.isArray(task.decision_ids) ||
+        !(task.requirement_ids.length || task.decision_ids.length) || !run.tasks?.[task.id]) return null;
+    const details=el('details',null,'space-y-2 text-xs');
+    details.append(el('summary','查看本次运行的需求来源','cursor-pointer text-indigo-700'));
+    details.append(text('仅表示历史关联，不是验收检查或通过证明。','wb-selftest-note'));
+    const status=text('');status.setAttribute('role','status');
+    const list=el('dl',null,'space-y-1');
+    details.append(status,list);
+    const same=()=>details.isConnected && state.project?.id===project &&
+      state.run?.id===run.id && state.run?.project_id===project &&
+      state.run?.plan_ref?.id===plan.id && state.run?.plan_ref?.version===plan.version &&
+      state.runPlan===binding &&
+      (plan.tasks.find(item=>item.id===state.selectedTask) || plan.tasks[0])?.id===task.id &&
+      !state.viewedPlan && !state.dirty;
+    let requested=false;
+    details.addEventListener('toggle',async()=>{
+      if(!details.open || requested || !same())return;
+      requested=true;
+      status.textContent='正在读取本次运行关联的规格…';
+      try {
+        const path='/preview/projects/'+project+'/specifications/'+spec.id+'/versions/'+spec.version+'/handoff';
+        const data=await get(path), historical=data?.specification, req=data?.requirement;
+        if (!same()) return;
+        if(historical?.id!==spec.id || historical.version!==spec.version || historical.status!=='confirmed')throw new Error();
+        const pick=(ids,rows,key,pattern)=>{
+          if(!Array.isArray(rows) || new Set(ids).size!==ids.length || ids.some(id=>!pattern.test(id)))return null;
+          const matches=ids.map(id=>rows.filter(x=>x?.id===id));
+          return matches.every(x=>x.length===1 && typeof x[0][key]==='string' && x[0][key].trim())
+            ? matches.map(x=>x[0]) : null;
+        };
+        const decisions=pick(task.decision_ids,historical.decisions,'choice',/^DEC-[0-9]+$/);
+        const requirements=req?.id && req.id===historical.requirement_ref?.id &&
+          Number.isInteger(req.version) && req.version===historical.requirement_ref?.version
+          ? pick(task.requirement_ids,req.items,'text',/^REQ-[0-9]+$/) : null;
+        if(!decisions || !requirements)throw new Error();
+        status.textContent='本次运行绑定规格 v'+spec.version+'，需求 v'+req.version+'。';
+        for(const [rows,label,key] of [[requirements,'需求','text'],[decisions,'历史决策','choice']]){
+          for(const row of rows)list.append(el('dt',label+' '+row.id,'font-semibold'),el('dd',row[key],'break-words'));
+        }
+      } catch {
+        if(same()){
+          status.textContent='未能核验本次运行的原始需求与决策；不会用当前版本替代。可收起后再展开重读。';
+          requested=false;
+        }
+      }
+    });
+    return details;
+  }
+
   function renderDetails(container) {
     const plan = state.runPlan?.plan || getPlan()?.plan;
     if (!plan) return;
@@ -1123,6 +1831,20 @@ window.createWorkspaceLink = function (hooks) {
     const task = plan.tasks.find(task => task.id === state.selectedTask) || plan.tasks[0];
     const taskRun = state.run?.tasks[task.id];
     const canEdit=permission('workbench');
+    const current = getPlan(), job = linkedJob(), ref = job?.confirmation;
+    if (!state.run && !state.runPlan && !state.viewedPlan && current?.plan===plan &&
+        current.review_id===state.project?.id && job?.status==='gate' && job.gate==='plan' &&
+        ref?.gate==='plan' && ref.project_id===current.review_id &&
+        ref.id===plan.id && ref.version===plan.version &&
+        state.spec?.status==='confirmed' && state.spec.id===plan.spec_ref?.id &&
+        state.spec.version===plan.spec_ref?.version && typeof task.completion_condition==='string' &&
+        task.completion_condition.trim() && Array.isArray(task.outputs) && task.outputs.length>0 && task.outputs.every(output=>
+          typeof output?.path==='string' && output.path.trim() &&
+          Array.isArray(output.validation?.checks) && output.validation.checks.length===0)) {
+      container.append(text('此节点的计划未列出结构化验收项；仍可查看文字验收条件。','wb-selftest-note'));
+    }
+    const sources = currentNodeSources(plan,task) || historicalNodeSources(plan,task);
+    if (sources) container.append(sources);
     const panes = taskWorkspace(container,task,taskRun,state.run,state.project?.id);
     const box = panes.outputs;
     const technical = el('details', null, 'space-y-2 text-xs');
@@ -1131,21 +1853,47 @@ window.createWorkspaceLink = function (hooks) {
     box.append(technical);
     if (!taskRun) {
       panes.chat.append(text('启动开发后，这里会显示节点对话、进度和修复记录。'));
-      panes.evidence.append(text('尚未启动开发。'));
+      if (state.run === null && !state.runPlan) {
+        panes.evidence.append(text('尚未开始运行，没有测试与执行记录。计划验收条件不是测试结果。','wb-selftest-note'));
+        if (typeof task.completion_condition === 'string' && task.completion_condition.trim()) {
+          const planned = action('查看本节点的计划验收条件',()=>panes.showPlanConditions(technical));
+          planned.className = 'wb-link wb-selftest-link';
+          panes.evidence.append(planned);
+        }
+      } else panes.evidence.append(text(selfTestSummary(taskRun).text,'wb-selftest-note'));
       return;
     }
     const context = {run:state.run,plan,projectId:state.project.id,historical:state.run.state==='stopped',
       editNode:()=>editTask(task.id),openTask:inspect};
     renderTaskConversation(panes.chat,task,taskRun,context);
-    renderAttemptEvidence(panes.evidence,taskRun,state.run,plan);
+    renderNodeEvidence(panes.evidence,taskRun,state.run,plan);
+    // A focused selected tab is safe to refresh from below; disclosures, editors,
+    // conversations and the rest of the workspace still use the normal deferral.
+    const currentRun = state.run;
+    const evidenceKey = (record,run) => JSON.stringify([run.state,record.state,record.blockers,record.attempts,
+      record.artifacts,record.reused_from]);
+    const snapshotKey = run => JSON.stringify([run.revision,run.latest_event_seq,run.state]);
+    let examined = snapshotKey(currentRun);
+    let painted = evidenceKey(taskRun,currentRun);
+    readOnlyEvidenceRefresh.set(panes.evidenceTab,()=>{
+      const nextRun = state.run;
+      if (state.module!=='workbench' || state.selectedTask!==task.id || nextRun?.id!==currentRun.id ||
+          state.project?.id!==context.projectId || nextRun.project_id!==currentRun.project_id ||
+          nextRun.plan_ref.id!==currentRun.plan_ref.id ||
+          nextRun.plan_ref.version!==currentRun.plan_ref.version || panes.evidence.hidden) return;
+      const record = nextRun.tasks[task.id];
+      if (!record) return;
+      const snapshot = snapshotKey(nextRun);
+      if (snapshot===examined) return;
+      examined = snapshot;
+      const key = evidenceKey(record,nextRun);
+      if (key===painted) return;
+      painted = key;
+      panes.updateEvidenceHeader(record,nextRun);
+      panes.evidence.replaceChildren();
+      renderNodeEvidence(panes.evidence,record,nextRun,plan);
+    });
     if (taskRun.reused_from) box.append(text('沿用 ' + taskRun.reused_from.from_run + ' 的已批准产物'));
-    const trace = taskRun.attempts.at(-1)?.execution_trace || [];
-    if (trace.length) {
-      const details = el('details', null, 'space-y-1 text-xs');
-      details.append(el('summary', '本次模型、经验和检查点', 'cursor-pointer text-indigo-700'));
-      for (const step of trace) details.append(text(executionTraceText(step)));
-      panes.evidence.append(details);
-    }
     for (const blocker of taskRun.blockers || []) {
       panes.chat.prepend(text('正在等待 ' + blocker.ref_id + ' · ' + blocker.message, 'task-waiting'));
     }
@@ -1278,13 +2026,61 @@ window.createWorkspaceLink = function (hooks) {
     ready:'ready', waiting:'pending', blocked:'blocked', input_required:'input_required',
   };
 
+  function reviewFlow() {
+    const job = linkedJob();
+    const run = state.run;
+    const idle = message => ({message});
+    const action = (code, label) => ({label, key:JSON.stringify([
+      state.project?.id, job?.id, run?.id, job?.status, job?.gate, run?.state, code
+    ])});
+    if (job?.status === 'completed')
+      return idle(job.summary?.mode === 'mock'
+        ? '模拟流程已完成，可以查看模拟审查记录。' : '流程已完成，可以查看审查记录。');
+    if (job?.status === 'cancelled' || (!job && run?.state === 'stopped'))
+      return idle('流程已停止，可以查看已有审查记录。');
+    if (state.pending || job?.status === 'pausing') return idle('正在处理流程操作。');
+    if (job) {
+      if (job.project_id !== state.project?.id || (job.run_id && job.run_id !== run?.id))
+        return idle('正在同步当前流程，暂不能操作。');
+      const command = jobCommand(job);
+      const labels = {decide:'处理待决定议题', answer:'回答方案问题', pause:'暂停流程',
+        'configure-model':'配置模型 API', retry:'从当前步骤重试', continue:job.gate === 'spec' ? '继续确认方案' : '继续当前流程'};
+      return command && Object.hasOwn(labels,command) ? action(command,labels[command])
+        : idle('当前流程没有可用的操作。');
+    }
+    if (run?.state === 'completed') return idle('运行已完成，可以查看审查记录。');
+    if (run?.state !== 'active') return idle('没有可操作的运行。');
+    if (run.mode === 'auto' && run.dispatch === 'active') return action('pause','暂停派发');
+    if (run.mode === 'auto' && run.dispatch === 'paused') return action('resume','恢复派发');
+    if (run.mode === 'manual') return idle(run.dispatch === 'paused'
+      ? '手动派发已暂停。' : '手动派发模式。');
+    return idle('当前运行没有可用的操作。');
+  }
+
+  // Structural approval and execution evidence are independent. A startup/syntax check
+  // does not establish behavior, and a task test does not verify all requirements.
+  function selfTestSummary(taskRun, attempt = taskRun?.attempts?.at(-1)) {
+    const {state, detail} = nodeSelfTest(taskRun,attempt);
+    const scope = Number.isInteger(attempt?.number)
+      ? '第 ' + attempt.number + ' 次执行 · 行为自测'
+      : '本次运行 · 行为自测';
+    return {state,text:scope + '：' + SELFTEST_STATUS[state] + '。' + detail};
+  }
+
   function reviewDashboard() {
     const plan = (state.runPlan || getPlan())?.plan;
     const run = state.run;
+    const job = steward?.current();
+    const simulated = !!(run && job?.project_id === run.project_id && job?.run_id === run.id &&
+      job.summary?.mode === 'mock');
     const tasks = (plan?.tasks || []).map(task => {
       const record = run?.tasks[task.id];
       const artifacts = record?.artifacts || [];
-      const latest = new Map(artifacts.map(artifact => [artifact.output_id, artifact]));
+      const latest = new Map();
+      for (const artifact of artifacts) {
+        const previous = latest.get(artifact.output_id);
+        if (!previous || artifact.version >= previous.version) latest.set(artifact.output_id, artifact);
+      }
       const checks = [...latest.values()].map(artifact => ({name:artifact.output_id,
         detail:({approved:'产物已放行', rejected:'产物已退回', draft:'产物等待审查'})[artifact.status] || '等待更新',
         status:({approved:'passed', rejected:'failed'})[artifact.status] || 'pending'}));
@@ -1301,12 +2097,17 @@ window.createWorkspaceLink = function (hooks) {
         round:artifact.version, action:artifact.status === 'approved' ? '产物审查放行' : '产物退回',
         agent:'执行记录', commit:artifact.commit_sha || '—', time:'', note:artifact.output_id,
       })).reverse();
+      // A completed task is not itself an approval record.
+      const verdict = checks.some(check => check.status === 'failed') || record?.state === 'failed'
+        ? 'needs_fix' : record?.state !== 'done' ? 'pending'
+        : checks.length > 0 && checks.every(check => check.status === 'passed') ? 'recorded'
+        : 'not_recorded';
       return {id:task.id, name:task.title, owner:task.role, deps:task.depends_on,
         spec:[...task.requirement_ids, ...task.decision_ids].join(' · '),
         status:taskDisplayStatus[record?.state] || 'planned',
         isReviewNode:task.review_required || ['review','verification'].includes(task.phase) || record?.state === 'review' || !!commit || checks.some(check => check.status === 'failed'),
         review:{reviewerAgent:task.role, checks, findings, history,
-          verdict:record?.state === 'done' ? 'passed' : record?.state === 'failed' ? 'needs_fix' : 'pending',
+          verdict, behaviorEvidence:simulated || !record ? null : selfTestSummary(record),
           round:record?.attempts.length || 0, commitSha:commit || '—',
           excerptRange:current?.output_id || '暂无文本差异', origCode:previous?.content,
           fixedCode:previous ? current.content : undefined,
@@ -1315,7 +2116,17 @@ window.createWorkspaceLink = function (hooks) {
             encodeURIComponent(state.project.id) + '/runs/' + encodeURIComponent(run.id) +
             '/tasks/' + encodeURIComponent(task.id) + '/patch?' + new URLSearchParams({output, against})) : null}};
     });
-    return {tasks, canStep:canStep(), running:state.run?.mode === 'auto' && state.run.dispatch === 'active'};
+    const flow = reviewFlow();
+    const stepScope = () => JSON.stringify([state.project?.id, linkedJob()?.id, state.run?.id]);
+    const expectedStepScope = stepScope();
+    const stepAllowed = canStep() && !['completed','cancelled','pausing'].includes(linkedJob()?.status);
+    return {tasks, simulated, canStep:stepAllowed, flow:{...flow, activate:()=>{
+      if (flow.key && reviewFlow().key === flow.key) return toggleLoop();
+      toast('流程状态已变化，请使用当前显示的操作。');
+    }}, advance:()=>{
+      if (stepAllowed && stepScope() === expectedStepScope &&
+          !['completed','cancelled','pausing'].includes(linkedJob()?.status)) return step();
+    }};
   }
 
   function renderTab(tab, selection) {
@@ -1337,19 +2148,23 @@ window.createWorkspaceLink = function (hooks) {
       wrap.append(summary);
     } else {
       const events=card('运行记录'); wrap.append(events);
-      if(!state.run){events.append(text('尚未启动开发。'));return true;}
-      get('/api/v2/projects/'+state.project.id+'/runs/'+state.run.id+'/events?limit=500').then(data=>{
-        if(!events.isConnected)return;
-        for(const event of data.events || data.items || data) events.append(text(
-          '#'+event.seq+' · '+event.type+' · '+(event.task_id || '')+' · '+JSON.stringify(event.payload)));
-      }).catch(error=>events.append(text(error.message)));
+      if (!window.workbenchContent) return false;
+      const plan = (state.runPlan || getPlan())?.plan;
+      const run = state.run;
+      const projectId = state.project?.id;
+      window.workbenchContent.renderJournal({
+        parent:events, get, run, projectId,
+        describe:items => describeEvents(items,plan,run),
+        taskIds:new Set((plan?.tasks || []).map(task => task.id)), inspect,
+        attemptLink:event => activityAttemptControl(event,projectId,run,plan),
+      });
     }
     return true;
   }
   function renderSidebar(module) {
-    sidebarBody.replaceChildren(el('strong','STAGE STEWARD · 主理控制','text-xs text-indigo-700'), statusBar, line(targetButton, helpButton));
+    sidebarBody.replaceChildren(el('strong','当前进度','text-xs text-indigo-700'), statusBar, line(targetButton, helpButton));
     q('#steward-case-label').textContent=state.project?.requirement.id || '新建需求';
-    q('#steward-parallel-label').textContent='max_parallel = '+(getPlan()?.plan.max_parallel || 2);
+    q('#steward-parallel-label').textContent='并发上限 '+(getPlan()?.plan.max_parallel || 2);
     if(state.error)sidebarBody.append(text(state.error,'text-xs p-3 rounded-lg bg-red-50 text-red-700'));
     if(state.pending)sidebarBody.append(text('正在处理…'));
     if(linkedJob() && stageBounds[module]) {
@@ -1501,29 +2316,102 @@ window.createWorkspaceLink = function (hooks) {
     }
   }
 
-  function renderModelSettings(wrap) {
+  let modelConnectionRevision = 0;
+  let modelSettingsWritePending = false;
+  function routingScope(settings = state.config) {
+    if (settings?.discussion_mode !== 'model' || settings.execution_backend !== 'api' ||
+        !settings.base_url || !settings.discussion_model) return null;
+    return JSON.stringify([modelConnectionRevision, settings.base_url, settings.discussion_model,
+      settings.key_set, settings.low_cost_model, settings.high_capability_model]);
+  }
+
+  function renderModelSettings(wrap, reread = null) {
     const settings = state.config;
-    if((steward?.current()?.execution_backend || settings?.execution_backend)==='codebuddy'){
-      const box=card('CodeBuddy CLI');
+    if(settings && (steward?.current()?.execution_backend || settings.execution_backend)==='codebuddy'){
+      const box=card('CodeBuddy CLI · 模型与思考深度');
+      const model=el('select',null,inputClass), effort=el('select',null,inputClass);
+      const fields=el('div',null,'grid grid-cols-1 sm:grid-cols-2 gap-3');
+      for(const [label,input] of [['模型',model],['思考深度',effort]]){
+        input.setAttribute('aria-label',label);
+        const field=el('label',null,'block space-y-1 text-xs font-semibold text-slate-700');
+        field.append(el('span',label),input); fields.append(field);
+      }
+      const detail=text(''), controls=el('div',null,'flex flex-wrap gap-2');
+      const names={minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高'};
+      let models=[], ready=false;
       const status=text('');
       status.setAttribute('role','status');
-      const test=action('测试本机 CodeBuddy',async()=>{
-        test.disabled=true;
-        status.textContent='正在用当前账户运行 CodeBuddy…';
+      function levels(value=''){
+        const current=models.find(m=>m.id===model.value);
+        effort.replaceChildren(new Option('跟随模型默认值',''));
+        for(const id of current?.levels || [])effort.add(new Option(names[id]+' · '+id,id));
+        effort.value=current?.levels.includes(value)?value:'';
+        effort.disabled=!current?.levels.length;
+        detail.textContent=current ? [current.id,current.cost,current.tokens && '输入上限 '+Number(current.tokens).toLocaleString()+' tokens'].filter(Boolean).join('  ·  ') :
+          '由本机 CLI 选择模型和思考深度。';
+      }
+      function lock(busy){
+        reload.disabled=busy;
+        test.disabled=save.disabled=model.disabled=busy||!ready;
+        effort.disabled=busy||!ready||effort.options.length<2;
+      }
+      async function load(refresh){
+        lock(true); status.textContent='正在读取本机账号可用模型…';
         try{
-          const result=await post('/workspace/model-settings',{action:'test'});
-          status.textContent=result.ok?'CodeBuddy CLI 已响应。':'CodeBuddy 未返回预期结果，请查看本机登录状态。';
+          const data=await post('/workspace/model-settings',{action:'catalog',refresh});
+          models=data.models;
+          model.replaceChildren(new Option('跟随 CLI'+(data.default?' · '+data.default:''),''));
+          for(const m of models)model.add(new Option(m.name+' · '+m.id,m.id));
+          const [id,depth]=data.selection;
+          model.value=models.some(m=>m.id===id)?id:'';
+          levels(depth); ready=true;
+          status.textContent=id!==model.value||depth!==effort.value?'原配置不可用，请重新选择并保存。':'共 '+models.length+' 个模型，档位随模型变化。';
         }catch(error){status.textContent=error.message;}
-        finally{test.disabled=false;}
-      },true);
-      box.append(text('主流程使用本机 CodeBuddy 的登录状态。'),test,status);
+        finally{lock(false);}
+      }
+      model.onchange=()=>{levels();status.textContent='更改尚未保存。';};
+      effort.onchange=()=>{status.textContent='更改尚未保存。';};
+      async function apply(kind){
+        lock(true);
+        status.textContent=kind==='test'?'正在测试所选模型…':'正在保存…';
+        try{
+          const result=await post('/workspace/model-settings',{action:kind,model:model.value,effort:effort.value});
+          if(kind==='test')status.textContent=result.ok?'连接成功，已收到模型回复。测试不会保存设置。':'未收到预期回复。';
+          else{
+            state.config.cli_selection=[result.model,result.effort];
+            status.textContent='已保存，后续模型调用将使用新设置。';
+            if(state.module==='model-router')refresh();
+          }
+        }catch(error){status.textContent=error.message;}
+        finally{lock(false);}
+      }
+      const reload=action('刷新列表',()=>load(true));
+      const test=action('测试本机 CodeBuddy',()=>apply('test'));
+      const save=action('保存配置',()=>apply('save'),true);
+      controls.append(reload,test,save);
+      box.append(text('适用于当前工作台的主理人、评审与开发。连接测试会调用所选模型。'),fields,detail,controls,status);
       wrap.append(box);
+      load(false);
       return;
     }
     const box = card('模型 API 配置');
     box.append(text('接入兼容 OpenAI Chat Completions 的服务。赛马与评审使用指定模型，开发执行按角色选择高低配模型。'));
     if (!settings) {
-      box.append(text('正在读取模型设置。'));
+      const status=text(configUnreadable?'无法读取执行配置。尚不能确认模型是否已配置。':'正在读取模型设置。');
+      status.setAttribute('role','status');
+      box.append(status);
+      if(reread) {
+        const retry=action('重新读取配置',async()=>{
+          if(retry.getAttribute('aria-disabled')==='true')return;
+          retry.setAttribute('aria-disabled','true');
+          status.textContent='正在重新读取配置…';
+          try { await reread(retry); }
+          catch {
+            if(status.isConnected)status.textContent='无法读取执行配置。尚不能确认模型是否已配置。';
+          } finally { retry.removeAttribute('aria-disabled'); }
+        });
+        box.append(retry);
+      }
       wrap.append(box);
       return;
     }
@@ -1542,12 +2430,25 @@ window.createWorkspaceLink = function (hooks) {
     box.append(workerModels);
     if (settings.saved_settings_unavailable) box.append(text('当前进程无法读取已保存的模型设置。请重新填写并保存 API Key。'));
     box.append(text('保存后，下次打开同一工作台会自动载入地址、密钥和三个模型。选择「恢复启动配置」会清除这份保存记录。'));
-    box.append(text(settings.real_available || (settings.discussion_mode==='model' && state.target?.repo)
-      ? '已配置目标 Git 仓库。绑定仓库基线的计划可运行开发执行模型。'
-      : '开发执行当前为模拟。启用真实代码执行需配置目标 Git 仓库和执行模式。'));
+    const activeJob = steward?.current();
+    const realNotStarted = activeJob?.settings?.mode==='real' && !activeJob.run_id &&
+      settings.discussion_mode==='mock';
+    box.append(text(realNotStarted ? '已选择真实开发。尚未配置模型 API，本轮未开工，也没有转为模拟。' :
+      settings.real_available || (settings.discussion_mode==='model' && state.target?.repo)
+        ? '已配置目标 Git 仓库。绑定仓库基线的计划可运行开发执行模型。'
+        : '开发执行尚未启用真实模型。启用真实代码执行需配置模型 API、目标 Git 仓库和执行模式。'));
     const status = text('');
     status.setAttribute('role', 'status');
     const submit = async name => {
+      const writesSettings = name !== 'test';
+      if (writesSettings && modelSettingsWritePending) {
+        status.textContent = '正在保存模型设置，请稍后重试。';
+        return;
+      }
+      if (writesSettings) {
+        modelSettingsWritePending = true;
+        if (state.module === 'model-router') refresh();
+      }
       const current = {action: name, base_url: base.value, discussion_model: discussion.value,
         api_key: key.value, low_cost_model: low.value, high_capability_model: high.value};
       const controls = [base, discussion, key, low, high, test, save, restore];
@@ -1558,10 +2459,11 @@ window.createWorkspaceLink = function (hooks) {
         if (name === 'test') {
           status.textContent = '赛马与评审模型连接测试通过。';
         } else {
+          modelConnectionRevision++;
           Object.assign(state.config, result);
           key.value = '';
           showModelMode();
-          if (state.module === 'model-router') refresh();
+          updateWorkflowControls();
           status.textContent = name === 'restore' ? '已恢复启动配置。' : '模型设置已保存。';
           toast(status.textContent);
         }
@@ -1569,6 +2471,10 @@ window.createWorkspaceLink = function (hooks) {
         status.textContent = (name === 'test' ? '连接测试失败 · ' : name === 'save' ? '保存失败 · ' : '') + error.message;
       } finally {
         controls.forEach(control => { control.disabled = false; });
+        if (writesSettings) {
+          modelSettingsWritePending = false;
+          if (state.module === 'model-router' || state.module === 'code-review') refresh();
+        }
       }
     };
     const test = action('测试赛马与评审连接', () => submit('test'));
@@ -1588,13 +2494,55 @@ window.createWorkspaceLink = function (hooks) {
 
   function errorMessage(error) {
     if (!error) return '任务失败，打开详情查看并重试。';
-    if (typeof error !== 'string') return error.message || error.code || '任务失败';
-    try { return errorMessage(JSON.parse(error)); } catch { return error; }
+    return window.readTaskFailure(error).message || '任务失败';
+  }
+
+  function showModelSettings() {
+    if (modelSettingsWritePending) { toast('正在保存模型设置，请稍后再打开。'); return; }
+    const backend=steward?.current()?.execution_backend || state.config?.execution_backend;
+    const {body, close} = dialog(backend==='codebuddy'?'本机执行器':'模型 API 配置');
+    const content=el('div');
+    let paintedRequest=null;
+    async function reread(retry, inFlight=null) {
+      const priorError=configReadError;
+      const request=inFlight || updateProjects();
+      await request;
+      if(priorError && state.error===priorError)state.error='';
+      if(!inFlight)refresh();
+      if(paintedRequest===request || !content.isConnected || !content.closest('dialog')?.open)return;
+      paintedRequest=request;
+      if(!retry)retry=content.querySelector('[aria-disabled=true]');
+      const keepFocus=document.activeElement===retry;
+      content.replaceChildren();
+      renderModelSettings(content,reread);
+      if(keepFocus)close.focus({preventScroll:true});
+    }
+    renderModelSettings(content,reread);
+    body.append(content,close);
+    if(!state.config && configRead)void reread(null,configRead).catch(()=>{});
   }
 
   function elapsed(seconds) {
     const n = Math.max(0, Math.floor(seconds || 0));
     return n < 60 ? n+' 秒' : Math.floor(n/60)+' 分 '+n%60+' 秒';
+  }
+
+  function pausedTaskRepair() {
+    const {run, project, runPlan, runSync} = state;
+    const job = linkedJob();
+    const recovery = job?.execution_recovery;
+    if (state.viewedPlan || runSync.snapshot || !project?.id || !run?.id || !job?.id ||
+        state.syncedJob !== jobKey(job) ||
+        job.project_id !== project.id || run.project_id !== project.id ||
+        job.run_id !== run.id || recovery?.run_id !== run.id ||
+        job.status !== 'failed' || job.stage !== 'develop' ||
+        run.state !== 'active' || run.dispatch !== 'paused' ||
+        recovery.kind !== 'task_repair' || !Array.isArray(recovery.task_ids) ||
+        Object.values(run.tasks).some(task => task.state === 'running')) return null;
+    const taskId = recovery.task_ids.find(id => typeof id === 'string' &&
+      Object.hasOwn(run.tasks,id) && run.tasks[id]?.state === 'failed' &&
+      runPlan?.plan.tasks.some(task => task.id === id));
+    return taskId ? {taskId, projectId:project.id, runId:run.id, jobId:job.id} : null;
   }
 
   function runStatus() {
@@ -1619,6 +2567,9 @@ window.createWorkspaceLink = function (hooks) {
         detail:task.task_id+' · '+(activity?.label || 'Worker 处理中')+duration+estimate+'。实际时间受模型和审核影响。',
         steps:task.activity || []};
     }
+    const repair = pausedTaskRepair();
+    if (repair) return {title:run.id+' · '+repair.taskId+' 执行失败，派发已暂停'+totals,
+      detail:'先查看失败任务的检查记录，再决定如何修复。'};
     if(run.dispatch==='paused') return {title:run.id+' · 已暂停，当前没有任务在跑'+totals,
       detail:'继续派发后才会推进。还在等确认的事项不会自动放行。'};
     if(count('failed')) return {title:run.id+' · '+count('failed')+' 项失败，当前没有任务在跑'+totals,
@@ -1655,7 +2606,57 @@ window.createWorkspaceLink = function (hooks) {
     });
   };
 
+  const planOrigin = el('section', null, 'shrink-0 px-3 py-2 bg-slate-50 border-b border-slate-200 text-xs text-slate-800');
+  planOrigin.setAttribute('aria-label','计划与方案的版本归属');
+  planOrigin.hidden = true;
+  Object.assign(planOrigin.style,{width:'100%',maxWidth:'100%',minWidth:'0',boxSizing:'border-box',whiteSpace:'normal',overflowWrap:'anywhere'});
+  const planOriginText = el('p', '', 'break-words');
+  planOriginText.setAttribute('role','status');
+  Object.assign(planOriginText.style,{whiteSpace:'normal',overflowWrap:'anywhere'});
+  planOriginText.tabIndex = -1;
+  const currentPlanView = action('查看基于当前方案的计划', () => {
+    const latest = getPlan(), spec = state.spec, projectId = state.project?.id;
+    if(!projectId || state.pending || state.dirty || isDirty() ||
+       !matchesConfirmedSpec(latest?.plan,spec) || latest.review_id && latest.review_id!==projectId) return;
+    // Display only; neither the locked run nor the stored plan is replaced.
+    state.viewedPlan = latest;
+    showPlanVersion();
+    requestAnimationFrame(() => { if(!planOrigin.hidden) planOriginText.focus({preventScroll:true}); });
+  });
+  currentPlanView.type = 'button';
+  planOrigin.append(planOriginText,currentPlanView);
+  q('#workbench-split-view > section:last-child').prepend(planOrigin);
+  function matchesConfirmedSpec(plan,spec){
+    return spec?.status==='confirmed' && typeof spec.id==='string' && Number.isInteger(spec.version) &&
+      plan?.spec_ref?.id===spec.id && plan.spec_ref.version===spec.version;
+  }
+  function planRefLabel(plan){return plan.id+' v'+plan.version;}
+  function renderPlanOrigin(){
+    const latest=getPlan(), runPlan=state.runPlan?.plan, current=state.spec, pid=state.project?.id;
+    const viewed=state.viewedPlan||state.runPlan||latest, shown=viewed?.plan;
+    const ref=shown?.spec_ref;
+    planOrigin.hidden=state.module!=='workbench' || !pid || !shown || !ref?.id ||
+      !Number.isInteger(ref.version) || current?.status!=='confirmed' || !current.id ||
+      !Number.isInteger(current.version) || Boolean(viewed.review_id && viewed.review_id!==pid);
+    if(planOrigin.hidden)return;
+    const match=matchesConfirmedSpec(shown,current);
+    const locked=state.run?.project_id===pid && runPlan?.id && state.run.plan_ref?.id===runPlan.id &&
+      state.run.plan_ref?.version===runPlan.version;
+    const sameAsRun=locked && shown.id===runPlan.id && shown.version===runPlan.version;
+    const label=sameAsRun ? '本次运行绑定' : state.viewedPlan && !match ? '历史计划' : '正在查看';
+    const labelSpec=ref.id===current.id?'规格 v'+ref.version:ref.id+' v'+ref.version;
+    const labelCurrent=ref.id===current.id?'规格 v'+current.version:current.id+' v'+current.version;
+    const maySwitch=!match && matchesConfirmedSpec(latest?.plan,current) && (!latest.review_id || latest.review_id===pid);
+    const statement=label+' '+planRefLabel(shown)+' · '+labelSpec+'；当前方案 '+labelCurrent+'。'+
+      (match?'版本匹配，不代表已验收。':maySwitch?'所看计划不对应当前方案。':'最新读到的计划尚未与当前方案匹配。')+
+      (locked && !sameAsRun?' 本次运行仍绑定 '+planRefLabel(runPlan)+'，查看不会切换运行。':'');
+    if(planOriginText.textContent!==statement)planOriginText.textContent=statement;
+    currentPlanView.hidden=!maySwitch;
+    currentPlanView.disabled=!maySwitch || state.pending || state.dirty || isDirty();
+  }
+
   function renderStatus() {
+    renderPlanOrigin();
     const plan = (state.runPlan || getPlan())?.plan;
     const versions = state.project ? state.planVersions || [] : [];
     const refs = new Map(versions.map(ref => [ref.id + ':' + ref.version, ref]));
@@ -1664,7 +2665,7 @@ window.createWorkspaceLink = function (hooks) {
     }
     if (state.project) state.planVersions = [...refs.values()];
     const keyFor = ref => ref && ref.id + ':' + ref.version;
-    const labelFor = ref => ref.spec_id + ' · ' + ref.id + ' v' + ref.version;
+    const labelFor = ref => '计划 v' + ref.version + ' · ' + ref.id.slice(0,8);
     const currentKey = keyFor(plan);
     const latestKey = keyFor(getPlan()?.plan);
     const labels = [['', plan ? labelFor(refs.get(currentKey)) + (state.runPlan ? ' · 运行版本' : ' · 当前计划') : '等待计划'],
@@ -1674,7 +2675,10 @@ window.createWorkspaceLink = function (hooks) {
     if (versionPicker.dataset.versions !== versionSignature) {
       versionPicker.dataset.versions = versionSignature;
       versionPicker.replaceChildren(...labels.map(([value, label]) => {
-        const option = el('option', label); option.value = value; return option;
+        const option = el('option', label); option.value = value;
+        const ref = refs.get(value || currentKey);
+        if (ref) option.title = '需求 ' + ref.spec_id + ' · 计划 ' + ref.id + ' v' + ref.version;
+        return option;
       }));
     }
     const viewed = state.viewedPlan?.plan;
@@ -1711,9 +2715,10 @@ window.createWorkspaceLink = function (hooks) {
       const failures = state.groups.filter(g=>g.status==='failed').map(g=>g.id+' 组');
       status = {title:failures.join('、')+'出案失败',detail:'已提交的组仍保留，可单独重试失败组。'};
     }
-    const title = status.title + (state.statusError ? ' · 状态未同步' : '');
+    const title = status.title + (state.run && isStale(state.runSync) ? ' · 状态未同步' : '');
     if (statusTitle.textContent !== title) statusTitle.textContent=title;
-    statusDetail.textContent=state.statusError || status.detail;
+    if (statusDetail.textContent!==status.detail) statusDetail.textContent=status.detail;
+    renderRunSync();
     const rows = [...(status.steps || []).map(step=>step.label),
       ...state.eventTrail.slice(-5).map(event => (event.task_id ? event.task_id+' · ' : '')+
         (eventLabels[event.type] || event.type))];
@@ -1758,17 +2763,35 @@ window.createWorkspaceLink = function (hooks) {
     return localStep(label, id=>post(path,{...body,progress_id:id}), true, expected);
   }
 
-  async function readRunDetails(run) {
+  // Keep the last successful values when an auxiliary endpoint is unavailable.
+  // Do not let a response for a previous run/project change the current view.
+  async function readRunDetails(run, {current = () => state.run === run, questions = true, events = true} = {}) {
     const projectId = state.project?.id;
-    if (!projectId) return;
+    if (!projectId) return null;
     const path = '/workspace/projects/'+projectId+'/runs/'+run.id;
-    const [questions, events] = await Promise.allSettled([
-      run.state==='active' ? get(path+'/questions') : Promise.resolve({items:[]}),
-      get('/api/v2/projects/'+projectId+'/runs/'+run.id+'/events?after='+Math.max(0,run.latest_event_seq-7)+'&limit=7'),
+    const [questionResult, eventResult] = await Promise.allSettled([
+      questions && run.state==='active' ? readRunResource(path+'/questions') : null,
+      events ? readRunResource('/api/v2/projects/'+projectId+'/runs/'+run.id+'/events?after='+
+        Math.max(0,run.latest_event_seq-7)+'&limit=7') : null,
     ]);
-    if (state.project?.id!==projectId) return;
-    state.runQuestions = questions.status==='fulfilled' ? questions.value.items : [];
-    state.eventTrail = events.status==='fulfilled' ? events.value.items : [];
+    if (state.project?.id!==projectId || !current()) return null;
+    const markQuestions = questions && run.state==='active' &&
+      (questionResult.status!=='fulfilled' || !Array.isArray(questionResult.value?.items));
+    const markEvents = events && (eventResult.status!=='fulfilled' || !Array.isArray(eventResult.value?.items));
+    let updated = false;
+    if (questions && !markQuestions) {
+      const items = questionResult.value?.items || [];
+      updated ||= JSON.stringify(state.runQuestions) !== JSON.stringify(items);
+      state.runQuestions = items;
+    }
+    if (events && !markEvents) {
+      const items = eventResult.value.items;
+      updated ||= JSON.stringify(state.eventTrail) !== JSON.stringify(items);
+      state.eventTrail = items;
+    }
+    state.runSync.questions = questions ? markQuestions : state.runSync.questions;
+    state.runSync.events = events ? markEvents : state.runSync.events;
+    return {updated};
   }
 
   function renderQuestion(parent,item,sidebar=false) {
@@ -1826,16 +2849,16 @@ window.createWorkspaceLink = function (hooks) {
       }
       status.textContent = '';
       const editor = el('div', null, 'space-y-3');
-      editor.append(text('基于方案 v' + spec.version + ' 编辑。草稿留在当前页面，应用后才会重新复核编排。'));
-      const commit = action('应用修改并复核', async () => {
+      editor.append(text('基于方案 v' + spec.version + ' 编辑。草稿留在当前页面。点击「保存并确认规格」会保存并确认修改，再重新编排；开始开发需另行确认。'));
+      const commit = action('保存并确认规格', async () => {
         commit.disabled = true;
-        status.textContent = '正在应用方案修改…';
+        status.textContent = '正在保存并确认规格…';
         try {
           const result = await apply(draft);
           if (!result) throw new Error('主理人正在处理另一条操作，草稿已保留。');
           specDrafts.delete(projectId);
           dismiss();
-          toast('已提交方案修改。去「审查与返工群」查看新旧版本。');
+          toast('已保存并确认规格。重新编排后，开始开发仍需另行确认。');
         } catch (error) {
           status.textContent = error.message;
         } finally {
@@ -1958,8 +2981,11 @@ window.createWorkspaceLink = function (hooks) {
     body.append(text('使用说明未覆盖的问题会交给当前配置的模型。'));
     const answer=text('可以问：怎么让 Agent 真的写代码？产物存在哪里？为什么显示等待确认？');
     answer.setAttribute('role','status');
+    let composingQuestion = false;
+    input.addEventListener('compositionstart',()=>{ composingQuestion = true; });
+    input.addEventListener('compositionend',()=>{ composingQuestion = false; });
     async function ask(question) {
-      if(!question.trim())return;
+      if (questionButton.disabled || !question.trim()) return;
       input.value=question; questionButton.disabled=true; answer.textContent='正在查找使用说明…';
       try {
         const result=await post('/workspace/help',{question,project_id:state.project?.id || null});
@@ -1968,7 +2994,12 @@ window.createWorkspaceLink = function (hooks) {
       finally {questionButton.disabled=false;}
     }
     const questionButton=action('提问',()=>ask(input.value),true);
-    input.addEventListener('keydown',event=>{if(event.key==='Enter')ask(input.value);});
+    input.addEventListener('keydown',event=>{
+      if (event.key !== 'Enter' || event.isComposing || composingQuestion ||
+          event.keyCode === 229 || event.repeat) return;
+      event.preventDefault();
+      ask(input.value);
+    });
     body.append(line(...['产物存在哪里？','怎么开始真实执行？','任务为什么没动？'].map(question=>action(question,()=>ask(question)))));
     body.append(answer,line(questionButton,modal.close));
     input.focus();
@@ -1987,22 +3018,42 @@ window.createWorkspaceLink = function (hooks) {
   }
 
   function jobCommand(job){
+    if(steward?.needsModelForRealPlan?.(job))return 'configure-model';
+    if(steward?.mockExeDeliveryBlocked?.(job))return null;
     if(missingDecisions(job))return 'decide';
     if(steward?.pendingQuestion() && (!job?.spec_return || !state.spec || state.spec.version===job.spec_return.version))return 'answer';
     return ({running:'pause',failed:'retry',paused:'continue',gate:'continue'})[job?.status];
   }
 
   function updateWorkflowControls() {
-    q('#btn-step-sim').disabled = !canStep();
+    syncProjectIdentity();
+    q('#btn-step-sim').disabled = Boolean(failedProject) || !canStep();
     const job = linkedJob();
     const run = state.run;
     const autoActive = run?.state === 'active' && run.mode === 'auto';
-    const loop=q('#btn-auto-loop');
+    const loop=workflowLoop;
+    const unavailable=Boolean(job && steward?.offlineRevisionIsUnapplied?.(job));
+    const priorFocus=document.activeElement;
+    loop.hidden=unavailable;
+    revisionHeaderStatus.hidden=!unavailable;
+    if(unavailable && priorFocus===loop)revisionHeaderStatus.focus({preventScroll:true});
     const command=jobCommand(job);
-    loop.textContent=job ? ({decide:'处理待决定议题',answer:'回答方案问题',pause:'暂停流程',retry:'从当前步骤重试',continue:job.gate==='spec'?'继续确认方案':'继续当前流程'})[command] ||
-      ({completed:'已交付',cancelled:'已停止',pausing:'正在暂停'})[job.status] || '等待流程' :
+    const mockDevelopment = !state.viewedPlan && job?.stage === 'develop' && job.summary?.mode === 'mock' &&
+      !!run && !!state.project && job.project_id === state.project.id && job.run_id === run.id &&
+      run.project_id === state.project.id;
+    const pauseLabel = mockDevelopment ? '暂停模拟' : '暂停流程';
+    const continueLabel = job?.gate === 'spec' ? '继续确认方案' :
+      mockDevelopment && job.status === 'paused' ? '继续模拟' : '继续当前流程';
+    loop.textContent=job && steward?.mockExeDeliveryBlocked?.(job) ? '模拟未生成 EXE' :
+      job ? ({decide:'处理待决定议题',answer:'回答方案问题',pause:pauseLabel,'configure-model':'配置模型 API',retry:'从当前步骤重试',continue:continueLabel})[command] ||
+      ({completed:job.summary?.mode==='mock'?'模拟完成':'已完成',cancelled:'已停止',pausing:'正在暂停'})[job.status] || '等待流程' :
       autoActive ? (run.dispatch==='paused'?'恢复派发':'暂停派发') : '启动开发';
-    loop.disabled=!!state.pending || (job ? !command : !autoActive && (!getPlan() || isDirty()));
+    loop.disabled=unavailable || Boolean(failedProject) || !!state.pending || (job ? !command : !autoActive && (!getPlan() || isDirty()));
+    if(!unavailable && priorFocus===revisionHeaderStatus && !loop.disabled)loop.focus({preventScroll:true});
+    // linkedJob is the same steward instance that owns the home card, not a historical plan.
+    loop.toggleAttribute('data-mirrors-spec-gate', !loop.disabled && !state.viewedPlan &&
+      !!job?.project_id && job.project_id === state.project?.id &&
+      job.status === 'gate' && job.gate === 'spec' && command === 'continue');
   }
 
   function step() {
@@ -2016,6 +3067,7 @@ window.createWorkspaceLink = function (hooks) {
       const command=jobCommand(job);
       if(command==='decide'){state.reviewTab='spec';open('review-synthesis');return;}
       if(command==='answer'){open('steward');return steward.answer();}
+      if(command==='configure-model'){showModelSettings();return;}
       if(command)return steward.control(command);
       return toast('当前流程没有可继续的步骤。');
     }
@@ -2054,28 +3106,129 @@ window.createWorkspaceLink = function (hooks) {
       }refresh();
     }catch(error){state.error=error.message;refresh();}
   }
-  initialize();
-  setInterval(async()=>{
+  const RUN_POLL_DELAY = 1500;
+  let pollTimer;
+  let pollStopped = false;
+  let runRead;
+  function blankRunSync() {
+    return {runId:'',lastRead:0,snapshot:false,questions:false,events:false,deferred:false,terminalRetry:0};
+  }
+  function resetRunSync(run) {
+    state.runSync = blankRunSync();
+    if (run) {
+      state.runSync.runId = run.id;
+      state.runSync.lastRead = Date.now();
+      state.runSync.terminalRetry = run.state==='active' ? 0 : 1;
+    }
+  }
+  const isStale = sync => sync.snapshot || sync.questions || sync.events;
+  function noteRunSync(run, updated, {snapshot = false} = {}) {
+    if (state.runSync.runId!==run.id) state.runSync.runId=run.id;
+    if (snapshot) {
+      state.runSync.snapshot=false;
+      state.runSync.lastRead = Date.now();
+    }
+    state.runSync.deferred ||= updated;
+  }
+  function scheduleRunPoll(delay = RUN_POLL_DELAY) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+      try { await pollRun(); } finally { if (!pollStopped) scheduleRunPoll(); }
+    },delay);
+  }
+  async function readRunResource(path) {
+    return request(path,{cache:'no-store',signal:AbortSignal.timeout(6000)});
+  }
+  function preserveRunEditor() {
+    // Avoid rebuilding a task form, evidence, or a dialog while it is in use.
+    const active = document.activeElement;
+    return state.pending || state.dirty || isDirty() || !!q('dialog[open]') ||
+      !!active?.closest('#panel-details input, #panel-details textarea, #panel-details select, #panel-details .wb-attempts summary, #panel-details .wb-selftest-link, #panel-details [data-node-evidence-focus], #panel-activity input, #panel-activity details, #panel-activity summary, #panel-activity [data-activity-attempt], #storage-after-seq, #steward-sidebar-body input, #steward-sidebar-body textarea, #steward-sidebar-body select');
+  }
+  function flushRunView() {
+    if (!state.runSync.deferred) return;
+    if (preserveRunEditor()) {
+      if (!state.pending && !state.dirty && !isDirty() && !q('dialog[open]'))
+        readOnlyEvidenceRefresh.get(document.activeElement)?.();
+      return;
+    }
+    if (!['workbench','code-review','autogen-resume','git-worktree','sqlite-store','model-router'].includes(state.module)) return;
+    state.runSync.deferred=false;
+    refresh();
+  }
+  function renderRunSync() {
+    const run = state.run, sync = state.runSync;
+    const stale = run && isStale(sync);
+    runSyncBanner.hidden = !stale;
+    if (!stale) {
+      // Keep keyboard focus predictable when the successful read hides its own button.
+      if (document.activeElement===runSyncButton) q('#wb-workspace').focus({preventScroll:true});
+      return;
+    }
+    const sending = runRead?.projectId===state.project?.id && runRead?.runId===run.id;
+    const failure = sync.snapshot ? '状态未同步，正在显示上次读取的运行。' :
+      sync.questions && sync.events ? '待确认事项和最近事件仍未同步。' :
+      sync.questions ? '待确认事项仍未同步。' : '最近事件仍未同步。';
+    const checkedAt = sync.lastRead ? ' 上次读取运行：'+new Date(sync.lastRead).toLocaleTimeString('zh-CN',{hour12:false})+'。' : '';
+    const help = sending ? ' 正在重新读取，只读，不会重复提交。' :
+      ' 仅重新读取，不会重复提交。';
+    const label = failure+checkedAt+help;
+    if (runSyncText.textContent!==label) runSyncText.textContent=label;
+    runSyncButton.setAttribute('aria-disabled',String(!!sending || state.pending));
+  }
+  async function pollRun(force = false) {
     renderStatus();
     updateWorkflowControls();
-    if(polling || !state.run || state.run.state!=='active' || state.pending)return;
-    polling=true;
+    if (runRead || state.pending || !state.run || !state.project) return;
+    const previous=state.run, sync=state.runSync, projectId=state.project.id, readEpoch=epoch;
+    if (!force && (document.hidden || previous.state!=='active' && (!isStale(sync) || !sync.terminalRetry))) {
+      flushRunView();
+      renderStatus();
+      return;
+    }
+    if (!force && previous.state!=='active') sync.terminalRetry--;
+    const ticket={runId:previous.id,projectId};
+    runRead=ticket;
+    const owns = () => epoch===readEpoch && state.project?.id===projectId && state.runSync===sync;
+    const fresh = () => owns() && !state.pending && state.run === previous;
+    renderRunSync();
     try {
-      const current = state.run, currentEpoch = epoch;
-      const run=await get(projectURL('/runs/'+current.id));
-      if(epoch !== currentEpoch || state.run !== current) return;
-      const changed = run.revision !== current.revision;
-      const traceChanged = run.latest_event_seq !== current.latest_event_seq;
-      if (changed) await readRunDetails(run);
-      if(epoch !== currentEpoch || state.run !== current) return;
-      state.run=run; state.statusError='';
-      const editingForm = document.activeElement?.matches(
-        '#panel-details input, #panel-details textarea, #panel-details select, #storage-after-seq');
-      if ((changed || traceChanged) && !editingForm && ['workbench', 'code-review', 'autogen-resume', 'git-worktree', 'sqlite-store', 'model-router'].includes(state.module)) refresh();
-      else renderStatus();
-    }catch(error){state.statusError='状态同步中断，当前画面可能已过时。'; renderStatus();}
-    finally{polling=false;}
-  },1500);
+      const run = await readRunResource(projectURL('/runs/'+previous.id));
+      if (!fresh()) return;
+      if (run.id!==previous.id || run.project_id!==projectId) throw new Error('Unexpected run snapshot');
+      const changed = run.revision!==previous.revision || run.state!==previous.state;
+      const traceChanged = run.latest_event_seq!==previous.latest_event_seq;
+      let details;
+      if (changed || traceChanged || isStale(sync) || force) {
+        details=await readRunDetails(run,{current:fresh,questions:force || changed || sync.snapshot || sync.questions,
+          events:force || changed || traceChanged || sync.snapshot || sync.events});
+      }
+      if (!fresh()) return;
+      state.run=run;
+      noteRunSync(run,changed || traceChanged || !!details?.updated,{snapshot:true});
+      if (previous.state==='active' && run.state!=='active') sync.terminalRetry=1;
+      if (!isStale(sync)) sync.terminalRetry=0;
+    } catch {
+      if (fresh()) sync.snapshot=true;
+    } finally {
+      runRead=null;
+      if (owns()) {
+        flushRunView();
+        renderStatus();
+        updateWorkflowControls();
+      }
+    }
+  }
+  initialize();
+  scheduleRunPoll();
+  window.addEventListener('online',()=>scheduleRunPoll(0));
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) scheduleRunPoll(0); });
+  window.addEventListener('pagehide',event=>{
+    if (!event.persisted) {
+      pollStopped=true;
+      clearTimeout(pollTimer);
+    }
+  });
   return {render,renderTab,planActions,inspect,step,toggleLoop,intakePage,reviewPage,
     appendLiveDetails(container, id) {
       state.selectedTask = id;
@@ -2092,7 +3245,33 @@ window.createWorkspaceLink = function (hooks) {
     historicalPlan: () => state.module === 'workbench' ? state.viewedPlan : null,
     executionSnapshot:()=>state.module === 'workbench' ? state.viewedPlan || state.runPlan : null,
     monitorState: () => ({snapshot: state.runPlan || getPlan(), run: state.run}),
-    workbenchWaiting: () => !getPlan() || linkedStageWaiting('workbench'),
+    studioGraphContext() {
+      const job = linkedJob();
+      const project = state.project?.id;
+      if (state.module !== 'workbench' || !project || job?.project_id !== project ||
+          state.syncedJob !== jobKey(job) || state.pending || state.dirty || isDirty()) return null;
+      const version = state.viewedPlan || state.runPlan || getPlan();
+      const latest = getPlan();
+      const shown = version?.plan;
+      if (!shown || (version.review_id && version.review_id !== project)) return null;
+      // Explicitly viewing a plan snapshot is not viewing a run, even if a
+      // run currently exists. Only publish the current plan as a plan link.
+      const run = state.viewedPlan ? null : state.run;
+      if (run && !state.runPlan?.plan) return null;
+      const current = latest?.review_id === project && matchesConfirmedSpec(latest.plan,state.spec)
+        ? latest.plan : null;
+      return {
+        project,
+        shown: {id:shown.id,version:shown.version},
+        latest: current ? {id:current.id,version:current.version} : null,
+        run: run ? {id:run.id,project_id:run.project_id,plan_ref:run.plan_ref} : null,
+        job: {id:job.id,project_id:job.project_id,status:job.status,gate:job.gate,
+          confirmation:job.confirmation,runs:job.runs},
+      };
+    },
+    workbenchWaiting: () => !(state.viewedPlan?.plan && state.project?.id &&
+      (!state.viewedPlan.review_id || state.viewedPlan.review_id===state.project.id)) &&
+      (!getPlan() || linkedStageWaiting('workbench')),
     plannerWaiting: () => !getPlan() || linkedStageWaiting('task-planner'),
     appendWaitingControls,
     stageSidebar(module) {
@@ -2137,8 +3316,15 @@ window.createWorkspaceLink = function (hooks) {
     workbenchSidebar() {
       const plan = (state.runPlan || getPlan())?.plan;
       const run = state.run;
+      const repair = pausedTaskRepair();
+      const taskRepairPause = repair && {taskId:repair.taskId, open:() => {
+        const current = pausedTaskRepair();
+        if (!current || current.taskId !== repair.taskId || current.projectId !== repair.projectId ||
+            current.runId !== repair.runId || current.jobId !== repair.jobId) return;
+        return showTaskThread(repair.projectId,repair.runId,repair.taskId,false,'evidence');
+      }};
       return {title:state.project?.requirement.items[0]?.title || '当前项目', version:plan?.version,
-        parallel:plan?.max_parallel, paused:run?.dispatch === 'paused',
+        parallel:plan?.max_parallel, taskRepairPause, paused:run?.dispatch === 'paused',
         canPause:run?.state === 'active' && !state.pending && permission('workbench'),
         togglePause:() => operate(() => runAction(run.dispatch === 'paused' ? 'resume' : 'pause')),
         configure:() => open('task-planner')};
@@ -2151,7 +3337,11 @@ window.createWorkspaceLink = function (hooks) {
     profiles: () => profiles, refreshProfiles: () => loadProfiles(true),
     saveProfile,
     modelRouting() {
-      return { lowCostModel: state.config?.low_cost_model || '', highCapModel: state.config?.high_capability_model || '',
+      return { modelMode: state.config?.discussion_mode, backend: state.config?.execution_backend,
+        cliSelection: state.config?.cli_selection,
+        canSaveModels: !!routingScope(),
+        routingScope: routingScope(), settingsWritePending: modelSettingsWritePending,
+        lowCostModel: state.config?.low_cost_model || '', highCapModel: state.config?.high_capability_model || '',
         budgetLimit: (state.project ? state.modelBudget : null) ?? state.config?.router?.max_cost_usd_per_attempt,
         canSaveBudget: !!state.project, maxParallel: getPlan()?.plan.max_parallel ?? 2 };
     },
@@ -2161,25 +3351,28 @@ window.createWorkspaceLink = function (hooks) {
       if (state.project?.id === project) state.modelBudget = result.model_budget;
       return result.model_budget;
     },
-    showModelSettings() {
-      const backend=steward?.current()?.execution_backend || state.config?.execution_backend;
-      const {body, close} = dialog(backend==='codebuddy'?'本机执行器':'模型 API 配置');
-      renderModelSettings(body);
-      body.append(close);
-    },
+    showModelSettings,
     async saveModelRouting(lowCostModel, highCapModel) {
       const settings = state.config;
-      if (!settings?.base_url || !settings.discussion_model) throw new Error('请先配置 API 基础地址和赛马模型。');
-      const result = await post('/workspace/model-settings', {action: 'save',
-        base_url: settings.base_url, discussion_model: settings.discussion_model,
-        low_cost_model: lowCostModel, high_capability_model: highCapModel});
-      Object.assign(settings, result);
-      showModelMode();
-      return result;
+      const scope = routingScope(settings);
+      if (!scope) throw new Error('模型连接已变化，请确认后重新填写路由名称。');
+      if (modelSettingsWritePending) throw new Error('正在保存模型设置，请稍后重试。');
+      modelSettingsWritePending = true;
+      try {
+        const result = await post('/workspace/model-settings', {action: 'save',
+          base_url: settings.base_url, discussion_model: settings.discussion_model,
+          low_cost_model: lowCostModel, high_capability_model: highCapModel});
+        if (routingScope() !== scope) throw new Error('模型配置状态已变化，请重新核对当前名称。');
+        Object.assign(state.config, result);
+        showModelMode();
+        return result;
+      } finally {
+        modelSettingsWritePending = false;
+      }
     },
     taskCliNode(id) {
       return (steward?.current()?.execution_backend || state.config?.execution_backend)==='codebuddy' && state.run?.id ?
-        {scope:'task',owner:state.run.id,node:id} : null;
+        {scope:'task',owner:state.run.id,node:id,project_id:state.project?.id} : null;
     },
     taskStatusActions(id, {worktree = false} = {}) {
       const task = state.run?.tasks[id];
@@ -2226,18 +3419,87 @@ window.createWorkspaceLink = function (hooks) {
       return describeEvents(data.items, (state.runPlan || getPlan())?.plan);
     },
     activityRows() {
-      return describeEvents(state.eventTrail, (state.runPlan || getPlan())?.plan);
+      return describeEvents(state.eventTrail, (state.runPlan || getPlan())?.plan,state.run);
     },
     reworkEdges:()=>state.viewedPlan && state.module === 'workbench' ? [] : state.run?.rework_edges || [],
     taskReused:id=>!state.viewedPlan && !!state.run?.tasks[id]?.reused_from,
     taskStatus:id=>state.module === 'workbench' && state.viewedPlan ? 'planned' : taskDisplayStatus[state.run?.tasks[id]?.state] || 'planned'};
 
-  function describeEvents(events, plan) {
+  function activityCheckTitle(payload) {
+    const kind = Object.hasOwn(CHECK_KINDS,payload?.kind) ? CHECK_KINDS[payload.kind] : '验证检查';
+    const status = Object.hasOwn(CHECK_STATUSES,payload?.status) ? CHECK_STATUSES[payload.status] : '';
+    return status ? kind + status : kind + ' · 状态未记录';
+  }
+
+  function activityFailureReason(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
+    // Prefer the explanation recorded on the event over its matching execution record.
+    for (const report of [payload, payload.error, {message:payload.note}]) {
+      const {message,code} = window.readTaskFailure(report);
+      if (!message || message === code) continue;
+      const first = message.split(/\r?\n/,1)[0].trim();
+      // Leave diagnostic fields, trace headers and obvious local paths in the raw record.
+      if (!first || /^(?:Traceback\b|at\s)|\bfile:\/\/|(?:^|[\s"'‘“(（:：])(?:[a-z]:[\\/]|\\\\|\/(?!\/)\S)/i.test(first))
+        continue;
+      return first.length > 150 ? first.slice(0,150)+'…' : first;
+    }
+    return '';
+  }
+
+  function failedActivityAttempt(event, run) {
+    if (!run?.id || event.run_id !== run.id || typeof event.task_id !== 'string' ||
+        !event.task_id || typeof event.attempt_id !== 'string' || !event.attempt_id ||
+        !run.tasks || !Object.hasOwn(run.tasks,event.task_id)) return '';
+    const task = run.tasks[event.task_id];
+    if (task?.task_id !== event.task_id || !Array.isArray(task.attempts)) return '';
+    // Older failure events may contain just a code. A later retry is not evidence for them.
+    return task.attempts.find(row => row?.id === event.attempt_id && row.state === 'failed');
+  }
+
+  function activityAttemptContext(event, projectId, run, plan) {
+    if (event.type !== 'task.failed' || !projectId || run?.project_id !== projectId ||
+        !plan?.id || !Number.isInteger(plan.version) || plan.version < 1 ||
+        run.plan_ref?.id !== plan.id || run.plan_ref.version !== plan.version ||
+        !Array.isArray(plan.tasks)) return null;
+    const attempt = failedActivityAttempt(event,run);
+    const task = plan.tasks.find(item=>item.id===event.task_id);
+    return task && Number.isInteger(attempt?.number) && attempt.number > 0
+      ? {task, attempt, taskRun:run.tasks[event.task_id]} : null;
+  }
+
+  function activityAttemptControl(event, projectId, run, plan) {
+    const context = activityAttemptContext(event,projectId,run,plan);
+    if (!context) return null;
+    const label = '查看第 ' + context.attempt.number + ' 次执行';
+    const opener = action(label, () => {
+      const current = state.run, currentPlan = (state.runPlan || getPlan())?.plan;
+      const target = opener.isConnected && state.project?.id === projectId && current?.id === run.id &&
+        currentPlan?.id === plan.id && currentPlan.version === plan.version &&
+        activityAttemptContext(event,projectId,current,currentPlan);
+      if (!target || target.attempt.number !== context.attempt.number) return;
+      const {body,close} = dialog(target.task.id + ' · 第 ' + target.attempt.number + ' 次执行');
+      const heading = body.firstElementChild;
+      const modal = body.closest('dialog');
+      heading.tabIndex = -1;
+      body.append(text(target.task.title + ' · ' + current.id + ' · 计划 v' + currentPlan.version,'wb-soft'));
+      renderAttemptEvidence(body,target.taskRun,current,currentPlan,target.attempt);
+      body.append(close);
+      heading.focus();
+      modal.addEventListener('close', () => {
+        if (opener.isConnected) opener.focus({preventScroll:true});
+      },{once:true});
+    });
+    opener.className = 'wb-link';
+    opener.dataset.activityAttempt = '';
+    return opener;
+  }
+
+  function describeEvents(events, plan, run) {
     const labels = {
       'run.started':'启动开发', 'run.completed':'开发完成', 'run.stopped':'停止运行',
       'run.paused':'暂停派发', 'run.resumed':'继续派发', 'task.dispatched':'派发任务',
       'task.failed':'任务失败', 'task.retry_requested':'任务重新排队',
-      'task.reused':'沿用已批准产物',
+      'task.reused':'沿用已批准产物', 'task.conversation':'任务对话', 'task.revalidation_requested':'请求重新验证',
       'task.input_required':'等待补充信息', 'task.input_supplied':'已补充信息',
       'artifact.submitted':'提交产物', 'artifact.approved':'审查放行', 'artifact.rejected':'审查退回',
       'worker.model_requested':'请求模型', 'worker.checkpoint_saved':'保存检查点',
@@ -2245,16 +3507,19 @@ window.createWorkspaceLink = function (hooks) {
     };
     const names = new Map((plan?.tasks || []).map(task => [task.id, task.title]));
     return events.map(event => ({
-      seq: event.seq, actor: labels[event.type] || '运行更新',
+      seq: event.seq,
+      actor: event.type === 'worker.check_finished' ? activityCheckTitle(event.payload) : labels[event.type] || '运行更新',
       time: event.created_at ? new Date(event.created_at).toLocaleTimeString() : '',
       text: [names.get(event.task_id) || event.task_id, event.type.startsWith('worker.')
-        ? executionTraceText({...event.payload, type:event.type}) : event.payload?.note ||
-        event.payload?.error?.message].filter(Boolean).join(' · '),
+        ? executionTraceText({...event.payload, type:event.type}) : event.type === 'task.failed'
+        ? activityFailureReason(event.payload) || activityFailureReason({error:failedActivityAttempt(event,run)?.error})
+        : event.payload?.note || event.payload?.error?.message]
+        .filter(Boolean).join(' · '),
     }));
   }
 
   function executionTraceText(step) {
-    if (step.type === 'worker.checkout_prepared') return step.branch + ' · ' + step.commit.slice(0, 12);
+    if (step.type === 'worker.checkout_prepared') return [step.branch, step.commit?.slice(0, 12)].filter(Boolean).join(' · ');
     if (step.type === 'worker.checkpoint_saved') return '已保存 · ' + step.path;
     if (step.type === 'worker.checkpoint_restored') return '已恢复 · ' + step.path + ' · 来源 ' + step.from_attempt;
     const tier = {low_cost:'低成本', high_capability:'高能力'}[step.tier] || step.tier;

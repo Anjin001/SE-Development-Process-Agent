@@ -11,6 +11,8 @@ import subprocess
 
 from .contracts import OutputInvalid
 
+GIT_METADATA_TIMEOUT = "GIT_METADATA_TIMEOUT"
+
 _CJK_SAMPLE = (0x4E2D, 0x6587, 0x5B57, 0x7B54, 0x5377, 0x8BD5, 0x9898)
 _LICENSE_MARKERS = ("license", "copyright", "permission", "许可", "版权", "授权",
                     "ofl", "apache", "mit license", "bsd")
@@ -158,9 +160,25 @@ class CommitVerifier:
     def __init__(self, repo):
         self.repo = str(repo)
 
+    def _metadata(self, *args, **options):
+        # These reads may run inside Store.report's transaction. Never treat a
+        # timeout as an empty repository, a missing commit or a valid result.
+        seconds = 5
+        try:
+            return subprocess.run(["git", "-C", self.repo, *args],
+                                  capture_output=True, timeout=seconds, **options)
+        except subprocess.TimeoutExpired:
+            raise OutputInvalid(f"读取 Git 提交信息超时（{seconds} 秒），请检查仓库后重试。",
+                                command=args[0], timeout_seconds=seconds,
+                                reason=GIT_METADATA_TIMEOUT) from None
+
     def _git(self, *args):
-        result = subprocess.run(["git", "-C", self.repo, *args],
-                                capture_output=True, encoding="utf-8", errors="replace")
+        if args and args[0] in ("diff", "show", "rev-parse", "ls-tree"):
+            result = self._metadata(*args, encoding="utf-8", errors="replace")
+        else:
+            # Delivery also uses this helper for update-ref; leave writes alone.
+            result = subprocess.run(["git", "-C", self.repo, *args],
+                                    capture_output=True, encoding="utf-8", errors="replace")
         if result.returncode != 0:
             raise OutputInvalid("Git 命令失败", command=" ".join(args),
                                 stderr=result.stderr.strip())
@@ -168,22 +186,17 @@ class CommitVerifier:
 
     def head(self):
         """Return HEAD or an empty string for an empty repository."""
-        result = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"],
-                                capture_output=True, encoding="utf-8", errors="replace")
+        result = self._metadata("rev-parse", "HEAD", encoding="utf-8", errors="replace")
         return result.stdout.strip() if result.returncode == 0 else ""
 
     def exists(self, commit_sha):
         if not isinstance(commit_sha, str) or not re.fullmatch(r"[a-fA-F0-9]{7,64}", commit_sha):
             return False
-        result = subprocess.run(
-            ["git", "-C", self.repo, "cat-file", "-e", f"{commit_sha}^{{commit}}"],
-            capture_output=True)
+        result = self._metadata("cat-file", "-e", f"{commit_sha}^{{commit}}")
         return result.returncode == 0
 
     def is_ancestor(self, ancestor, descendant):
-        result = subprocess.run(
-            ["git", "-C", self.repo, "merge-base", "--is-ancestor",
-             ancestor, descendant], capture_output=True)
+        result = self._metadata("merge-base", "--is-ancestor", ancestor, descendant)
         return result.returncode == 0
 
     def same_approved_paths(self, commit, baseline, paths):

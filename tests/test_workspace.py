@@ -51,7 +51,7 @@ class WorkspaceTest(unittest.TestCase):
                 contents = base.removesuffix("files/") + "contents"
                 with urlopen(contents, timeout=5) as response:
                     self.assertEqual(json.load(response), {
-                        "count":1, "files":["README.md"], "readme":"Release package"})
+                        "count":1, "files":["README.md"], "readme":"Release package", "pdf_example":None})
                 for request, code in (
                     (base + "hidden.txt", 404),
                     (Request(base + "source.zip", headers={"Sec-Fetch-Site":"cross-site"}), 403),

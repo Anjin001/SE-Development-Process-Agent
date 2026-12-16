@@ -297,30 +297,38 @@ def mock_agent(stage, context):
 
 def evaluate_draft(requirement, draft, *, agent=mock_agent, progress=None):
     """Evaluate exactly one draft with an isolated, replaceable Agent context."""
+    from .agent_client import EvaluationFormatError
+
     validate_draft(requirement, draft)
     context = {"requirement": requirement, "draft": draft}
-    for attempt in range(3 if agent is not mock_agent else 1):
-        result = deepcopy(agent("evaluate", deepcopy(context)))
-        criteria = result.get("criteria") if isinstance(result, dict) else None
-        for criterion in criteria if isinstance(criteria, list) else ():
-            score = criterion.get("score") if isinstance(criterion, dict) else None
-            if ((isinstance(score, str) and re.fullmatch("[1-5]", score.strip()))
-                    or (type(score) is float and 1 <= score <= 5 and score.is_integer())):
-                criterion["score"] = int(score)
+    max_attempts = 1 if agent is mock_agent else 3
+    for attempt in range(max_attempts):
         try:
+            result = deepcopy(agent("evaluate", deepcopy(context)))
+            criteria = result.get("criteria") if isinstance(result, dict) else None
+            for criterion in criteria if isinstance(criteria, list) else ():
+                score = criterion.get("score") if isinstance(criterion, dict) else None
+                if ((isinstance(score, str) and re.fullmatch("[1-5]", score.strip()))
+                        or (type(score) is float and 1 <= score <= 5 and score.is_integer())):
+                    criterion["score"] = int(score)
             validate_evaluation(requirement, draft, result)
+        except EvaluationFormatError:
+            last_error = SynthesisError(
+                "未得到可校验的完整 JSON 评分对象。请直接返回一份 JSON，理由中的双引号必须转义；不要加代码围栏或正文。",
+                "evaluation.json", "INVALID_OUTPUT")
         except SynthesisError as failure:
-            context["validation_error"] = {"path": failure.path, "message": str(failure)}
-            if progress and attempt < 2:
-                progress(f"{draft['id']} 组评审格式有误，正在修正 {failure.path}（{attempt + 1}/2）", MODEL_TIMEOUT_SECONDS)
             last_error = failure
         else:
-            return deepcopy(result)
-    raise SynthesisError(f"{draft['id']} 组评审的 {last_error.path} 校验失败：{last_error}",
+            return result
+        context["validation_error"] = {"path": last_error.path, "message": str(last_error)}
+        if progress and attempt + 1 < max_attempts:
+            progress(f"{draft['id']} 组评审未通过校验，正在修正 {last_error.path}（{attempt + 1}/{max_attempts - 1}）",
+                     MODEL_TIMEOUT_SECONDS)
+    raise SynthesisError(f"{draft['id']} 组评审的 {last_error.path} 校验失败（已尝试 {max_attempts} 次）：{last_error}",
                          last_error.path, last_error.code) from last_error
 
 
-def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False):
+def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agent, planning_notes=None, progress=None, recover_invalid=False, cli_review_guidance=None, intake_answers=None, iteration_context=None):
     """Return content only; the calling service owns identity and confirmation."""
     validate_handoff(requirement, drafts)
     group_ids = {d["id"] for d in drafts}
@@ -336,6 +344,16 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
     context = {"requirement": requirement, "drafts": drafts, "evaluations": evaluations, "selection": selection}
     if planning_notes is not None:
         context["poker_suggestions"] = planning_notes
+    if iteration_context:
+        context["iteration_context"] = iteration_context
+        context["iteration_constraint"] = ("这是从已交付版本做的增量，不是从零重做。"
+            "先识别本轮明确新增、修改或删除的规则，再保留未改变的已确认行为与验收；"
+            "本轮明确覆盖的规则和本轮已保存的人类答复优先，不把旧规则与替代的新规则并列为有效要求。")
+    if intake_answers:
+        context["confirmed_intake_answers"] = intake_answers
+        context["intake_constraint"] = "这些是逐项保存并确认的用户业务规则，不可覆盖、否定或重新作为讨论备选。"
+    if cli_review_guidance is not None:
+        context["internal_cli_review_guidance"] = cli_review_guidance
     if recover_invalid and project_profile(requirement) == "desktop" and not profile_support_issue(requirement):
         context["desktop_runtime"] = "内置桌面实现、窗口探针和打包均使用 Tkinter。对未指定框架的需求采用 Tkinter。"
     source = "mock" if agent is mock_agent else "model"

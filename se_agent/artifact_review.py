@@ -6,10 +6,12 @@ class ReviewEvidenceError(AgentError):
     """The model returned a finding that could not be tied to the candidate."""
 
 
-def review_candidate(agent, task, artifacts, checks, *, guidance=None):
+def review_candidate(agent, task, artifacts, checks, *, guidance=None, validation_boundary=None):
     context = dict(task=task, artifacts=artifacts, validation_checks=checks)
     if guidance and any(guidance.values()):
         context["project_guidance"] = guidance
+    if validation_boundary:
+        context["validation_boundary"] = validation_boundary
     paths = {}
     for artifact in artifacts:
         for file in artifact.get("files", []):
@@ -24,6 +26,12 @@ def review_candidate(agent, task, artifacts, checks, *, guidance=None):
         "observed、expected。observed 逐字引用该文件可见的一小段内容，或引用同路径实测记录的 check_id。"
         "expected 说明该需求预期的可验证行为。摘录省略不构成缺陷证据。"
     )
+    if validation_boundary:
+        context["feedback_format"] += (
+            " 本轮只审核当前节点应当交付的证据。validation_boundary 指明另有独立节点承担的执行验收；"
+            "不得以当前节点缺少由那个节点承担的证据为由拒收。当前节点源码、范围或明确要求的证据有缺陷，仍应据实退回。"
+            "不得据此提前声称独立验收已完成。"
+        )
     check_ids = {(check["path"], check["check_id"]) for check in checks}
     for _ in range(2):
         result = agent("steward_review", context)

@@ -19,14 +19,16 @@ import re
 import sqlite3
 
 from .api_contract import service_units
-from .arbitration import Arbitration
+from .arbitration import Arbitration, native_role_context
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .decision_readiness import require_ready_decisions
 from .contracts import (Conflict, DomainError, InvalidOutput, InvalidReference, InvalidState,
                         NotFound, StaleAttempt, VersionConflict)
+from .gitcheck import GIT_METADATA_TIMEOUT
 from .plan_rules import overlaps, validate_plan
 from .schedule import schedule_plan
 
@@ -77,7 +79,10 @@ class Store:
         self.runtime_memory = None
 
     def close(self):
-        self.db.close()
+        # Shutdown must not interrupt an SQLite transaction on a shared connection.
+        # This is the same lock used across BEGIN, commit/rollback and nested writes.
+        with self._lock:
+            self.db.close()
 
     def __enter__(self):
         return self
@@ -180,6 +185,8 @@ class Store:
                 "spec_ref": {"id": spec["id"], "version": spec["version"]},
                 "base_commit": base_commit, "max_parallel": max_parallel,
                 "tasks": tasks}
+        require_ready_decisions(spec)
+        self._require_saved_rules(project_id, spec["version"])
         validate_plan(plan, self._spec_payload(project_id, spec))
         with self.tx() as db:
             self._insert_plan(db, project_id, plan)
@@ -254,6 +261,12 @@ class Store:
                               " WHERE project_id=? AND id=?", (project_id, plan_id)).fetchone()
         return row["last"] + 1
 
+    def _require_saved_rules(self, project_id, version):
+        rows = self.db.execute(
+            "SELECT id,scope,choice FROM spec_decisions WHERE project_id=? AND spec_version=?",
+            (project_id, version)).fetchall()
+        require_ready_decisions(dict(version=version, decisions=[dict(row) for row in rows]))
+
     def _spec_payload(self, project_id, spec):
         """The bound specification as validate_plan sees it."""
         if "decisions" in spec:
@@ -292,6 +305,14 @@ class Store:
     # ---------- runs ----------
 
     def create_run(self, project_id, plan_id, plan_version, mode="manual", *, revision_source=None, delivery_scope=None, product_version=None, git_workflow=False):
+        # Keep the connection open from the first plan read to the response.
+        # The inner transaction still commits before reading the snapshot.
+        with self._lock:
+            return self._create_run_locked(project_id, plan_id, plan_version, mode,
+                                           revision_source, delivery_scope, product_version, git_workflow)
+
+    def _create_run_locked(self, project_id, plan_id, plan_version, mode,
+                           revision_source, delivery_scope, product_version, git_workflow):
         plan = self.db.execute("SELECT * FROM plans WHERE project_id=? AND id=? AND version=?",
                                (project_id, plan_id, plan_version)).fetchone()
         if plan is None:
@@ -301,10 +322,12 @@ class Store:
                                  (project_id,)).fetchone()
         if active:
             raise InvalidState("同一项目已有活动运行", run_id=active["id"])
+        self._require_saved_rules(project_id, plan["spec_version"])
         tasks = self.plan_tasks(project_id, plan_id, plan_version)
         pending = set(self.open_items(project_id, plan["spec_version"]))
         now = _stamp(self.now())
         with self.tx() as db:
+            self._require_model_plan_review(db, project_id, plan)
             prior = self._revision_run(project_id, plan["base_commit"], revision_source)
             run_id = self._run_id(project_id)
             db.execute(
@@ -331,6 +354,47 @@ class Store:
                 self._inherit_approved_outputs(db, run_id, plan, prior, tasks, pending, now)
             self._recompute(db, run_id)
         return self.snapshot(run_id)
+
+    @staticmethod
+    def _require_model_plan_review(db, project_id, plan):
+        # The same guarded transaction protects Studio, normal Workbench and
+        # v2. Legacy/standalone Stores may not have loaded the steward table.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='steward_jobs'").fetchone():
+            return
+        rows = db.execute(
+            "SELECT payload FROM steward_jobs WHERE json_extract(payload,'$.project_id')=?"
+            " AND (json_type(payload,'$.decomposition_gate')='object'"
+            " OR json_type(payload,'$.decomposition_gate_history')='array')",(project_id,)).fetchall()
+        spec_ref = {"id":plan["spec_id"],"version":plan["spec_version"]}
+        def matches(candidate):
+            return candidate.get("plan_id")==plan["id"] and candidate.get("spec_ref")==spec_ref
+        active = []
+        historic = False
+        for row in rows:
+            job=json.loads(row["payload"])
+            if matches(job.get("decomposition_gate") or {}):
+                active.append(job)
+            historic |= any(matches(entry) for entry in job.get("decomposition_gate_history",[]))
+        if not active and not historic:
+            return
+        ref = {"id":plan["id"], "version":plan["version"]}
+        # The Workspace JSON is authoritative even before the next spec is
+        # copied to the normalized tables by plan generation.
+        review = (db.execute("SELECT payload FROM workspace_reviews WHERE id=?",(project_id,)).fetchone()
+                  if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_reviews'").fetchone()
+                  else None)
+        versions = json.loads(review["payload"]).get("versions",[]) if review else []
+        current = versions[-1] if versions else {}
+        if (current.get("status")!="confirmed" or current.get("id")!=plan["spec_id"]
+                or current.get("version")!=plan["spec_version"]):
+            raise InvalidState("当前已另有更新或未确认规格，不能从旧计划开工。",
+                               failure_code="DECOMPOSITION_REVIEW_REQUIRED")
+        newest = db.execute("SELECT id,version FROM plans WHERE project_id=? AND id=? ORDER BY version DESC LIMIT 1",
+                           (project_id, plan["id"])).fetchone()
+        if (historic or not newest or dict(newest)!=ref or len(active)!=1 or active[0].get("reviewed_plan")!=ref
+                or active[0]["decomposition_gate"].get("verified_plan")!=ref):
+            raise InvalidState("当前仅有任务编排草稿，或计划已变更。请回主理流程复核当前工作流后再开工。",
+                               failure_code="DECOMPOSITION_REVIEW_REQUIRED")
 
     def _revision_run(self, project_id, baseline, source):
         if not source or not baseline:
@@ -622,7 +686,7 @@ class Store:
         supplied = {row["item_id"]: row["value"] for row in db.execute(
             "SELECT item_id, value FROM input_submissions WHERE run_id=? AND task_id=?",
             (run["id"], task["id"]))}
-        feedback = self._repair_history(db, run["id"], task["id"], attempt_id)
+        feedback = self._repair_history(db, run["id"], task["id"], attempt_id, for_worker=True)
         retry_note = db.execute(
             "SELECT seq,payload FROM events WHERE run_id=? AND task_id=? AND type='task.retry_requested'"
             " AND json_extract(payload,'$.note')<>'' AND seq>COALESCE((SELECT MAX(seq) FROM events"
@@ -640,6 +704,12 @@ class Store:
         handoff = ""
         units = []
         future = self.plan_tasks(run["project_id"],plan["id"],plan["version"])
+        # Text artifacts may omit path. Normalize only this freshly decoded
+        # handoff view; do not mutate the stored plan or invent a file reference.
+        for item in future:
+            for output in item["outputs"]:
+                if output["kind"] == "text":
+                    output.setdefault("path", None)
         input_paths = {(item["id"], output["id"]):output["path"]
                        for item in future if item["id"] in task["depends_on"]
                        for output in item["outputs"] if output["path"]}
@@ -693,10 +763,17 @@ class Store:
                     if check["status"] == "passed" and check.get("exit_code") == 0:
                         acceptance_evidence.append({"task_id":owner,"kind":check["kind"],"path":check["path"],
                             "command":check.get("command"),"image":check.get("image"),"summary":check.get("detail","")[-450:]})
+        coordination = self.arbitration.context(run["id"], task["id"], include_native_notes=True)
+        role_context = native_role_context(
+            {"project_id":run["project_id"], "run_id":run["id"], "task_id":task["id"], "attempt_id":attempt_id,
+             "plan_ref":{"id":plan["id"], "version":plan["version"]},
+             "spec_ref":{"id":plan["spec_id"], "version":plan["spec_version"]}},
+            task, coordination, inputs)
+        coordination.pop("native_direct_notes", None)
         return {"project_id": run["project_id"], "run_id": run["id"],
                 "attempt_id": attempt_id, "task": task, **feedback,
                 **({"acceptance_evidence":acceptance_evidence[:12]} if acceptance_evidence else {}),
-                **self.arbitration.context(run["id"],task["id"]),
+                **coordination, **({"native_role_context":role_context} if role_context else {}),
                 "other_source_owners":{o["path"]:t["id"] for t in future if t["id"] != task["id"]
                                        for o in t["outputs"] if (o.get("path") or "").endswith(".py")},
                 "regression_test_paths": regression,
@@ -717,7 +794,7 @@ class Store:
                 "supplied_inputs": supplied}
 
     @staticmethod
-    def _repair_history(db, run_id, task_id, current_id):
+    def _repair_history(db, run_id, task_id, current_id, *, for_worker=False):
         """Tie each failure to its own attempt; an intervening approval ends a streak."""
         from .execution_context import resumable_error
         result = {"retry_feedback": ""}
@@ -732,6 +809,15 @@ class Store:
                 if resumable_error(error):
                     continue
                 details = error.get("details") or {}
+                if (for_worker and error.get("code") == "OUTPUT_INVALID"
+                        and details.get("environment_blocked") is True
+                        and details.get("reason") == GIT_METADATA_TIMEOUT
+                        and db.execute("SELECT 1 FROM events WHERE run_id=? AND attempt_id=?"
+                                       " AND type='task.failed' AND payload=?",
+                                       (run_id, attempt["id"], attempt["error"])).fetchone()):
+                    # Only the verifier stores the full matching event. A failed
+                    # report from a worker must not erase its own repair evidence.
+                    continue
                 feedback = error.get("message") or _dump(error.get("problems") or error)
                 # A transport failure has no test verdict. Keep the preceding
                 # evidence for the same task, up to its last approved attempt.
@@ -902,6 +988,14 @@ class Store:
 
     def report(self, run_id, attempt_id, worker_id, status, artifacts=None, error=None,
                provider=None, model=None, usage=None, checkout_commit=None, validation_checks=None):
+        # Keep shutdown out until the response is built. Only the inner tx
+        # owns the commit: runtime memory still observes a committed report.
+        with self._lock:
+            return self._report_locked(run_id, attempt_id, worker_id, status, artifacts, error,
+                                       provider, model, usage, checkout_commit, validation_checks)
+
+    def _report_locked(self, run_id, attempt_id, worker_id, status, artifacts, error,
+                       provider, model, usage, checkout_commit, validation_checks):
         if status not in ("succeeded", "failed", "input_required"):
             raise InvalidReference("回报状态无效", field="status", status=status)
         if validation_checks is not None and (
@@ -948,17 +1042,19 @@ class Store:
                                           (run["project_id"], run["plan_id"], run["plan_version"])).fetchone()["base_commit"]
                     problems = self._check_git(run["project_id"], task, attempt, artifacts or [], baseline, checkout_commit)
                     if problems:
+                        failure = {"code": "OUTPUT_INVALID", "problems": problems}
+                        # A timeout alone cannot tell us the submitted code is wrong.
+                        # Keep ordinary validation failures when the batch is mixed.
+                        if all(p["details"].get("reason") == GIT_METADATA_TIMEOUT for p in problems):
+                            failure["details"] = {"environment_blocked": True,
+                                                  "reason": GIT_METADATA_TIMEOUT}
                         db.execute("UPDATE attempts SET state='failed', ended_at=?,"
                                    " error=?, report_hash=? WHERE id=?",
-                                   (now, _dump({"code": "OUTPUT_INVALID",
-                                                "problems": problems}),
-                                    payload_hash, attempt_id))
+                                   (now, _dump(failure), payload_hash, attempt_id))
                         db.execute("UPDATE run_tasks SET state=? WHERE run_id=?"
                                    " AND task_id=?", (FAILED, run_id, task_id))
                         self._emit(db, run_id, "task.failed", task_id=task_id,
-                                   attempt_id=attempt_id,
-                                   payload={"code": "OUTPUT_INVALID",
-                                            "problems": problems})
+                                   attempt_id=attempt_id, payload=failure)
                     else:
                         self._accept(db, run_id, task, attempt, artifacts or [], now,
                                      payload_hash)
@@ -1161,6 +1257,11 @@ class Store:
             raise InvalidReference("审核决定无效", field="decision")
         if decision == "reject" and not str(note).strip():
             raise InvalidReference("退回必须填写备注", field="note")
+        with self._lock:
+            return self._review_locked(run_id, task_id, decision, expected_versions,
+                                       revisions, note, actor_id)
+
+    def _review_locked(self, run_id, task_id, decision, expected_versions, revisions, note, actor_id):
         with self.tx() as db:
             run, rows = self._task_map(db, run_id)
             row = rows.get(task_id)

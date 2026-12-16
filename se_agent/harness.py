@@ -155,9 +155,11 @@ def parse_action(text):
 
 def acceptance_commands(task):
     """Best-effort commands a task must run, derived from its planned tests."""
+    from .candidate_checks import test_paths
+
     paths = []
-    for output in task.get("outputs", []):
-        path = output.get("path") or ""
+    # Share the planner's exclusions without broadening supported commands.
+    for path in test_paths(task.get("outputs", [])):
         name = PurePosixPath(path).name
         if path.startswith("tests/") and (
                 path.endswith((".test.mjs", ".test.cjs", ".test.js"))

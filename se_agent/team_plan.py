@@ -1,9 +1,11 @@
 """Turn a confirmed requirement into a handoff, parallel work packages and delivery."""
 import re
 
+from .cli_delivery_contract import cli_conditions, cli_contract
+
 from .plan_rules import _find_cycle, overlaps
 from .project_profile import (
-    exam_export_format, is_windows_desktop, profile_support_issue, project_profile,
+    exam_export_format, interface_text, is_windows_desktop, profile_support_issue, project_profile,
     requires_windows_exe, static_site,
 )
 
@@ -38,7 +40,7 @@ def fallback_modules(requirements, *, minimum=False):
         if item["id"] not in covered:
             modules.append(dict(slug=f"feature_{index}",title=item["title"],scope=item["text"],
                                 requirement_ids=[item["id"]],kind="service"))
-    app_refs = [r["id"] for r in requirements if re.search("应用|页面|工作台|网站|界面|网页",r["text"])]
+    app_refs = [r["id"] for r in requirements if re.search("应用|页面|工作台|网站|界面|网页", interface_text(r["text"]))]
     simple_path = minimum and len(modules) == 1 and len(requirements) == 1 and not covered
     if app_refs and modules and not simple_path:
         modules.append(dict(slug="client",title="用户界面与业务串联",kind="web",requirement_ids=app_refs,
@@ -46,7 +48,7 @@ def fallback_modules(requirements, *, minimum=False):
     return modules
 
 
-def validate_modules(value, requirements, minimum):
+def validate_modules(value, requirements, minimum, *, static_only=False, cli=False):
     known = {r["id"] for r in requirements}
     if not isinstance(value,list) or not minimum <= len(value) <= 12:
         raise ValueError("模块数量不符合拆分目标")
@@ -72,12 +74,18 @@ def validate_modules(value, requirements, minimum):
                 not isinstance(key, str) or key == slug or not isinstance(reason, str) or not reason.strip()
                 for key, reason in inputs.items())):
             raise ValueError(f"{slug} 的前置产物引用无效")
-        modules.append(dict(slug=slug,title=title.strip()[:120],scope=scope.strip()[:650],
+        if cli and len(scope.strip()) > 2400:
+            raise ValueError(f"{slug} 的命令行工作包职责超出可复核长度，不截断验收要求")
+        modules.append(dict(slug=slug,title=title.strip()[:120],scope=scope.strip() if cli else scope.strip()[:650],
                             requirement_ids=list(dict.fromkeys(refs)),kind=kind,minutes=minutes,
                             inputs_from={key: reason.strip()[:250] for key, reason in inputs.items()},
                             extra_output_paths=extra_paths, file_paths=module.get("file_paths", [])))
-    if covered != known or not any(m["kind"]=="service" for m in modules):
-        raise ValueError("模块未完整覆盖需求或缺少服务端工作包")
+    if covered != known:
+        raise ValueError("模块未覆盖需求：" + "、".join(sorted(known - covered)))
+    if static_only and any(m["kind"] != "web" for m in modules):
+        raise ValueError("纯离线网页的工作包不能引入服务端。")
+    if not static_only and not any(m["kind"]=="service" for m in modules):
+        raise ValueError("缺少服务端工作包")
     for module in modules:
         missing = set(module["inputs_from"]) - slugs
         if missing:
@@ -95,6 +103,17 @@ def validate_modules(value, requirements, minimum):
         selection = {"id": module["slug"], "write_paths": [], "outputs": []}
         _repair_outputs(selection, module["file_paths"], {selection["id"]: selection})
         module["file_paths"] = [item["path"] for item in selection["outputs"]]
+    if cli:
+        seen_paths = {"app/cli.py", "tests/test_cli.py", "readme.md"}
+        for module in modules:
+            chosen = module["file_paths"] or [f"app/features/{module['slug']}.py",
+                                             f"tests/test_feature_{module['slug']}.py"]
+            for path in (*chosen, *module["extra_output_paths"]):
+                key = path.casefold()
+                if (not re.fullmatch(r"(?:app/(?:[^/]+/)*[^/]+\.py|tests/(?:[^/]+/)*test_[^/]+\.py)", key)
+                        or key in seen_paths):
+                    raise ValueError(f"CLI 模块产物重复、占用工作台保留入口或并非 Python 模块/单测：{path}")
+                seen_paths.add(key)
     return modules
 
 
@@ -155,7 +174,14 @@ def system_font_decisions(decisions):
     return result, changed
 
 
-def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
+def static_page_assets(requirement):
+    text = (requirement.get("markdown") or "\n".join(
+        item.get("text", "") for item in requirement.get("items", []))).casefold()
+    single = re.search(r"单文件|单个?\s*index\.html|只交付.{0,20}index\.html", text)
+    return ("index.html",) if single else ("web/index.html", "web/view.css", "web/view.mjs")
+
+
+def team_tasks(review, modules, *, minimum=False, profile_requirement=None, model_owned=False):
     spec = review["specification"]
     requirement = review["requirement"]
     requirements = [item["id"] for item in requirement["items"]]
@@ -226,22 +252,32 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
                 for number, (title, phase, role, depends, paths, completion) in enumerate(desktop, 1)]
 
     if static_site(profile_requirement):
-        requirement_text = (profile_requirement.get("markdown") or "\n".join(
-            item.get("text", "") for item in profile_requirement.get("items", []))).casefold()
-        single = bool(re.search(r"单文件|单个?\s*index\.html|只交付.{0,20}index\.html",
-                                requirement_text))
-        page = "index.html" if single else "web/index.html"
-        assets = [page] if single else [page, "web/view.css", "web/view.mjs"]
+        assets = static_page_assets(profile_requirement)
+        page = assets[0]
+        single = page == "index.html"
+        # Logical client responsibilities are reviewable, but all parts of a
+        # single file must still have exactly one writer.
+        client_modules = modules if modules and all(m["kind"] == "web" for m in modules) else []
+        responsibility = "；".join(
+            f"{m['title']}（{'、'.join(m['requirement_ids'])}）：{m['scope']}"
+            for m in client_modules
+        )[:1400]
+        detail = "\n前端工作包（同一入口统一实现和验收）："+responsibility if responsibility else ""
         return [
             task("T1", "实现单文件静态页面" if single else "实现静态页面与交互",
                  "development", "develop", requirements, [], git(*assets), 600,
                  (f"以 {page} 为唯一产品入口，HTML 内联 CSS 和 JS；保存后双击通过 file:// 打开，"
                   "不启动服务、不监听端口、不请求 /health、不使用数据库或外部 CDN。")
-                 + ("只交付这一个产品文件；测试与文档不是运行依赖。" if single else ""), True),
+                 + ("只交付这一个产品文件；测试与文档不是运行依赖。" if single else "") + detail
+                 + "\n岗位边界：T1 提交可实际操作的页面源码。工作包中提到的浏览器或实跑证据由独立验收节点和发布验收收集，"
+                 "并非 T1 的交付物；T1 不需要自行调用浏览器或添加测试依赖。", True),
             task("T2", "验证静态页面与用户操作", "verification", "review", requirements, ["T1"],
                  git("tests/site.test.mjs"), 300,
-                 f"用 node:test 读取 {page}，核对标题、输入框、按钮、内联脚本和用户操作结果；"
-                 "不得启动 HTTP 服务或依赖服务端入口。", True),
+                 f"用 node:test 读取 {page}，通过 node:vm 提取并实际运行页面原有的内联脚本。"
+                 "提供最小 DOM 测试替身并派发真实绑定的事件，断言确认规格中的输入、操作、状态和结果；不能只检查静态标记或在测试中重写业务。"
+                 "若规格要求 localStorage 刷新保留，两个独立页面上下文必须复用同一存储替身，验证恢复后的界面，并按规格检查错误和状态变化。"
+                 "只使用 Node 内置模块，不新增 package.json、package-lock.json、浏览器库或 HTTP 服务；"
+                 "node:vm 的行为证据不是实际浏览器证据，只有另外实跑浏览器才可记录 file:// 的浏览器验收结果。" + detail, True),
             task("T3", "整理站点使用说明", "documentation", "docs", requirements, ["T2"],
                  git("README.md"), 180, "写明双击打开方式、测试命令和验收结果。", True),
         ]
@@ -269,8 +305,10 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
     web_team = profile in ("web", "service") or (
         profile == "generic" and any(m["kind"] == "web" for m in modules))
     if not web_team:
-        tasks = _application_tasks(profile, windows_exe, requirements, modules, task, git)
+        tasks = _application_tasks(profile, windows_exe, requirements, modules, task, git, spec)
         return _apply_module_outputs(tasks, modules, first_task=1)
+    if model_owned:
+        return _model_owned_web_tasks(requirements, modules, task, git)
 
     owner_notes = "；".join(f"{m['slug']}：{m['scope']}" for m in modules)
     tasks = [task("T1","技术交接：定接口、数据结构和分支边界","planning","plan",requirements,[],
@@ -313,6 +351,31 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
         "以实际代码和验收记录编写安装、启动、测试命令，列出尚待验证或修复的功能。"
         "交付清单引用实际提交；禁止声称未执行的测试已经通过。",True))
     return _apply_module_outputs(tasks, modules, first_task=2)
+
+
+def _model_owned_web_tasks(requirements, modules, task, git):
+    """A fresh model-owned split needs no invented Web/SQL bootstrap."""
+    ids = {m["slug"]:f"T{i}" for i,m in enumerate(modules,1)}
+    tasks=[]
+    for m in modules:
+        direct = m["inputs_from"]
+        handoff = "；".join(f"{ids[slug]} 提供 {why}" for slug,why in direct.items())
+        tasks.append(task(ids[m["slug"]],m["title"],"development","develop",m["requirement_ids"],
+            [ids[slug] for slug in direct],git(*m["file_paths"]),m["minutes"]*60,
+            m["scope"] + ("。直接前置产物："+handoff if handoff else ""),True))
+    integrated=f"T{len(tasks)+1}"
+    tasks.append(task(integrated,"合并各业务产物并检查实际入口","integration","integrate",
+        requirements,list(ids.values()),git("docs/integration-evidence.md"),480,
+        "合并模型明确所有权的实际产物；从确认规格要求的真实入口联通主要使用路径。"
+        "记录实际入口、直接交接和未解决的问题。此任务不擅自另加服务、接口、存储或产品文件。",True))
+    verified=f"T{len(tasks)+1}"
+    tasks.append(task(verified,"独立执行验收并核对结果","verification","review",requirements,[integrated],
+        git("tests/test_integration.py"),480,
+        "调用合并后的实际入口，执行至少一个主要业务场景和一个失败场景，断言用户可见结果。"
+        "不能把说明当成实跑，也不因验收另加产品入口、框架或持久化。",True))
+    tasks.append(task(f"T{len(tasks)+1}","记录交付与复验方式","documentation","docs",requirements,[verified],
+        git("README.md"),240,"根据实际入口和输出记录启动命令、执行结果及未测内容。",True))
+    return _apply_module_outputs(tasks,modules,first_task=1)
 
 
 def boundary_tasks(tasks):
@@ -364,19 +427,23 @@ def _apply_module_outputs(tasks, modules, first_task):
                 item["outputs"][0]["validation"] = validation
         if module.get("extra_output_paths"):
             _repair_outputs(item, module["extra_output_paths"], by_id)
+        if "confirmed_decisions" in module:
+            item["decision_ids"] = module["confirmed_decisions"]
     return tasks
 
 
-def _application_tasks(profile, windows_exe, requirements, modules, task, git):
+def _application_tasks(profile, windows_exe, requirements, modules, task, git, specification):
     """Use the package's public surface to choose the integration and acceptance work."""
     tasks = []
     by_slug = {m["slug"]: f"T{i}" for i, m in enumerate(modules, 1)}
     for m in modules:
         path = f"app/features/{m['slug']}.py"
         deps = [by_slug[key] for key in m.get("inputs_from", {})]
+        handoff = "；".join(f"{by_slug[slug]} 提供 {purpose}" for slug, purpose in m.get("inputs_from", {}).items())
         tasks.append(task(by_slug[m["slug"]], m["title"], "development", "develop",
                           m["requirement_ids"], deps, git(path, f"tests/test_feature_{m['slug']}.py"), m.get("minutes", 10) * 60,
-                          f"{m['scope']}。提供可直接调用的 Python 接口，公开函数写明输入、返回值和失败条件。用 unittest 从公开入口核对正常结果、边界值和无效输入。", True))
+                          f"{m['scope']}。提供可直接调用的 Python 接口，公开函数写明输入、返回值和失败条件。用 unittest 从公开入口核对正常结果、边界值和无效输入。"
+                          + (" 直接前置产物：" + handoff + "。" if handoff else ""), True))
 
     def append(title, phase, role, deps, paths, condition, checks=()):
         item = task(f"T{len(tasks) + 1}", title, phase, role, requirements, deps,
@@ -395,12 +462,11 @@ def _application_tasks(profile, windows_exe, requirements, modules, task, git):
         test_path = "tests/test_desktop.py"
         test_condition = "用 unittest 执行入口的自测并核对结果，覆盖 GUI 操作和用户要求保存的真实文件。"
     elif profile == "cli":
+        policy = cli_contract(specification)
+        entry_condition, test_condition = cli_conditions(policy)
         entry = append("组装命令行入口", "integration", "integrate", deps, ["app/cli.py"],
-                       "用 python -m app.cli 运行。--help 成功退出并显示帮助。"
-                       "通过参数或标准输入执行业务，将结果写到标准输出或约定文件，错误输入返回非零退出码。",
-                       ["cli_help"])
+                       entry_condition, [] if policy.deny_help else ["cli_help"])
         test_path = "tests/test_cli.py"
-        test_condition = "用 unittest 以子进程运行 python -m app.cli，检查有效示例的输出、错误参数的退出码和要求的输出文件。"
     elif profile == "library":
         entry = append("发布可导入的公共接口", "integration", "integrate", deps, ["app/__init__.py"],
                        "在包入口导出已实现的函数或类型。import app 可直接完成，不启动服务或等待输入。",

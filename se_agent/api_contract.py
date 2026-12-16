@@ -13,6 +13,10 @@ def service_units(tasks):
     units = []
     for task in tasks:
         for output in task["outputs"]:
+            # A pathless text handoff is not a route. Keep the original output
+            # untouched so revision comparisons still use the exact contract.
+            if output.get("kind") == "text" and "path" not in output:
+                continue
             match = re.fullmatch(r"app/([a-z][a-z0-9_]{0,30})/routes\.py", output["path"] or "")
             if match and task["phase"]=="development":
                 units.append(dict(name=match[1], title=task["title"], scope=task["completion_condition"],

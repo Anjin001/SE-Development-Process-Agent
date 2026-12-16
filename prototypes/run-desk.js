@@ -134,7 +134,12 @@
     const recent=box('ow-recent');rail.append(recent);
     const budget=button('本轮预算',()=>editBudget(),'ow-link','clock');
     const notice=box('ow-question');compose.before(notice);
-    api.quick.prepend(budget);
+    const questionOnly=button('仅提问',()=>{
+      if(!input.value.trim()){input.placeholder='在这里写下问题，再点击「仅提问」…';input.focus();return;}
+      api.send(input.value,'ask');
+    },'ow-link','chat');
+    questionOnly.title='只读查看工作副本并回答，不派发任务';
+    api.quick.prepend(budget,questionOnly);
     const specPreview=box('ow-plan-preview');
     const hero=box('ow-jump');rail.prepend(hero);
     const groupBook=box('ow-group-book');hero.after(groupBook);
@@ -330,6 +335,8 @@
       groupUpdates(s);
       const isRun=!!(s?.run_id && s.project_id);
       budget.hidden=isRun||!(s?s.execution_policy==='outcome-v1':['codex','codebuddy'].includes(api.executionBackend?.()));
+      questionOnly.hidden=!(isRun&&s.execution_policy==='outcome-v1' && s.stage==='develop');
+      questionOnly.disabled=ctx.busy;
       if(!budget.hidden)budget.querySelector('span').textContent=s?.resource_usage?'预算 '+s.resource_usage.calls+' / '+s.resource_usage.max_calls+' 次':'设置预算';
       const index=phaseIndex(s);
       const stamp=JSON.stringify([s?.id,index,s?.status,s?.gate,s?.boundary?.id,s?.run_id,s?.execution?.nodes?.map(n=>n.state),s?.confirmation,s?.failure,s?.activity,ctx.busy]);

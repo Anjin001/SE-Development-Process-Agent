@@ -4186,6 +4186,8 @@ class StewardPipeline:
             raise InvalidState("本轮只处理文字草案，请等待当前问题就绪或使用新的独立对话。")
         intent = command
         answer = None
+        if intent == "ask" and row.get("execution_policy") == "outcome-v1" and row["stage"] == "develop" and row.get("run_id"):
+            intent, answer = self._interpret_chat(row, message, question=True)
         if not intent:
             words = message.strip("。！!？? ")
             question = bool(CHAT_QUESTION.search(message)) and not CHAT_FOLLOWUP_ACTION.search(message)
@@ -4523,6 +4525,9 @@ class StewardPipeline:
                     archive_files=release.get("release_files", []) if release else [])
 
     def _interpret_chat(self, row, message, *, question=False):
+        if row.get("execution_policy") == "outcome-v1" and row["stage"] == "develop" and row.get("run_id"):
+            from .outcome.steward import advise
+            return "ask", advise(self, row, message, question=question)
         failures = self._evidence(row)
         reasons = [row["error"] or "", *(item["reason"] for item in failures)]
         docker_required = any(re.search(r"SE_AGENT_TEST_IMAGE|Docker|测试镜像", reason) for reason in reasons)

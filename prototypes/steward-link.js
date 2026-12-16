@@ -1261,7 +1261,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   }
   async function send(raw,command=null,takeover=false,settings=null,explicitClarificationConfirm=false){
     const state=clarificationState(selected);
-    const userComposer=!command && !takeover;
+    const userComposer=(!command || command==='ask') && !takeover;
     if(selected?.gate==='boundary'){
       if(command==='continue' || command==='retry'){focusSteward();return;}
       if(userComposer)command='answer_boundary';
@@ -1364,7 +1364,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
         void loadHistory({quiet:true});
         return;
       }
-      if(gateResponse && !currentScope())return;
+      if((gateResponse || (scopeId && userComposer)) && !currentScope())return;
       if(command==='generate_text_draft' && selected?.id!==state?.job.id)return;
       if(userComposer && state && selected?.id===state.job.id && value.id===state.job.id &&
          referenceKey(clarificationState(selected))===referenceKey(state) && input.value===raw) {
@@ -1379,7 +1379,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       if (submittingSettings) displaySettings(value.settings);
       if(command && ['continue','retry','pause'].includes(command)){
         const note=value.messages?.at(-1);
-        const feedback=value.error || (note?.role==='steward' ? note.text : statuses[value.status]);
+        const feedback=value.failure?.title || value.error || (note?.role==='steward' ? note.text : statuses[value.status]);
         if(value.error)actionFeedback(feedback);
         else if(['completed','cancelled'].includes(value.status))actionFeedback('');
         else actionFeedback(feedback,value);
@@ -1407,7 +1407,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       const rejectedDraft=currentScope() ? input.value : messageDrafts.get(scopeId);
       if(userComposer && scopeId && currentConfirmation?.id && rejectedDraft===raw &&
          err.message==='待确认版本已变化。请查看最新版本，并重新确认。')staleApprovalDrafts.set(scopeId,raw);
-      if(gateResponse && !currentScope())return;
+      if((gateResponse || (scopeId && userComposer)) && !currentScope())return;
       if(command==='apply_spec_edit')throw err;
       if(command==='generate_text_draft' && selected?.id!==state?.job.id)return;
       if(state)clarifyMessage(err.message); else messageContent(err.message);

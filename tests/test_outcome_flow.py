@@ -410,6 +410,79 @@ class RealFlow(unittest.TestCase):
             time.sleep(0.07)
         self.fail("接管没有停稳")
 
+    def test_steward_inspects_live_copy_and_routes_only_explicit_requests(self):
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+        seen = []
+
+        def block(tid, p, payload):
+            if tid == "T3":
+                seen.append(payload)
+                if payload["action"] == "implement":
+                    (p / "current.py").write_text("in_progress=1")
+                    entered.set()
+                    release.wait(35)
+
+        self.cli.fail = block
+        key = self.begin()
+        self.wait_entered(key, entered)
+        job = self.pipeline.public(key)
+        rid = job["run_id"]
+        before = self.store.board.info(rid)["calls"]
+        original = self.cli.run
+
+        def ask(prompt, workdir=None, mode="ask", **kw):
+            if not prompt.startswith("# 项目主理人"):
+                return original(prompt, workdir=workdir, mode=mode, **kw)
+            self.assertEqual(mode, "ask")
+            payload = json.loads(prompt.splitlines()[-1])
+            self.assertEqual("T3", payload["inspecting"])
+            self.assertEqual("in_progress=1", (Path(workdir) / "current.py").read_text())
+            self.assertEqual(2, len(payload["board"]["results"]))
+            self.assertTrue(payload["goal"])
+            (Path(workdir) / "current.py").write_text("must_not_change_checkout")
+            decision = dict(target="T3", instruction="核对接口并修复冲突", role="steward")
+            if payload["question_only"]:
+                return json.dumps(dict(**decision, reply="仍在联调"))
+            if "举个" in payload["message"]:
+                return "例如 " + json.dumps(decision)
+            if "过时" in payload["message"]:
+                from se_agent.outcome.operations import dispatch
+
+                dispatch(
+                    self.pipeline,
+                    job["project_id"],
+                    rid,
+                    "T3",
+                    dict(intent="note", text="查阅最新日志", owner="different", request_id="other"),
+                )
+            return json.dumps(decision)
+
+        self.cli.run = ask
+        try:
+            result = self.pipeline.chat(key, "合并分支时，预约相关的接口为什么没有对上？")
+            self.assertEqual("仍在联调", result["messages"][-1]["text"])
+            readonly = self.pipeline.chat(key, "让 T3 修复冲突", "ask")
+            self.assertEqual("仍在联调", readonly["messages"][-1]["text"])
+            self.pipeline.chat(key, "举个修改方式的例子")
+            self.assertFalse(self.store.board.entries(rid, "T3"))
+            result = self.pipeline.chat(key, "处理过时的接口")
+            self.assertIn("未按过时", result["messages"][-1]["text"])
+            self.assertEqual(1, len(self.store.board.entries(rid, "T3")))
+            result = self.pipeline.chat(key, "你直接把预约页面和服务的接口冲突处理好")
+            self.assertIn("回执", result["messages"][-1]["text"])
+            self.assertEqual(2, len(self.store.board.entries(rid, "T3")))
+            self.assertEqual("in_progress=1", (self.cli.roots["T3"] / "current.py").read_text())
+            self.assertEqual(before + 5, self.store.board.info(rid)["calls"])
+        finally:
+            release.set()
+        self.assertEqual(rid, self.wait(key, "completed")["run_id"])
+        self.assertTrue(
+            any("核对接口并修复冲突" in x.get("instructions", []) and x["role"] == "steward" for x in seen)
+        )
+        self.assertTrue(all(e["state"] == "verified" for e in self.store.board.entries(rid, "T3")))
+
     def test_safe_takeover_edit_handback_and_replay(self):
         from urllib.error import HTTPError
 

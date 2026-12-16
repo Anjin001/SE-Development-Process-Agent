@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -178,6 +179,23 @@ def _edit(folder, body):
     )
 
 
+@contextmanager
+def inspect_candidate(folder):
+    """Export committed files and overlay the working version away from the active checkout."""
+    with inspection_snapshot(folder, git(folder, "rev-parse", "HEAD")) as source:
+        if not source:
+            raise InvalidState("当前还没有可供查阅的版本。")
+        for name in changed(folder, "HEAD"):
+            src = project_path(folder, name)
+            dest = project_path(source, name)
+            if src.is_file():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dest)
+            else:
+                dest.unlink(missing_ok=True)
+        yield source
+
+
 def _question(pipeline, run, task, attempt, folder, data, info, body):
     question = body.get("text")
     if not isinstance(question, str) or not question.strip():
@@ -200,17 +218,7 @@ def _question(pipeline, run, task, attempt, folder, data, info, body):
             )
         )
     )
-    with inspection_snapshot(folder, git(folder, "rev-parse", "HEAD")) as source:
-        if not source:
-            raise InvalidState("当前还没有可供查阅的版本。")
-        for name in changed(folder, "HEAD"):
-            src = project_path(folder, name)
-            dest = project_path(source, name)
-            if src.is_file():
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, dest)
-            else:
-                dest.unlink(missing_ok=True)
+    with inspect_candidate(folder) as source:
         board.reserve(run)
         board.put(run, task, attempt, "prompt", dict(action="question", text=prompt, question=question))
         result = agent.run(prompt, workdir=source, mode="ask")
@@ -310,6 +318,8 @@ def chat_action(pipeline, row, message, settings):
             intent="repair",
             text=message,
             owner="lead-local",
+            version=state["plan_ref"]["version"],
+            attempt_id=latest.get("id"),
             request_id=request_id or digest(row["id"], rid, tid, latest.get("id"), message),
         ),
     )

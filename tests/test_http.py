@@ -14,7 +14,10 @@ class HttpTest(unittest.TestCase):
             root = f"http://127.0.0.1:{server.server_port}"
             try:
                 with urlopen(root, timeout=5) as response:
-                    self.assertIn("SE 开发工作台", response.read().decode())
+                    page = response.read().decode()
+                    self.assertIn("<title>SE-Agent v2</title>", page)
+                    self.assertIn('<div id="root"></div>', page)
+                    self.assertIn('<script type="module"', page)
                 request = Request(root + "/api/projects", data=json.dumps({"markdown": "设备预约"}).encode(),
                                   headers={"Content-Type": "application/json"})
                 with urlopen(request, timeout=5) as response:

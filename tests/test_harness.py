@@ -41,7 +41,9 @@ class HarnessTest(unittest.TestCase):
             harness = AgentHarness(folder, None, "replay")
             result = run_agentchat(None, "replay", "worker", "Use the workspace tool.", "Write a file.",
                                    harness.workspace_action, 3,
-                                   client=ReplayChatCompletionClient([call, "Written."]))
+                                   client=ReplayChatCompletionClient([call, "Written."],
+                                       model_info={**ReplayChatCompletionClient(["fixture"]).model_info,
+                                                   "function_calling": True}))
             self.assertEqual(Path(folder, "readme.txt").read_text(encoding="utf-8"), "accepted")
             self.assertTrue(harness.steps[0].ok)
             self.assertEqual(result.messages[-1].content, "Written.")

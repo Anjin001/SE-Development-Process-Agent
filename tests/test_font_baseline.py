@@ -55,7 +55,7 @@ class _Plans:
     def __init__(self, plan):
         self.plan = plan
 
-    def generate(self, review, version):
+    def generate(self, review, version, *, profile_requirement=None):
         return {"plan": dict(self.plan)}
 
 

@@ -1275,7 +1275,8 @@ class StewardPipelineTest(unittest.TestCase):
             if stage == "steward_decisions":
                 return {"decisions":[{"id":i["id"],"choice":"允许发布公开笔记。","reason":"按首版要求实现。"} for i in context["issues"]]}
             if stage == "steward_plan":
-                return {"modules": []}
+                from se_agent.team_plan import fallback_modules
+                return {"modules": fallback_modules(context["requirements"])}
             if stage == "steward_review":
                 if "tasks" in context and not any("测试修复条件" in t["completion_condition"] for t in context["tasks"]):
                     return {"approved":False,"reason":"T2 缺少异常场景的条件。"}
@@ -1337,7 +1338,10 @@ class StewardPipelineTest(unittest.TestCase):
 
         with (tempfile.TemporaryDirectory() as tmp,
               patch("se_agent.worker.inspect_image", return_value=("test-image", "")),
-              patch("se_agent.worker.run_check", side_effect=run_check)):
+              patch("se_agent.worker.run_check", side_effect=run_check),
+              # This executor implements the legacy sliced API contract. The dynamic
+              # route has no contract node and is covered by test_decomposition_evidence.
+              patch("se_agent.steward_pipeline.linux_qa_active", return_value=True)):
             repo = Path(tmp)/"real-project"
             job = self.pipeline.start("做一个图文笔记应用，用户可以发布笔记，关注点赞作者",
                                       {"directory":str(repo), "mode":"real", "gates":["verification"],

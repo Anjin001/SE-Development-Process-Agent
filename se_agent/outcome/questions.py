@@ -3,7 +3,46 @@
 from pathlib import Path
 
 from ..contracts import InvalidState
-from .protocol import digest, dump, object_reply, redact
+from .protocol import digest, dump, final_ok, object_reply, redact
+
+
+def resume_drafts(pipeline, row):
+    """Keep good work when retrying a job saved by a pre-fix desktop adapter."""
+    from ..codebuddy_runtime import interrupted_reply
+
+    incomplete = {k for k, draft in row["drafts"].items() if interrupted_reply(draft.get("summary"))}
+    if not incomplete:
+        return row
+    with pipeline.db.tx():
+        current = pipeline._read(row["id"])
+        if current["status"] != "running" or current["stage"] != "race":
+            return current
+        archived = {}
+        for k in sorted(incomplete):
+            draft = current["drafts"].get(k)
+            if draft and interrupted_reply(draft.get("summary")):
+                archived[k] = current["drafts"].pop(k)
+                current.get("race_progress", {}).pop(k, None)
+        if archived:
+            current.setdefault("boundary_rounds", []).append(archived)
+            pipeline._save(current)
+            pipeline._event(row["id"], "中断标记不算交稿，仅恢复受影响的小组：" + "、".join(archived))
+        return current
+
+
+def boundary_reply(raw):
+    if final_ok(raw) or str(raw).strip() in ("无", "通过"):
+        return {}
+    try:
+        data = object_reply(raw)
+    except ValueError:
+        text = str(raw or "").strip()
+        if text.endswith(("?", "？")):
+            return {"question": text}
+        raise ValueError("尚无法判断小组是否还有产品问题。请明确给出问题，或在末行写 OK。") from None
+    if data and "question" not in data and data.get("ok") is not True:
+        raise ValueError("未找到待确认的产品问题。请在回复中保留问题，或在末行写 OK。")
+    return data
 
 
 def review_drafts(pipeline, row, agent, requirement, drafts):
@@ -22,10 +61,12 @@ def review_drafts(pipeline, row, agent, requirement, drafts):
 
     guide = Path(__file__).with_name("clarification.md").read_text("utf8")
     raw = invoke(agent, guide + "\n" + dump(redact(context)), mode="ask")
-    if str(raw).strip().lower() in ("ok", "无", "通过"):
-        data = {}
-    else:
-        data = object_reply(raw)
+    try:
+        data = boundary_reply(raw)
+    except ValueError as error:
+        pipeline._event(key, "保留小组草稿，主理人正在澄清复核结论")
+        prompt = guide + "\n" + str(error) + "\n" + dump(redact({**context, "previous_review": raw}))
+        data = boundary_reply(invoke(agent, prompt, mode="ask"))
     question = str(data.get("question") or "").strip()
     if not question:
         pipeline._update(key, boundary_reviewed=marker)

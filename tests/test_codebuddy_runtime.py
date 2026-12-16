@@ -68,6 +68,19 @@ class CodeBuddyRuntimeTest(TestCase):
             return self.runtime._execute(workdir, "test", lambda *e: events.append(e),
                                          mode="craft", session=None, permissions=())
 
+    def test_desktop_unfinished_question_is_not_a_successful_reply(self):
+        from se_agent.codebuddy_runtime import CodeBuddyRecoveryRequired
+
+        self.runtime.executable = Path("buddycn.cmd")
+        args, _ = self.runtime._arguments(mode="ask")
+        self.assertIn("--disallowedTools AskUserQuestion", args)
+        with self.assertRaisesRegex(CodeBuddyRecoveryRequired, "中断标记"):
+            self._wire_cli("""
+import sys
+sys.stdin.read()
+print('{"type":"result","subtype":"success","is_error":false,"result":"Interrupted by user"}',flush=True)
+""", [])
+
     def test_desktop_print_launch_reads_through_eof_before_it_can_answer(self):
         self.runtime.executable = Path("buddycn.CMD")
         with patch("se_agent.codebuddy_runtime.CLI_TIMEOUT_SECONDS", 4):

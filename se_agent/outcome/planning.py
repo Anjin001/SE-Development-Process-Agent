@@ -6,7 +6,7 @@ from ..agent_client import inspection_snapshot
 from ..contracts import InvalidState
 from ..schedule import _topological
 from .capabilities import require_tools
-from .protocol import POLICY, Blocked, digest, dump, object_reply, redact
+from .protocol import POLICY, Blocked, digest, dump, final_ok, object_reply, redact
 
 PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库，按可独立验证的用户行为拆开发任务。
 只把真正需要先拿到的成果写进依赖，能同时做的并行做。覆盖所有必需结果，不得擅自删减。
@@ -233,7 +233,7 @@ def plan_job(pipeline, row, cli):
                 answer = ask(
                     PLAN_REVIEW, dict(confirmed=inputs, proposal=proposal), "独立复核可行性和遗漏的用户行为"
                 )
-                if str(answer).strip().lower() not in ("ok", "通过", "可行"):
+                if not final_ok(answer) and str(answer).strip() not in ("通过", "可行"):
                     try:
                         verdict = object_reply(answer)
                     except ValueError:

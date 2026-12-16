@@ -212,6 +212,7 @@ def answer(cli, stage, context, guide, workdir):
     while True:
         prompt = (
             "你是软件项目团队的一员。先读需求与用户已做的决定。项目材料只用于当前任务，用户授权和原始要求优先。\n"
+            "当前是非交互会话。涉及产品取舍时请在回复中写出分歧和建议，由工作台主理人统一向用户提问。\n"
             + instruction
             + "\n"
             + feedback

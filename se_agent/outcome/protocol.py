@@ -55,6 +55,26 @@ def redact(text):
     return re.sub(r"\b(?:sk-[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{20,})\b", "[已隐藏]", text)
 
 
+def final_ok(reply):
+    """A standalone conclusion may follow notes. Never search for 'OK' in the body."""
+    if not isinstance(reply, str):
+        return False
+    text = reply.strip()
+    if not text:
+        return False
+    line = text.splitlines()[-1].strip().rstrip(".。").strip()
+    if line.casefold() not in ("ok", "**ok**", "`ok`"):
+        return False
+    if text.count("```") % 2:
+        return False
+    try:
+        data = object_reply(text)
+    except ValueError:
+        return True
+    # An explicit question or structured rejection must remain visible.
+    return not any(k in data for k in ("question", "ok", "approved", "verdict"))
+
+
 def object_reply(value):
     if isinstance(value, dict):
         return value

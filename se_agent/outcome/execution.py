@@ -13,6 +13,7 @@ from .protocol import (
     category,
     digest,
     dump,
+    final_ok,
     object_reply,
     redact,
     stable_problem,
@@ -48,7 +49,7 @@ REVIEW = """你独立审查本次提交。请读取当前副本的真实代码�
 
 
 def accepted(answer):
-    if str(answer).strip().lower() in ("ok", "通过", "approve", "approved", "pass", "可交付"):
+    if final_ok(answer) or str(answer).strip().lower() in ("通过", "approve", "approved", "pass", "可交付"):
         return True
     try:
         data = object_reply(answer)

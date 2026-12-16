@@ -24,6 +24,11 @@ CLI_TIMEOUT_SECONDS = 600
 CLI_QUIET_SECONDS = 90
 
 
+def interrupted_reply(value):
+    """The desktop CLI may mark an unfinished AskUserQuestion as success."""
+    return isinstance(value, str) and value.strip().casefold() == "interrupted by user"
+
+
 class CodeBuddyRecoveryRequired(AgentError):
     """The call stopped without a result; keep candidates and wait for deliberate retry."""
 
@@ -289,7 +294,9 @@ class CodeBuddy:
                 args = [str(desktop), str(entry)]
                 executable = str(desktop)
             args.extend(["--cli", "--"])
-            args.extend(["-p", "--agent-mode", mode])
+            # Print mode has no user at a terminal. The workbench relays
+            # product questions through its own interruptible conversation.
+            args.extend(["-p", "--agent-mode", mode, "--disallowedTools", "AskUserQuestion"])
         else:
             args.extend(["-p", "--verbose"])
             model, effort = _preview.get() or self.selection
@@ -429,6 +436,10 @@ class CodeBuddy:
             raise CodeBuddyRecoveryRequired(self.model + " 调用超过时限，已停止本次调用。请核对记录后从当前节点重试。")
         if code or not final or final.get("is_error"):
             raise AgentError(self._failure_message(code, final))
+        if interrupted_reply(final.get("result")):
+            raise CodeBuddyRecoveryRequired(
+                "CodeBuddy 返回中断标记，本次没有可用结果。需要用户决定的问题请交给主理人对话。"
+            )
         return str(final.get("result", "")), final.get("session_id")
 
     @staticmethod

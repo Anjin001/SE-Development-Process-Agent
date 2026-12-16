@@ -273,6 +273,41 @@ class RealFlow(unittest.TestCase):
             )
         )
 
+    def test_boundary_uses_only_an_explicit_conclusion(self):
+        from se_agent.outcome.execution import accepted
+        from se_agent.outcome.questions import boundary_reply
+
+        for text in ("OK", "已经比对各组草稿。\n\nOK", "无实质分歧。\n**OK**"):
+            self.assertFalse(boundary_reply(text))
+            self.assertTrue(accepted(text))
+        self.assertEqual(boundary_reply("维护后如何恢复？")["question"], "维护后如何恢复？")
+        self.assertEqual(boundary_reply('{"question":"需审批吗？"}\nOK')["question"], "需审批吗？")
+        for text in ("", "OK\n还有一个问题", "仍有未决的产品取舍", '{"ok":false}\nOK'):
+            self.assertFalse(accepted(text))
+            with self.assertRaises(ValueError):
+                boundary_reply(text)
+
+    def test_resume_excludes_only_interrupted_drafts_and_preserves_user_answers(self):
+        from se_agent.outcome.questions import resume_drafts
+
+        job = self.pipeline.start("用户预约设备并查看结果", dict(engine="outcome", discussion_mode="classic"))
+        key = job["id"]
+        first = self.wait(key, "gate")
+        self.pipeline.chat(key, "占用时段", "answer_boundary", confirmation=first["confirmation"])
+        self.wait(key, "gate")
+        with self.pipeline.db.tx():
+            row = self.pipeline._read(key)
+            row.update(stage="race", status="running")
+            row["drafts"]["A"]["summary"] = "Interrupted by user"
+            row["drafts"]["B"]["summary"] = "用户选择占用时段。日志出现过 Interrupted by user。"
+            self.pipeline._save(row)
+            restored = resume_drafts(self.pipeline, row)
+            self.assertEqual(list(restored["drafts"]), ["B"])
+            self.assertEqual(restored["boundary_answers"][0]["answer"], "占用时段")
+            self.assertEqual(restored["boundary_rounds"][-1]["A"]["summary"], "Interrupted by user")
+            self.assertEqual(restored, resume_drafts(self.pipeline, restored))
+            self.pipeline._update(key, status="paused")
+
     def test_boundary_revises_only_affected_group(self):
         from se_agent.contracts import InvalidState
 

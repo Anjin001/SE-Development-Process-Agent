@@ -1110,6 +1110,9 @@ class StewardPipeline:
             event(f"已确定 {len(groups)} 条讨论路线")
             forward("race", groups=groups)
         elif stage == "race":
+            if row.get("execution_policy") == "outcome-v1":
+                from .outcome.questions import resume_drafts
+                row = resume_drafts(self, row)
             drafts = self._race(row, inputs, agent)
             if drafts is None:
                 return

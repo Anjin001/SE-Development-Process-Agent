@@ -1,6 +1,5 @@
 """Prepare → archive → compare-and-set ref → receipt. Each step can be replayed."""
 
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -10,7 +9,7 @@ from tempfile import TemporaryDirectory
 from ..contracts import InvalidState
 from .branches import git, names
 from .evidence import delivery_proof
-from .protocol import digest, dump, project_path, redact
+from .protocol import digest, dump, file_sha256, project_path, redact
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS release_receipts(
@@ -22,18 +21,13 @@ CREATE TABLE IF NOT EXISTS release_intent(
 """
 
 
-def _hash(path):
-    with path.open("rb") as fp:
-        return hashlib.file_digest(fp, "sha256").hexdigest()
-
-
 def verify(folder, hashes):
     folder = Path(folder)
     if not folder.is_dir() or folder.is_symlink() or folder.resolve() != folder:
         raise InvalidState("归档位置异常。请检查发布目录。")
     for name, sha in hashes.items():
         f = folder / name
-        if not f.is_file() or f.is_symlink() or f.resolve().parent != folder or _hash(f) != sha:
+        if not f.is_file() or f.is_symlink() or f.resolve().parent != folder or file_sha256(f) != sha:
             raise InvalidState("归档文件缺失或内容变化，已阻止复用：" + name, failure_code="ARCHIVE_MISMATCH")
 
 
@@ -78,7 +72,7 @@ def _evidence_files(store, proof, parent):
             if (
                 source.resolve() != source
                 or not source.is_relative_to(workspace.parent)
-                or _hash(source) != item["sha256"]
+                or file_sha256(source) != item["sha256"]
             ):
                 raise InvalidState("实测后的产物有变化，请重新验证：" + name)
             short = re.sub("[^A-Za-z0-9._-]", "_", Path(name).name)[-110:]
@@ -183,7 +177,7 @@ def publish(service, project, settings, *, rebuild=False):
             for name, source in products.items():
                 copyfile(source, staging / name)
             git(repo, "archive", "--format=zip", "-o", str(staging / "source.zip"), tip)
-            hashes = {f.name: _hash(f) for f in staging.iterdir()}
+            hashes = {f.name: file_sha256(f) for f in staging.iterdir()}
             receipt = dict(
                 project_id=pid,
                 run_id=rid,

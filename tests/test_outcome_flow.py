@@ -325,6 +325,58 @@ class RealFlow(unittest.TestCase):
         self.assertEqual("booked", service.release_file(pid, fixed["release_id"], name).read_text())
         self.assertEqual(2, len(service.releases(pid)))
 
+    def test_queued_instruction_does_not_cause_unbounded_context_retries(self):
+        from se_agent.agent_client import AgentError
+
+        ready, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        seen = []
+
+        def interrupted(tid, root, payload):
+            if tid == "T1":
+                ready.set()
+                release.wait(30)
+            if tid == "T3":
+                seen.append(payload)
+                partial = root / "partial"
+                if len(seen) == 1:
+                    partial.write_text("kept")
+                else:
+                    self.assertEqual("kept", partial.read_text())
+                # A regression must fail quickly rather than spending the test run's whole budget.
+                if len(seen) > 2:
+                    raise AgentError("insufficient_quota")
+                raise AgentError("context_length exceeded")
+
+        self.cli.fail = interrupted
+        self.cli.diagnosis = lambda _: {"blocked": "上下文再次中断，需要确认执行器可用。"}
+        key = self.begin()
+        self.wait_entered(key, ready)
+        job = self.pipeline.public(key)
+        rid = job["run_id"]
+        try:
+            self.store.board.operate(
+                job["project_id"],
+                rid,
+                "T3",
+                dict(intent="note", request_id="follow", owner="tester", text="检查真实接口"),
+            )
+        finally:
+            release.set()
+        failed = self.wait(key, "failed")
+        self.assertEqual(2, len(seen))
+        self.assertEqual("context", failed["failure"]["category"])
+        self.assertTrue(all(p["instructions"] == ["检查真实接口"] for p in seen))
+        self.assertEqual("context", seen[-1]["recent"][-1]["resumed_after"])
+        self.assertIn("partial", seen[-1]["recent"][-1]["restored"])
+        self.assertEqual("queued", self.store.board.entries(rid, "T3")[0]["state"])
+        self.cli.fail = None
+        self.pipeline.chat(key, "恢复", "continue")
+        done = self.wait(key, "completed")
+        self.assertEqual(rid, done["run_id"])
+        self.assertEqual("verified", self.store.board.entries(rid, "T3")[0]["state"])
+        self.assertEqual("kept", (self.cli.roots["T3"] / "partial").read_text())
+
     def test_exhaustion_does_not_spend_again(self):
         from se_agent.agent_client import AgentError
 
@@ -799,8 +851,17 @@ class RealFlow(unittest.TestCase):
         self.assertEqual(
             1, len([r for r in events if r["kind"] == "check" and r["body"]["status"] == "failed"])
         )
-        self.assertTrue(any(r["kind"] == "test_change" for r in events))
+        revision = next(r["body"] for r in events if r["kind"] == "test_change")
+        self.assertEqual(["flow.py"], revision["files"])
+        self.assertEqual(["python", "flow.py"], revision["previous"][0]["argv"])
         self.assertEqual(2, len(self.store.snapshot(job["run_id"])["tasks"]["T3"]["attempts"]))
+        self.assertEqual(1, self.cli.events.count(("T3", "merge")))
+        rerun = {
+            r["body"]["command"][-1]
+            for r in events
+            if r["kind"] == "check" and r["body"]["status"] == "passed"
+        }
+        self.assertEqual({"flow.py", "check-page", "check-service"}, rerun)
 
     def test_explicit_spare_is_scoped_and_probed(self):
         from se_agent.agent_client import AgentError

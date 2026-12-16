@@ -1,9 +1,46 @@
 """Proof belongs to the exact candidate and direct input set that produced it."""
 
 import json
+from pathlib import PurePosixPath
 
 from ..contracts import InvalidState
-from .protocol import digest
+from .protocol import digest, file_sha256, project_path
+
+
+def test_inputs(root, spec):
+    """Bind directly executed test files to their content, irrespective of names or frameworks."""
+    if spec.get("kind") != "test":
+        return {}
+    sources = {}
+    folder = spec.get("cwd") or "."
+    for arg in spec.get("argv", []):
+        if not arg or arg.startswith("-") or len(arg) > 1024:
+            continue
+        try:
+            name = (PurePosixPath(folder) / arg.replace("\\", "/")).as_posix()
+            file = project_path(root, name)
+            if file.is_file():
+                sources[name] = file_sha256(file)
+        except (ValueError, OSError):
+            # Positional arguments can be literal data. The runner independently
+            # validates paths and the project command before any execution.
+            continue
+    return sources
+
+
+def changed_inputs(root, known):
+    changed = []
+    for name, previous in known.items():
+        file = project_path(root, name)
+        if not file.is_file() or file_sha256(file) != previous:
+            changed.append(name)
+    return changed
+
+
+def rationale(value):
+    if isinstance(value, dict):
+        value = value.get("reason") or value.get("explanation") or value.get("依据")
+    return value.strip() if isinstance(value, str) else ""
 
 
 def verified_kinds(records, sha):

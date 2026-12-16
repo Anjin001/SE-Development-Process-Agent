@@ -6,7 +6,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
 from .branches import Branch, git
-from .evidence import missing_proof
+from .evidence import changed_inputs, missing_proof, rationale, test_inputs
 from .protocol import (
     Blocked,
     category,
@@ -36,6 +36,7 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 REVIEW = """你独立审查本次提交。请读取当前副本的真实代码及所附实测结果，按当前阶段核对用户行为。
 不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
 核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
+若修改过断言或验证路径，对照修改依据、历史失败和替代验证。依据不足或降低原始要求时，指出具体问题。
 通过请回复 OK 或 {"ok":true}，否则指出可复现的具体问题和修复建议。不要修改文件。"""
 
 
@@ -81,6 +82,23 @@ def _unique(items):
     return list({digest(item): item for item in items}.values())
 
 
+def handoff(previous):
+    """Keep the full trace on disk. A fresh session only needs the last actionable evidence."""
+    restored = previous.get("last_results") or []
+    if previous.get("category") != "context":
+        return restored
+    return [
+        {
+            "spec": c.get("spec"),
+            "commit": c.get("commit_sha"),
+            "status": c.get("status"),
+            "detail": str(c.get("detail") or "")[-1200:],
+        }
+        for c in restored
+        if c.get("status") != "passed"
+    ]
+
+
 class Attempt:
     def __init__(self, worker, req, session, progress):
         self.cli = worker.native_cli
@@ -100,6 +118,7 @@ class Attempt:
         self.stamp = digest(req["spec_ref"], req["base_commit"], self.inputs)
         self.branch = Branch(worker.repo_root, req)
         self.attempt_checks = []
+        self.test_inputs = {}
         self.history = []
         self.role = self.task["role"]
 
@@ -125,6 +144,8 @@ class Attempt:
     def ask(self, guide, details, *, write=True, folder=None, label="implement"):
         self.guard()
         messages = self.board.pending(self.run, self.tid) if write else []
+        if write and messages:
+            self.record(observed_requests=[m["request_id"] for m in messages])
         for m in messages:
             if m["payload"].get("role"):
                 self.role = str(m["payload"]["role"])
@@ -204,6 +225,8 @@ class Attempt:
                 checks = self.board.store.validation_checks(
                     self.run, item["task_id"], {item["output_id"]: item["version"]}
                 )
+                for check in checks:
+                    self.test_inputs.update(check.get("test_inputs") or {})
                 specs.extend(
                     c["spec"]
                     for c in checks
@@ -219,6 +242,8 @@ class Attempt:
                         if node["phase"] != "verification":
                             continue
                         passed = old["tasks"][node["id"]]["attempts"][-1].get("validation_checks") or []
+                        for check in passed:
+                            self.test_inputs.update(check.get("test_inputs") or {})
                         previous = [
                             c["spec"]
                             for c in passed
@@ -234,13 +259,23 @@ class Attempt:
         old = self.board.previous(self.run, self.tid, self.stamp, self.aid)
         self.progress("准备独立分支并纳入上游提交")
         branch = self.branch
-        self.record(workspace=str(branch.path), ref=branch.ref, inputs=self.inputs, base=branch.base)
+        carry = {
+            k: old[k]
+            for k in ("required", "test_inputs", "test_revisions", "last_results", "summary", "strategy")
+            if old and k in old
+        }
+        self.record(
+            workspace=str(branch.path),
+            ref=branch.ref,
+            inputs=self.inputs,
+            base=branch.base,
+            observed_requests=[m["request_id"] for m in self.board.pending(self.run, self.tid)],
+            **carry,
+        )
         self.previous, self.restored = old, []
         branch.init()
         branch.resume_checkout(old)
         branch.merge(self.resolve)
-        self.record(checkout=branch.checkout, merging=None)
-        self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
         if old:
             restored = self.restored if old.get("merging") else branch.restore(old)
             self.log("restore", dict(source=old["attempt"], paths=restored))
@@ -250,9 +285,13 @@ class Attempt:
                     diagnosis=old.get("failure"),
                     restored=restored,
                     strategy=old.get("strategy"),
-                    checks=old.get("last_results"),
+                    checks=handoff(old),
+                    resumed_after=old.get("category"),
                 )
             )
+        # A failed fetch or restore must not shadow the last recoverable workspace.
+        self.record(checkout=branch.checkout, merging=None)
+        self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
         self.guard()
 
     def check(self, tree, sha, specs):
@@ -262,14 +301,18 @@ class Attempt:
             folder = self.branch.home / "evidence" / uuid4().hex
             started = time.monotonic()
             try:
+                tracked = test_inputs(tree, spec)
                 item = run_check(tree, spec, folder, self.progress)
+                if tracked:
+                    item["test_inputs"] = tracked
+                    self.test_inputs.update(tracked)
             finally:
                 self.board.charge(self.run, started)
             item.update(commit_sha=sha, tool="workbench", folder=folder.name, inputs=self.inputs)
             self.log("check", item)
             self.attempt_checks.append(item)
             checks.append(item)
-            self.record(last_results=checks)
+            self.record(last_results=checks, test_inputs=self.test_inputs)
             if item["status"] != "passed":
                 break
         return checks
@@ -292,11 +335,20 @@ class Attempt:
         self.prepare()
         branch = self.branch
         inherited = self.inherited()
-        required = list(inherited)
-        last_failed = []
+        previous = self.previous or {}
+        self.test_inputs.update(previous.get("test_inputs") or {})
+        required = _unique([*inherited, *previous.get("required", [])])
+        last_failed = [
+            c["spec"] for c in previous.get("last_results", []) if c.get("spec") and c["status"] != "passed"
+        ]
+        revisions = list(previous.get("test_revisions", []))
         while True:
             self.guard()
             board = self.board.shared(self.run)
+            if previous.get("category") == "context":
+                dependencies = set(self.task["depends_on"])
+                board["results"] = [r for r in board["results"] if r["task"] in dependencies]
+                board["tasks"] = [t for t in board["tasks"] if t["id"] in dependencies or t["id"] == self.tid]
             context = dict(
                 blackboard=board,
                 inputs=self.inputs,
@@ -326,14 +378,29 @@ class Attempt:
             sha, paths = branch.save(self.tid + " " + self.task["title"][:120])
             self.record(candidate=sha, paths=paths)
             self.log("change", dict(summary=summary, files=paths, commit=sha))
-            if response.get("test_change"):
-                self.log(
-                    "test_change",
-                    dict(reason=response["test_change"], previous=last_failed, replacement=specs),
+            changed = changed_inputs(branch.path, self.test_inputs)
+            reason = rationale(response.get("test_change"))
+            replacing = any(s["kind"] in ("test", "entry", "browser") for s in specs)
+            if (changed or response.get("test_change")) and not (reason and replacing):
+                self.fail(
+                    "验证文件有变动，请用 test_change 解释修改依据并提供等效实测，不得降低原始要求。涉及 "
+                    + "、".join(changed),
+                    sha=sha,
+                    strategy=strategy,
                 )
-                # A superseded assertion requires a replacement and independent review.
-                if last_failed and any(s["kind"] in ("test", "entry", "browser") for s in specs):
-                    required = [s for s in required if s not in last_failed]
+                continue
+            if reason:
+                revision = dict(
+                    reason=reason, files=changed, previous=last_failed, replacement=specs, commit=sha
+                )
+                self.log("test_change", revision)
+                revisions.append(revision)
+                # Re-run every other inherited check. Replacing one assertion
+                # cannot remove unrelated coverage.
+                required = [s for s in required if s not in last_failed]
+                for name in changed:
+                    self.test_inputs.pop(name, None)
+                self.record(test_inputs=self.test_inputs, test_revisions=revisions)
             all_checks = _unique([*specs, *required])
             all_checks.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             key = digest(
@@ -346,12 +413,13 @@ class Attempt:
             )
             if self.board.repeated(self.run, self.tid, key, stable_problem(strategy)):
                 raise Blocked("stalled", "相同代码和输入已执行过这些检查，请改用新策略或补充诊断。")
+            required = _unique([*required, *[s for s in specs if s["kind"] != "inspect"]])
+            self.record(required=required)
             with inspection_snapshot(branch.path, sha) as tree:
                 if tree is None:
                     raise ValueError("无法检出待验证提交")
                 records = self.check(tree, sha, all_checks)
             last_failed = [c["spec"] for c in records if c["status"] != "passed"]
-            required = _unique([*required, *[s for s in specs if s["kind"] != "inspect"]])
             problem = missing_proof(self.task, self.policy, records, sha)
             if problem:
                 detail = next((c["detail"] for c in records if c["status"] != "passed"), "")
@@ -369,7 +437,8 @@ class Attempt:
                         paths=paths,
                         checks=records,
                         summary=summary,
-                        changed_tests=response.get("test_change"),
+                        changed_tests=revisions[-1]["reason"] if revisions else None,
+                        test_revisions=revisions,
                         previous=self.history[-1:],
                         inputs=self.inputs,
                         commit=sha,

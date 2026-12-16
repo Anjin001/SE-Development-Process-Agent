@@ -18,6 +18,15 @@ def digest(*values):
     return hashlib.sha256(dump(values).encode()).hexdigest()
 
 
+def file_sha256(path):
+    """Stream project files, including on Python 3.10."""
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def redact(text):
     """Keep command results readable without exporting credentials into the journal."""
     if isinstance(text, dict):
@@ -109,6 +118,8 @@ def stable_problem(text):
     )
     value = re.sub(r"(?i)\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?|s)\b", "<time>", value)
     value = re.sub(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?Z?", "<stamp>", value)
+    value = re.sub(r"(?i)se-agent-inspect-[\w-]+(?=[\\/])", "se-agent-inspect-#", value)
+    value = re.sub(r"(?i)\.se_agent_worktrees[\\/][0-9a-f]{12}(?=[\\/])", ".se_agent_worktrees/#", value)
     value = re.sub(r"(?<=line )\d+|(?<=127\.0\.0\.1:)\d+", "#", value)
     return " ".join(value.split())
 

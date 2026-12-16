@@ -4,7 +4,6 @@ Native execution is for trusted projects, with argument arrays and a clean envir
 An isolated Git checkout is not an OS sandbox for untrusted programs.
 """
 
-import hashlib
 import os
 import re
 import shutil
@@ -18,7 +17,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .protocol import Blocked, project_path, redact
+from .protocol import Blocked, file_sha256, project_path, redact
 
 
 def clean_env(root):
@@ -377,12 +376,11 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
     result.update(detail=output[-6000:] or "命令正常退出，无控制台输出", finished=time.time())
     for file in folder.rglob("*"):
         if file.is_file():
-            with file.open("rb") as stream:
-                result["files"].append(
-                    dict(
-                        name=file.relative_to(folder).as_posix(),
-                        size=file.stat().st_size,
-                        sha256=hashlib.file_digest(stream, "sha256").hexdigest(),
-                    )
+            result["files"].append(
+                dict(
+                    name=file.relative_to(folder).as_posix(),
+                    size=file.stat().st_size,
+                    sha256=file_sha256(file),
                 )
+            )
     return result

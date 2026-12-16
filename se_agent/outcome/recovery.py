@@ -221,7 +221,12 @@ def advance(pipeline, row, cli, run, plan):
             "suspended",
         ):
             raise Blocked(kind, error.get("message", kind))
-        if board.pending(rid, tid) or code in ("NEW_INSTRUCTION", "CONTRACT_UPDATED"):
+        # A queued instruction survives transport failure. Seeing that same
+        # instruction again is not a new reason to spend another attempt.
+        checkpoint = board.get(attempt_id) or {}
+        observed = set(checkpoint.get("observed_requests", []))
+        fresh = any(r["request_id"] not in observed for r in board.pending(rid, tid))
+        if fresh or code in ("NEW_INSTRUCTION", "CONTRACT_UPDATED"):
             store.retry(rid, tid, note="读取刚收到的要求并重新实测")
             continue
         if kind in ("network", "context") or code == "WORKER_TIMEOUT":
@@ -232,7 +237,7 @@ def advance(pipeline, row, cli, run, plan):
                 if pipeline._current_status(key) == "running":
                     store.retry(rid, tid, note="检查中断前的改动，在新会话恢复")
                 continue
-        cached = (board.get(attempt_id) or {}).get("blocked_reason")
+        cached = checkpoint.get("blocked_reason")
         if cached:
             if any(t["state"] in ("ready", "running") for t in jobs):
                 continue

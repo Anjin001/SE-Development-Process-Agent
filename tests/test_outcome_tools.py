@@ -65,6 +65,10 @@ class ToolChecks(unittest.TestCase):
             run_check(self.src, ["python", "../a.py"], self.root / "bad")
         self.assertNotIn("abcd", redact("Authorization: Bearer abcd"))
         self.assertEqual(stable_problem("duration_ms: 4.03"), stable_problem("duration_ms: 7.2"))
+        self.assertEqual(
+            stable_problem(r"tmp\se-agent-inspect-abc\source\check: x!=y"),
+            stable_problem(r"tmp\se-agent-inspect-9z7\source\check: x!=y"),
+        )
         self.assertNotEqual(
             stable_problem("AssertionError: 1 != 2"), stable_problem("AssertionError: 3 != 4")
         )
@@ -86,6 +90,32 @@ class ToolChecks(unittest.TestCase):
         self.assertIn("未更新", check["detail"])
         with self.assertRaises(Blocked):
             run_check(self.src, dict(cwd="../", argv=["python", "test.py"]), self.root / "bad")
+
+    def test_historical_base_is_not_replaced_by_current_tip(self):
+        from se_agent.outcome.branches import Branch, git
+
+        git(self.src, "init", "-q")
+        data = self.src / "example"
+        data.write_text("selected")
+        git(self.src, "add", "example")
+        git(self.src, "commit", "-qm", "first version")
+        selected = git(self.src, "rev-parse", "HEAD")
+        data.write_text("newer")
+        git(self.src, "commit", "-qam", "unrelated edit")
+        branch = Branch(
+            self.src,
+            dict(
+                base_commit=selected,
+                run_id="RUN-01",
+                task={"id": "T1"},
+                attempt_id="T1.1",
+                inputs=[],
+            ),
+        )
+        branch.init()
+        self.assertEqual(selected, branch.head())
+        self.assertEqual("selected", (branch.path / "example").read_text())
+        self.assertEqual("newer", data.read_text())
 
     def test_parallel_allocation_checks_real_parent(self):
         from concurrent.futures import ThreadPoolExecutor

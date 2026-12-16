@@ -1,6 +1,5 @@
 """Private Git object stores per attempt. Only import a validated, immutable ref."""
 
-import hashlib
 import os
 import re
 import shutil
@@ -8,7 +7,7 @@ import subprocess
 from pathlib import Path
 from uuid import uuid4
 
-from .protocol import Blocked, cached, project_path
+from .protocol import Blocked, cached, file_sha256, project_path
 
 
 def git(root, *args, check=True, raw=False):
@@ -104,7 +103,26 @@ class Branch:
 
     def init(self):
         git(self.path, "init", "-q")
-        git(self.path, "fetch", "--no-tags", "-q", str(self.repo), self.base, *self.commits)
+        # Older releases and a previously merged checkout may be ancestors,
+        # not advertised tips. Fetch their containing local refs and use only
+        # the immutable IDs captured for this attempt.
+        refs = set()
+        for commit in [self.base, *self.commits]:
+            if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+                raise Blocked("isolation", "无效的上游提交编号")
+            choices = git(
+                self.repo,
+                "for-each-ref",
+                "--contains",
+                commit,
+                "--format=%(refname)",
+                "refs/heads",
+                "refs/tags",
+            ).splitlines()
+            if not choices:
+                raise Blocked("isolation", "上游提交已不在项目分支或版本中，请检查历史版本。")
+            refs.add(choices[0])
+        git(self.path, "fetch", "--no-tags", "-q", str(self.repo), *sorted(refs))
         for commit in [self.base, *self.commits]:
             validate_tree(self.path, commit)
         git(self.path, "checkout", "-q", "-b", self.ref, self.base)
@@ -131,7 +149,9 @@ class Branch:
         if not old or previous["checkout"] == self.base:
             return
         commit = previous["checkout"]
-        git(self.path, "fetch", "--no-tags", "-q", str(old), commit)
+        git(self.path, "fetch", "--no-tags", "-q", str(old), "HEAD")
+        if git(self.path, "merge-base", "--is-ancestor", commit, "FETCH_HEAD", check=False).returncode:
+            raise Blocked("isolation", "上次工作副本已经脱离保存的合并基线。")
         validate_tree(self.path, commit)
         if git(self.path, "merge-base", "--is-ancestor", self.base, commit, check=False).returncode:
             raise Blocked("isolation", "上次工作副本没有继承本轮基线。")
@@ -142,8 +162,7 @@ class Branch:
             file = checked_file(self.path, name)
             if not file.exists():
                 return None
-            with file.open("rb") as stream:
-                return hashlib.file_digest(stream, "sha256").hexdigest()
+            return file_sha256(file)
 
         return dict(
             incoming=git(self.path, "rev-parse", "MERGE_HEAD"), files={p: fingerprint(p) for p in paths}

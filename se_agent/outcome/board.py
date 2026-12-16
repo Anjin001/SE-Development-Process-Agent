@@ -172,6 +172,7 @@ class Board:
             row = self.db.execute(
                 "SELECT b.attempt,b.data FROM outcome_attempts b JOIN attempts a ON a.id=b.attempt "
                 "WHERE b.run=? AND b.task=? AND b.attempt<>? AND b.stamp=? AND a.state<>'running' "
+                "AND json_extract(b.data, '$.checkout') IS NOT NULL "
                 "ORDER BY a.number DESC LIMIT 1",
                 (run, task, attempt, stamp),
             ).fetchone()

@@ -1,6 +1,5 @@
 """Application operations shared by chat, the graph and its node editor."""
 
-import hashlib
 import json
 import os
 import re
@@ -13,7 +12,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..contracts import InvalidReference, InvalidState, NotFound
 from .branches import changed, git
-from .protocol import POLICY, digest, dump, project_path, redact
+from .protocol import POLICY, digest, dump, file_sha256, project_path, redact
 from .runner import run_check
 
 
@@ -143,8 +142,7 @@ def locate(pipeline, project, run, task, attempt=None):
 def file_hash(file):
     if not file.is_file():
         return ""
-    with file.open("rb") as inp:
-        return hashlib.file_digest(inp, "sha256").hexdigest()
+    return file_sha256(file)
 
 
 def _edit(folder, body):

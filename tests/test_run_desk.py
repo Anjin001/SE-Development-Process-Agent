@@ -1,0 +1,186 @@
+"""Run the actual web UI against temporary SQLite/Git. No provider connection."""
+
+import os
+import threading
+import unittest
+from zipfile import ZipFile
+
+try:
+    from . import test_outcome_flow as flow
+except ImportError:
+    import test_outcome_flow as flow
+
+
+@unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright and a local browser")
+class RunDesk(unittest.TestCase):
+    def setUp(self):
+        from playwright.sync_api import sync_playwright
+
+        self.fixture = flow.RealFlow()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.team = self.fixture.cli
+        self.team.api_key, self.team.base_url = None, ""
+        self.pipeline = self.fixture.pipeline
+        self.fixture.http()
+        self.url = f"http://127.0.0.1:{self.fixture.server.server_port}"
+        runtime = sync_playwright().start()
+        self.addCleanup(runtime.stop)
+        browser = runtime.chromium.launch(
+            channel=os.environ.get("SE_AGENT_BROWSER", "msedge"), headless=True, chromium_sandbox=True
+        )
+        self.addCleanup(browser.close)
+        self.errors = []
+        self.browser = browser
+        self.page = self.window()
+
+    def window(self):
+        page = self.browser.new_page(viewport={"width": 1360, "height": 852}, locale="zh-CN")
+        page.set_default_timeout(9000)
+        page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(self.url + "/") else r.abort())
+        return page
+
+    def visit(self, key, extra=""):
+        self.page.goto(self.url + "/?discussion=" + key + extra, wait_until="domcontentloaded")
+
+    def button(self, name, scope=None):
+        return (scope or self.page).get_by_role("button", name=name, exact=True)
+
+    def test_follow_up_from_boundary_without_starting_development(self):
+        job = self.pipeline.start(
+            "仪器预约，管理员审批后生效", dict(engine="outcome", discussion_mode="classic", gates=["spec"])
+        )
+        current = self.fixture.wait(job["id"], "gate")
+        self.assertEqual(current["gate"], "boundary")
+        p = self.page
+        self.visit(job["id"])
+        prompt = p.locator(".ow-question")
+        prompt.wait_for()
+        self.assertIn("占用", prompt.inner_text())
+        self.assertEqual(p.get_by_text(current["boundary"]["question"], exact=True).count(), 1)
+        p.locator(".wb-home .sw-compose-row textarea").fill("必须占用，拒绝后释放")
+        self.button("发送给主理人").click()
+        p.locator(".ow-plan-preview").wait_for(timeout=30000)
+        self.assertEqual("必须占用，拒绝后释放", self.team.latest[0]["answer"])
+        current = self.pipeline.public(job["id"])
+        self.assertEqual(current["gate"], "spec")
+        self.assertFalse(current["run_id"])
+        self.button("阅读全文").click()
+        self.assertIn(current["summary"]["markdown"].strip(), p.locator("dialog.ow-modal pre").text_content())
+        self.button("关闭", p.locator("dialog.ow-modal")).click()
+        self.assertFalse(self.errors)
+
+    def test_inspect_files_evidence_and_history_on_small_and_large_screens(self):
+        key = self.fixture.begin()
+        job = self.fixture.wait(key, "completed")
+        self.visit(key)
+        p = self.page
+        self.button("查看编排", p.locator(".ow-jump")).click()
+        p.locator('.ow-task[data-task="T3"]').click()
+        p.locator(".ow-panel-head h3").filter(has_text="合并分支").wait_for()
+        self.assertIn("T2", p.locator(".ow-panel .ow-chips").first.inner_text())
+        self.button("进入对话", p.locator(".ow-panel")).click()
+        prompt = p.locator(".ow-bubble.prompt").first
+        prompt.locator("summary").first.click()
+        self.assertIn("冲突", prompt.locator("pre").first.inner_text())
+        self.assertIn(prompt.locator("pre").first.text_content(), self.team.calls)
+        self.assertIn("panel=chat", p.url)
+        p.reload(wait_until="domcontentloaded")
+        p.locator(".ow-bubble.prompt").first.wait_for()
+        self.button("实测", p.locator(".ow-panel-tabs")).click()
+        p.locator(".ow-record").first.wait_for()
+        self.assertIn("route mismatch", p.locator(".ow-panel").inner_text())
+        self.button("文件", p.locator(".ow-panel-tabs")).click()
+        p.locator(".ow-file").filter(has_text="page.py").first.click()
+        p.locator(".ow-modal .ow-fold summary").first.click()
+        self.assertIn("/reserve", p.locator(".ow-modal .ow-fold pre").inner_text())
+        self.assertIn("/booking", p.locator(".ow-modal .ow-fold pre").inner_text())
+        self.button("关闭", p.locator(".ow-modal")).click()
+        self.button("执行记录", p.locator(".ow-tabs")).click()
+        p.get_by_label("搜索执行记录").fill("route mismatch")
+        self.assertGreaterEqual(p.locator(".ow-event").count(), 1)
+        self.button("交付版本", p.locator(".ow-tabs")).click()
+        with p.expect_download() as saved:
+            p.locator('.ow-download[download="source.zip"]').click()
+        with ZipFile(saved.value.path()) as archive:
+            self.assertIn(b"/booking", archive.read("page.py"))
+        self.assertIn(job["delivery"]["release_id"], p.locator(".ow-version-detail").inner_text())
+        p.set_viewport_size({"width": 390, "height": 844})
+        self.button("编排画布", p.locator(".ow-tabs")).click()
+        p.locator('.ow-task[data-task="T4"]').click()
+        self.button("实测", p.locator(".ow-panel-tabs")).click()
+        p.locator(".ow-record .ow-file").filter(has_text="sample.txt").first.click()
+        self.assertEqual("booked", p.locator("dialog.ow-modal pre").first.inner_text())
+        self.button("关闭", p.locator(".ow-modal")).click()
+        self.button("返回画布", p.locator(".ow-panel")).first.click()
+        self.assertTrue(p.locator(".ow-graph").is_visible())
+        self.assertTrue(p.locator(".ow-panel").is_hidden())
+        self.assertEqual(p.evaluate("document.documentElement.scrollWidth"), 390)
+        self.assertFalse(self.errors)
+
+    def test_manual_interruption_edit_terminal_and_return_in_same_run(self):
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def block(tid, root, payload):
+            if tid == "T3" and payload["action"] == "implement":
+                (root / "partial.py").write_text("name='first'\n")
+                entered.set()
+                release.wait(48)
+
+        self.team.fail = block
+        original = self.team.run
+
+        def describe(prompt, workdir=None, **kw):
+            if "这是用户向当前节点的只读提问" in prompt:
+                return "当前文件内容是 " + (workdir / "partial.py").read_text()
+            return original(prompt, workdir=workdir, **kw)
+
+        self.team.run = describe
+        key = self.fixture.begin()
+        self.fixture.wait_entered(key, entered)
+        rid = self.pipeline.public(key)["run_id"]
+        self.visit(key, "&ow=graph&node=T3")
+        p = self.page
+        panel = p.locator(".ow-panel")
+        try:
+            self.button("接管节点", panel).click()
+            p.locator(".ow-alert").filter(has_text="停稳").wait_for()
+        finally:
+            release.set()
+        self.fixture.wait_held(rid, "T3")
+        self.button("交还并复验", panel).wait_for(timeout=14000)
+        other = self.window()
+        other.goto(p.url, wait_until="domcontentloaded")
+        self.button("移交到本窗口", other.locator(".ow-panel")).wait_for()
+        self.assertFalse(self.button("交还并复验", other.locator(".ow-panel")).count())
+        other.close()
+        self.button("文件", panel.locator(".ow-panel-tabs")).click()
+        panel.locator(".ow-file").filter(has_text="partial.py").first.click()
+        modal = p.locator("dialog.ow-modal")
+        self.button("编辑", modal).click()
+        modal.get_by_label("文件内容").fill("name='manual'\n")
+        self.button("保存改动", modal).click()
+        modal.wait_for(state="detached")
+        self.assertEqual("name='manual'\n", (self.team.roots["T3"] / "partial.py").read_text())
+        self.button("终端", panel).click()
+        modal.get_by_label("项目命令").fill('python -c "import partial; print(partial.name)"')
+        self.button("执行", modal).click()
+        modal.get_by_text("查看实际输出").click()
+        self.assertEqual("manual", modal.locator(".ow-fold pre").first.inner_text())
+        self.button("关闭", modal).click()
+        self.button("进入对话", panel).click()
+        panel.get_by_label("消息用途").select_option("question")
+        panel.get_by_label("给当前 Agent 发消息").fill("请读取 partial.py")
+        self.button("发送提问", panel).click()
+        panel.locator(".ow-bubble").filter(has_text="当前文件内容是 name='manual'").first.wait_for()
+        self.button("交还并复验", panel).click()
+        modal.get_by_label("交接说明").fill("保留我在 partial.py 的修改并复测")
+        self.button("交还并复验", modal).click()
+        modal.wait_for(state="detached")
+        job = self.fixture.wait(key, "completed")
+        self.assertEqual(rid, job["run_id"])
+        self.assertEqual("name='manual'\n", (self.team.roots["T4"] / "partial.py").read_text())
+        self.assertEqual([], self.errors)

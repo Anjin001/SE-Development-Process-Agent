@@ -367,14 +367,15 @@
         const checks = attempt?.validation_checks || [];
         if (attempt?.model && !context.simulated) content.append(pair('执行模型', attempt.model));
         if (checks.length) {
-          const names = {unit_tests:'单元测试', web_health:'网页启动', cli_help:'命令行启动', syntax:'语法',
+          const names = {entry:'真实入口',browser:'浏览器操作',setup:'配置依赖',inspect:'环境检查',test:'功能测试',unit_tests:'单元测试', web_health:'网页启动', cli_help:'命令行启动', syntax:'语法',
             json:'数据格式', python_compile:'Python 编译', python_upstream:'上游接口', source_validation:'源码', reportlab_api:'PDF 接口'};
           const statuses = {passed:'通过', failed:'未通过', blocked:'受阻', not_run:'未运行'};
           const proof = node('div', null, 'wb-proof');
           for (const check of checks.slice(0,4)) {
-            const row = pair(names[check.kind] || '验证', statuses[check.status] || check.status);
+            const command=Array.isArray(check.command)?check.command.join(' '):'';
+            const row = pair((names[check.kind] || '验证')+(command?' · '+command:''), statuses[check.status] || check.status);
             row.dataset.check = check.status;
-            if (check.path) row.title = check.path;
+            row.title=command || check.path || '';
             proof.append(row);
           }
           if (checks.length > 4) proof.append(node('p','另有 ' + (checks.length-4) + ' 项，请在任务详情中查看。','wb-soft'));

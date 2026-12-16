@@ -18,6 +18,8 @@ WORKBENCH_SKIN = {
     "/workbench-shell.js": "text/javascript",
     "/workbench-content.css": "text/css",
     "/workbench-content.js": "text/javascript",
+    "/run-desk.css": "text/css",
+    "/run-desk.js": "text/javascript",
 }
 PAGES = {"/": "se-development-process-agent-ui.html", "/legacy-preview": "workbench.html",
          "/intake": "intake-race.html", "/review": "review-synthesis.html",

@@ -37,8 +37,10 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   const linkedDiscussion=query.get('discussion');
   let picked=linkedDiscussion || '', jobFingerprint='', canReplan=false;
   const defaultGates = ['spec','plan'];
+  const initialGates=()=>['codex','codebuddy'].includes(executionBackend?.())?['spec']:[...defaultGates];
+  let gatesCustomized=false,runDesk=null;
   const emptyLocations = {directory:'',delivery_directory:'',repository_intent:null};
-  const cfg = {gates:[...defaultGates],group_count:0,parallel:0,race_parallel:3,prompts:[],mode:'auto',guidance:'',...emptyLocations};
+  const cfg = {engine:'auto',max_calls:160,max_seconds:14400,gates:initialGates(),group_count:0,parallel:0,race_parallel:3,prompts:[],mode:'auto',guidance:'',...emptyLocations};
   const buttons=el('div',null,'sw-project-actions');
   function remember(id){
     picked=id;
@@ -82,7 +84,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     switchDraft('');
     conversationEpoch++;
     actionFeedback('');
-    selection++;selected=null;cfg.gates=[...defaultGates];Object.assign(cfg,emptyLocations);
+    selection++;selected=null;gatesCustomized=false;cfg.gates=initialGates();Object.assign(cfg,emptyLocations,{engine:'auto',max_calls:160,max_seconds:14400});
     remember('');messageContent('');refreshFailed=false;
     switchView(home ? 'home' : 'board');render();
   }
@@ -736,6 +738,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   const {bar:gateBar, inputs:gateInputs}=views.gates({
     title:'在哪些步骤暂停确认', options:Object.entries(gateLabels), selected:cfg.gates,
     change(key, checked) {
+      gatesCustomized=true;
       cfg.gates = checked ? [...new Set([...cfg.gates, key])] : cfg.gates.filter(item => item !== key);
       if (selected) updateGates(); else render();
     },
@@ -783,7 +786,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       action('从需求重新出案',()=>restart()),action('打开任务分解',()=>open('task-planner'))));
   advanced.append(settings);
   const handsOff=action('只确认方案，之后自动交付',()=>{
-    cfg.gates=['spec'];
+    gatesCustomized=true;cfg.gates=['spec'];
     if(selected) updateGates(); else render();
   });
   advanced.append(handsOff,gateBar);
@@ -894,6 +897,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     return scopedReleaseRecords(job).find(item=>item.run_id===job.run_id) || null;
   }
   function showScopedDelivery() {
+    if(selected?.execution_policy==='outcome-v1' && selected.run_id && runDesk)return openRun('versions');
     if (!scopedReleaseRecords(selected).length) return;
     const receipt=currentDeliveryFor(selected);
     switchView('rooms','releases',!receipt);
@@ -916,12 +920,13 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     getEvidence:runEvidence,
     showNodeActivity:()=>openNodeActivity(),
     showSettings:() => {
+      if(runDesk)return runDesk.settings(advanced);
       switchView('board');
       advanced.open = true;
       showPane('activity',true);
       advanced.querySelector('summary')?.focus();
     },
-    showLogs:() => { switchView('board'); showPane('activity',true); },
+    showLogs:() => { if(selected?.run_id && runDesk)return openRun('activity'); switchView('board'); showPane('activity',true); },
     showBoard:event => {
       switchView('board');
       if (event?.detail !== 0 || viewMode !== 'board') return;
@@ -933,7 +938,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     },
     showPlan:() => open('task-planner'),
     openReview:openDocument || (() => open('review-synthesis')),
-    openTask:id => { if(selected?.project_id) openProject(selected.project_id,id); },
+    openTask:id => { if(selected?.run_id && runDesk)return openRun('graph',id); if(selected?.project_id) openProject(selected.project_id,id); },
     openDelivery:showScopedDelivery,
     openLocations:() => openLocations(selected?.project_id || null),
     openModels:() => open('model-router'),
@@ -948,6 +953,8 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   if (home) modeNav.append(homeButton);
   let viewMode = home ? 'home' : 'board';
   function switchView(mode, channel, reveal=false) {
+    if(mode==='run' && (!runDesk || !selected?.run_id))mode='home';
+    if(viewMode==='run' && mode!=='run')runDesk?.close();
     viewMode = mode;
     if (!rooms) return;
     const chat = mode==='rooms';
@@ -977,7 +984,14 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   roomButton.onclick = ()=>switchView('rooms');
   boardButton.onclick = ()=>switchView('board');
   productButton.onclick = ()=>switchView('product');
-  modeNav.append(boardButton,productButton,roomButton);
+  const runButton=el('button','运行工作台','ow-launch');
+  runButton.type='button';runButton.hidden=true;runButton.onclick=()=>openRun();
+  modeNav.append(runButton,boardButton,productButton,roomButton);
+  function openRun(tab='graph',task=null,run=null){
+    if(!runDesk || !selected?.run_id)return;
+    if(viewMode!=='run')switchView('run');
+    runDesk.show(selected,{tab,task,run});
+  }
   if (rooms) projectBar.append(modeNav);
   const planStatusButton=action('查看本轮核对状态',openPlanStatus);
   planStatusButton.hidden=true;
@@ -1076,6 +1090,21 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   if (home) root.append(home.root);
   if (rooms) root.append(rooms.root);
   root.append(productGraph);
+  if (home && window.createRunDesk) {
+    runDesk=window.createRunDesk({root,home:home.root,input,send,compose,notify,
+      goHome:()=>switchView('home'),openRun,openNodeActivity,openLocations,openModelSettings,executionBackend,
+      budget:()=>({job:selected,limits:selected?.resource_usage||cfg}),
+      changeBudget:async(id,request)=>{
+        if((selected?.id||null)!==id)throw Error('已切换到其他对话。请返回原对话再修改预算。');
+        if(!id){Object.assign(cfg,request);return;}
+        const updated=await post('/workspace/steward/'+id+'/budget',request);
+        if(selected?.id===id){selected=updated;Object.assign(cfg,updated.settings);render();}
+      },
+      toPlan:()=>open('task-planner'),toReview:openDocument,
+      legacyThread:openTaskThread,
+      iterate:async job=>{switchView('home');await select(job.id);await loadHistory();},
+      control:cmd=>send(cmd==='pause'?'暂停':'继续',cmd)});
+  }
   let shownProductGraph;
   function renderProductGraph(job) {
     const signature=JSON.stringify([job?.id,job?.project_id,job?.run_id,job?.summary?.mode,job?.runs,job?.releases,job?.execution?.nodes]);
@@ -1227,6 +1256,10 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   async function send(raw,command=null,takeover=false,settings=null,explicitClarificationConfirm=false){
     const state=clarificationState(selected);
     const userComposer=!command && !takeover;
+    if(selected?.gate==='boundary'){
+      if(command==='continue' || command==='retry'){focusSteward();return;}
+      if(userComposer)command='answer_boundary';
+    }
     if(!raw.trim())return;
     if(userComposer && selected?.id && staleApprovalDrafts.get(selected.id)===raw){
       return messageContent('这段确认是为旧版本写的，未提交。核对当前版本后，请点确认按钮，或重新输入确认。');
@@ -1678,6 +1711,9 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   }
   function render(){
     const s=selected;
+    if(!s && !gatesCustomized)cfg.gates=initialGates();
+    if(viewMode==='run' && (!s?.run_id || runDesk?.jobId()!==s.id))switchView('home');
+    runButton.hidden=!(runDesk && s?.run_id && s?.project_id);
     syncHistorySelection(s);
     const planScope=planStatusScope(s);
     planStatusButton.hidden=!planScope;
@@ -1793,6 +1829,8 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       clarificationCount?'文字草案 · 还有 '+clarificationCount+' 项待确认':'只核对文字草案 · 不开工') :
       clarificationCount ? '开工前澄清 · 还有 '+clarificationCount+' 项待确认' :
       s?.clarification?.ready ? (clarification?.preGroups?'前置澄清 · 等你确认进入讨论':'澄清已答完 · 待确认方案') :
+      s?.execution_policy==='outcome-v1' && s.gate==='spec' ? '请确认产品方案 · v'+s.confirmation?.version :
+      s?.gate==='boundary' ? '小组有一项产品问题需要你决定' :
       s?.waiting_for_verification ? '等待人工验收 · '+s.waiting_for_verification :
       s?.waiting_for_dispatch ? '等待手动派发' :
       pendingRealPlan ? '本版工作流待确认 · 尚未开工' :
@@ -1801,7 +1839,8 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       currentRelease ? '已交付 · 可查看交付包' :
       currentBindingUnavailable(s) ? '交付记录版本未核对 · 暂不提供下载' :
       finishedWithoutArchive(s) ? '流程已完成 · 未生成交付包' :
-      s ? (statuses[s.status] || s.status) + ' · ' + (s.activity || phases[index]?.[1]) :
+      s ? (statuses[s.status] || s.status) + ' · ' +
+        (/LangGraph|AutoGen/.test(s.activity||'') ? (phases[index]?.[1]||'正在衔接上一步') : s.activity || phases[index]?.[1]) :
       busy ? '正在交接给主理人' : '等待你的需求';
     let duration='';
     if(s?.status==='running'){
@@ -1829,6 +1868,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       : s?.gate==='discussion' ? '在版本图中打开当前版本，查看待议事项或补充建议。'
       : clarification?'请在对话中逐项作答并核对。':question?'在主理人对话中回复你的选择，主理人会修订方案。':
         pendingRealPlan?'等待确认工作流 v'+gateRef.version+'。本版仍是计划，不是交付物。':
+        s?.gate==='boundary'?'在对话中回答这条反问。答复会交回相关小组，产品方案仍需单独确认。':
         pendingMockPlan?'先核对模拟计划 v'+gateRef.version+'。确认后只运行离线模拟，不生成真实交付物。':s?.status==='gate'?'等待确认'+gateLabels[s.gate]+
         (s.confirmation?' v'+s.confirmation.version:'')+'。可以确认，或在对话里说要改哪里。':duration);
     const htmlNotice = htmlPlanWarning(s);
@@ -1926,14 +1966,15 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       } else if(!clarification && ['failed','paused','gate'].includes(s?.status)){
         const isRetry=s.status==='failed';
         const label=isRetry?'从当前步骤重试':s.status==='paused'?'继续运行':s.gate==='spec'?'确认方案':s.gate==='plan'?'确认工作流':'继续';
-        if(waitingForModel) controls.append(action('配置模型 API',openModelSettings,true));
+        if(s.gate==='boundary')controls.append(action('回答反问',focusSteward,true));
+        else if(waitingForModel) controls.append(action('配置模型 API',openModelSettings,true));
         else if(locationBlocked && !repository) controls.append(action('选择本项目位置',()=>openLocations(s.project_id),true));
         else if(question) controls.append(action('回复主理人',focusSteward,true));
         else if(s.gate==='discussion' && s.discussion) controls.append(action('处理待议事项',()=>{
           switchView('board');discussion?.inspect('agenda');
         },true));
         else if(isRetry && s.stage==='develop' && s.run_id && rooms) {
-          controls.append(action('处理失败任务',()=>switchView('rooms','returns',true),true));
+          controls.append(action('处理失败任务',()=>s.execution_policy==='outcome-v1'?openRun():switchView('rooms','returns',true),true));
           if (s.failure?.failure_code!=='TASK_RECOVERY_EXHAUSTED') {
             controls.append(action(label,()=>send(label,'retry')));
           }
@@ -2009,7 +2050,12 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     type.title = cfg.mode==='mock' ? (offlineOnly ? '未配置讨论模型，不会生成真实源码。' :
       '仅模拟代码执行；需求讨论、评审及编排仍可能调用配置的模型。') :
       '真实开发需先配置模型、代码仓库和交付目录。';
-    const presentedMessages = displayMessages(s);
+    const rawMessages=displayMessages(s);
+    const lastQuestion=s?.gate==='boundary'&&s.boundary?.question;
+    // The live question is pinned by the composer while answering. Keep the full
+    // exchange in history and in the transcript after the answer.
+    const presentedMessages=lastQuestion && rawMessages?.at(-1)?.role!=='user' &&
+      rawMessages?.at(-1)?.text?.startsWith(lastQuestion) ? rawMessages.slice(0,-1) : rawMessages;
     const messagesKey=JSON.stringify([s?.id,presentedMessages,s ? null : [modeLabel,gateSummary]]);
     if(messagesKey!==displayedMessages){
       displayedMessages=messagesKey;
@@ -2118,8 +2164,14 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     discussion?.render(s && s.discussion ? s : null);
     rooms?.render(visibleJob && presentedMessages !== visibleJob.messages ?
       {...visibleJob,messages:presentedMessages} : visibleJob);
+    runDesk?.update(s,{visible,busy:busy||savingGates,mode:viewMode,simulated,modelReady,history,select,startNew});
+    if(s?.gate==='boundary')input.placeholder='回答小组反问，或说明你希望怎样处理…';
     handsOff.disabled=busy || savingGates;
-    gateInputs.forEach(({key,input})=>{input.checked=cfg.gates.includes(key); input.disabled=busy || savingGates;});
+    gateInputs.forEach(({key,input})=>{
+      const required=key==='spec' && (s?s.execution_policy==='outcome-v1':initialGates().length===1 && cfg.mode!=='mock');
+      input.checked=required || cfg.gates.includes(key);input.disabled=required || busy || savingGates;
+      input.title=required?'新一轮产品方案需要你确认。':'';
+    });
   }
   let initialized=false;
   const timer=setInterval(async()=>{
@@ -2145,7 +2197,8 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
         });
       }
     },
-    hide(){visible=false;},
+    hide(){visible=false;runDesk?.suspend();},
+    openRun(tab,task){open("steward");openRun(tab,task);},
     current(){return selected;},
     mockExeDeliveryBlocked,
     needsModelForRealPlan,
@@ -2169,7 +2222,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     submitDiscussion,
     offlineRevisionIsUnapplied(job){return job===selected && offlineRevisionNeedsManualReview(job);},
     pendingQuestion(){return pendingQuestion(selected);},
-    answer(){if(clarificationState(selected))return focusClarification();focusSteward();input.placeholder='告诉主理人你选哪种处理方式，以及要保留的行为';messageContent(pendingQuestion(selected));},
+    answer(){if(selected?.gate==='boundary'){switchView('home');return focusSteward();}if(clarificationState(selected))return focusClarification();focusSteward();input.placeholder='告诉主理人你选哪种处理方式，以及要保留的行为';messageContent(pendingQuestion(selected));},
     control(command){
       if(!selected)return messageContent('请先选择项目对话。');
       if(command==='retry' && offlineRevisionNeedsManualReview(selected)){notify(offlineRevisionHelp);return;}

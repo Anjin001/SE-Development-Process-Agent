@@ -225,6 +225,16 @@ window.createWorkspaceLink = function (hooks) {
       if(taskId) inspect(taskId);
     },
   });
+  // The original canvas remains available for older runs. A native run has its own
+  // live graph and a single node controller shared with the steward conversation.
+  q('#wb-nav [data-module="workbench"]')?.addEventListener('click',event=>{
+    const job=steward?.current();
+    if (!job?.run_id || job.execution_policy!=='outcome-v1' || !steward.openRun ||
+        (state.project && job.project_id!==state.project.id) || state.viewedPlan) return;
+    event.preventDefault();event.stopImmediatePropagation();
+    if(state.dirty || isDirty())return toast('请先保存正在编辑的内容。');
+    steward.openRun();
+  },true);
   const split = value => value.split(/[,，、\s]+/).filter(Boolean);
   const text = (value, cls = 'text-xs text-slate-600 leading-relaxed') => el('p', value, cls);
   const card = title => {
@@ -3026,6 +3036,7 @@ window.createWorkspaceLink = function (hooks) {
   }
 
   function jobCommand(job){
+    if(job?.gate==='boundary') return 'answer';
     if(steward?.needsModelForRealPlan?.(job))return 'configure-model';
     if(steward?.mockExeDeliveryBlocked?.(job))return null;
     if(missingDecisions(job))return 'decide';

@@ -44,17 +44,25 @@
         info.textContent=data.access;
         ops.push(['permissions','复查当前执行器读写权限']);
       }
-      if(tool.supported) ops.push(['probe','测试连接'],['select','设为默认']);
+      if(tool.supported) ops.push(['probe','测试连接']);
+      if(tool.supported && tool.key===data.active) ops.push(['project_probe','项目能力自检']);
+      if(tool.supported) ops.push(['select','设为默认']);
       for(const [action,label] of ops){
         const btn=document.createElement('button');
         btn.textContent=label;
         if(action==='select') btn.className='primary';
         btn.onclick=async()=>{
+          if(action==='project_probe' && !confirm('使用当前执行器在临时项目实测读写、命令和浏览器，可能消耗少量模型额度。继续吗？'))return;
           info.textContent='正在'+label+'…';
           row.querySelectorAll('button,input').forEach(b=>b.disabled=true);
           try {
             const result=await call({key:tool.key,path:input.value.trim(),action});
-            if(action==='permissions') info.textContent=result.status;
+            if(action==='project_probe'){
+              const cap=result.capabilities;
+              const report=['读取','写入','终端','浏览器'].map((name,i)=>name+' '+(cap[['read','write','terminal','browser'][i]]?'通过':'未通过'));
+              info.textContent=report.join('　·　')+'。命令和浏览器由工作台代执行。'+(cap.error||cap.browser_error||'');
+            }
+            else if(action==='permissions') info.textContent=result.status;
             else if(action==='probe') info.textContent='已收到有效回复';
             else {
               const updated=result.tools.find(t=>t.key===tool.key);

@@ -142,11 +142,23 @@ function summary(t){
       <p>${n.checks?`最近一次　${n.passed} / ${n.checks} 项通过`:'尚无实测结果'}</p></div>
     ${block('原始任务定义',d.spec,'rawTask')}</aside></div>`;
 }
+function browserFacts(r){
+  const x=r.body.browser;
+  if(!x)return '';
+  const actual=x.protocol==='file'?'本地文件打开':x.protocol==='http'?'本机服务访问':'未打开页面';
+  const image=x.screenshot&&r.body.files?.find(f=>f.name===x.screenshot);
+  return `<div class="browserfacts">
+    <div class="between"><span class="row">${i('monitor',16)} <b>${actual}</b></span>
+    ${image?b('nodeFile','monitor','看实测截图','small',`data-seq="${r.seq}" data-attempt="${e(r.attempt)}" data-path="${e(image.name)}"`):''}</div>
+    <small>${x.protocol?e(x.protocol)+'://  ':''}${e(x.entry)}　·　完成 ${num(x.steps_done)} / ${num(x.steps_total)} 步　·　拦截 ${num(x.blocked_requests)} 次请求　·　页面错误 ${num(x.page_errors?.length||0)} 条</small>
+    ${x.blocked_origins?.length?`<p>拦截来源　${e(x.blocked_origins.join('、'))}</p>`:''}
+    ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
+}
 function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard">
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(r.attempt)} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
-    <pre>${e(cmd)}</pre><p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
+    ${browserFacts(r)}${cmd?`<pre>${e(cmd)}</pre>`:''}<p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
     ${c.detail?`<pre class="output">${e(c.detail)}</pre>`:''}
     ${(c.files||[]).map(f=>fileButton(f.name,r.seq,r.attempt,f.size)).join('')}
     ${block('查看实测记录原文',c,'check'+r.seq)}</article>`;

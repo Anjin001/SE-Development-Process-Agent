@@ -156,7 +156,7 @@ def _free_port():
         return sock.getsockname()[1]
 
 
-def _browse(spec, url, folder, progress, file_root=None):
+def _browse(spec, url, folder, progress, trace, file_root=None):
     from playwright.sync_api import sync_playwright
 
     steps = spec.get("steps")
@@ -166,10 +166,34 @@ def _browse(spec, url, folder, progress, file_root=None):
         raise ValueError("浏览器场景需要能核对的可见结果或下载")
     files, messages = [], []
     origin = urlsplit(url)
+    trace.update(
+        requested_protocol=origin.scheme,
+        entry=spec.get("file") or origin.path,
+        blocked_requests=0,
+        blocked_origins=[],
+        steps_done=0,
+        steps_total=len(steps),
+        page_errors=[],
+    )
+
+    def denied(target):
+        trace["blocked_requests"] += 1
+        dest = target.scheme + "://" + (target.hostname or "")
+        if dest not in trace["blocked_origins"] and len(trace["blocked_origins"]) < 12:
+            trace["blocked_origins"].append(dest)
+
+    def socket_route(ws):
+        target = urlsplit(ws.url)
+        if origin.scheme in ("http", "https") and target.netloc == origin.netloc:
+            ws.connect_to_server()
+        else:
+            denied(target)
+            ws.close()
 
     def allowed(route):
         target = urlsplit(route.request.url)
         if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
+            denied(target)
             return route.abort()
         if file_root is not None:
             try:
@@ -177,6 +201,7 @@ def _browse(spec, url, folder, progress, file_root=None):
                 relative = path.relative_to(file_root).as_posix()
                 project_path(file_root, relative, allow_cache=True)
             except (Blocked, OSError, ValueError):
+                denied(target)
                 return route.abort()
         return route.continue_()
 
@@ -185,11 +210,24 @@ def _browse(spec, url, folder, progress, file_root=None):
             channel=os.getenv("SE_AGENT_BROWSER", "msedge" if os.name == "nt" else None), headless=True
         )
         try:
+            trace["engine"] = browser.version
             context = browser.new_context(accept_downloads=True, service_workers="block")
             context.route("**/*", allowed)
+            if hasattr(context, "route_web_socket"):
+                context.route_web_socket("**/*", socket_route)
             page = context.new_page()
+
+            def report_error(error):
+                if len(trace["page_errors"]) < 10:
+                    trace["page_errors"].append(redact(str(error))[:400])
+
+            page.on("pageerror", report_error)
             page.set_default_timeout(8000)
-            page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            response = page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            trace["protocol"] = urlsplit(page.url).scheme
+            trace["http_status"] = (
+                response.status if response and origin.scheme in ("http", "https") else None
+            )
             for step in steps:
                 action = step.get("action")
                 selector = step.get("selector", "")
@@ -232,23 +270,33 @@ def _browse(spec, url, folder, progress, file_root=None):
                     files.append(name)
                 else:
                     raise ValueError("未知浏览器操作 " + str(action))
-                messages.append(str(action) + " " + selector + " " + value)
+                trace["steps_done"] += 1
+                messages.append(
+                    str(action) + " " + selector + " " + ("[已填写]" if action == "fill" else value)
+                )
+            if spec.get("expect_no_external") and trace["blocked_requests"]:
+                raise ValueError("浏览器观察到外部或越界请求 " + str(trace["blocked_requests"]) + " 次")
             return "\n".join(messages), files
         finally:
             try:
                 if "page" in locals() and not page.is_closed():
-                    page.screenshot(path=str(folder / "screen.png"), full_page=True, timeout=5000)
+                    trace["final_protocol"] = urlsplit(page.url).scheme
+                    name = (
+                        "screen.png" if "screen.png" not in files else "browser-" + uuid4().hex[:10] + ".png"
+                    )
+                    page.screenshot(path=str(folder / name), full_page=True, timeout=5000)
+                    trace["screenshot"] = name
             finally:
                 browser.close()
 
 
-def browser_check(root, spec, env, folder, output, progress):
+def browser_check(root, spec, env, folder, output, progress, trace):
     argv = spec.get("argv")
     if spec.get("file"):
         entry = project_path(root, spec["file"])
         if argv or not entry.is_file():
             raise ValueError("离线浏览器检查需要项目内已有文件，不能同时启动服务。")
-        return _browse(spec, entry.as_uri(), folder, progress, file_root=root)
+        return _browse(spec, entry.as_uri(), folder, progress, trace, file_root=root)
     if not argv:
         # A static site also gets an isolated loopback origin.
         argv = ["python", "-m", "http.server", "{port}", "--bind", "127.0.0.1"]
@@ -269,7 +317,7 @@ def browser_check(root, spec, env, folder, output, progress):
                 time.sleep(0.12)
         else:
             raise TimeoutError("本次服务启动超时")
-        result = _browse(spec, f"http://127.0.0.1:{port}" + path, folder, progress)
+        result = _browse(spec, f"http://127.0.0.1:{port}" + path, folder, progress, trace)
         if proc.poll() is not None:
             raise ValueError("本次服务提前退出")
         return result
@@ -320,7 +368,8 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
     try:
         with log.open("wb") as output:
             if kind == "browser":
-                detail, names = browser_check(cwd, spec, env, folder, output, progress)
+                result["browser"] = {}
+                detail, names = browser_check(cwd, spec, env, folder, output, progress, result["browser"])
                 result.update(exit_code=0, downloads=names)
             else:
                 with process(cwd, argv, env, output) as proc:
@@ -345,6 +394,12 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
         if spec.get("expect") and str(spec["expect"]) not in log.read_text("utf-8", errors="replace"):
             raise ValueError("输出未包含预期内容 " + str(spec["expect"]))
         for name in outputs:
+            if kind == "browser" and name in result.get("downloads", []):
+                # Playwright saved the observed download directly in evidence.
+                # An extra source-tree copy would turn generated data into source.
+                if not project_path(folder, name).is_file():
+                    raise ValueError("浏览器下载文件未保存 " + name)
+                continue
             source = project_path(root, name)
             if not source.is_file() or not source.stat().st_size:
                 raise ValueError("未生成预期文件 " + name)

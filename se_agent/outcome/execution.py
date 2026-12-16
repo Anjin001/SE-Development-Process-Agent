@@ -38,6 +38,8 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
 "selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口通过 PORT 或 {port} 传入。
 静态站省略 argv。双击本地网页的场景用 file 指定相对路径，省略 argv 和 path。
+需要核对无外部请求可设置 expect_no_external 为 true。浏览器实际打开的协议、拦截记录和截图由工作台留存，
+不要用测试脚本写死协议、网络状态或成功标记来代替实际打开与操作。下载会直接进入检查附件，无需重复声明 produces。
 可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as，按键用 press 和 value。
 回归会继承上游测试。修改过测试、命令或交付声明时，请在 test_change 里直接写明修改依据与等效验证。
 例如检查误把已有源码当做新生成产物，只需解释并更正产生文件的声明，沿用原命令与断言重新验证。不得降低用户要求。
@@ -89,7 +91,16 @@ def normalize_checks(answer):
             raise ValueError("命令请按 argv 数组提供")
         spec = {
             k: check[k]
-            for k in ("steps", "expect", "path", "file", "produces", "cwd", "timeout_seconds")
+            for k in (
+                "steps",
+                "expect",
+                "path",
+                "file",
+                "produces",
+                "cwd",
+                "timeout_seconds",
+                "expect_no_external",
+            )
             if k in check
         }
         spec.update(kind=check.get("kind", "test"), argv=check.get("argv") or check.get("command") or [])

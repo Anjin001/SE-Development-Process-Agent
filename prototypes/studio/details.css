@@ -171,3 +171,7 @@
 .liveevents small {white-space:nowrap}
 #live {font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .now>div {min-width:0;flex:1}
+
+.browserfacts {margin:12px 0;background:#f3f7ff;border-radius:10px;padding:12px 14px;overflow-wrap:anywhere}
+.browserfacts small{color:#415d82;display:block;line-height:1.8;margin-top:6px}
+.browserfacts p {color:#9c5919;font-size:13px}

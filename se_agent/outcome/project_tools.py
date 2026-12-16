@@ -75,6 +75,10 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "steps": _STEPS,
+                "expect_no_external": {
+                    "type": "boolean",
+                    "description": "Fail if the browser attempts an external request.",
+                },
                 "cwd": _CWD,
                 "argv": _ARGS,
                 "path": {"type": "string", "description": "Loopback URL path starting with /."},
@@ -149,7 +153,7 @@ def call(root, parent, deadline, params):
         spec["timeout_seconds"] = min(float(spec.get("timeout_seconds", 120)), left, 3600)
     out = parent / uuid4().hex
     result = run_check(root, spec, out)
-    reply = {k: result[k] for k in ("status", "exit_code", "detail", "downloads") if k in result}
+    reply = {k: result[k] for k in ("status", "exit_code", "detail", "downloads", "browser") if k in result}
     proof = {"name": name, "spec": result["spec"], **reply}
     out.with_suffix(".result").write_text(json.dumps(proof), encoding="utf8")
     return {

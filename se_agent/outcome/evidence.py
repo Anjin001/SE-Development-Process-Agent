@@ -137,6 +137,7 @@ def delivery_proof(store, run, plan, tip):
                             command=c["command"],
                             exit_code=c["exit_code"],
                             files=c.get("files"),
+                            **({"browser": c["browser"]} if c.get("browser") else {}),
                         )
                         for c in checks
                     ],

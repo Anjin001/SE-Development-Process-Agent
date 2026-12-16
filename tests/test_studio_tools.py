@@ -88,6 +88,11 @@ class ProjectTools(unittest.TestCase):
         }
         r = self.ask("project_browser", **spec)
         self.assertFalse(r["isError"], r)
+        observed = json.loads(r["content"][0]["text"])["browser"]
+        self.assertEqual(observed["protocol"], "file")
+        self.assertEqual(observed["steps_done"], 2)
+        self.assertEqual(observed["blocked_requests"], 0)
+        self.assertEqual(observed["screenshot"], "screen.png")
         check = normalize_checks({"checks": [{"kind": "browser", **spec}]})[0]
         self.assertEqual(check["file"], "index.html")
         self.assertTrue(any(self.folder.glob("*/screen.png")))
@@ -128,3 +133,41 @@ class ProjectTools(unittest.TestCase):
             ),
         )
         self.assertIn("未获授权", completion({"is_error": True, "content": denied}))
+
+    @unittest.skipUnless(os.environ.get("SE_AGENT_CLI_UI_TEST") == "1", "需要本地浏览器")
+    def test_download_is_saved_once_and_external_requests_are_observed(self):
+        from se_agent.outcome.runner import run_check
+
+        page = self.project / "index.html"
+        page.write_text('<a download="report.csv" href="data:text/csv,hi">Get</a>', encoding="utf8")
+        target = self.folder / "evidence"
+        check = run_check(
+            self.project,
+            {
+                "kind": "browser",
+                "steps": [{"action": "download", "selector": "a"}],
+                "produces": ["report.csv"],
+            },
+            target,
+        )
+        self.assertEqual(check["status"], "passed", check)
+        self.assertEqual(check["browser"]["protocol"], "http")
+        self.assertEqual((target / "report.csv").read_text(), "hi")
+        self.assertFalse((self.project / "report.csv").exists())
+        page.write_text(
+            "<p>waiting</p><img src=\"http://127.0.0.1:1/example\" onerror=\"document.querySelector('p').textContent='unavailable'\">",
+            encoding="utf8",
+        )
+        check = run_check(
+            self.project,
+            {
+                "kind": "browser",
+                "file": "index.html",
+                "expect_no_external": True,
+                "steps": [{"action": "contains", "selector": "p", "value": "unavailable"}],
+            },
+            self.folder / "network",
+        )
+        self.assertEqual(check["status"], "failed", check)
+        self.assertEqual(check["browser"]["blocked_requests"], 1, check)
+        self.assertEqual(check["browser"]["protocol"], "file")

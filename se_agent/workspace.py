@@ -370,6 +370,8 @@ class Dispatch:
         self.progress = Progress()
         self.busy = set()
         self.active_batches = {}
+        self.project_runtimes = {}
+        self.spares = {}
         self.lock = threading.Lock()
         self.stop = threading.Event()
         # A previous workbench process may have died while holding a long lease.
@@ -429,7 +431,8 @@ class Dispatch:
                     if repo or cap is not None:
                         worker = Worker(mode="auto" if repo else worker.mode, repo_root=repo or worker.repo_root,
                                         worktree_root=worker.worktree_root, router=router,
-                                        provider=worker.provider, executor=worker.executor, native_cli=worker.native_cli)
+                                        provider=worker.provider, executor=worker.executor,
+                                        native_cli=self.project_runtimes.get(run_id,worker.native_cli))
             if not handed:
                 self._finish_batch(run_id)
                 return False

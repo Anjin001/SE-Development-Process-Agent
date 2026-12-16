@@ -64,6 +64,8 @@ class Team:
         if "独立可行性审查" in prompt:
             return "OK"
         if "当前节点受阻" in prompt:
+            if getattr(self, "diagnosis", None):
+                return self.diagnosis(prompt)
             return json.dumps(dict(blocked="需要检查 " + prompt[-360:]))
         payload = json.loads(prompt.splitlines()[-1])
         tid, action = payload["task"]["id"], payload["action"]
@@ -290,6 +292,28 @@ class RealFlow(unittest.TestCase):
 
         return request
 
+    def wait_entered(self, key, signal):
+        deadline = time.monotonic() + 60
+        while not signal.wait(0.05):
+            job = self.pipeline.public(key)
+            if job["status"] != "running" or time.monotonic() > deadline:
+                snapshot = self.store.snapshot(job["run_id"]) if job["run_id"] else {}
+                self.fail(
+                    str(
+                        (
+                            job["status"],
+                            job["activity"],
+                            job["error"],
+                            self.cli.events,
+                            [
+                                a.get("error")
+                                for t in snapshot.get("tasks", {}).values()
+                                for a in t["attempts"]
+                            ],
+                        )
+                    )[:2400]
+                )
+
     def wait_held(self, rid, tid):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -314,7 +338,7 @@ class RealFlow(unittest.TestCase):
 
         self.cli.fail = block
         key = self.begin()
-        self.assertTrue(entered.wait(35))
+        self.wait_entered(key, entered)
         job = self.pipeline.public(key)
         pid, rid = job["project_id"], job["run_id"]
         address = dict(project=pid, run=rid)
@@ -539,7 +563,7 @@ class RealFlow(unittest.TestCase):
 
         self.cli.fail = failure
         key = self.begin()
-        self.assertTrue(entered.wait(40))
+        self.wait_entered(key, entered)
         dbfile = self.home / "restart.sqlite3"
         try:
             job = self.pipeline.public(key)
@@ -586,3 +610,73 @@ class RealFlow(unittest.TestCase):
         self.assertEqual("paused", self.pipeline.public(job["id"])["status"])
         self.assertFalse(self.cli.calls)
         self.assertFalse(self.pipeline.threads)
+
+    def test_new_strategy_breaks_identical_failure_loop(self):
+        def stale(tid, root, context):
+            if tid != "T3":
+                return
+            if context["role"] != "steward":
+                (root / "flow.py").write_text("assert False, 'unresolved input'\n")
+                return dict(checks=[["python", "flow.py"]], summary="same failure")
+            self.assertIn("分析上游两个路由", context["instructions"][0])
+            (root / "flow.py").write_text(
+                "import service,page\nassert service.routes.get(page.path)=='ok'\nprint('booked')\n"
+            )
+            (root / "page.py").write_text("path='/booking'\n")
+            return dict(
+                summary="修正真实请求和断言",
+                test_change="从失败占位断言改为核对真实路由并验证返回值",
+                checks=[["python", "flow.py"]],
+            )
+
+        self.cli.diagnosis = lambda prompt: dict(
+            strategy="分析上游两个路由，改正实际请求", target="T3", role="steward"
+        )
+        self.cli.fail = stale
+        job = self.wait(self.begin(), "completed")
+        events = self.store.board.journal(job["run_id"], "T3")
+        self.assertEqual(
+            1, len([r for r in events if r["kind"] == "check" and r["body"]["status"] == "failed"])
+        )
+        self.assertTrue(any(r["kind"] == "test_change" for r in events))
+        self.assertEqual(2, len(self.store.snapshot(job["run_id"])["tasks"]["T3"]["attempts"]))
+
+    def test_explicit_spare_is_scoped_and_probed(self):
+        from se_agent.agent_client import AgentError
+        from se_agent.contracts import InvalidReference
+        from se_agent.outcome.executors import authorize
+
+        spare = Team()
+        spare.execution_backend = "spare"
+        self.server.workspace.dispatch.runtime_factory = lambda key: spare
+        stopped = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def fail(tid, path, context):
+            if tid == "T3":
+                stopped.set()
+                release.wait(25)
+                raise AgentError("out of credits")
+
+        self.cli.fail = fail
+        key = self.begin()
+        self.wait_entered(key, stopped)
+        job = self.pipeline.public(key)
+        pid, rid = job["project_id"], job["run_id"]
+        try:
+            with self.assertRaises(InvalidReference):
+                authorize(self.pipeline, pid, rid, dict(provider="spare"))
+            self.assertFalse(spare.calls)
+            report = authorize(self.pipeline, pid, rid, dict(provider="spare", authorized=True))
+            self.assertTrue(report["environment"]["write"])
+            self.assertEqual("offline-fixture", self.store.board.info(rid)["provider"])
+        finally:
+            release.set()
+        done = self.wait(key, "completed")
+        self.assertEqual(rid, done["run_id"])
+        self.assertEqual("spare", self.store.board.info(rid)["provider"])
+        self.assertIn(("T4", "implement"), spare.events)
+        self.assertNotIn(("T4", "implement"), self.cli.events)
+        self.assertIs(self.cli, self.server.workspace.dispatch.worker.native_cli)
+        self.assertIs(self.cli, self.server.agent)

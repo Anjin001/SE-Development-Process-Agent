@@ -86,3 +86,27 @@ class ToolChecks(unittest.TestCase):
         self.assertIn("未更新", check["detail"])
         with self.assertRaises(Blocked):
             run_check(self.src, dict(cwd="../", argv=["python", "test.py"]), self.root / "bad")
+
+    def test_parallel_allocation_checks_real_parent(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from se_agent.outcome.branches import Branch
+
+        def allocate(i):
+            return Branch(
+                self.src,
+                dict(
+                    base_commit="unused",
+                    run_id="RUN-01",
+                    task={"id": "T" + str(i)},
+                    attempt_id="T" + str(i) + ".1",
+                    inputs=[],
+                ),
+            ).path
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            paths = list(pool.map(allocate, range(96)))
+        self.assertEqual(96, len(set(paths)))
+        self.assertTrue(
+            all(p.resolve() == p and p.parent.parent == self.src / ".se_agent_worktrees" for p in paths)
+        )

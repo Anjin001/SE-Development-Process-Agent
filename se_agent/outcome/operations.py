@@ -175,7 +175,9 @@ def _question(pipeline, run, task, attempt, folder, data, info, body):
     question = body.get("text")
     if not isinstance(question, str) or not question.strip():
         raise InvalidReference("请填写要问这个 Agent 的问题。")
-    agent = pipeline.agent()
+    from .executors import for_run
+
+    agent = for_run(pipeline, run)
     if getattr(agent, "execution_backend", None) != info["provider"]:
         raise InvalidState("本轮执行器不可用。")
     board = pipeline.db.board

@@ -68,10 +68,10 @@ class Board:
                 "stop_reason": row["stop_reason"],
             }
 
-    def reserve(self, run):
+    def reserve(self, run, *, probe=False):
         with self.store.tx() as db:
             info = self.info(run)
-            if info["stop_reason"]:
+            if info["stop_reason"] and not probe:
                 raise Blocked("suspended", info["stop_reason"])
             if info["calls"] >= info["max_calls"] or info["seconds"] >= info["max_seconds"]:
                 raise Blocked("budget", "本次运行的调用或执行时间预算已用完，保留候选和所有测试记录。")

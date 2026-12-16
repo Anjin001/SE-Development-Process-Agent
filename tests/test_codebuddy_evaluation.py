@@ -102,7 +102,9 @@ class CodeBuddyEvaluationWorkbenchTest(TestCase):
 
         steward = self.app.steward
         with patch.object(self.runtime, "run", side_effect=model), patch.object(steward, "_spawn"):
-            started = steward.start(None, None, self.project)
+            # Preserve the historical scorecard recovery contract. Native projects use
+            # narrative reviews, tested via the offline transport in test_outcome_flow.
+            started = steward.start(None, {'engine':'classic'}, self.project)
             job = started["id"]
             steward._background(job)
             failed = steward.public(job)

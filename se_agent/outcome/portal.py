@@ -125,6 +125,8 @@ def overview(pipeline, pid, rid, owner, after=0):
             goal=(policy or {}).get("goal"),
             events=store.events(rid, after, 150),
             environment=(policy or {}).get("environment"),
+            fallback=(policy or {}).get("fallback"),
+            fallback_ready=rid in pipeline.workspace.dispatch.spares,
             instructions=[_visible(x, owner) for x in board.entries(rid)],
             latest_journal=store.db.execute(
                 "SELECT max(seq) FROM outcome_journal WHERE run=?", (rid,)
@@ -307,6 +309,10 @@ def handle(handler):
             pid, rid, task, intent = (body.get(k) for k in ("project", "run", "task", "intent"))
             if intent in ("delete", "write", "command", "question") and task:
                 result = manual(steward, pid, rid, task, body)
+            elif intent == "fallback":
+                from .executors import authorize
+
+                result = authorize(steward, pid, rid, body)
             elif intent == "iterate":
                 from .iterations import begin
 

@@ -829,6 +829,8 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebudd
             server.steward.text_draft_orderer = order_draft
         server.pages = {path: (PROTOTYPES / filename).read_bytes() for path, filename in PAGES.items()
                         if path != "/"}
+        from .outcome.executors import factory
+        server.workspace.dispatch.runtime_factory = lambda key: factory(server.registry,db,key)
         from .outcome.recovery import resume_interrupted
         resume_interrupted(server.steward)
         server.workspace.dispatch.start()

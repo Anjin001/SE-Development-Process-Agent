@@ -87,10 +87,16 @@ class Branch:
         if any(not re.fullmatch(r"[\w.-]+", x) or x in (".", "..") for x in (self.run, self.attempt)):
             raise ValueError("无效的任务编号")
         self.ref = f"attempt/{self.run}/{self.attempt}/{suffix}"
-        self.home = self.repo / ".se_agent_worktrees" / suffix
-        if self.home.resolve() != self.home:
+        # Resolve existing directories only. On Windows a parallel mkdir between
+        # the prefix checks of non-strict resolve() can produce a false mismatch.
+        pool = self.repo / ".se_agent_worktrees"
+        pool.mkdir(exist_ok=True)
+        if pool.is_symlink() or pool.resolve(strict=True) != pool:
+            raise Blocked("isolation", "项目分支目录不能指向其他位置。")
+        self.home = pool / suffix
+        self.home.mkdir()
+        if self.home.resolve(strict=True) != self.home:
             raise Blocked("isolation", "工作区路径不安全")
-        self.home.mkdir(parents=True)
         self.path = self.home / "source"
         self.path.mkdir()
         self.checkout = None

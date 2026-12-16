@@ -48,11 +48,16 @@ def stage_failure(pipeline, row, error):
 def resume(pipeline, row, run):
     store = pipeline.db
     info = store.board.info(run["id"])
-    if info["provider"] != getattr(pipeline.agent(), "execution_backend", None):
+    from .executors import for_run
+
+    if info["provider"] != getattr(for_run(pipeline, run["id"]), "execution_backend", None):
         raise InvalidState("执行器已变化，请切回原执行器继续")
     if info["calls"] >= info["max_calls"] or info["seconds"] >= info["max_seconds"]:
         raise InvalidState("运行预算已用完。请先调整本轮预算。")
     with store.tx() as db:
+        if info.get("fallback") and category(info.get("stop_reason", "")) == "quota":
+            # Leave the old provider suspended until the switch is acknowledged.
+            return
         db.execute("UPDATE outcome_runs SET stop_reason='' WHERE run=?", (run["id"],))
         for t in run["tasks"].values():
             if t["state"] == "failed" and not store.board.hold(run["id"], t["task_id"]):
@@ -136,11 +141,19 @@ def advance(pipeline, row, cli, run, plan):
         raise InvalidState("本次运行已结束。")
     store, key, rid = pipeline.db, row["id"], run["id"]
     board = store.board
+    from .executors import for_run, switch
+
     policy = board.info(rid)
+    cli = for_run(pipeline, rid)
     if not policy or getattr(cli, "execution_backend", None) != policy["provider"]:
         raise Blocked("capability", "执行器不一致，已保留原始运行")
     if policy["stop_reason"]:
-        raise Blocked("suspended", policy["stop_reason"])
+        if switch(pipeline, run, policy):
+            return False
+        why = category(policy["stop_reason"])
+        if policy["calls"] >= policy["max_calls"] or policy["seconds"] >= policy["max_seconds"]:
+            why = "budget"
+        raise Blocked(why, policy["stop_reason"])
     if run["mode"] == "manual" or run["dispatch"] == "paused":
         return False
     jobs = list(run["tasks"].values())

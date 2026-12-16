@@ -87,6 +87,33 @@ def switch_discussion(pipeline, row):
     return True
 
 
+def restore_bound(pipeline, row, info=None):
+    """Restore only a recorded, already completed quota switch, never an unused backup."""
+    policy = row.get("switched_executor")
+    if not policy:
+        return None
+    expected = fallback_policy(policy)
+    if (
+        row.get("outcome_provider") != expected["provider"]
+        or row["settings"].get("quota_fallback") != expected
+    ):
+        raise InvalidState("本轮执行器记录和原授权不一致。")
+    rid = row.get("run_id")
+    if not rid:
+        return for_job(pipeline, row)
+    if (
+        not info
+        or info.get("job") != row["id"]
+        or info.get("switched_executor") != expected
+        or info.get("provider") != expected["provider"]
+    ):
+        raise InvalidState("没有可恢复的执行器切换记录。")
+    pool = pipeline.workspace.dispatch
+    if rid not in pool.project_runtimes:
+        pool.project_runtimes[rid] = bound_client(pool, expected)
+    return pool.project_runtimes[rid]
+
+
 def for_run(pipeline, rid):
     return pipeline.workspace.dispatch.project_runtimes.get(rid) or pipeline.agent()
 

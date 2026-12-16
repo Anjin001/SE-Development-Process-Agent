@@ -1,0 +1,200 @@
+"""Per-invocation MCP adapter for CodeBuddy CN, backed by the project runner.
+
+One stdio pipe and one host-selected working directory. There is no network listener
+or user-installed MCP registration. Interactive checks never replace release evidence.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from importlib.util import find_spec
+from pathlib import Path
+from uuid import uuid4
+
+if __name__ == "__main__":
+    # -I excludes the candidate directory and PYTHONPATH. Use the host package
+    # and, for a source installation, its separately installed browser adapter.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    if len(sys.argv) > 4 and sys.argv[4]:
+        sys.path.append(sys.argv[4])
+
+from se_agent.outcome.protocol import redact
+from se_agent.outcome.runner import run_check
+
+_config = ContextVar("se_project_mcp", default=None)
+_receipts = ContextVar("se_project_receipts", default=None)
+
+HINT = """项目命令和浏览器可在本次对话直接使用，无需反复尝试终端授权。
+调用 mcp__se_project__project_command，传 argv 数组。调用 mcp__se_project__project_browser，传 steps。
+如需查找工具，请使用 ToolSearch，再用 DeferExecuteTool 执行。目录固定在你的项目分支。
+若工具不可用，直接把需要的命令或场景交给工作台。开发完成后仍要给工作台可重放的 checks，在独立副本复验。"""
+
+_ARGS = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "Executable and individual arguments. No shell. Use project-relative paths.",
+}
+_CWD = {"type": "string", "description": "Optional existing project subdirectory."}
+_STEPS = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "description": "visible, contains, value, click, press, fill, select, check, uncheck, hidden, reload or download",
+            },
+            "selector": {"type": "string"},
+            "value": {"type": "string"},
+            "save_as": {"type": "string"},
+        },
+        "required": ["action"],
+    },
+    "description": "Playwright steps, with at least one visible, contains, value or download assertion.",
+}
+
+TOOLS = [
+    {
+        "name": "project_command",
+        "description": "Run an immediate diagnostic, test or setup command in this project. Returns actual exit code and output. Do not start servers here.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"argv": _ARGS, "cwd": _CWD, "timeout_seconds": {"type": "integer"}},
+            "required": ["argv"],
+        },
+    },
+    {
+        "name": "project_browser",
+        "description": "Interact with the current local app using a clean browser. Defaults to static loopback server. Use file for an offline entry or argv for a server with {port} or PORT.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": _STEPS,
+                "cwd": _CWD,
+                "argv": _ARGS,
+                "path": {"type": "string", "description": "Loopback URL path starting with /."},
+                "file": {"type": "string", "description": "Project-relative offline page, e.g. index.html."},
+            },
+            "required": ["steps"],
+        },
+    },
+]
+
+
+@contextmanager
+def collect_results():
+    results = []
+    token = _receipts.set(results)
+    try:
+        yield results
+    finally:
+        _receipts.reset(token)
+
+
+@contextmanager
+def session(root, folder, deadline=None):
+    root = Path(root).resolve(strict=True)
+    parent = Path(folder).resolve() / uuid4().hex
+    parent.mkdir()
+    config = parent / "tools.json"
+    browser = find_spec("playwright")
+    deps = str(Path(browser.origin).parent.parent) if browser and browser.origin else ""
+    args = ["-I", "-B", "-u", str(Path(__file__).resolve()), str(root), str(parent), str(deadline or 0), deps]
+    server = {"command": sys.executable, "args": args}
+    if os.environ.get("SE_AGENT_BROWSER"):
+        server["env"] = {"SE_AGENT_BROWSER": os.environ["SE_AGENT_BROWSER"]}
+    config.write_text(json.dumps({"mcpServers": {"se_project": server}}), encoding="utf-8")
+    token = _config.set(config)
+    try:
+        yield
+    finally:
+        _config.reset(token)
+        receipts = _receipts.get()
+        if receipts is not None:
+            for proof in parent.glob("*.result"):
+                try:
+                    receipts.append(json.loads(proof.read_text("utf8")))
+                except (ValueError, OSError):
+                    pass
+
+
+def flags():
+    config = _config.get()
+    if not config:
+        return []
+    # Only these project tools receive preauthorization in print mode.
+    args = ["--mcp-config", str(config), "--disallowedTools", "Bash", "--disallowedTools", "PowerShell"]
+    for tool in TOOLS:
+        args.extend(["--allowedTools", "mcp__se_project__" + tool["name"]])
+    return args
+
+
+def call(root, parent, deadline, params):
+    name = params["name"]
+    description = next((tool for tool in TOOLS if tool["name"] == name), None)
+    if not description:
+        raise ValueError("未知的项目工具")
+    args = params.get("arguments") or {}
+    spec = {k: args[k] for k in description["inputSchema"]["properties"] if k in args}
+    spec["kind"] = "browser" if name == "project_browser" else "inspect"
+    if deadline:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("本次执行预算不足")
+        spec["timeout_seconds"] = min(float(spec.get("timeout_seconds", 120)), left, 3600)
+    out = parent / uuid4().hex
+    result = run_check(root, spec, out)
+    reply = {k: result[k] for k in ("status", "exit_code", "detail", "downloads") if k in result}
+    proof = {"name": name, "spec": result["spec"], **reply}
+    out.with_suffix(".result").write_text(json.dumps(proof), encoding="utf8")
+    return {
+        "isError": result["status"] != "passed",
+        "content": [{"type": "text", "text": json.dumps(reply, ensure_ascii=False)}],
+    }
+
+
+def respond(request, root, parent, deadline):
+    if not isinstance(request, dict) or "id" not in request:
+        return None
+    response = {"jsonrpc": "2.0", "id": request["id"]}
+    method = request.get("method")
+    params = request.get("params") or {}
+    if method == "initialize":
+        result = {
+            "protocolVersion": params.get("protocolVersion", "2024-11-05"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "se_project", "version": "1.0.0"},
+        }
+    elif method == "tools/list":
+        result = {"tools": TOOLS}
+    elif method == "tools/call":
+        try:
+            result = call(root, parent, deadline, params)
+        except Exception as exc:
+            result = {"isError": True, "content": [{"type": "text", "text": redact(str(exc))[:2048]}]}
+    elif method == "ping":
+        result = {}
+    else:
+        return dict(response, error={"code": -32601, "message": "Unknown method"})
+    return dict(response, result=result)
+
+
+def main():
+    root, parent = map(Path, sys.argv[1:3])
+    deadline = float(sys.argv[3])
+    for raw in sys.stdin.buffer:
+        try:
+            message = respond(json.loads(raw), root, parent, deadline)
+        except (TypeError, ValueError, AttributeError):
+            message = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid message"}}
+        if message is not None:
+            print(json.dumps(message), flush=True)
+
+
+if __name__ == "__main__":
+    main()

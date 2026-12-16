@@ -3,7 +3,8 @@
 import json
 from time import monotonic, sleep
 
-from ..contracts import InvalidState
+from ..agent_client import AgentError
+from ..contracts import InvalidReference, InvalidState
 from .changes import amend
 from .protocol import (
     Blocked,
@@ -114,8 +115,9 @@ def stage_failure(pipeline, row, error):
 def resume(pipeline, row, run):
     store = pipeline.db
     info = store.board.info(run["id"])
-    from .executors import for_run
+    from .executors import for_run, restore_bound
 
+    restore_bound(pipeline, row, info)
     if info["provider"] != getattr(for_run(pipeline, run["id"]), "execution_backend", None):
         raise InvalidState("执行器已变化，请切回原执行器继续")
     if info["calls"] >= info["max_calls"] or info["seconds"] >= info["max_seconds"]:
@@ -366,14 +368,22 @@ def resume_interrupted(pipeline):
             if row["status"] != "paused" or row.get("execution_policy") != "outcome-v1":
                 pipeline._save(row)
                 continue
-            cli = pipeline.agent()
+            from .executors import restore_bound
+
+            info = pipeline.db.board.info(row["run_id"]) if row.get("run_id") else None
+            try:
+                bound = restore_bound(pipeline, row, info)
+            except (AgentError, InvalidReference, InvalidState, OSError) as exc:
+                row["activity"] = "已保留现场，暂时无法恢复切换后的执行器。" + redact(str(exc))[:180]
+                pipeline._save(row)
+                continue
+            cli = bound or pipeline.agent()
             actual = getattr(cli, "execution_backend", None)
             worker = getattr(pipeline.workspace.dispatch.worker, "native_cli", None)
-            eligible = actual and row.get("outcome_provider") == actual and worker is cli
+            eligible = actual and row.get("outcome_provider") == actual and (bound is cli or worker is cli)
             run = None
             if row.get("run_id"):
                 run = pipeline.workspace.run(row["project_id"], row["run_id"])
-                info = pipeline.db.board.info(run["id"])
                 eligible = (
                     eligible
                     and info

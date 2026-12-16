@@ -90,3 +90,22 @@ class Deferred(unittest.TestCase):
         self.assertEqual("codex", self.store.board.info(done["run_id"])["provider"])
         self.assertIn(("T1", "implement"), self.spare.events)
         self.assertIs(self.pipeline.agent(), self.cli)
+
+    def test_restart_restores_only_a_switched_project(self):
+        from se_agent.contracts import InvalidState
+        from se_agent.outcome.executors import restore_bound
+
+        row = dict(id="job", outcome_provider="codebuddy", settings={"quota_fallback": OPTION}, run_id="run")
+        self.assertIsNone(restore_bound(self.pipeline, row))
+        self.assertFalse(self.bound)
+        row.update(switched_executor=OPTION, outcome_provider="codex")
+        info = dict(job="job", provider="codex", switched_executor=OPTION)
+        with self.assertRaises(InvalidState):
+            restore_bound(self.pipeline, row, dict(info, job="unrelated"))
+        self.assertFalse(self.bound)
+        for _ in range(2):
+            self.assertIs(restore_bound(self.pipeline, row, info), self.spare)
+        self.assertEqual(["codex"], self.bound)
+        self.assertIs(self.server.workspace.dispatch.project_runtimes["run"], self.spare)
+        self.assertIs(self.pipeline.agent(), self.cli)
+        self.assertEqual(self.spare.model_id, OPTION["model"])

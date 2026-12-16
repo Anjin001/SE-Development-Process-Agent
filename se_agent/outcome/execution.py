@@ -4,7 +4,7 @@ import time
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
-from ..codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
+from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from .branches import Branch, git
 from .consultation import confer
 from .evidence import changed_inputs, missing_proof, rationale, test_inputs
@@ -23,6 +23,9 @@ from .runner import run_check
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
 遵守已确认的用户行为。实现方法由你决定。不要改 Git、密钥、项目外文件或系统配置。
 开发仅为本任务自测，集成负责合并、补联调与复验，验收从真实入口验证全部用户要求。
+结合黑板核对本分支的职责与前置成果，不替并行同伴从零重做相同模块。若只有一项开发任务，可直接实现完整成品。
+集成可补充交付所需说明和打包入口，处理跨模块问题。单个分支已经完成时可以直接运行合并后的实测。
+以实际运行结果为依据，文档示例仅用于参考。上一轮提出的开放问题不能替代用户当前的明确决定。
 直接在当前目录工作。工作台在该次候选的独立副本代你执行命令，结果会回传。最后给出简短 JSON：
 {"summary":"完成的行为","checks":[{"kind":"test","argv":["工具","参数"]}]}。
 按需使用 setup(项目依赖安装)、inspect(诊断)、test(功能检查)、entry(实际入口验证)、browser(浏览器)。
@@ -34,7 +37,8 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 单独诊断只执行请求的命令，不触发回归。新副本会重放成功的依赖配置。不能把环境探测当作验证通过。
 浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
 "selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口通过 PORT 或 {port} 传入。
-静态站省略 argv。可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as。
+静态站省略 argv。双击本地网页的场景用 file 指定相对路径，省略 argv 和 path。
+可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as，按键用 press 和 value。
 回归会继承上游测试。修改过测试、命令或交付声明时，请在 test_change 里直接写明修改依据与等效验证。
 例如检查误把已有源码当做新生成产物，只需解释并更正产生文件的声明，沿用原命令与断言重新验证。不得降低用户要求。
 遇到跨模块问题可直接修复，也可先向同伴核实实际行为。需要咨询时可单独回复
@@ -48,7 +52,7 @@ REVIEW = """你独立审查本次提交。请读取当前副本的真实代码�
 不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
 核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
 若修改过断言或验证路径，对照修改依据、历史失败和替代验证。依据不足或降低原始要求时，指出具体问题。
-通过请回复 OK 或 {"ok":true}，否则指出可复现的具体问题和修复建议。不要修改文件。"""
+通过时只需回复 OK。需要补充依据时，可将结论单独置于开头或末尾。否则指出可复现的问题和修复建议。不要修改文件。"""
 
 
 def accepted(answer):
@@ -57,6 +61,14 @@ def accepted(answer):
     try:
         data = object_reply(answer)
     except ValueError:
+        return False
+    if (
+        data.get("question")
+        or data.get("blocked")
+        or data.get("ok") is False
+        or data.get("approved") is False
+        or data.get("verdict") in ("reject", "fail", "blocked")
+    ):
         return False
     return (
         data.get("ok") is True or data.get("approved") is True or data.get("verdict") in ("pass", "approve")
@@ -77,7 +89,7 @@ def normalize_checks(answer):
             raise ValueError("命令请按 argv 数组提供")
         spec = {
             k: check[k]
-            for k in ("steps", "expect", "path", "produces", "cwd", "timeout_seconds")
+            for k in ("steps", "expect", "path", "file", "produces", "cwd", "timeout_seconds")
             if k in check
         }
         spec.update(kind=check.get("kind", "test"), argv=check.get("argv") or check.get("command") or [])
@@ -466,7 +478,14 @@ class Attempt:
             if adjusted and not self.board.pending(self.run, self.tid):
                 answer = adjusted
             else:
-                answer = self.ask(WORK, context, label="repair" if self.history else "implement")
+                try:
+                    answer = self.ask(WORK, context, label="repair" if self.history else "implement")
+                except RepeatedToolDenial as exc:
+                    sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
+                    self.record(candidate=sha, paths=paths)
+                    self.fail(exc, sha=sha, strategy="保留分支，改由项目工具或工作台执行")
+                    adjusted = None
+                    continue
             adjusted = None
             try:
                 response = object_reply(answer)

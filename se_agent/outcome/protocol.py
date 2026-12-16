@@ -56,16 +56,32 @@ def redact(text):
 
 
 def final_ok(reply):
-    """A standalone conclusion may follow notes. Never search for 'OK' in the body."""
+    """A reviewer may put the explicit decision before or after its supporting notes."""
     if not isinstance(reply, str):
         return False
     text = reply.strip()
     if not text:
         return False
-    line = text.splitlines()[-1].strip().rstrip(".。").strip()
-    if line.casefold() not in ("ok", "**ok**", "`ok`"):
+    lines = text.splitlines()
+
+    def marker(line):
+        return line.strip().rstrip(".。").strip().casefold() in ("ok", "**ok**", "`ok`")
+
+    # Accept a clearly separated opening verdict. Do not interpret inline
+    # examples, quoted replies or an unresolved question as approval.
+    opening = len(lines) > 2 and marker(lines[0]) and not lines[1].strip()
+    if not marker(lines[-1]) and not opening:
         return False
     if text.count("```") % 2:
+        return False
+    if opening and (
+        re.search(r"[?？]\s*$", text, re.M)
+        or re.search(
+            r"(?im)^\s*(?:[-*#> ]+)?(?:(?:结论|最终结论|verdict)\s*[：:]\s*)?"
+            r"(?:不通过|未通过|拒绝|需返工|尚有阻塞|reject(?:ed)?\b|fail(?:ed)?\b|blocked\b|no\b)",
+            text,
+        )
+    ):
         return False
     try:
         data = object_reply(text)

@@ -1,5 +1,5 @@
 """Native Tencent CLI transport and logs for nodes in the existing workbench."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import json
 import os
@@ -28,6 +28,38 @@ CLI_QUIET_SECONDS = 90
 def interrupted_reply(value):
     """The desktop CLI may mark an unfinished AskUserQuestion as success."""
     return isinstance(value, str) and value.strip().casefold() == "interrupted by user"
+
+
+class RepeatedToolDenial(AgentError):
+    """A non-interactive shell is unavailable. Continue via project tools."""
+
+
+class ShellAccess:
+    def __init__(self):
+        self.pending = {}
+        self.denied = set()
+
+    def observe(self, event):
+        for entry in (event.get("message") or {}).get("content", []) or []:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("type") == "tool_use" and entry.get("id"):
+                self.pending[str(entry["id"])] = entry.get("name")
+            if entry.get("type") != "tool_result":
+                continue
+            name = self.pending.pop(str(entry.get("tool_use_id")), None)
+            if name not in ("Bash", "PowerShell"):
+                continue
+            # A normal program failure, including an OS path permission error,
+            # must remain available to the model for diagnosis.
+            if not entry.get("is_error"):
+                self.denied.discard(name)
+            elif str(entry.get("content", "")).strip().strip("`").strip().casefold() == "permission denied":
+                if name in self.denied:
+                    raise RepeatedToolDenial(
+                        name + " 在当前无交互会话中不可用。之前的文件已保留，请直接使用项目工具，"
+                        "或返回 checks 让工作台执行。不要在原终端重复请求。")
+                self.denied.add(name)
 
 
 class CodeBuddyRecoveryRequired(AgentError):
@@ -300,6 +332,9 @@ class CodeBuddy:
             # Print mode has no user at a terminal. The workbench relays
             # product questions through its own interruptible conversation.
             args.extend(["-p", "--agent-mode", mode, "--disallowedTools", "AskUserQuestion"])
+            if mode == "craft":
+                from .outcome.project_tools import flags
+                args.extend(flags())
         else:
             args.extend(["-p", "--verbose"])
             model, effort = _preview.get() or self.selection
@@ -399,6 +434,8 @@ class CodeBuddy:
                 try:
                     self._send_prompt(process.stdin, prompt)
                     answered = set()
+                    access = (ShellAccess() if target and target[0] == "task"
+                              and mode == "craft" and self.execution_backend == "codebuddy" else None)
                     for line in self._events(process.stdout):
                         try:
                             event = json.loads(line)
@@ -434,6 +471,8 @@ class CodeBuddy:
                                 if not process.stdin.closed:
                                     process.stdin.close()
                             on_event("cli", event)
+                            if access:
+                                access.observe(event)
                     code = process.wait()
                 finally:
                     done.set()
@@ -484,6 +523,7 @@ class CodeBuddy:
                     "stop_process":None, "call_token":None, "interrupted":Event()}
         session = None
         initial = prompt
+        pending_tools = {}
 
         def on_event(kind, data):
             if target:
@@ -492,13 +532,26 @@ class CodeBuddy:
                 self._record(target, kind, data)
             if progress and kind == "cli" and isinstance(data, dict):
                 for item in (data.get("message") or {}).get("content", []):
-                    if isinstance(item, dict) and item.get("type") == "tool_use":
-                        progress(self.model + " 调用工具 " + str(item.get("name")))
+                    if not isinstance(item, dict):
+                        continue
+                    from .studio.activity import describe, completion
+                    if item.get("type") == "tool_use":
+                        title = describe(item)
+                        pending_tools[str(item.get("id"))] = title
+                        progress(title)
+                    if item.get("type") == "tool_result":
+                        request = pending_tools.pop(str(item.get("tool_use_id")), None)
+                        progress(completion(item, request))
 
         try:
             if target and self._recovery_pending(target, project_id):
                 self._record(target, "recovery", {"status":"retrying","project_id":project_id,"text":"人工作业恢复，保留之前的记录。"})
-            with TemporaryDirectory(prefix="se-agent-codebuddy-") as empty:
+            with TemporaryDirectory(prefix="se-agent-codebuddy-") as empty, ExitStack() as stack:
+                if mode == "craft" and workdir and self.executable.stem.lower() == "buddycn":
+                    from .outcome.project_tools import HINT, session as tool_session
+                    stack.enter_context(tool_session(workdir, empty, _call_deadline.get()))
+                    if target and target[0] == "task":
+                        initial += "\n\n" + HINT
                 while True:
                     notes = self._notes(target) if target else []
                     prompt = initial

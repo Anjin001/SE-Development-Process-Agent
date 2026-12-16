@@ -15,6 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from uuid import uuid4
 
 from .protocol import Blocked, file_sha256, project_path, redact
@@ -155,7 +156,7 @@ def _free_port():
         return sock.getsockname()[1]
 
 
-def _browse(spec, url, folder, progress):
+def _browse(spec, url, folder, progress, file_root=None):
     from playwright.sync_api import sync_playwright
 
     steps = spec.get("steps")
@@ -168,10 +169,16 @@ def _browse(spec, url, folder, progress):
 
     def allowed(route):
         target = urlsplit(route.request.url)
-        if (target.scheme, target.netloc) == (origin.scheme, origin.netloc):
-            route.continue_()
-        else:
-            route.abort()
+        if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
+            return route.abort()
+        if file_root is not None:
+            try:
+                path = Path(url2pathname(target.path))
+                relative = path.relative_to(file_root).as_posix()
+                project_path(file_root, relative, allow_cache=True)
+            except (Blocked, OSError, ValueError):
+                return route.abort()
+        return route.continue_()
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
@@ -195,6 +202,8 @@ def _browse(spec, url, folder, progress):
                     getattr(loc, action)()
                 elif action in ("visible", "hidden"):
                     loc.wait_for(state=action)
+                elif action == "press":
+                    (loc or page.keyboard).press(value)
                 elif action == "fill":
                     loc.fill(value)
                 elif action == "select":
@@ -235,6 +244,11 @@ def _browse(spec, url, folder, progress):
 
 def browser_check(root, spec, env, folder, output, progress):
     argv = spec.get("argv")
+    if spec.get("file"):
+        entry = project_path(root, spec["file"])
+        if argv or not entry.is_file():
+            raise ValueError("离线浏览器检查需要项目内已有文件，不能同时启动服务。")
+        return _browse(spec, entry.as_uri(), folder, progress, file_root=root)
     if not argv:
         # A static site also gets an isolated loopback origin.
         argv = ["python", "-m", "http.server", "{port}", "--bind", "127.0.0.1"]

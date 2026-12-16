@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from threading import Lock
 
+from .project_tools import collect_results
 from .protocol import Blocked, category, redact
 from .runner import run_check
 
@@ -55,13 +56,45 @@ def probe(cli, *, refresh=False, browser=True, progress=lambda *_: None):
                 progress("检查当前执行器实际读取、写入和命令结果")
                 from .dialog import invoke
 
-                reply = invoke(
-                    cli,
+                request = (
                     "这是一项隔离能力检查。读取 input.txt 中的随机字符串，将它原样写入 answer.txt，"
-                    "再读回并在最终回答中给出该字符串。不要改其他文件。",
-                    workdir=root,
-                    mode="craft",
+                    "再读回并在最终回答中给出该字符串。不要改其他文件。"
                 )
+                direct = Path(str(getattr(cli, "executable", ""))).stem.lower() == "buddycn"
+                if direct:
+                    request += (
+                        "写完后，通过 ToolSearch 和 DeferExecuteTool 调用 mcp__se_project__project_command，"
+                        '传 {"argv":["python","check.py"]}。'
+                    )
+                    if browser:
+                        (root / "index.html").write_text("<p>" + key + "</p>", "utf8")
+                        request += (
+                            '再调用 mcp__se_project__project_browser，传 {"file":"index.html","steps":'
+                            '[{"action":"contains","selector":"p","value":"替换成读到的字符串"}]}。'
+                        )
+                    request += "如某工具不可用，跳过该项，不使用 Bash。最终务必给出从文件读回的字符串。"
+                with collect_results() as proofs:
+                    reply = invoke(cli, request, workdir=root, mode="craft")
+                if direct:
+                    result["direct_command"] = any(
+                        p["name"] == "project_command"
+                        and p["status"] == "passed"
+                        and p["spec"]["argv"] == ["python", "check.py"]
+                        and key in p["detail"]
+                        for p in proofs
+                    )
+                    if result["direct_command"]:
+                        result["terminal_by"] = "CLI 项目工具 + 工作台复验"
+                    if browser:
+                        result["direct_browser"] = any(
+                            p["name"] == "project_browser"
+                            and p["status"] == "passed"
+                            and p["spec"].get("file") == "index.html"
+                            and key in p["detail"]
+                            for p in proofs
+                        )
+                        if result["direct_browser"]:
+                            result["browser_by"] = "CLI 项目工具 + 工作台复验"
                 result["login"] = True
                 result["read"] = key in str(reply)
                 answer = root / "answer.txt"

@@ -1,0 +1,130 @@
+import json
+import os
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from se_agent.codebuddy_runtime import CodeBuddy
+from se_agent.outcome.execution import normalize_checks
+from se_agent.outcome.project_tools import collect_results, flags, respond, session
+
+
+class ProjectTools(unittest.TestCase):
+    def setUp(self):
+        td = TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.folder = Path(td.name).resolve()
+        self.project = self.folder / "demo"
+        self.project.mkdir()
+
+    def ask(self, name, **args):
+        req = {"id": 3, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        return respond(req, self.project, self.folder, 0)["result"]
+
+    def test_stdio_is_scoped_to_a_single_invocation(self):
+        cli = CodeBuddy(self.folder / "cli.db", executable="buddycn.cmd")
+        (self.project / "main.py").write_text("print(7*9)")
+        with collect_results() as proof, session(self.project, self.folder):
+            args = flags()
+            self.assertEqual(args.count("--allowedTools"), 2)
+            self.assertIn("--mcp-config", cli._arguments(mode="craft")[0])
+            self.assertNotIn("--mcp-config", cli._arguments(mode="ask")[0])
+            cfg = Path(args[args.index("--mcp-config") + 1])
+            server = json.loads(cfg.read_text("utf8"))["mcpServers"]["se_project"]
+            payload = [
+                {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+                {"method": "notifications/initialized"},
+                {"id": 2, "method": "tools/list"},
+                {
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "project_command",
+                        "arguments": {"argv": ["python", "main.py"], "root": ".."},
+                    },
+                },
+            ]
+            p = subprocess.run(
+                [server["command"], *server["args"]],
+                cwd=self.project,
+                input="".join(json.dumps(r) + "\n" for r in payload),
+                encoding="utf8",
+                capture_output=True,
+                timeout=20,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr)
+            first, tools, answer = [json.loads(line)["result"] for line in p.stdout.splitlines()]
+            self.assertEqual(first["protocolVersion"], "2025-03-26")
+            self.assertEqual(len(tools["tools"]), 2)
+            self.assertFalse(answer["isError"], answer)
+            self.assertEqual(json.loads(answer["content"][0]["text"])["detail"], "63")
+        self.assertEqual(len(proof), 1)
+        self.assertEqual(proof[0]["exit_code"], 0)
+        self.assertFalse(flags())
+        self.assertFalse(any(self.project.glob("*.result")))
+
+    def test_error_is_real_and_path_stays_project_relative(self):
+        self.assertTrue(self.ask("project_command", argv=["python", "../outside.py"])["isError"])
+        self.assertTrue(self.ask("project_command", argv=["python", "-V"], cwd="../")["isError"])
+        self.assertTrue(self.ask("unknown")["isError"])
+        r = self.ask("project_command", argv=["python", "-c", "raise SystemExit(7)"])
+        self.assertTrue(r["isError"])
+        self.assertEqual(json.loads(r["content"][0]["text"])["exit_code"], 7)
+        self.assertTrue(self.ask("project_browser", file="../secret.html", steps=[])["isError"])
+
+    @unittest.skipUnless(os.environ.get("SE_AGENT_CLI_UI_TEST") == "1", "需要本地浏览器")
+    def test_actual_file_mode_and_keyboard(self):
+        (self.project / "app.js").write_text(
+            "onkeydown=e=>document.querySelector('p').textContent=location.protocol+e.key"
+        )
+        (self.project / "index.html").write_text('<p>waiting</p><script src="app.js"></script>')
+        spec = {
+            "file": "index.html",
+            "steps": [
+                {"action": "press", "value": "ArrowRight"},
+                {"action": "contains", "selector": "p", "value": "file:ArrowRight"},
+            ],
+        }
+        r = self.ask("project_browser", **spec)
+        self.assertFalse(r["isError"], r)
+        check = normalize_checks({"checks": [{"kind": "browser", **spec}]})[0]
+        self.assertEqual(check["file"], "index.html")
+        self.assertTrue(any(self.folder.glob("*/screen.png")))
+
+    def test_project_shell_denial_redirects_only_unavailable_tool(self):
+        from se_agent.codebuddy_runtime import RepeatedToolDenial, ShellAccess
+        from se_agent.studio.activity import completion, describe
+
+        access = ShellAccess()
+
+        def attempt(tool, text, error):
+            req = {"type": "tool_use", "name": tool, "id": "r"}
+            reply = {"type": "tool_result", "tool_use_id": "r", "is_error": error, "content": text}
+            for part in [req, reply]:
+                access.observe({"message": {"content": [part]}})
+
+        denied = "```\nPermission denied\n```"
+        attempt("Bash", denied, True)
+        attempt("Bash", "Permission denied: some.txt", True)
+        attempt("Bash", "ok", False)
+        attempt("Bash", denied, True)
+        attempt("PowerShell", denied, True)
+        with self.assertRaises(RepeatedToolDenial):
+            attempt("Bash", denied, True)
+        self.assertEqual(
+            describe({"name": "Edit", "input": {"file_path": "C:/user/code/demo.py"}}), "修改文件 · demo.py"
+        )
+        self.assertIn(
+            "用浏览器",
+            describe(
+                {
+                    "name": "DeferExecuteTool",
+                    "input": {
+                        "toolName": "mcp__se_project__project_browser",
+                        "params": {"file": "test.html"},
+                    },
+                }
+            ),
+        )
+        self.assertIn("未获授权", completion({"is_error": True, "content": denied}))

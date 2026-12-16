@@ -18,6 +18,27 @@ class Design(unittest.TestCase):
     wait = flow.RealFlow.wait
     begin = flow.RealFlow.begin
 
+    def test_leading_review_decisions_are_not_sent_back_as_repair_instructions(self):
+        from se_agent.outcome.execution import accepted
+        from se_agent.outcome.questions import boundary_reply
+
+        for value in [
+            "OK\r\n\r\n独立审查完成，本次提交通过。\r\n历史失败已修复。",
+            "OK\n\n按当前阶段核对后通过。\n- 后续可以改进提示文案。",
+            "**OK**\n\n实现、回归与入口检查均已核过。",
+        ]:
+            self.assertTrue(accepted(value))
+            self.assertFalse(boundary_reply(value))
+        for rejection in [
+            "OK\n还有一个问题",
+            "OK\n\n是否需要修改？",
+            "OK\n\n最终结论：不通过",
+            "OK\n\n" + '{"approved":false}',
+            "Example OK",
+            '{"ok":true,"question":"仍有冲突？"}',
+        ]:
+            self.assertFalse(accepted(rejection))
+
     def test_per_file_test_explanations_survive_the_protocol(self):
         from se_agent.outcome.evidence import rationale
 

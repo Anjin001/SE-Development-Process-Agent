@@ -26,14 +26,17 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 直接在当前目录工作。工作台在该次候选的独立副本代你执行命令，结果会回传。最后给出简短 JSON：
 {"summary":"完成的行为","checks":[{"kind":"test","argv":["工具","参数"]}]}。
 按需使用 setup(项目依赖安装)、inspect(诊断)、test(功能检查)、entry(实际入口验证)、browser(浏览器)。
-可选 expect 为标准输出必须包含的内容，produces 为需检查并随交付打包的项目相对文件名数组。
+可选 expect 为标准输出必须包含的内容。produces 仅列本条命令实际新建或重新生成、需另行打包的文件。
+源码、测试脚本、说明文件会由版本库自动交付，不要把仅读取或验证、没有生成的已有文件填入 produces。
+不要为满足协议而临时改时间戳、复制旧产物或弱化检查。CLI 内部命令受限时直接交给工作台实跑。
 可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
 同批命令按顺序共享目录。可以单独请求 inspect 或 setup，查看真实结果后再决定怎样处理。
 单独诊断只执行请求的命令，不触发回归。新副本会重放成功的依赖配置。不能把环境探测当作验证通过。
 浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
 "selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口通过 PORT 或 {port} 传入。
 静态站省略 argv。可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as。
-回归会继承上游测试。若现有测试错误，请说明 test_change 的依据，列明调整后的等效验证；不得降低用户要求。
+回归会继承上游测试。修改过测试、命令或交付声明时，请在 test_change 里直接写明修改依据与等效验证。
+例如检查误把已有源码当做新生成产物，只需解释并更正产生文件的声明，沿用原命令与断言重新验证。不得降低用户要求。
 遇到跨模块问题可直接修复，也可先向同伴核实实际行为。需要咨询时可单独回复
 {"consult":{"target":"节点编号","question":"希望对方核实什么"}}，或用 consult 字符串向主理人提问。
 可同时咨询多方，使用 consult 数组。协商按需进行。结合答复自主决定下一步，实际完成后再给检查命令。
@@ -84,6 +87,34 @@ def normalize_checks(answer):
             raise ValueError("steps 和 produces 需要数组")
         specs.append(spec)
     return specs
+
+
+SOURCE_REVIEW = """命令已经执行，已有文件却被声明为本命令新生成的交付物。
+请在只读副本核对命令、项目源码与用户要求。哪些文件只是已有的输入、静态资源或源代码，应当由 Git 归档？
+回复 {"sources":["确实只是输入的文件名"],"reason":"依据"}。需要用户实际生成或下载的成果不能改成输入。
+若声明无误，直接指出真实故障。不要更改任何文件。工作台将保留原检查与期待结果，在相同提交重新实测。"""
+
+
+def reclassify_sources(failed, decision, tree):
+    """Narrow amendment of misdeclared inputs. Never drop an assertion or command."""
+    reason = rationale(decision.get("reason"))
+    sources = decision.get("sources")
+    if (
+        not reason
+        or not isinstance(sources, list)
+        or not sources
+        or not all(isinstance(k, str) for k in sources)
+    ):
+        return None
+    spec = failed["spec"]
+    names = spec.get("produces", [])
+    if failed.get("unchanged_output") not in sources or not set(sources).issubset(names):
+        return None
+    from .protocol import project_path
+
+    if not all(project_path(tree, name).is_file() for name in sources):
+        return None
+    return {**spec, "produces": [k for k in names if k not in sources]}
 
 
 def _unique(items):
@@ -163,6 +194,14 @@ class Attempt:
         for m in messages:
             if m["payload"].get("role"):
                 self.role = str(m["payload"]["role"])
+        if self.policy.get("documents"):
+            from ..studio.documents import read_pinned
+
+            docs = read_pinned(self.board.store, self.policy)
+            details = dict(details, implementation_plan=docs.get("technology"))
+            if self.task["phase"] != "development" or not write:
+                details["product_proposal"] = docs.get("product")
+            guide += "\n企划与明确用户决定是验收依据。技术规划是当前可调整的协作方案，与实测冲突时说明原因和替代做法。"
         prompt = (
             guide
             + "\n"
@@ -188,7 +227,14 @@ class Attempt:
         self.progress("独立核对代码与实测结果" if not write else "正在处理 " + self.task["title"])
         started = time.monotonic()
         try:
-            with cli_node("task", self.run, self.tid, project_id=self.project):
+            usage = self.board.info(self.run)
+            with cli_node(
+                "task",
+                self.run,
+                self.tid,
+                project_id=self.project,
+                remaining=usage["max_seconds"] - usage["seconds"],
+            ):
                 reply = self.cli.run(
                     prompt,
                     workdir=folder or self.branch.path,
@@ -272,6 +318,8 @@ class Attempt:
         if self.cli is None or self.cli.execution_backend != self.policy["provider"]:
             raise Blocked("capability", "本轮指定的执行器不可用，请恢复原执行器。")
         old = self.board.previous(self.run, self.tid, self.stamp, self.aid)
+        if not old:
+            old = self.board.repair_seed(self.run, self.tid, self.stamp)
         self.progress("准备独立分支并纳入上游提交")
         branch = self.branch
         carry = {
@@ -301,7 +349,11 @@ class Attempt:
         branch.resume_checkout(old)
         branch.merge(self.resolve)
         if old:
-            restored = self.restored if old.get("merging") else branch.restore(old)
+            if old.get("seed"):
+                restored = branch.seed_repair(old)
+                self.log("repair_seed", old["seed"])
+            else:
+                restored = self.restored if old.get("merging") else branch.restore(old)
             self.log("restore", dict(source=old["attempt"], paths=restored))
             self.history.append(
                 dict(
@@ -393,6 +445,7 @@ class Attempt:
             ]
         evidence = previous.get("diagnostic_evidence")
         revisions = list(previous.get("test_revisions", []))
+        adjusted = None
         while True:
             self.guard()
             board = self.board.shared(self.run)
@@ -410,7 +463,11 @@ class Attempt:
                 coordination=self.request.get("contract_amendments", []),
                 profile=self.request.get("profile"),
             )
-            answer = self.ask(WORK, context, label="repair" if self.history else "implement")
+            if adjusted and not self.board.pending(self.run, self.tid):
+                answer = adjusted
+            else:
+                answer = self.ask(WORK, context, label="repair" if self.history else "implement")
+            adjusted = None
             try:
                 response = object_reply(answer)
                 specs = normalize_checks(response)
@@ -421,7 +478,8 @@ class Attempt:
             strategy = str(response.get("strategy") or response.get("test_change") or "")
             self.record(summary=summary, strategy=strategy)
             if isinstance(response.get("repair"), dict):
-                self.record(proposal=response["repair"])
+                sha, paths = branch.save("Checkpoint before delegated repair " + self.tid)
+                self.record(proposal=response["repair"], candidate=sha, paths=paths)
                 raise Blocked("reassign", str(response["repair"].get("reason") or summary))
             asking = bool(response.get("consult"))
             if not specs and not asking:
@@ -502,6 +560,33 @@ class Attempt:
             if problem:
                 detail = next((c["detail"] for c in records if c["status"] != "passed"), "")
                 self.fail(problem + "\n" + detail, sha=sha, strategy=strategy, records=records)
+                failed = next((c for c in records if c.get("unchanged_output")), None)
+                if failed and not self.board.pending(self.run, self.tid):
+                    marker = digest("source-review", sha, failed["spec"])
+                    if not self.board.repeated(self.run, self.tid, marker, "read-only"):
+                        with inspection_snapshot(branch.path, sha) as copy:
+                            if copy:
+                                reply = self.ask(
+                                    SOURCE_REVIEW,
+                                    dict(check=failed, summary=summary),
+                                    write=False,
+                                    folder=copy,
+                                    label="source_review",
+                                )
+                                try:
+                                    decision = object_reply(reply)
+                                    fixed = reclassify_sources(failed, decision, copy)
+                                except (ValueError, TypeError):
+                                    fixed = None
+                                if fixed:
+                                    adjusted = dict(
+                                        summary=summary,
+                                        checks=[fixed],
+                                        test_change=rationale(decision["reason"]),
+                                        strategy="核实源码归档，保留原命令与断言",
+                                    )
+                                else:
+                                    self.history.append(dict(review=reply, commit=sha))
                 continue
             if self.board.pending(self.run, self.tid):
                 self.history.append(dict(previous=summary, reason="收到新的人工补充，按新要求复验"))

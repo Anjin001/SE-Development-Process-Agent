@@ -30,6 +30,24 @@ def resume_drafts(pipeline, row):
         return current
 
 
+def focused_draft(row, group, requirement, call):
+    """A single authored proposal per independent route, followed by external peer review."""
+    from ..intake import _validated_draft
+
+    gid = group["id"]
+    previous = next((r[gid] for r in reversed(row.get("boundary_rounds", [])) if gid in r), None)
+    context = dict(
+        group_id=gid,
+        group_prompt=group["prompt"],
+        requirement=requirement,
+        previous_draft=previous,
+        user_answers=row.get("boundary_answers", []),
+        task="按本组独立视角推演用户操作与例外，自查风险。已有草案时只修订新决定影响的部分，保留其余有效结论。",
+    )
+    draft = call("draft", context)
+    return _validated_draft(requirement, gid, {i["id"] for i in requirement["items"]}, draft)
+
+
 def boundary_reply(raw):
     if final_ok(raw) or str(raw).strip() in ("无", "通过"):
         return {}
@@ -60,6 +78,8 @@ def review_drafts(pipeline, row, agent, requirement, drafts):
     from .dialog import invoke
 
     guide = Path(__file__).with_name("clarification.md").read_text("utf8")
+    if row["settings"].get("studio"):
+        guide += "\n可以暂定、可以撤销的内部选择保留为开放问题，在企划与实施规划中说明。用户已明确授权留待实施的事项不必反复询问。"
     raw = invoke(agent, guide + "\n" + dump(redact(context)), mode="ask")
     try:
         data = boundary_reply(raw)

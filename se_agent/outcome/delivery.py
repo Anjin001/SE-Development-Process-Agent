@@ -141,6 +141,8 @@ def publish(service, project, settings, *, rebuild=False):
         verification=proof,
         source_archive="source.zip",
     )
+    if settings.get("documents"):
+        manifest["documents"] = settings["documents"]
     if rebuild:
         manifest["rebuild_of"] = next((r["release_id"] for r in previous if r["run_id"] == rid), None)
     release_id = digest(manifest)[:16]
@@ -168,6 +170,11 @@ def publish(service, project, settings, *, rebuild=False):
                 {**manifest, "products": labels}, ensure_ascii=False, indent=2
             ),
         }
+        if settings.get("documents"):
+            from ..studio.documents import read_pinned
+
+            for kind, text in read_pinned(store, settings).items():
+                files[{"product": "product-brief.md", "technology": "implementation-plan.md"}[kind]] = text
         releases.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".stage-", dir=releases) as tmp:
             staging = Path(tmp) / "archive"

@@ -190,6 +190,24 @@ class Branch:
         self.checkout = self.head()
         return self.checkout
 
+    def seed_repair(self, previous):
+        """Copy exact failed tree to this fresh branch. Ignore later edits in the other checkout."""
+        old = self.prior_source(previous)
+        sha = previous["seed"]["sha"]
+        if not old or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+            raise Blocked("isolation", "找不到原任务的候选快照。")
+        git(self.path, "fetch", "--no-tags", "-q", str(old), "HEAD")
+        for base, tip in ((previous["checkout"], sha), (sha, "FETCH_HEAD")):
+            if git(self.path, "merge-base", "--is-ancestor", base, tip, check=False).returncode:
+                raise Blocked("isolation", "原候选已脱离本轮分支基线。")
+        if self.checkout != previous["checkout"]:
+            raise Blocked("isolation", "修复任务的输入版本已经改变。")
+        validate_tree(self.path, sha)
+        paths = sorted(names(self.path, "diff", "--name-only", "--no-renames", self.checkout, sha))
+        if paths:
+            git(self.path, "restore", "--source=" + sha, "--staged", "--worktree", "--", ".")
+        return paths
+
     def restore(self, previous, *, include=()):
         old = self.prior_source(previous)
         if not old:

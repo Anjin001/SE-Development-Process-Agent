@@ -16,6 +16,7 @@ class Codex(CodeBuddy):
         if not binary:
             raise AgentConfigurationError("找不到 Codex CLI，请指定 SE_AGENT_CODEX_EXECUTABLE。")
         super().__init__(database_path, binary)
+        self.model_id = os.getenv("SE_AGENT_CODEX_MODEL", "").strip()
         self._tools_ready = None
         self._probe_lock = Lock()
         self.tool_status = "尚未检查文件权限。规划和评审只读，开发在独立分支执行。"
@@ -33,6 +34,8 @@ class Codex(CodeBuddy):
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])
         args.extend(["exec", "--json", "--skip-git-repo-check", "--sandbox",
                      "workspace-write" if mode == "craft" else "read-only"])
+        if self.model_id:
+            args.extend(["--model",self.model_id])
         if session and SESSION.fullmatch(session):
             args.extend(["resume", session])
         return [*args, "-"], str(self.executable)

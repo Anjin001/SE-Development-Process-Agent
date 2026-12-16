@@ -100,6 +100,18 @@ class Handler(WorkbenchHandler):
             except (ValueError, OSError, AgentError, TypeError, PermissionError) as exc:
                 self.respond(400, {"message":str(exc)})
             return
+        if path == "/workspace/studio":
+            from .studio.portal import handle
+            return handle(self)
+        if self.command == "GET" and (path == "/desktop" or re.fullmatch(r"/desktop/[a-z0-9-]+\.(?:js|css|svg)",path)):
+            name = "index.html" if path == "/desktop" else path.split("/")[-1]
+            asset = PROTOTYPES / "studio" / name
+            if asset.is_file():
+                mime = {".html":"text/html",".js":"text/javascript",".css":"text/css",".svg":"image/svg+xml"}[asset.suffix]
+                self.respond(200, asset.read_bytes(), mime + "; charset=utf-8")
+                return
+            self.respond(404, {"message":"未找到桌面组件"})
+            return
         if path == "/workspace/outcome":
             from .outcome.portal import handle
             return handle(self)
@@ -797,6 +809,14 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebudd
         server.qa_plan_review_db = (Path(db).resolve() if db != ":memory:" and
             os.environ.get("SE_AGENT_QA_PLAN_REVIEW_STATUS") == "1" and qa_backend_active() else None)
         server.registry = registry
+        from .studio.usage import UsageIndex
+        from .studio.reconsider import recover as recover_designs
+        recover_designs(database)
+        event_db = Path(db).resolve()
+        server.usage_index = UsageIndex({
+            key: event_db.with_name(event_db.stem+suffix)
+            for key,suffix in (("codebuddy","-node-cli.sqlite3"),("codex","-codex-cli.sqlite3"))
+        } if str(db) != ":memory:" else {})
         server.codebuddy = None
         if codebuddy or codex:
             from .codex_runtime import Codex

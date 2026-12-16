@@ -1,0 +1,105 @@
+"""Desktop workflow over the real job, branch and release stack with an offline transport."""
+
+import json
+import unittest
+from pathlib import Path
+
+import test_outcome_flow as flow
+
+from se_agent.contracts import InvalidState
+from se_agent.studio import documents
+
+
+class StudioFlow(unittest.TestCase):
+    setUp = flow.RealFlow.setUp
+    close_server = flow.RealFlow.close_server
+    wait = flow.RealFlow.wait
+    wire = flow.RealFlow.wire
+
+    def studio_wire(self, *, interrupt=False):
+        wire = self.wire()
+        original = wire._execute
+
+        def simulated(workdir, prompt, on_event, **kwargs):
+            nonlocal interrupt
+            if prompt.startswith(documents.OVERVIEW):
+                if "正式立项企划书" in prompt:
+                    reply = "# 产品企划书\n\n预约后可以查看结果。\n\n## 验收矩阵"
+                else:
+                    if interrupt:
+                        interrupt = False
+                        from se_agent.agent_client import AgentError
+
+                        raise AgentError("执行器连接已断开")
+                    reply = "# 实施规划\n\n开发与复验分开。"
+            elif "综合各组方案与独立评审" in prompt:
+                reply = json.dumps(
+                    dict(
+                        decisions=[{"choice": "预约后可查看本人的预约"}],
+                        open_items=[{"question": "小屏上的反馈位置，实施时验证", "blocking": False}],
+                    ),
+                    ensure_ascii=False,
+                )
+            else:
+                return original(workdir, prompt, on_event, **kwargs)
+            wire.prompts.append(prompt)
+            on_event("cli", dict(type="result", result=reply))
+            return reply, None
+
+        wire._execute = simulated
+        return wire
+
+    def start(self):
+        return self.pipeline.start(
+            "用户预约设备并查看结果",
+            dict(
+                discussion_mode="poker",
+                studio=True,
+                engine="outcome",
+                delivery_directory=str(self.home / "delivery"),
+            ),
+        )["id"]
+
+    def test_twin_documents_follow_confirmation_through_release(self):
+        wire = self.studio_wire()
+        job = self.start()
+        ready = self.wait(job, "gate")
+        self.assertEqual("spec", ready["gate"])
+        data = documents.listing(self.pipeline, job)
+        self.assertFalse(data["specification"]["open_items"][0]["blocking"])
+        self.assertIsNone(data["specification"]["open_items"][0]["resolution"])
+        self.assertEqual({"product", "technology"}, set(data["documents"]))
+        self.assertEqual(2, len([p for p in wire.prompts if "简短的产品方案" in p]))
+        self.assertFalse(any("组内建议" in p for p in wire.prompts))
+        self.assertEqual(len(wire.prompts), ready["resource_usage"]["calls"])
+        first = ready["confirmation"]
+        edit = dict(kind="technology", content="# 保留原型，先验证兼容性", confirmation=first)
+        updated = documents.edit(self.pipeline, job, edit)
+        self.assertNotEqual(first, updated)
+        with self.assertRaises(InvalidState):
+            documents.edit(self.pipeline, job, edit)
+        with self.assertRaises(InvalidState):
+            self.pipeline.chat(job, "确认方案", "continue", confirmation=first)
+        self.pipeline.chat(job, "确认方案", "continue", confirmation=updated)
+        result = self.wait(job, "completed")
+        release = Path(result["delivery"]["release_directory"])
+        self.assertEqual(edit["content"], (release / "implementation-plan.md").read_text("utf8").strip())
+        self.assertIn("验收矩阵", (release / "product-brief.md").read_text("utf8"))
+        self.assertTrue(any("先验证兼容性" in s and "独立分支" in s for s in wire.prompts))
+        self.assertEqual(len(wire.prompts), result["resource_usage"]["calls"])
+        old = documents.listing(self.pipeline, job, first["documents"]["technology"])
+        self.assertIn("开发与复验分开", old["content"])
+        with self.assertRaises(InvalidState):
+            documents.edit(self.pipeline, job, {**edit, "confirmation": updated})
+
+    def test_resume_keeps_the_completed_document(self):
+        wire = self.studio_wire(interrupt=True)
+        job = self.start()
+        status = self.wait(job, "failed", "gate")
+        if status["status"] == "failed":
+            self.assertEqual(["product"], list(documents.listing(self.pipeline, job)["documents"]))
+            self.pipeline.chat(job, "从断点继续", "continue")
+            status = self.wait(job, "gate")
+        self.assertEqual("spec", status["gate"])
+        self.assertEqual(1, len([p for p in wire.prompts if "正式立项企划书" in p]))
+        self.assertEqual(2, len(documents.listing(self.pipeline, job)["history"]))

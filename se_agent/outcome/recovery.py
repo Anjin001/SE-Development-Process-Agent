@@ -19,7 +19,9 @@ DIAGNOSE = """当前节点受阻。对照输入、失败输出和已尝试策略
 可以自己接手、交给其他角色、派回责任节点、插入临时修复任务、修改依赖或内部约定。
 请返回 {"strategy":"诊断依据与具体操作","target":"节点编号"}，可选 role、repair（新增任务标题）、
 depends_on（重排依赖）、agreement（内部约定）。无安全可行途径时请写 {"blocked":"原因和恢复条件"}。
-不得降低用户确认的要求。技术问题无需用户重做方案。"""
+不得降低用户确认的要求。技术问题无需用户重做方案。
+技术路线与实际条件出现重大冲突时可单独回复 {"review":"待复议的具体技术问题及证据"}，
+主理人将征询独立意见并在本轮修订技术规划。"""
 
 
 def guidance(kind, in_run=True):
@@ -142,6 +144,23 @@ def _diagnose(pipeline, cli, run, task, error):
         board.charge(rid, start)
     board.put(rid, tid, aid, "reply", dict(role="steward", action="diagnosis", text=reply))
     decision = object_reply(reply)
+    if decision.get("review"):
+        from ..studio.reconsider import start
+
+        if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
+            return None
+        uid = digest(tid, candidate.get("inputs"), stable_problem(error.get("message", "")), decision)
+        if board.repeated(rid, tid, uid, "design-review"):
+            return "同一技术问题已经复议，需新的证据或策略。"
+        result = start(
+            pipeline,
+            run["project_id"],
+            rid,
+            tid,
+            {"request_id": uid, "question": decision["review"]},
+            automatic=True,
+        )
+        return None if result["state"] == "applied" else (result.get("note") or "复议未得出可执行的结论。")
     if decision.get("blocked") or not decision.get("strategy"):
         return str(decision.get("blocked") or "主理人没有发现新的可执行策略。")
     target = decision.get("target") or tid
@@ -164,6 +183,20 @@ def _diagnose(pipeline, cli, run, task, error):
                 repair=decision.get("repair"),
             )
         agreement = decision.get("agreement")
+        if agreement and board.info(rid).get("documents"):
+            from ..studio.reconsider import update_design
+
+            current = board.info(rid)
+            update_design(
+                pipeline,
+                rid,
+                pipeline._read(current["job"]),
+                current,
+                target,
+                str(error.get("message") or "实测后修订技术约定"),
+                str(agreement),
+                strategy,
+            )
         receipt = dict(
             intent="amend" if agreement else "repair",
             text=(str(agreement) + "\n" if agreement else "") + strategy,

@@ -200,6 +200,9 @@ def plan_job(pipeline, row, cli):
         if not verifier.exists(parent):
             raise InvalidState("选中的交付提交无法读取，请核对历史版本。")
         pipeline._update(key, target=target)
+    from ..studio.documents import pin, read_pinned
+
+    documents = pin(store, row, spec)
     inputs = dict(
         requirement=requirement["markdown"],
         decisions=spec["decisions"],
@@ -211,6 +214,12 @@ def plan_job(pipeline, row, cli):
         iteration=row.get("spec_return"),
         feedback=row.get("plan_checkpoint"),
     )
+    if documents:
+        inputs["documents"] = read_pinned(store, {"documents": documents, "job": key})
+        inputs["planning_note"] = (
+            "将产品企划和用户答复落实到各任务验收。将技术规划作为协作起点，发现冲突可复议。"
+            "非阻塞问题保留验证时机，不能自动变成前置审批。避免为了分工把小功能切成许多互相等待的节点。"
+        )
     with inspection_snapshot(target["repo"], parent) as source:
         if not source:
             raise InvalidState("无法检出方案复核所需的版本。")
@@ -288,6 +297,8 @@ def plan_job(pipeline, row, cli):
             clarification=[*(row.get("intake_answers") or []), *row.get("boundary_answers", [])],
             environment=capabilities,
         )
+        if documents:
+            settings["documents"] = documents
         db.execute("INSERT INTO outcome_plans VALUES(?,?,?,?)", (pid, plan["id"], 1, dump(redact(settings))))
         pipeline._update(
             key,

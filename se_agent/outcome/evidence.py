@@ -38,9 +38,14 @@ def changed_inputs(root, known):
 
 
 def rationale(value):
-    if isinstance(value, dict):
-        value = value.get("reason") or value.get("explanation") or value.get("依据")
-    return value.strip() if isinstance(value, str) else ""
+    """Keep prose, per-file explanations and lists intact for the independent reviewer."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (dict, list)):
+        parts = value.values() if isinstance(value, dict) else value
+        if any(rationale(item) for item in parts):
+            return json.dumps(value, ensure_ascii=False)
+    return ""
 
 
 def verified_kinds(records, sha):

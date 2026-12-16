@@ -1,0 +1,322 @@
+"""Local desktop read models and commands, bound to real jobs and projects."""
+
+from __future__ import annotations
+
+import json
+import math
+import sqlite3
+from urllib.parse import parse_qs, urlsplit
+
+from ..agent_client import AgentError
+from ..contracts import DomainError, InvalidReference, InvalidState, NotFound
+from ..outcome.changes import amend
+from ..outcome.operations import _active, identify
+from ..outcome.protocol import redact
+from . import documents, reconsider, usage
+
+
+def library(pipeline):
+    store = pipeline.db
+    with store._lock:
+        rows = pipeline._all()
+        by_project = {}
+        for row in rows:
+            key = row.get("project_id") or row["id"]
+            by_project.setdefault(key, []).append(row)
+        cards = []
+        for group in by_project.values():
+            current = next((j for j in group if j["status"] not in ("completed", "cancelled")), group[0])
+            original = group[-1]
+            # Preferences survive initial project creation, which happens only after discussion.
+            config = usage.pref(store, "project:" + original["id"], {})
+            rid = current["run_id"]
+            progress = {}
+            if rid:
+                progress = dict(
+                    store.db.execute(
+                        "SELECT state,count(*) FROM run_tasks WHERE run_id=? GROUP BY state", (rid,)
+                    )
+                )
+            cards.append(
+                dict(
+                    id=current["id"],
+                    project=current.get("project_id"),
+                    title=config.get("title") or original["title"],
+                    pinned=config.get("pinned", False),
+                    archived=config.get("archived", False),
+                    description=original["markdown"].strip()[:260],
+                    created=original["created"],
+                    updated=current.get("activity_at") or current["created"],
+                    activity=current["activity"],
+                    status=current["status"],
+                    gate=current["gate"],
+                    stage=current["stage"],
+                    phase=current["phase"],
+                    provider=current.get("outcome_provider"),
+                    progress=progress,
+                    run=rid,
+                    versions=[
+                        dict(
+                            id=j["id"],
+                            title=j["title"],
+                            phase=j["phase"],
+                            status=j["status"],
+                            run=j["run_id"],
+                            created=j["created"],
+                        )
+                        for j in group
+                    ],
+                )
+            )
+        # Some pre-steward workspaces contain only reviews.
+        for pid, entry in pipeline.workspace.reviews.projects.items():
+            if pid in by_project:
+                continue
+            req = entry.get("requirement", {})
+            if not req.get("markdown"):
+                continue
+            cards.append(
+                dict(
+                    id=None,
+                    project=pid,
+                    title=((req.get("items") or [{}])[0].get("title") or "历史需求"),
+                    description=req["markdown"][:260],
+                    archived=True,
+                    status="legacy",
+                    versions=[],
+                )
+            )
+        return redact(
+            sorted(cards, key=lambda c: (c.get("pinned", False), c.get("updated") or 0), reverse=True)
+        )
+
+
+def configure(pipeline, job, body):
+    store = pipeline.db
+    with store.tx():
+        row = pipeline._read(job)
+        pid = row.get("project_id")
+        if pid:
+            row = [j for j in pipeline._all() if j.get("project_id") == pid][-1]
+        owner = "project:" + row["id"]
+        config = usage.pref(store, owner, {})
+        if "title" in body:
+            if not isinstance(body["title"], str) or not 1 <= len(body["title"].strip()) <= 180:
+                raise InvalidReference("项目名称请填写 1 到 180 个字符。")
+            config["title"] = redact(body["title"].strip())
+        for field in ("pinned", "archived"):
+            if field in body:
+                if type(body[field]) is not bool:
+                    raise InvalidReference("请选择是否启用。")
+                config[field] = body[field]
+        return usage.save(store, owner, config)
+
+
+def layout(pipeline, job, body):
+    with pipeline.db.tx():
+        row = pipeline._read(job)
+        run = body.get("run")
+        if not run or row.get("run_id") != run:
+            raise InvalidReference("请重新选择要排版的运行。")
+        state = pipeline.db.snapshot(run)
+        positions = body.get("positions")
+        if not isinstance(positions, dict):
+            raise InvalidReference("未提供节点位置。")
+        for task, coord in positions.items():
+            if (
+                task not in state["tasks"]
+                or not isinstance(coord, list)
+                or len(coord) != 2
+                or any(
+                    type(n) not in (int, float) or not 0 <= n <= 100000 or not math.isfinite(n) for n in coord
+                )
+            ):
+                raise InvalidReference("无效节点位置。")
+        return usage.save(pipeline.db, "layout:" + run, positions)
+
+
+def workflow(pipeline, job):
+    store = pipeline.db
+    with store._lock:
+        row = pipeline._read(job)
+        run = row.get("run_id")
+        if not run:
+            return {}
+        state = store.snapshot(run)
+        if state["project_id"] != row["project_id"]:
+            raise NotFound("本轮没有关联运行。")
+        ref = state["plan_ref"]
+        plans = [
+            dict(x)
+            for x in store.db.execute(
+                "SELECT version,created_at FROM plans WHERE project_id=? AND id=? AND version<=? ORDER BY version DESC",
+                (row["project_id"], ref["id"], ref["version"]),
+            )
+        ]
+        changes = [
+            dict(
+                seq=r["seq"],
+                task=r["task_id"],
+                kind=r["type"],
+                created=r["created_at"],
+                payload=json.loads(r["payload"]),
+            )
+            for r in store.db.execute(
+                "SELECT * FROM events WHERE run_id=? AND type IN ('plan.adjusted','technology.revised') ORDER BY seq DESC",
+                (run,),
+            )
+        ]
+        return dict(
+            positions=usage.pref(store, "layout:" + run, {}),
+            reviews=reconsider.history(store, run),
+            versions=plans,
+            changes=changes,
+        )
+
+
+def transcript(server, row, q):
+    """Read full prompts and replies or a concise live tool stream. Owners are derived server-side."""
+    provider = usage.provider_name(q.get("provider") or row.get("outcome_provider"))
+    scope = q.get("scope", "workflow")
+    if scope not in ("workflow", "task"):
+        raise InvalidReference("未知对话范围。")
+    owner = row["id"] if scope == "workflow" else row.get("run_id")
+    path = server.usage_index.paths.get(provider)
+    if not owner or not path or not path.is_file():
+        return {"events": [], "more": False}
+    node = q.get("node")
+    after = max(0, int(q.get("after") or 0))
+    params = [scope, owner, after]
+    sql = "SELECT seq,node,kind,body,stamp FROM node_events WHERE scope=? AND owner=? AND seq>?"
+    if node:
+        sql += " AND node=?"
+        params.append(node)
+    if q.get("stream") == "tools":
+        sql += (
+            " AND kind='cli' AND (json_extract(body,'$.message.content[0].type')='tool_use'"
+            " OR json_extract(body,'$.type') IN ('turn.failed','error'))"
+        )
+    else:
+        sql += " AND (kind IN ('human','prompt') OR (kind='cli' AND json_extract(body,'$.type')='result'))"
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)
+    try:
+        data = con.execute(sql + " ORDER BY seq LIMIT 41", params).fetchall()
+    finally:
+        con.close()
+    events = []
+    for seq, name, kind, body, stamp in data[:40]:
+        payload = json.loads(body)
+        if kind == "cli":
+            if payload.get("type") == "result":
+                kind = "error" if payload.get("is_error") else "reply"
+                payload = payload.get("result") or payload.get("errors") or "没有返回正文"
+            else:
+                content = (
+                    (payload.get("message") or {}).get("content")
+                    if isinstance(payload.get("message"), dict)
+                    else None
+                )
+                payload = content[0] if content else payload
+                kind = "tool" if content else "error"
+        events.append(dict(seq=seq, node=name, kind=kind, body=redact(payload), stamp=stamp))
+    return dict(events=events, more=len(data) > 40)
+
+
+def read(server, q):
+    pipeline = server.steward
+    store = pipeline.db
+    view = q.get("view", "projects")
+    if view == "projects":
+        return dict(
+            projects=library(pipeline),
+            provider=getattr(server.agent, "execution_backend", None),
+            model=getattr(server.agent, "model_id", ""),
+            capabilities=getattr(server.agent, "project_capabilities", None),
+            desktop=getattr(server, "desktop", False),
+        )
+    if view == "rates":
+        return {p: usage.pref(store, "rates:" + p, usage.EMPTY_RATES) for p in ("codebuddy", "codex")}
+    key = q.get("job")
+    with store._lock:
+        row = pipeline._read(key)
+    if view == "documents":
+        return redact(documents.listing(pipeline, key, int(q["revision"]) if q.get("revision") else None))
+    if view == "usage":
+        return usage.report(store, server.usage_index, key)
+    if view == "workflow":
+        return redact(workflow(pipeline, key))
+    if view == "transcript":
+        return transcript(server, row, q)
+    if view == "history" and row["run_id"]:
+        with store._lock:
+            ref = store.snapshot(row["run_id"])["plan_ref"]
+            version = int(q["version"])
+            if not 0 < version <= ref["version"]:
+                raise InvalidReference("编排版本无效。")
+            return redact(store.get_plan(row["project_id"], ref["id"], version)["plan"])
+    raise InvalidReference("无法识别工作区视图。")
+
+
+def write(server, body):
+    pipeline = server.steward
+    store = pipeline.db
+    action = body.get("action")
+    if action == "rates":
+        return usage.rates(store, body)
+    key = body.get("job")
+    with store._lock:
+        row = pipeline._read(key)
+    if action == "project":
+        return configure(pipeline, key, body)
+    if action == "edit":
+        return documents.edit(pipeline, key, body)
+    if action == "debit":
+        return usage.record_debit(store, key, body)
+    if action == "layout":
+        return layout(pipeline, key, body)
+    pid, run, task = row.get("project_id"), row.get("run_id"), body.get("task")
+    if not pid or not run or run != body.get("run"):
+        raise InvalidReference("请先选择当前运行。")
+    if action == "preview":
+        with store._lock:
+            state, policy, job = identify(pipeline, pid, run, task)
+            _active(state, policy, job)
+            if state["plan_ref"]["version"] != body.get("version"):
+                raise InvalidState("编排已更新，请重新查看。")
+            return amend(
+                store,
+                run,
+                task,
+                reason=body.get("text") or "预览",
+                depends_on=body.get("depends_on"),
+                repair=body.get("repair"),
+                fields=body.get("fields"),
+                preview=True,
+            )
+    if action == "review":
+        return reconsider.start(pipeline, pid, run, task, body)
+    if action == "apply":
+        return reconsider.apply(pipeline, pid, run, body.get("request_id"))
+    raise InvalidReference("未知操作。")
+
+
+def handle(handler):
+    try:
+        if handler.command == "GET" and handler._local_release_access():
+            q = {k: v[0] for k, v in parse_qs(urlsplit(handler.path).query).items()}
+            data = read(handler.server, q)
+        elif handler.command == "POST":
+            body = handler.body()
+            handler.require_local_json()
+            if not handler._local_release_access():
+                raise PermissionError("请在本地工作台中操作。")
+            data = write(handler.server, body)
+        else:
+            raise PermissionError("仅支持本地工作台。")
+        handler.respond(200, data)
+    except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+        handler.close_connection = True
+    except (DomainError, ValueError, TypeError, KeyError, AgentError, PermissionError, OSError) as error:
+        handler.problem(error)
+    except sqlite3.Error:
+        handler.problem(InvalidState("暂时无法读取工作台记录，请稍后刷新。"))

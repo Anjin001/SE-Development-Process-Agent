@@ -179,6 +179,27 @@ class Board:
             ).fetchone()
             return {**json.loads(row["data"]), "attempt": row["attempt"]} if row else None
 
+    def repair_seed(self, run, task, stamp):
+        with self.store._lock:
+            item = self.db.execute(
+                "SELECT json_extract(payload,'$.repair_seed') FROM events WHERE run_id=? AND type='plan.adjusted' "
+                "AND json_extract(payload,'$.new_task')=? ORDER BY seq DESC LIMIT 1",
+                (run, task),
+            ).fetchone()
+            if not item or not item[0]:
+                return None
+            seed = json.loads(item[0])
+            row = self.db.execute(
+                "SELECT data FROM outcome_attempts WHERE run=? AND task=? AND attempt=? AND stamp=?",
+                (run, seed["task"], seed["attempt"], stamp),
+            ).fetchone()
+            if not row:
+                return None
+            candidate = json.loads(row[0])
+            if candidate.get("candidate") != seed["sha"] or not candidate.get("checkout"):
+                return None
+            return dict(candidate, attempt=seed["attempt"], seed=seed)
+
     def repeated(self, run, task, fingerprint, solution):
         with self.store.tx() as db:
             return (
@@ -249,6 +270,7 @@ class Board:
                 "role": body.get("role"),
                 "repair": body.get("repair"),
                 "depends_on": body.get("depends_on"),
+                **({"fields": body["fields"]} if body.get("fields") else {}),
             }
         )
         with self.store.tx() as db:
@@ -308,7 +330,9 @@ class Board:
             else:
                 raise InvalidReference("操作类型无效")
             scope = None
-            if intent == "amend" and (payload["repair"] or payload["depends_on"] is not None):
+            if intent == "amend" and (
+                payload["repair"] or payload["depends_on"] is not None or payload.get("fields")
+            ):
                 from .changes import amend
 
                 scope = amend(
@@ -318,6 +342,7 @@ class Board:
                     reason=text,
                     depends_on=payload["depends_on"],
                     repair=payload["repair"],
+                    fields=payload.get("fields"),
                 )
             if state == "done" and not scope and intent not in ("takeover", "return", "repair", "amend"):
                 raise InvalidState("已完成节点请选择定向修复，并核对下游影响。")

@@ -335,7 +335,12 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
             if not source.is_file() or not source.stat().st_size:
                 raise ValueError("未生成预期文件 " + name)
             if original.get(name) == (source.stat().st_mtime_ns, source.stat().st_size):
-                raise ValueError("命令未更新已有产物，不能作为本次生成的证据 " + name)
+                result["unchanged_output"] = name
+                raise ValueError(
+                    "命令未更新已有产物，不能作为本次生成的证据 "
+                    + name
+                    + "。若是源码或已有资源，Git 会自动归档，请纠正声明，不要改动源码来满足打包检查。"
+                )
             dest = project_path(folder, name)
             if dest.exists():
                 raise ValueError("产物名重复")

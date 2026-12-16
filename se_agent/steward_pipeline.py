@@ -231,7 +231,7 @@ def _clarification_requested(markdown):
 
 def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
-                  engine="auto", max_calls=160, max_seconds=14400,
+                  engine="auto", max_calls=160, max_seconds=14400, studio=False,
                   guidance="", directory="", delivery_directory="", repository_intent=None,
                   mode="auto", discussion_mode="classic",
                   discussion_rounds=3, discussion_pause=False, delivery_strategy="full", goal_only=False,
@@ -280,6 +280,8 @@ def options(body, previous=None):
     for field, minimum, maximum in (("auto_iterations",0,5),("feedback_seconds",10,600)):
         if type(result[field]) is not int or not minimum <= result[field] <= maximum:
             raise InvalidReference(f"{field} 须介于 {minimum} 和 {maximum}。")
+    if type(result["studio"]) is not bool:
+        raise InvalidReference("文档工作区设置须为布尔值。")
     if type(result["goal_only"]) is not bool:
         raise InvalidReference("目标卡设置须为布尔值。")
     if type(result["discussion_pause"]) is not bool:
@@ -797,7 +799,7 @@ class StewardPipeline:
                 review = project["review"]
                 markdown = review["requirement"]["markdown"]
                 spec = review["specification"]
-                if spec and spec["status"] == "confirmed" and any(i["resolution"] is None for i in spec["open_items"]):
+                if spec and spec["status"] == "confirmed" and any(i["blocking"] and i["resolution"] is None for i in spec["open_items"]):
                     raise InvalidState("这份旧规格已确认且有待决项，请作为新一轮交给主理人。")
                 stage = "plan" if spec and spec["status"] == "confirmed" else "decisions" if spec else "merge" if review["evaluations"] else "evaluate"
         else:
@@ -935,7 +937,13 @@ class StewardPipeline:
             latest = self.workspace.plans.latest(pid)
             artifact = latest["plan"] if latest else None
         if artifact:
-            return dict(project_id=pid, gate=name, id=artifact["id"], version=artifact["version"])
+            ref = dict(project_id=pid, gate=name, id=artifact["id"], version=artifact["version"])
+            if name == "spec" and row["settings"].get("studio"):
+                from .studio.documents import pin
+                docs = pin(self.db,row,artifact)
+                if docs:
+                    ref["documents"] = docs["revisions"]
+            return ref
 
     def save_settled_clarification_draft(self, project_id, payload):
         """Save decision wording only through the owner of a settled issue gate."""
@@ -1199,9 +1207,14 @@ class StewardPipeline:
             if row.get("clarification_hold"):
                 self._hold_clarification(row)
                 return
+            from .studio import documents
+            if documents.enabled(row) and not documents.create_pair(self, row, agent):
+                return
             with self.review_lock, self.db._lock:
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
                 disc = row.get("discussion") or {}
+                if documents.enabled(row) and len(documents.pin(self.db,row,review["specification"]).get("revisions",{})) != len(documents.TITLES):
+                    return
                 spec = review["specification"]
                 if (row.get("execution_policy")!="outcome-v1" or cfg["discussion_pause"]) and cfg["mode"]!="mock" and disc.get("mode") == "model":
                     reopened = legacy_unbound_rows(spec,disc.get("topics"))
@@ -2005,6 +2018,10 @@ class StewardPipeline:
                     with cli_node("workflow", key, "race:" + id_):
                         return agent(stage, {**context, "group_messages":notes[-8:]})
                 kwargs["agent"] = call
+                if row.get("execution_policy") == "outcome-v1" and row["settings"].get("studio"):
+                    from .outcome.questions import focused_draft
+                    self._race_progress(key,id_,"running",id_+" 组核对需求、风险与可验证的结果")
+                    return focused_draft(row,group,requirement,call)
             return run_group(deepcopy(requirement), id_, prompt=group["prompt"], repair_draft=bool(agent), **kwargs,
                 progress=lambda label, seconds=0: self._race_progress(key, id_, "running", label, seconds))["draft"]
 

@@ -46,8 +46,15 @@ def begin(pipeline, pid, rid, body):
                     dict(expected_version=version, spec_id=spec["id"], base_version=spec["version"]),
                     actor="steward",
                 )["specification"]
+            parent_info = pipeline.db.board.info(rid) or {}
+            parent_job = pipeline._read(parent_info["job"]) if parent_info.get("job") else {}
+            parent_settings = parent_job.get("settings", {})
             cfg = dict(
                 engine="outcome",
+                studio=body.get("studio", parent_settings.get("studio", False)),
+                parallel=parent_settings.get("parallel", 0),
+                max_calls=parent_settings.get("max_calls", 160),
+                max_seconds=parent_settings.get("max_seconds", 14400),
                 mode="real",
                 gates=["spec"],
                 goal_only=not data["review"].get("drafts"),

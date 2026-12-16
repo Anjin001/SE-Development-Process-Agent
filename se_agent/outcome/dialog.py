@@ -204,6 +204,11 @@ def normalize(stage, context, answer):
 
 def answer(cli, stage, context, guide, workdir):
     instruction = PROMPTS.get(stage) or guide
+    if stage == "synthesize":
+        instruction += (
+            ' 可以保留待验证的假设或非关键问题。用条目 {"question":"具体问题与验证时机","blocking":false} 表示可以边做边确定。'
+            "影响产品承诺且没有可逆方案的重大分歧再标记 blocking 为 true。不要把未定事项列作已确认决定。"
+        )
     context = {
         k: v for k, v in context.items() if k not in ("desktop_runtime", "internal_cli_review_guidance")
     }

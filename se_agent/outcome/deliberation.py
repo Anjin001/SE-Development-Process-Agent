@@ -135,7 +135,7 @@ def converge(pipeline, row, agent):
         project = pipeline.workspace.reviews
         review = deepcopy(project.snapshot(project.get(pid)))
     spec = review["specification"]
-    issues = [item for item in spec["open_items"] if item["resolution"] is None]
+    issues = [item for item in spec["open_items"] if item["blocking"] and item["resolution"] is None]
     used = {d["id"] for d in spec["decisions"]}
     for issue in issues:
         choice = _choices(pipeline, row, agent, review, issue)

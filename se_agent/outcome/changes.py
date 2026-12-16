@@ -43,7 +43,7 @@ def reopen(store, run, task, reason):
         return scope
 
 
-def amend(store, run, task, *, reason, depends_on=None, repair=None):
+def amend(store, run, task, *, reason, depends_on=None, repair=None, fields=None, preview=False):
     """Insert a focused repair upstream of its consumer or change real dependencies."""
     with store.tx() as db:
         current, _ = store._task_map(db, run)
@@ -60,14 +60,25 @@ def amend(store, run, task, *, reason, depends_on=None, repair=None):
         if repair and consumer["phase"] == "verification":
             # A repair needs to reach integration before the final acceptance.
             consumer = integration
+        if fields is not None:
+            if not isinstance(fields, dict) or not set(fields) <= {"title", "completion_condition", "role"}:
+                raise InvalidReference("可修改任务名称、职责和验收方式。")
+            if any(not isinstance(v, str) or not v.strip() for v in fields.values()):
+                raise InvalidReference("请填写需要更新的内容。")
+            if not repair:
+                consumer.update({k: v.strip() for k, v in fields.items()})
         if depends_on is not None:
             if (
-                consumer["phase"] != "development"
+                (not repair and consumer["phase"] != "development")
                 or not isinstance(depends_on, list)
-                or any(d not in graph or graph[d]["phase"] != "development" for d in depends_on)
+                or any(
+                    not isinstance(d, str) or d not in graph or graph[d]["phase"] != "development"
+                    for d in depends_on
+                )
             ):
                 raise InvalidReference("请指定有效的开发任务依赖")
-            consumer["depends_on"] = list(dict.fromkeys(depends_on))
+            if not repair:
+                consumer["depends_on"] = list(dict.fromkeys(depends_on))
         if repair:
             if not isinstance(repair, str) or not repair.strip():
                 raise InvalidReference("请填写明确的临时修复目标。")
@@ -79,10 +90,17 @@ def amend(store, run, task, *, reason, depends_on=None, repair=None):
                 role="develop",
                 completion_condition=reason + "\n测试用例：复现原问题，修改后运行原失败场景。",
             )
+            if depends_on is not None:
+                extra["depends_on"] = list(dict.fromkeys(depends_on))
+            if fields:
+                extra.update({k: v.strip() for k, v in fields.items()})
             extra["outputs"][0]["id"] = f"OUT-{len(tasks) + 1:02d}"
             tasks.insert(tasks.index(consumer), extra)
-            consumer["depends_on"] = [extra["id"]]
-        elif depends_on is None:
+            # A new branch may run independently. Do not disconnect earlier predecessors.
+            consumer["depends_on"] = [d for d in consumer["depends_on"] if d not in extra["depends_on"]] + [
+                extra["id"]
+            ]
+        elif depends_on is None and not fields:
             raise InvalidReference("请说明依赖变化或修复目标")
         used = {d for t in tasks if t["phase"] == "development" for d in t["depends_on"]}
         # Always include every development tip in the integration candidate.
@@ -90,6 +108,26 @@ def amend(store, run, task, *, reason, depends_on=None, repair=None):
             dict.fromkeys([t["id"] for t in tasks if t["phase"] == "development" and t["id"] not in used])
         )
         _topological(tasks)
+        if preview:
+            return dict(
+                version=plan["version"],
+                new_task=extra["id"] if repair else None,
+                tasks=tasks,
+                **impact(store, run, consumer["id"]),
+            )
+        # A delegated repair needs the failed candidate, not just its predecessor
+        # commits. Pin it as untrusted work in progress, never as approved output.
+        seed = None
+        if repair and depends_on is None:
+            row = db.execute(
+                "SELECT b.attempt,json_extract(b.data,'$.candidate') AS sha "
+                "FROM outcome_attempts b JOIN attempts a ON a.id=b.attempt "
+                "WHERE b.run=? AND b.task=? AND a.state='failed' "
+                "ORDER BY a.number DESC LIMIT 1",
+                (run, consumer["id"]),
+            ).fetchone()
+            if row and row["sha"]:
+                seed = dict(task=consumer["id"], attempt=row["attempt"], sha=row["sha"])
         scope = reopen(store, run, consumer["id"], reason)
         old = plan["version"]
         plan["version"] = store._next_plan_version(pid, plan["id"])
@@ -114,6 +152,7 @@ def amend(store, run, task, *, reason, depends_on=None, repair=None):
                 before=old,
                 version=plan["version"],
                 new_task=extra["id"] if repair else None,
+                repair_seed=seed,
                 **scope,
             ),
         )

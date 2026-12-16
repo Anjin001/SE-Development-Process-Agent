@@ -78,6 +78,8 @@ class Store:
         self.arbitration = Arbitration(self)
         from .outcome.board import Board
         self.board = Board(self)
+        from .studio import SCHEMA as STUDIO_SCHEMA
+        self.db.executescript(STUDIO_SCHEMA)
         self.runtime_memory = None
 
     def close(self):

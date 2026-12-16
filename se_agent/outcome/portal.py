@@ -64,6 +64,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     title=spec["title"],
                     phase=spec["phase"],
                     role=spec["role"],
+                    completion_condition=spec["completion_condition"],
                     depends_on=spec["depends_on"],
                     state=task["state"],
                     hold=_owner(board.hold(rid, tid), owner),

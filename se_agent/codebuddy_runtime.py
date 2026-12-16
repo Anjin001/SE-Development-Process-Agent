@@ -9,7 +9,7 @@ from shutil import which
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Condition, Event, Timer
+from threading import Condition, Event, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -18,6 +18,7 @@ from .agent_client import AgentConfigurationError, AgentError, EvaluationFormatE
 _scope = ContextVar("workbench_cli_node", default=None)
 _preview = ContextVar("codebuddy_preview", default=None)
 _project = ContextVar("workbench_cli_project", default=None)
+_call_deadline = ContextVar("workbench_cli_deadline", default=None)
 ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 SESSION = re.compile(r"[a-f0-9-]{20,64}", re.I)
 CLI_TIMEOUT_SECONDS = 600
@@ -73,12 +74,14 @@ def _cli_control_response(event):
 
 
 @contextmanager
-def cli_node(scope, owner, node, *, project_id=None):
+def cli_node(scope, owner, node, *, project_id=None, remaining=None):
     token = _scope.set((scope, str(owner), str(node)))
     project_token = _project.set(project_id)
+    limit = _call_deadline.set(monotonic() + max(0,remaining) if remaining is not None else _call_deadline.get())
     try:
         yield
     finally:
+        _call_deadline.reset(limit)
         _project.reset(project_token)
         _scope.reset(token)
 
@@ -374,14 +377,25 @@ class CodeBuddy:
                             in_flight.update(stop_process=stop_only_this_call, call_token=uuid4().hex,
                                              last_activity=monotonic())
 
+                # For a project-budgeted call, distinguish a silent process from
+                # a long-running agent that is still returning tools or replies.
+                newest = monotonic()
+                deadline = _call_deadline.get()
+                if deadline is None:
+                    deadline = newest + CLI_TIMEOUT_SECONDS
+                done = Event()
                 def expire():
-                    if process.poll() is None:
-                        expired.set()
-                        stop_only_this_call()
+                    while not done.is_set():
+                        delay = min(deadline, newest + CLI_TIMEOUT_SECONDS) - monotonic()
+                        if delay > 0:
+                            done.wait(delay)
+                            continue
+                        if not done.is_set() and process.poll() is None:
+                            expired.set()
+                            stop_only_this_call()
+                        return
 
-                timer = Timer(CLI_TIMEOUT_SECONDS, expire)
-                timer.daemon = True
-                timer.start()
+                Thread(target=expire, name="cli-watchdog", daemon=True).start()
                 try:
                     self._send_prompt(process.stdin, prompt)
                     answered = set()
@@ -394,6 +408,8 @@ class CodeBuddy:
                         if not isinstance(event, dict):
                             continue
                         kind = event.get("type")
+                        if kind:
+                            newest = monotonic()
                         if kind == "control_request":
                             response = _cli_control_response(event)
                             request_id = response["response"]["request_id"]
@@ -420,7 +436,7 @@ class CodeBuddy:
                             on_event("cli", event)
                     code = process.wait()
                 finally:
-                    timer.cancel()
+                    done.set()
                     if in_flight:
                         with self.condition:
                             in_flight.update(stop_process=None,call_token=None)
@@ -433,7 +449,10 @@ class CodeBuddy:
         if in_flight and in_flight["interrupted"].is_set():
             raise CodeBuddyRecoveryRequired("已人工停止这个 CLI 调用。候选文件与记录保留，请补充要求后从当前节点重试。")
         if expired.is_set():
-            raise CodeBuddyRecoveryRequired(self.model + " 调用超过时限，已停止本次调用。请核对记录后从当前节点重试。")
+            if _call_deadline.get() is not None and monotonic() >= deadline:
+                from .outcome.protocol import Blocked
+                raise Blocked("budget", self.model + " 已用完本轮执行时间预算，保留现场。")
+            raise CodeBuddyRecoveryRequired(self.model + " 调用超时，长时间没有收到新的执行结果，已保留现场。")
         if code or not final or final.get("is_error"):
             raise AgentError(self._failure_message(code, final))
         if interrupted_reply(final.get("result")):

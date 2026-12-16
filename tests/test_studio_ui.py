@@ -257,6 +257,14 @@ class StudioUI(unittest.TestCase):
         self.fixture.wait_entered(key, entered)
         run = self.pipeline.public(key)["run_id"]
         p = self.page
+        p.set_viewport_size({"width": 986, "height": 616})
+        self.visit("projects")
+        p.locator("#projectSummary").filter(has_text="1 个执行中").wait_for()
+        tile = p.locator(".projectcard").filter(has=p.locator(".nextproject"))
+        self.assertIn("T3 ·", tile.locator(".cardprogress").get_attribute("title"))
+        self.assertTrue(tile.evaluate("el=>el.scrollWidth<=el.clientWidth+1"))
+        tile.locator(".nextproject").click()
+        p.wait_for_url("**#w/" + key + "/graph")
         self.visit("w/" + key + "/artifacts")
         row = p.locator(".assetrow").filter(has=p.locator('[data-task="T3"]'))
         row.locator(".filemeta.current").filter(has_text="实时改动").wait_for()

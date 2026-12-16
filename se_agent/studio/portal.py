@@ -32,14 +32,20 @@ def library(pipeline):
             # Preferences survive initial project creation, which happens only after discussion.
             config = usage.pref(store, "project:" + original["id"], {})
             rid = current["run_id"]
-            progress = {}
+            progress, active = {}, []
             if rid:
-                progress = dict(
-                    store.db.execute(
-                        "SELECT state,count(*) FROM run_tasks WHERE run_id=? AND state!='retired' GROUP BY state",
-                        (rid,),
-                    )
+                rows = store.db.execute(
+                    """SELECT t.task_id,t.state,p.title FROM run_tasks t
+                    JOIN runs r ON r.id=t.run_id
+                    LEFT JOIN plan_tasks p ON p.project_id=r.project_id AND p.plan_id=r.plan_id
+                      AND p.plan_version=r.plan_version AND p.id=t.task_id
+                    WHERE t.run_id=? AND t.state!='retired' ORDER BY p.position,t.task_id""",
+                    (rid,),
                 )
+                for task, state, title in rows:
+                    progress[state] = progress.get(state, 0) + 1
+                    if state == "running":
+                        active.append(dict(id=task, title=title or task))
             cards.append(
                 dict(
                     id=current["id"],
@@ -57,6 +63,7 @@ def library(pipeline):
                     phase=current["phase"],
                     provider=current.get("outcome_provider"),
                     progress=progress,
+                    active_tasks=active,
                     run=rid,
                     versions=[
                         dict(

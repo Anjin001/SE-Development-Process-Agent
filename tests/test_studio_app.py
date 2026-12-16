@@ -55,3 +55,54 @@ class DesktopHost(unittest.TestCase):
             with self.assertRaises(ValueError), desktop_server(root, ""):
                 self.fail("unreachable")
             self.assertFalse(root.exists())
+
+    def test_real_git_and_subprocess_input_are_independent_of_desktop_lifetime(self):
+        import subprocess
+        import sys
+
+        source = """
+import subprocess,sys,threading
+from pathlib import Path
+from se_agent.desktop import take_control_pipe
+control=take_control_pipe()
+assert control.readline().strip()==b'start'
+thread=threading.Thread(target=control.readline,daemon=True)
+thread.start()
+p=subprocess.run(['git','-C',sys.argv[1],'init','-q'],capture_output=True,timeout=10)
+assert p.returncode==0,p.stderr
+out=subprocess.check_output([sys.executable,'-c','import sys;print(len(sys.stdin.read()))'],timeout=10)
+assert out.strip()==b'0'
+print('ready',flush=True)
+thread.join(20)
+assert not thread.is_alive()
+"""
+        with (
+            tempfile.TemporaryDirectory() as td,
+            subprocess.Popen(
+                [sys.executable, "-u", "-c", source, td],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as proc,
+        ):
+            try:
+                proc.stdin.write(b"start\n")
+                proc.stdin.flush()
+                ready = []
+                reader = threading.Thread(target=lambda: ready.append(proc.stdout.readline()), daemon=True)
+                reader.start()
+                reader.join(16)
+                self.assertFalse(reader.is_alive(), "child process waited for the host shutdown pipe")
+                if ready != [b"ready\n"] and ready != [b"ready\r\n"]:
+                    self.fail("unable to initialize Git " + str(proc.stderr.read(500)))
+                self.assertTrue((Path(td) / ".git").is_dir())
+                self.assertIsNone(proc.poll())
+            finally:
+                if proc.poll() is None:
+                    try:
+                        proc.stdin.write(b"stop\n")
+                        proc.stdin.flush()
+                        proc.wait(8)
+                    except (OSError, subprocess.TimeoutExpired):
+                        proc.kill()
+            self.assertEqual(proc.returncode, 0)

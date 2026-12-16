@@ -21,12 +21,17 @@ from .workbench import Handler, make_server, source_database_lock
 
 def busy(server):
     pipeline = server.steward
-    with pipeline.db._lock:
-        if any(row["status"] in ("running", "pausing") for row in pipeline._all()):
-            return True
-        if pipeline.threads or pipeline.db.board.tool_locks:
-            return True
-    return bool(server.workspace.dispatch.busy)
+    if not pipeline.db._lock.acquire(blocking=False):
+        return True
+    try:
+        return bool(
+            pipeline.threads
+            or pipeline.db.board.tool_locks
+            or server.workspace.dispatch.busy
+            or any(row["status"] in ("running", "pausing") for row in pipeline._all())
+        )
+    finally:
+        pipeline.db._lock.release()
 
 
 class DesktopHandler(Handler):
@@ -98,6 +103,23 @@ def desktop_server(profile, ticket, *, db=None, worker=None):
             server.workspace.database.close()
 
 
+def take_control_pipe():
+    """Keep the desktop stop signal separate from stdin inherited by Git and build tools.
+
+    On Windows a read pending on the host pipe can keep the child command from
+    completing even when the command never explicitly reads stdin.
+    """
+    fd = sys.stdin.fileno()
+    control = os.fdopen(os.dup(fd), "rb", buffering=0)
+    try:
+        with open(os.devnull, "rb") as empty:
+            os.dup2(empty.fileno(), fd, inheritable=False)
+    except BaseException:
+        control.close()
+        raise
+    return control
+
+
 def main():
     import argparse
 
@@ -108,15 +130,19 @@ def main():
     os.environ.setdefault("SE_AGENT_BROWSER", "msedge")
     os.environ.setdefault("SE_AGENT_CODEX_MODEL", "gpt-6.2-sol")
     os.environ.setdefault("SE_AGENT_CODEX_REASONING_EFFORT", "low")
-    ticket = sys.stdin.readline().strip()
+    control = take_control_pipe()
+    ticket = control.readline().decode("ascii").strip()
     with desktop_server(args.profile, ticket, db=args.db) as server:
 
         def watch():
             # A normal exit sends a single stop line. Losing the parent pipe
             # closes the local listener as well. A subsequent launch recovers
             # eligible jobs from the transactional checkpoints.
-            sys.stdin.readline()
-            server.shutdown()
+            try:
+                control.readline()
+            finally:
+                control.close()
+                server.shutdown()
 
         Thread(target=watch, daemon=True).start()
         print("READY " + str(server.server_port), flush=True)

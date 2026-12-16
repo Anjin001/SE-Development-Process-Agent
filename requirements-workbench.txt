@@ -2,4 +2,4 @@ autogen-agentchat>=0.7,<0.8
 autogen-ext[openai]>=0.7,<0.8
 langgraph>=1,<2
 playwright>=1.50,<2
-pypdf>=5,<7
+-r requirements-smoke.txt

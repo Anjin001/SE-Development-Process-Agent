@@ -125,6 +125,7 @@ class Board:
                 "restore": ("source", "paths"),
                 "conflict": ("files",),
                 "resolution": ("files", "source"),
+                "consultation": ("source", "target", "question", "answer", "examined", "snapshot_owner"),
                 "test_change": ("reason", "previous", "replacement"),
                 "blocked": ("reason", "category"),
                 "verified": ("commit", "summary", "paths"),
@@ -349,7 +350,18 @@ class Board:
             tasks = self.store.plan_tasks(
                 result["project_id"], result["plan_ref"]["id"], result["plan_ref"]["version"]
             )
+            advice = self.db.execute(
+                "SELECT body FROM outcome_journal WHERE run=? AND kind='consultation' ORDER BY seq DESC LIMIT 12",
+                (run,),
+            ).fetchall()
             return dict(
+                consultations=[
+                    {
+                        k: str(item[k])[:720]
+                        for k in ("source", "target", "question", "answer", "examined", "snapshot_owner")
+                    }
+                    for item in (json.loads(r["body"]) for r in reversed(advice))
+                ],
                 tasks=[
                     dict(
                         id=t["id"],

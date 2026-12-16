@@ -116,3 +116,4 @@ textarea.doceditor{height:53vh;font-family:var(--mono);line-height:1.85}
 }
 @media(max-height:675px) and (max-width:940px){.docs .outline{max-height:105px}}
 @media(max-height:570px){.railprogress strong,.railprogress .between{display:none}}
+.meterhint{border-radius:7px;background:#f1f6ff;color:#245daf;font-size:12px;line-height:1.5;padding:6px 9px;margin:8px 0 3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

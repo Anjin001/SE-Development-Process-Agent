@@ -14,6 +14,7 @@ from ..outcome.operations import _active, identify
 from ..outcome.protocol import redact
 from . import documents, reconsider, usage
 from .activity import completion, describe
+from .activity import failed as tool_failed
 
 
 def library(pipeline):
@@ -176,6 +177,37 @@ def workflow(pipeline, job):
         )
 
 
+def drafting(index, row, data):
+    """A read-only projection of public text chunks from this document's latest call."""
+    if row["status"] != "running" or row["stage"] != "confirm" or row.get("execution_policy") != "outcome-v1":
+        return None
+    kind = next((k for k in documents.TITLES if k not in data["documents"]), None)
+    path = index.paths.get(row.get("outcome_provider"))
+    if not kind or not path or not path.is_file():
+        return None
+    key = (row["id"], "confirm:" + kind)
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
+    try:
+        prompt = con.execute(
+            "SELECT seq,CAST(strftime('%s',stamp) AS INTEGER) FROM node_events WHERE scope='workflow' "
+            "AND owner=? AND node=? AND kind='prompt' ORDER BY seq DESC LIMIT 1",
+            key,
+        ).fetchone()
+        if not prompt or (prompt[1] or 0) + 2 < int(row.get("activity_at") or 0):
+            return None
+        parts = con.execute(
+            "SELECT json_extract(body,'$.message.content[0].text') FROM node_events "
+            "WHERE scope='workflow' AND owner=? AND node=? AND seq>? AND kind='cli' "
+            "AND json_extract(body,'$.type')='assistant' AND json_extract(body,'$.message.role')='assistant' "
+            "AND json_extract(body,'$.message.content[0].type')='text' ORDER BY seq",
+            (*key, prompt[0]),
+        )
+        text = redact("".join(row[0] for row in parts if isinstance(row[0], str)))
+        return dict(kind=kind, started=prompt[1], content=text)
+    finally:
+        con.close()
+
+
 def transcript(server, row, q):
     """Read full prompts and replies or a concise live tool stream. Owners are derived server-side."""
     provider = usage.provider_name(q.get("provider") or row.get("outcome_provider"))
@@ -201,16 +233,39 @@ def transcript(server, row, q):
             " ('command_execution','file_change','mcp_tool_call')))"
         )
     else:
-        sql += " AND (kind IN ('human','prompt') OR (kind='cli' AND json_extract(body,'$.type')='result'))"
+        sql += " AND (kind IN ('human','prompt','failure') OR (kind='cli' AND json_extract(body,'$.type')='result'))"
     con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)
     try:
         data = con.execute(sql + " ORDER BY seq LIMIT 41", params).fetchall()
+        titles = {}
+        if q.get("stream") == "tools":
+            # Resolve a result even when its request was on the previous page.
+            wanted = {
+                entry.get("tool_use_id")
+                for _, _, _, body, _ in data[:40]
+                for entry in ((json.loads(body).get("message") or {}).get("content") or [])[:1]
+                if isinstance(entry, dict) and isinstance(entry.get("tool_use_id"), str)
+            }
+            if wanted:
+                placeholders = ",".join("?" for _ in wanted)
+                for request_node, raw in con.execute(
+                    "SELECT node,body FROM node_events WHERE scope=? AND owner=? AND kind='cli' AND seq<=? "
+                    "AND json_extract(body,'$.message.content[0].type')='tool_use' "
+                    f"AND json_extract(body,'$.message.content[0].id') IN ({placeholders}) ORDER BY seq",
+                    (scope, owner, data[-1][0], *wanted),
+                ):
+                    entry = json.loads(raw)["message"]["content"][0]
+                    titles[request_node, entry["id"]] = describe(entry)
     finally:
         con.close()
     events = []
     for seq, name, kind, body, stamp in data[:40]:
         payload = json.loads(body)
         title = ""
+        if kind == "failure":
+            kind = "error"
+            title = "这次调用已中断"
+            payload = payload.get("message") if isinstance(payload, dict) else payload
         if kind == "cli":
             if payload.get("type") == "result":
                 kind = "error" if payload.get("is_error") else "reply"
@@ -234,8 +289,8 @@ def transcript(server, row, q):
                 elif content:
                     payload = content[0]
                     if payload.get("type") == "tool_result":
-                        kind = "error" if payload.get("is_error") else "tool"
-                        title = completion(payload)
+                        kind = "error" if tool_failed(payload) else "tool"
+                        title = completion(payload, titles.get((name, payload.get("tool_use_id"))))
                     else:
                         kind = "tool"
                         title = describe(payload)
@@ -263,9 +318,15 @@ def read(server, q):
     with store._lock:
         row = pipeline._read(key)
     if view == "documents":
-        return redact(documents.listing(pipeline, key, int(q["revision"]) if q.get("revision") else None))
-    if view == "usage":
-        return usage.report(store, server.usage_index, key)
+        data = redact(documents.listing(pipeline, key, int(q["revision"]) if q.get("revision") else None))
+        if not q.get("revision"):
+            live = drafting(server.usage_index, row, data)
+            if live:
+                data["drafting"] = live
+        return data
+    if view in ("usage", "meter"):
+        report = usage.report(store, server.usage_index, key)
+        return report["providers"] if view == "meter" else report
     if view == "workflow":
         return redact(workflow(pipeline, key))
     if view == "transcript":

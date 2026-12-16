@@ -27,7 +27,7 @@ function figures(rows){
    ${metric('已上报积分',credits.length?num(sum(credits,r=>r.credits)):'—',creditNote?'覆盖 '+num(creditNote)+' 次调用':'未上报不等于零消耗','wallet')}
    </div>`;
 }
-const disclaimer=`<div class="tip row usagehint">${i('info',18)}<span>未上报 Token 时，按本地可见的提示词和回复长度估算。工具内部上下文、隐藏输出和缓存可能导致误差。估算值不代表账单，手工积分与自动上报分开核对。</span></div>`;
+const disclaimer=`<div class="tip row usagehint">${i('info',18)}<span>未上报 Token 时，按本地可见的提示词、回复和工具往返文本长度估算。隐藏上下文和缓存可能导致误差。估算值不代表账单，手工积分与自动上报分开核对。</span></div>`;
 function priceCard(id,row){
   const parts=row.actual,approx=row.estimated;
   return `<div class="card costcard"><div class="between"><h3 class="row"><span class="symbol">${i('terminal')}</span>${e(label(id))}</h3><span class="muted">${num(row.calls)} 次调用</span></div>

@@ -399,7 +399,10 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
         started=time.time(),
         files=[],
     )
-    progress("正在运行 " + ("浏览器场景" if kind == "browser" else redact(str(argv))[:240]))
+    from ..studio.activity import command_name
+
+    heading = {"setup": "配置环境", "inspect": "检查项目", "test": "执行测试", "entry": "验证入口"}
+    progress("打开浏览器验证操作" if kind == "browser" else heading[kind] + " · " + command_name(argv))
     detail = ""
     env = clean_env(root)
     log = folder / "output.log"

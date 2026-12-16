@@ -45,6 +45,61 @@ class Usage(unittest.TestCase):
         self.assertIsNone(group["credits"])
         self.assertEqual([], usage.report(self.store, self.index, "different")["calls"])
 
+    def test_visible_tool_traffic_is_estimated_once_and_never_overrides_reported_usage(self):
+        from types import SimpleNamespace
+
+        from se_agent.studio.portal import drafting, transcript
+
+        cli = CodeBuddy(self.path, sys.executable)
+        target = ("workflow", "job", "confirm:product")
+        row = dict(
+            status="running",
+            stage="confirm",
+            execution_policy="outcome-v1",
+            id="job",
+            outcome_provider="codebuddy",
+        )
+
+        def item(role, **part):
+            cli._record(target, "cli", dict(type=role, message=dict(role=role, content=[part])))
+
+        cli._record(target, "prompt", "已中断")
+        cli._record(target, "failure", dict(message="超时"))
+        cli._record(target, "prompt", "写企划")
+        item("assistant", type="text", text="测试")
+        item("assistant", type="text", text="草稿")
+        item("assistant", type="tool_use", id="abc", name="Edit", input={"file_path": "README.md"})
+        before = usage.report(self.store, self.index, "job")
+        self.assertEqual(1, before["providers"]["codebuddy"]["failed"])
+        self.assertEqual("测试草稿", drafting(self.index, row, dict(documents={}))["content"])
+        self.assertIsNone(drafting(self.index, dict(row, status="gate"), dict(documents={})))
+        item(
+            "user",
+            type="tool_result",
+            tool_use_id="abc",
+            is_error=False,
+            content='{"status":"failed","exit_code":2}',
+        )
+        cli._record(target, "cli", dict(type="result", result="测试草稿"))
+        report = usage.report(self.store, self.index, "job")
+        call = report["calls"][-1]
+        self.assertEqual(call["estimated"]["output"], call["tool_output"] + 4)
+        self.assertEqual(call["estimated"]["input"], call["tool_input"] + 3)
+        self.assertGreater(call["tool_input"], 0)
+        self.assertGreater(call["tool_output"], 0)
+        self.assertEqual(report["providers"], usage.report(self.store, self.index, "job")["providers"])
+        entries = transcript(SimpleNamespace(usage_index=self.index), row, {"stream": "tools"})["events"]
+        self.assertEqual(entries[-1]["kind"], "error")
+        self.assertIn("README.md", entries[-1]["title"])
+        self.assertIn("退出码 2", entries[-1]["title"])
+        last = transcript(
+            SimpleNamespace(usage_index=self.index), row, {"stream": "tools", "after": entries[0]["seq"]}
+        )["events"]
+        self.assertEqual(last[0], entries[-1])
+        self.assertEqual(
+            transcript(SimpleNamespace(usage_index=self.index), row, {})["events"][1]["kind"], "error"
+        )
+
     def test_real_cli_events_cached_input_prices_and_no_silent_model_selection(self):
         with patch.dict(os.environ, {"SE_AGENT_CODEX_MODEL": "gpt-6.2-sol"}):
             cli = Codex(self.home / "codex.sqlite3", sys.executable)

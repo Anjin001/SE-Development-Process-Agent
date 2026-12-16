@@ -81,7 +81,7 @@ def record_debit(store, job, body):
 
 
 def estimate(text):
-    """An offline text-size estimate only. Excludes tool events, system prompts and hidden context."""
+    """An offline estimate of visible text. Excludes system prompts and hidden context."""
     if not text:
         return 0
     text = text if isinstance(text, str) else dump(text)
@@ -151,7 +151,9 @@ class UsageIndex:
         if latest > seq:
             rows = con.execute(
                 "SELECT seq,node,kind,body,stamp FROM node_events WHERE scope=? AND owner=? AND seq>? AND seq<=?"
-                " AND (kind='prompt' OR (kind='cli' AND json_extract(body,'$.type') IN ('turn.completed','result')))"
+                " AND (kind IN ('prompt','failure') OR (kind='cli' AND ("
+                "json_extract(body,'$.type') IN ('turn.completed','result') OR "
+                "json_extract(body,'$.message.content[0].type') IN ('tool_use','tool_result','text'))))"
                 " ORDER BY seq",
                 (scope, owner, seq, latest),
             )
@@ -159,6 +161,8 @@ class UsageIndex:
                 data = json.loads(raw)
                 group = records.setdefault(node, [])
                 if kind == "prompt":
+                    if group and not group[-1]["ended"]:
+                        group[-1].update(error=True, interrupted=True)
                     group.append(
                         dict(
                             seq=number,
@@ -170,6 +174,9 @@ class UsageIndex:
                             ended=None,
                             reported=None,
                             estimated=dict(input=estimate(data), output=0),
+                            tool_input=0,
+                            tool_output=0,
+                            visible_units=0,
                             credits=None,
                             usd=None,
                             error=False,
@@ -179,10 +186,39 @@ class UsageIndex:
                 if not group or group[-1]["ended"] or not isinstance(data, dict):
                     continue
                 call = group[-1]
+                if kind == "failure":
+                    call.update(ended=stamp, error=True, interrupted=True)
+                    continue
+                message = data.get("message")
+                parts = message.get("content") if isinstance(message, dict) else None
+                if isinstance(parts, list):
+                    for part in parts:
+                        if not isinstance(part, dict):
+                            continue
+                        if part.get("type") == "tool_use":
+                            cost = estimate(part.get("input")) + estimate(part.get("name"))
+                            call["tool_output"] += cost
+                            call["estimated"]["output"] += cost
+                        elif part.get("type") == "tool_result":
+                            cost = estimate(part.get("content"))
+                            call["tool_input"] += cost
+                            call["estimated"]["input"] += cost
+                        elif part.get("type") == "text" and message.get("role") == "assistant":
+                            text = part.get("text") or ""
+                            if isinstance(text, str):
+                                call["visible_units"] += 4 * len(text) - 3 * len(
+                                    text.encode("ascii", "ignore")
+                                )
+                                call["estimated"]["output"] = call["tool_output"] + math.ceil(
+                                    call["visible_units"] / 4
+                                )
                 if actual := measured(data):
                     call["reported"] = actual
                 if data.get("type") == "result":
-                    call["estimated"]["output"] = estimate(data.get("result"))
+                    # The visible text stream and the final reply usually overlap.
+                    call["estimated"]["output"] = call["tool_output"] + max(
+                        math.ceil(call["visible_units"] / 4), estimate(data.get("result"))
+                    )
                     call.update(
                         ended=stamp,
                         error=bool(data.get("is_error")),
@@ -228,6 +264,7 @@ def summarize(calls, rate):
     result = dict(
         calls=len(calls),
         completed=sum(bool(c["ended"]) for c in calls),
+        failed=sum(bool(c.get("error")) for c in calls),
         reported_calls=reported,
         estimated_calls=len(calls) - reported,
         actual=actual,

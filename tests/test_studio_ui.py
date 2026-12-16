@@ -24,6 +24,42 @@ class StudioUI(unittest.TestCase):
     def tap(self, name):
         self.page.locator('[data-action="' + name + '"]:visible').first.click()
 
+    def test_live_document_is_a_preview_until_the_reply_is_saved(self):
+        w = docs.StudioFlow.studio_wire(self.fixture)
+        self.fixture.server.usage_index = UsageIndex({"codebuddy": self.fixture.home / "offline.sqlite3"})
+        release = threading.Event()
+        self.addCleanup(release.set)
+        ready = threading.Event()
+        original = w._execute
+
+        def stream(workdir, prompt, on_event, **kwargs):
+            if prompt.startswith(docs.documents.OVERVIEW) and "正式立项企划书" in prompt:
+                part = dict(type="text", text="# 预约企划初稿\\n\\n请核实演示版")
+                on_event("cli", dict(type="assistant", message=dict(role="assistant", content=[part])))
+                ready.set()
+                release.wait(32)
+            return original(workdir, prompt, on_event, **kwargs)
+
+        w._execute = stream
+        key = docs.StudioFlow.start(self.fixture)
+        self.assertTrue(ready.wait(20))
+        p = self.page
+        self.visit("w/" + key + "/home")
+        p.locator("#liveCost").filter(has_text="Token").wait_for()
+        self.button("看草稿").click()
+        p.locator(".docmeta").filter(has_text="草稿").wait_for()
+        self.assertIn("请核实演示版", p.locator(".docbody").inner_text())
+        self.assertFalse(
+            p.locator(
+                '[data-action="confirm"]:visible,[data-action="editDoc"]:visible,[data-action="exportDoc"]:visible'
+            ).count()
+        )
+        release.set()
+        self.fixture.wait(key, "gate")
+        p.locator(".docbody").filter(has_text="验收矩阵").wait_for()
+        self.assertTrue(p.locator('[data-action="confirm"]').is_visible())
+        self.assertNotIn("请核实演示版", p.locator(".docbody").inner_text())
+
     def test_project_documents_download_usage_and_iteration(self):
         w = docs.StudioFlow.studio_wire(self.fixture)
         self.fixture.server.usage_index = UsageIndex({"codebuddy": self.fixture.home / "offline.sqlite3"})

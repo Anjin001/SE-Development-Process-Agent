@@ -23,11 +23,12 @@ async function loadWorkspace(signal){
   if(!run||j.execution_policy!=='outcome-v1'){s.run=null;s.flow=null;}
   const data=await Promise.all([
     run&&j.execution_policy==='outcome-v1'?outcome('overview',{},signal):null,
-    (s.page==='proposal'||j.gate==='spec'||s.page==='versions')?get('documents',{},signal):null,
-    (run&&s.page==='graph'&&j.execution_policy==='outcome-v1')?get('workflow',{},signal):null
+    (s.page==='proposal'||j.gate==='spec'||s.page==='versions'||(s.page==='home'&&j.stage==='confirm'))?get('documents',{},signal):null,
+    (run&&s.page==='graph'&&j.execution_policy==='outcome-v1')?get('workflow',{},signal):null,
+    j.execution_policy==='outcome-v1'&&s.page!=='usage'?get('meter',{},signal).catch(()=>null):null
   ]);
   if(signal.aborted)return;
-  [s.run,s.docs,s.flow]=data;renderJobHeader();
+  [s.run,s.docs,s.flow,s.meter]=data;renderJobHeader();
 }
 async function updateWorkspace(signal,force){
   const j0=s.job, r0=s.run, d0=s.docs, f0=s.flow;
@@ -36,13 +37,32 @@ async function updateWorkspace(signal,force){
   const changed=force||stKey(j0)!==stKey(s.job)||JSON.stringify(j0.confirmation)!==JSON.stringify(s.job.confirmation)||
     activeKey(r0)!==activeKey(s.run)||r0?.revision!==s.run?.revision||r0?.latest_journal!==s.run?.latest_journal||
     JSON.stringify(f0?.reviews)!==JSON.stringify(s.flow?.reviews);
-  if(s.page==='home'){if(changed)renderChat(false);await loadLive(signal);}
-  if(s.page==='proposal'&&(changed||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
+  if(s.page==='home'){if(changed)renderChat(false);updateMeter();await loadLive(signal);}
+  const liveChange=d0?.drafting?.kind!==s.docs?.drafting?.kind||d0?.drafting?.content?.length!==s.docs?.drafting?.content?.length;
+  if(s.page==='proposal'&&(changed||liveChange||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
   if(s.page==='graph')S.refreshGraph?.(changed);
-  if(s.page==='usage'&&changed)await S.renderUsage(signal,true);
+  if(s.page==='usage'&&(changed||s.job.status==='running'))await S.renderUsage(signal,true);
   if(s.page==='artifacts')await S.refreshArtifacts?.(signal);
   if(s.page==='versions'&&changed)V.versions(signal);
   if($('#panel').open&&s.modalId)await S.refreshDrawer?.(signal,force);
+}
+function usageText(){
+  const rows=Object.values(s.meter||{});
+  const total=obj=>Object.values(obj||{}).reduce((n,v)=>n+v,0);
+  const tokens=rows.reduce((n,r)=>n+total(r.actual),0);
+  const approximate=rows.reduce((n,r)=>n+total(r.estimated),0);
+  const credit=rows.filter(r=>r.credits!=null);
+  const parts=[];
+  if(tokens)parts.push(num(tokens)+' 已上报');
+  if(approximate)parts.push('约 '+num(approximate)+' Token');
+  if(credit.length)parts.push(num(credit.reduce((n,r)=>n+r.credits,0))+' 积分');
+  if(tokens&&!approximate)parts[0]=num(tokens)+' Token 已上报';
+  return parts.join(' · ');
+}
+function updateMeter(){
+  const u=s.job.resource_usage,meter=$('#liveCost'),timer=$('#liveTime');
+  if(meter){meter.textContent=usageText();meter.hidden=!meter.textContent;}
+  if(timer&&u){timer.textContent=duration(u.seconds);timer.title='并发任务分别累计，上限 '+duration(u.max_seconds);}
 }
 function renderJobHeader(){
   const j=s.job,usage=j.resource_usage;
@@ -82,7 +102,8 @@ function statusPanel(){
     ${active.map(n=>b('node','pulse',n.id+' · '+n.title,'active-task',`data-task="${e(n.id)}" title="${e(n.title)}"`)).join('')}`:''}
     ${u?`<hr><div class="between"><b>资源预算</b>${!['completed','cancelled'].includes(j.status)?b('budget','sliders','调整','small flat'):''}</div>
        <div class="metricpair"><span>CLI 调用</span><span>${num(u.calls)} / ${num(u.max_calls)}</span></div>
-       <div class="metricpair"><span>累计耗时</span><span>${e(duration(u.seconds))}</span></div>
+       <div class="metricpair"><span title="并发任务耗时分别累计">累计执行</span><span id="liveTime" title="并发任务分别累计，上限 ${e(duration(u.max_seconds))}">${e(duration(u.seconds))}</span></div>
+       <div id="liveCost" class="meterhint" ${usageText()?'':'hidden'}>${e(usageText())}</div>
        ${jobLink('usage','用量与费用','chart','btn small flat costlink')}`:''}</div>
     <div class="card pad"><div class="between"><h3>工作记录</h3>${b('timeline','','全部','flat small')}</div>
     <ul class="updates">${(j.events||[]).slice(-5).reverse().map(x=>`<li><small>${date(x.time,'time')}</small><span>${e(x.title)}</span></li>`).join('')||'<li>收到需求后显示活动记录。</li>'}</ul></div>
@@ -145,7 +166,7 @@ function renderChat(initial){
   $('#submitText').textContent=j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
   $('#statuspanel').innerHTML=statusPanel();
   $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
-    <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):jobLink('proposal','查看讨论','people','btn small')}`;
+    <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):j.stage==='confirm'&&s.docs?.drafting?b('readDoc','document','看草稿','small',`data-kind="${e(s.docs.drafting.kind)}"`):jobLink('proposal','查看讨论','people','btn small')}`;
   if(sticky&&newMessages){
     const decision=$('.decision',body);
     body.scrollTop=decision&&decision.offsetHeight>body.clientHeight-16?Math.max(0,decision.offsetTop-10):body.scrollHeight;
@@ -162,7 +183,12 @@ async function loadLive(signal){
     });
     target.textContent=text.join('　·　');target.title=target.textContent;
   }else if(leadText()===s.job.activity){
-    target.textContent='第 '+s.job.phase+' 轮  ·  '+label(s.job.stage)+'  ·  '+label(s.job.bound_provider||s.job.execution_backend);
+    const draft=s.docs?.drafting;
+    const age=Math.max(0,Date.now()/1000-(draft?.started||s.job.activity_at||Date.now()/1000));
+    const elapsed=age>=4?' · 已进行 '+duration(age):'';
+    const hint=draft?.content?'已写 '+num(draft.content.length)+' 字符，可预览草稿':draft?'等待主理人返回正文':label(s.job.stage);
+    target.textContent=label(s.job.bound_provider||s.job.execution_backend)+' · '+hint+elapsed;
+    target.title=target.textContent;
   }
 }
 V.home=()=>{
@@ -284,19 +310,22 @@ function renderDocuments(keepScroll=false){
   const kind=s.docKind;
   const present=docs[kind];
   const doc=s.docOpen?.kind===kind?s.docOpen:present;
-  const text=doc?.content||(kind==='product'?data.specification?.markdown:'');
+  const draft=!doc&&data.drafting?.kind===kind?data.drafting:null;
+  const text=doc?.content||(draft?draft.content:kind==='product'?data.specification?.markdown:'');
   const history=(data.history||[]).filter(h=>h.kind===kind);
   const nav=Object.entries(types).map(([k,n])=>b('readDoc','',n,'tab '+(k===kind?'active':''),`data-kind="${k}"`)).join('');
   const canEdit=!!present&&isSpec(j)&&!s.docOpen;
   let inside,tools='',left='';
   if(kind==='groups')inside=groupsView();
   else if(kind==='decisions')inside=decisionsView();
+  else if(draft&&!text)inside=empty('pulse','正在编写'+types[kind],'执行器还没有返回正文。收到后这里会自动显示，可先查看已完成的部分。',b('draftPrompts','terminal','查看本次提示词'));
   else if(!text)inside=empty(kind==='product'?'document':'graph',
     ['completed','cancelled'].includes(j.status)?'这个历史版本没有独立文档':'正在等待'+types[kind],
     '工作台会保留已经完成的部分。可以先查看小组讨论及产品决定。',b('readDoc','people','查看小组讨论','','data-kind="groups"'));
   else{
     const parsed=markdown(text);
-    inside=`<div class="docmeta"><span>${doc?e(label(kind)):'历史产品方案'}</span>
+    inside=`<div class="docmeta"><span>${draft?'正在编写 · 草稿':doc?e(label(kind)):'讨论形成的产品方案'}</span>
+       ${draft?`<span>已收到 ${num(text.length)} 字符 · 完成后保存修订</span>`:''}
        ${doc?`<span>${e(doc.author)} · ${date(doc.created)} · 修订 ${doc.revision}</span>`:''}</div>
       <article class="markdown docbody">${parsed.html}</article>`;
     left=`<aside class="card outline"><h4>文档目录</h4>${parsed.toc.filter(t=>t.depth<5).map(t=>
@@ -304,9 +333,11 @@ function renderDocuments(keepScroll=false){
       ${history.length?`<hr><h4>修订记录</h4>${history.map(h=>`<button class="revision ${doc?.revision===h.revision?'selected':''}" data-action="revision" data-v="${h.revision}"><b>修订 ${h.revision}</b> · ${e(h.author)}<small>${e(h.reason)}</small></button>`).join('')}`:''}</aside>`;
     tools=`${s.docOpen?b('latestDoc','repeat','回到当前版本','small'):''}${canEdit?b('editDoc','edit','编辑','small'):''}
       ${kind==='technology'&&s.run?.active?b('rethink','people','发起技术复议','small'):''}
-      ${b('exportDoc','download','导出','small')}`;
+      ${draft?b('draftPrompts','terminal','本次提示词','small'):b('exportDoc','download','导出','small')}`;
   }
   const root=$('#content'),old=root.scrollTop,focused=$('.askgroup input[name=text]')?.value;
+  const oldOutline=$('.outline',root)?.scrollTop||0,sel=window.getSelection();
+  if(keepScroll&&draft&&sel&&!sel.isCollapsed&&root.contains(sel.anchorNode))return;
   if(keepScroll&&focused&&!isSpec(j))return;
   root.innerHTML=`<div class="page docs"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
     <div class="row">${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
@@ -316,8 +347,10 @@ function renderDocuments(keepScroll=false){
     <div class="doclayout ${left?'hasoutline':''}">${left}<div class="card sheet">${inside}</div></div>
     </div>`;
   root.scrollTop=keepScroll?old:0;
+  if(keepScroll&&$('.outline',root))$('.outline',root).scrollTop=oldOutline;
 }
 V.proposal=()=>renderDocuments();
+A.draftPrompts=()=>S.prompts({node:'confirm:'+s.docKind,scope:'workflow'});
 A.heading=el=>{document.getElementById(el.dataset.ref)?.scrollIntoView({block:'start'});$$('.toc').forEach(x=>x.classList.toggle('current',el===x));};
 A.group=el=>{s.currentGroup=el.dataset.id;renderDocuments();};
 F.group=async d=>{await jobRequest('discussion',{action:'group_chat',group_id:d.group,text:d.text,request_id:key()});await refresh();renderDocuments();};

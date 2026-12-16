@@ -599,9 +599,17 @@ class CodeBuddy:
                         prompt += "\n\n人工补充要求：\n" + "\n".join(text for _, text in notes)
                     on_event("prompt", prompt)
                     from .outcome.dialog import account_call
-                    with account_call():
-                        result, session = self._execute(workdir or empty, prompt, on_event,
-                                                        mode=mode, session=session, permissions=permissions)
+                    try:
+                        with account_call():
+                            result, session = self._execute(workdir or empty, prompt, on_event,
+                                                            mode=mode, session=session, permissions=permissions)
+                    except Exception as exc:
+                        if target:
+                            try:
+                                self._record(target, "failure", {"message": str(exc) or type(exc).__name__})
+                            except sqlite3.Error:
+                                pass
+                        raise
                     if not target:
                         return result
                     with self.condition:

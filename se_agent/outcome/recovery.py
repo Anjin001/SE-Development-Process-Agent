@@ -56,25 +56,36 @@ def stage_failure(pipeline, row, error):
     kind = category(error)
     text = redact(str(error))
     key = row["id"]
-    previous = row.get("stage_problem")
     problem = digest(row["stage"], kind, stable_problem(text))
-    if kind == "network" and previous != problem:
-        pipeline._update(key, stage_problem=problem)
-        pipeline._event(key, "临时断线，保存进度并延迟重连", text[:450])
+    # Readers must never observe a terminal state with the previous turn's
+    # answer, or resume the run while we are still writing its diagnostic.
+    with pipeline.db.tx():
+        current = pipeline._read(key)
+        if current["status"] != "running" or any(
+            current.get(k) != row.get(k) for k in ("phase", "stage", "run_id", "project_id")
+        ):
+            return
+        retry = kind == "network" and current.get("stage_problem") != problem
+        if retry:
+            pipeline._update(key, stage_problem=problem)
+            pipeline._event(key, "临时断线，保存进度并延迟重连", text[:450])
+        else:
+            pipeline._pause_run(current)
+            help_text = guidance(kind, bool(current.get("run_id")))
+            pipeline._update(
+                key,
+                status="failed",
+                error=text[:1200],
+                timeout=0,
+                failure={"failure_code": "OUTCOME_" + kind.upper(), "category": kind, **help_text},
+            )
+            pipeline._event(key, "已保留进度，请从当前步骤恢复", text[:500])
+            reply = (
+                (help_text["title"] + "，进度已保留。" + help_text["guidance"]) if help_text else text[:900]
+            )
+            pipeline._message(key, "steward", reply)
+    if retry:
         sleep(2)
-        return
-    pipeline._pause_run(row)
-    help_text = guidance(kind, bool(row.get("run_id")))
-    pipeline._update(
-        key,
-        status="failed",
-        error=text[:1200],
-        timeout=0,
-        failure={"failure_code": "OUTCOME_" + kind.upper(), "category": kind, **help_text},
-    )
-    pipeline._event(key, "已保留进度，请从当前步骤恢复", text[:500])
-    reply = (help_text["title"] + "，进度已保留。" + help_text["guidance"]) if help_text else text[:900]
-    pipeline._message(key, "steward", reply)
 
 
 def resume(pipeline, row, run):

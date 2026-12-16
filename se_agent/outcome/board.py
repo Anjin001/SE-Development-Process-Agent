@@ -124,6 +124,8 @@ class Board:
                 "diagnosis": ("strategy", "problem"),
                 "restore": ("source", "paths"),
                 "conflict": ("files",),
+                "resolution": ("files", "source"),
+                "test_change": ("reason", "previous", "replacement"),
                 "blocked": ("reason", "category"),
                 "verified": ("commit", "summary", "paths"),
             }

@@ -1365,15 +1365,16 @@ class StewardPipeline:
                 release = {"revision_base_commit":artifact["git_commit"], "revision_base_run":row["run_id"]}
             auto = cfg.get("auto_iterations",0)
             deadline = time()+cfg["feedback_seconds"] if auto and row["phase"] <= auto else None
-            finished = self._update(key, delivery=artifact, target=target, status="completed", timeout=0,
-                                    next_iteration_at=deadline, **release)
-            if deadline:
-                self._schedule_iteration(finished)
             mode = "真实代码保存在目标 Git 仓库的任务分支。" if target["repo"] else "本轮为模拟执行，没有生成真实源代码。"
             branch = (artifact or {}).get("git_branch")
             if branch:
                 mode = f"交付源码已保存到 {branch}，下一轮从这个版本继续。"
-            self._message(key, "steward", "本轮已经交付。"+mode+" 可以告诉我要改哪里，我会创建下一轮。")
+            with self.db.tx():
+                finished = self._update(key, delivery=artifact, target=target, status="completed", timeout=0,
+                                        next_iteration_at=deadline, **release)
+                self._message(key, "steward", "本轮已经交付。"+mode+" 可以告诉我要改哪里，我会创建下一轮。")
+            if deadline:
+                self._schedule_iteration(finished)
             return
 
     @staticmethod

@@ -1,5 +1,6 @@
 """Private Git object stores per attempt. Only import a validated, immutable ref."""
 
+import hashlib
 import os
 import re
 import shutil
@@ -108,6 +109,53 @@ class Branch:
             validate_tree(self.path, commit)
         git(self.path, "checkout", "-q", "-b", self.ref, self.base)
 
+    def prior_source(self, previous):
+        if not previous or not previous.get("checkout") or not previous.get("workspace"):
+            return None
+        old = Path(previous["workspace"])
+        if (
+            not re.fullmatch(r"[0-9a-f]{40,64}", previous["checkout"])
+            or old.resolve() != old
+            or old.name != "source"
+            or not re.fullmatch("[0-9a-f]{12}", old.parent.name)
+            or old.parent.parent != self.home.parent
+            or not (old / ".git").is_dir()
+            or (old / ".git").resolve() != old / ".git"
+        ):
+            return None
+        return old
+
+    def resume_checkout(self, previous):
+        """Reuse only the recorded merge baseline with these exact upstream inputs."""
+        old = self.prior_source(previous)
+        if not old or previous["checkout"] == self.base:
+            return
+        commit = previous["checkout"]
+        git(self.path, "fetch", "--no-tags", "-q", str(old), commit)
+        validate_tree(self.path, commit)
+        if git(self.path, "merge-base", "--is-ancestor", self.base, commit, check=False).returncode:
+            raise Blocked("isolation", "上次工作副本没有继承本轮基线。")
+        git(self.path, "merge", "--ff-only", commit)
+
+    def conflict_state(self, paths):
+        def fingerprint(name):
+            file = checked_file(self.path, name)
+            if not file.exists():
+                return None
+            with file.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+
+        return dict(
+            incoming=git(self.path, "rev-parse", "MERGE_HEAD"), files={p: fingerprint(p) for p in paths}
+        )
+
+    def unresolved(self, paths):
+        for name in paths:
+            file = checked_file(self.path, name)
+            if file.is_file() and re.search(rb"(?m)^(<<<<<<< |=======\r?$|>>>>>>> )", file.read_bytes()):
+                return name
+        return None
+
     def merge(self, resolve):
         for sha in self.commits:
             merged = git(self.path, "merge", "--no-edit", sha, check=False)
@@ -116,28 +164,22 @@ class Branch:
                 if not paths:
                     raise ValueError(merged.stderr.decode("utf8", "replace"))
                 resolve(paths)
-                for name in paths:
-                    file = checked_file(self.path, name)
-                    if file.is_file() and re.search(
-                        rb"(?m)^(<<<<<<< |=======\r?$|>>>>>>> )", file.read_bytes()
-                    ):
-                        raise ValueError("冲突标记仍存在 " + name)
+                if conflict := self.unresolved(paths):
+                    raise ValueError("冲突标记仍存在 " + conflict)
                 git(self.path, "add", "-A", "--", *paths)
                 git(self.path, "commit", "-qm", "Resolve integration conflicts")
         self.checkout = self.head()
         return self.checkout
 
-    def restore(self, previous):
-        if not previous or not previous.get("checkout") or not previous.get("workspace"):
-            return []
-        old = Path(previous["workspace"])
-        if old.resolve() != old or old.parent.parent != self.home.parent or not (old / ".git").is_dir():
+    def restore(self, previous, *, include=()):
+        old = self.prior_source(previous)
+        if not old:
             return []
         if git(old, "rev-parse", previous["checkout"] + "^{tree}") != git(
             self.path, "rev-parse", "HEAD^{tree}"
         ):
             return []
-        paths = changed(old, previous["checkout"])
+        paths = sorted(set(changed(old, previous["checkout"])).union(include))
         for name in paths:
             source = checked_file(old, name)
             dest = project_path(self.path, name)

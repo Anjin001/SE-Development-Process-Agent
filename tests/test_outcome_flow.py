@@ -888,3 +888,81 @@ class RealFlow(unittest.TestCase):
         self.pipeline.chat(key, "继续", "continue")
         done = self.wait(key, "completed")
         self.assertEqual(len(self.cli.calls), self.store.board.info(done["run_id"])["calls"])
+
+    def test_takeover_during_unfinished_merge_preserves_the_manual_resolution(self):
+        from se_agent.agent_client import AgentError
+        from se_agent.outcome.operations import dispatch, file_hash, manual
+
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        original = self.cli.run
+        calls = []
+
+        def blocked(prompt, workdir=None, mode="ask", **kw):
+            if prompt.startswith("按确认需求处理以下 Git 冲突"):
+                calls.append(workdir)
+                entered.set()
+                release.wait(22)
+                raise AgentError("模拟处理冲突时中断")
+            return original(prompt, workdir=workdir, mode=mode, **kw)
+
+        self.cli.run = blocked
+        key = self.begin()
+        self.wait_entered(key, entered)
+        job = self.pipeline.public(key)
+        pid, rid = job["project_id"], job["run_id"]
+        args = self.pipeline, pid, rid, "T3"
+        try:
+            dispatch(*args, dict(intent="takeover", owner="a", request_id="conflict"))
+        finally:
+            release.set()
+        self.wait_held(rid, "T3")
+        attempt = self.store.snapshot(rid)["tasks"]["T3"]["attempts"][-1]["id"]
+        before = self.store.board.get(attempt)
+        self.assertTrue(before["checkout"])
+        self.assertIn("shared", before["merging"]["files"])
+        manual(
+            *args,
+            dict(
+                intent="write",
+                owner="a",
+                request_id="file",
+                attempt_id=attempt,
+                expected=file_hash(Path(calls[0]) / "shared"),
+                path="shared",
+                content="manual resolution",
+            ),
+        )
+        dispatch(
+            *args, dict(intent="return", owner="a", request_id="resume", text="保留人工合并内容并做完整联调")
+        )
+        result = self.wait(key, "completed")
+        self.assertEqual(rid, result["run_id"])
+        self.assertEqual(1, len(calls))
+        self.assertEqual("manual resolution", (self.cli.roots["T4"] / "shared").read_text())
+        self.assertTrue(any(e["kind"] == "resolution" for e in self.store.board.journal(rid, "T3")))
+        self.assertEqual((Path(calls[0]) / "shared").read_text(), "manual resolution")
+
+    def test_failure_and_recovery_advice_commit_as_one_snapshot(self):
+        from unittest.mock import patch
+
+        from se_agent.outcome.protocol import Blocked
+        from se_agent.outcome.recovery import stage_failure
+
+        with patch.object(self.pipeline, "_spawn"):
+            job = self.pipeline.start("用户预约设备并查看结果", dict(engine="outcome", gates=["spec"]))
+        key = job["id"]
+        row = self.pipeline._read(key)
+        failure = Blocked("quota", "insufficient_quota")
+        with patch.object(self.pipeline, "_message", side_effect=OSError("interrupted write")):
+            with self.assertRaises(OSError):
+                stage_failure(self.pipeline, row, failure)
+        self.assertEqual(row, self.pipeline._read(key))
+        stage_failure(self.pipeline, row, failure)
+        visible = self.pipeline.public(key)
+        self.assertEqual("failed", visible["status"])
+        self.assertIn("额度", visible["messages"][-1]["text"])
+        self.assertIn("保留进度", visible["events"][-1]["title"])
+        self.pipeline._update(key, status="paused")
+        stage_failure(self.pipeline, row, failure)
+        self.assertEqual("paused", self.pipeline.public(key)["status"])

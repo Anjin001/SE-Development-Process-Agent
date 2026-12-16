@@ -124,7 +124,7 @@ class Attempt:
 
     def ask(self, guide, details, *, write=True, folder=None, label="implement"):
         self.guard()
-        messages = self.board.pending(self.run, self.tid) if write and label != "merge" else []
+        messages = self.board.pending(self.run, self.tid) if write else []
         for m in messages:
             if m["payload"].get("role"):
                 self.role = str(m["payload"]["role"])
@@ -162,13 +162,34 @@ class Attempt:
         finally:
             self.board.charge(self.run, started)
         self.log("reply", dict(role=self.role, action=label, text=reply))
-        self.board.consume(self.session, self.tid, [m["request_id"] for m in messages])
+        if label != "merge":
+            self.board.consume(self.session, self.tid, [m["request_id"] for m in messages])
         self.guard()
         return reply
 
     def resolve(self, paths):
         self.progress("正在合并，处理冲突文件 " + "、".join(paths))
+        branch, previous = self.branch, self.previous or {}
+        branch.checkout = branch.head()
+        merge = branch.conflict_state(paths)
+        # A human may take over before there is a complete merge commit.
+        self.record(checkout=branch.checkout, merging=merge)
         self.log("conflict", dict(files=paths, inputs=self.inputs))
+        prior = previous.get("merging") or {}
+        if (
+            prior.get("incoming") == merge["incoming"]
+            and previous.get("checkout") == branch.checkout
+            and set(prior.get("files", {})) == set(paths)
+        ):
+            self.restored = branch.restore(previous, include=paths)
+            current = branch.conflict_state(paths)
+            if (
+                any(m["intent"] == "return" for m in self.board.pending(self.run, self.tid))
+                and all(current["files"][p] != prior["files"][p] for p in paths)
+                and not branch.unresolved(paths)
+            ):
+                self.log("resolution", dict(files=paths, source=previous.get("attempt")))
+                return
         self.ask(
             "按确认需求处理以下 Git 冲突，读取冲突双方代码并直接修正冲突文件，清除冲突标记。"
             "由工作台提交，后续继续执行联调。",
@@ -214,12 +235,14 @@ class Attempt:
         self.progress("准备独立分支并纳入上游提交")
         branch = self.branch
         self.record(workspace=str(branch.path), ref=branch.ref, inputs=self.inputs, base=branch.base)
+        self.previous, self.restored = old, []
         branch.init()
+        branch.resume_checkout(old)
         branch.merge(self.resolve)
-        self.record(checkout=branch.checkout)
+        self.record(checkout=branch.checkout, merging=None)
         self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
         if old:
-            restored = branch.restore(old)
+            restored = self.restored if old.get("merging") else branch.restore(old)
             self.log("restore", dict(source=old["attempt"], paths=restored))
             self.history.append(
                 dict(

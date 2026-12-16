@@ -89,10 +89,14 @@ function fit(min=.16){
   g.scale=Math.max(min,Math.min(1.06,(v.clientWidth-2)/g.w,(v.clientHeight-allowance)/g.h));
   transform();v.scrollTop=0;v.scrollLeft=0;
 }
+function nodeProgress(n){
+  const age=S.activityTime(n),what=S.activity(n)||'正在处理';
+  return age>=60?'上次更新 '+S.duration(age)+' 前 · '+what:what;
+}
 function tile(n){
   const g=paint(),[x,y]=g.coords[n.id], title=e(n.title),fixed=g.snapshot;
   const ctl=live()?ib('editTask','edit','编辑 '+n.id,`data-task="${n.id}"`,'editnode'):'';
-  const summary=n.state==='running'?(S.activity(n)||'正在处理'):
+  const summary=n.state==='running'?nodeProgress(n):
      n.state==='failed'?'查看问题与实测记录':n.hold?'人工接管中':
      n.state==='done'?n.passed+' / '+n.checks+' 项实测通过':n.depends_on.length?'依赖 '+n.depends_on.join('、'):'可独立开始';
   const connector=live()&&n.phase==='development'?`<button type="button" class="outlet" data-link="${n.id}" aria-label="将 ${n.id} 设为前置任务" title="点击后选择下游节点，也可拖到下游节点">${i('add',12)}</button>`:'';
@@ -232,6 +236,14 @@ S.refreshGraph=changed=>{
   if(!s.run)return;
   if(!$('#viewport')){V.graph();return;}
   if(changed&&!paint().dragging&&!paint().from)draw();
+  if(!paint().snapshot){
+    for(const el of $$('#tiles .tile.running')){
+      const n=nodeBy(el.dataset.taskid),hint=$('.tilebottom .truncate',el);
+      if(!n||!hint)continue;
+      const title=nodeProgress(n);
+      if(hint.title!==title){hint.title=title;hint.textContent=title;}
+    }
+  }
 };
 A.pathGroup=el=>{s.currentGroup=el.dataset.group;s.docKind='groups';jump('proposal');};
 A.viewTask=el=>{if(paint().suppress)return;if(paint().from)connect(el.dataset.task);else openNode(el.dataset.task);};

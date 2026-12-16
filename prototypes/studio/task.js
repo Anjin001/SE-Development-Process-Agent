@@ -1,7 +1,7 @@
 /* Node inspector, event journal and worktree viewer. Only the selected node can be handed over. */
 'use strict';
 ((S)=>{
-const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,forms:F,views:V,key,pretty,num}=S;
+const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,forms:F,views:V,key,pretty,num,duration}=S;
 const {panel,close,toast,get,refresh,operate,outcome,params,jobLink,messageError}=S;
 const bytes=n=>!Number.isFinite(n)?'':n>1048575?(n/1048576).toFixed(2)+' MB':n>1023?(n/1024).toFixed(1)+' KB':n+' B';
 const node=id=>s.run.nodes.find(n=>n.id===id);
@@ -91,22 +91,38 @@ A.taskTab=async el=>{
   $('#nodebody').scrollTop=0;$('.validation',$('#panel'))?.remove();
   await renderTab(t,true);
 };
+const activityTime=a=>a?.elapsed_seconds==null?'':a.elapsed_seconds<5?'刚刚':duration(a.elapsed_seconds)+' 前';
+function refreshActivity(t){
+  const n=node(t.id);
+  if(t.tab!=='detail'||!isLatest(t)||!Array.isArray(n?.activity))return;
+  const recent=n.activity.slice(-6).reverse();
+  $$('#nodebody .liveevents [data-age]').forEach(el=>{
+    const item=recent[Number(el.dataset.age)];
+    if(item)el.textContent=activityTime(item);
+  });
+}
 async function readTask(t,signal,force){
   if(t.loading||!active(t))return;
   t.loading=true;
   try{
     const d=await outcome('task',{task:t.id,attempt:t.attempt,after:t.after},signal);
     if(!active(t))return;
-    const activeText=S.activity(node(t.id));
+    const events=node(t.id)?.activity;
+    const activeText=Array.isArray(events)?JSON.stringify(events.slice(-6).map(a=>a.label)):S.activity(node(t.id));
     const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||t.tab==='detail'&&t.activity!==activeText||
       d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.recent_files,prev.actions,prev.busy])!==JSON.stringify([d.hold,d.task.state,d.paths,d.recent_files,d.actions,d.busy]);
-    if(!changed)return;
+    if(!changed){refreshActivity(t);return;}
     t.activity=activeText;t.detail=d;t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
     const choices=d.task.attempts?.slice().reverse()||[];
     const opts=choices.map((a,n)=>`<option value="${e(a.id)}" ${t.attempt===a.id?'selected':''}>第 ${a.number} 次 · ${e(label(a.state))}</option>`).join('');
     $('#tryMenu').innerHTML=`${choices.length?`<select id="tryPicker" aria-label="执行尝试"><option value="" ${!t.attempt?'selected':''}>跟随最新</option>${opts}</select>`:''}${ib('reloadNode','repeat','刷新节点')}`;
     if($('#tryPicker'))$('#tryPicker').onchange=ev=>showTask(t.id,t.tab,ev.target.value||null);
     await renderTab(t,!prev,force);
+  }catch(error){
+    if(active(t)&&$('#nodebody .boot')&&error.name!=='AbortError'){
+      $('#nodebody').innerHTML=empty('alert','暂时无法读取这次任务',error.message,b('reloadNode','repeat','重新载入'));
+    }
+    throw error;
   }finally{t.loading=false;}
 }
 A.reloadNode=()=>readTask(s.inspector,null,true);
@@ -132,7 +148,7 @@ function summary(t){
     <p class="prewrap">${e(n.completion_condition)}</p>
     ${text?`<div class="resultsummary"><h4>${c.verified?'已核对的成果':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''}
     ${error?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
-    ${!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map(a=>`<div><span>${e(a.label)}</span><small>${a.elapsed_seconds<5?'刚刚':e(duration(a.elapsed_seconds))+' 前'}</small></div>`).join('')}</div>`:''}
+    ${!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map((a,index)=>`<div><span>${e(a.label)}</span><small data-age="${index}">${e(activityTime(a))}</small></div>`).join('')}</div>`:''}
     <h4>前后依赖</h4>${tasks}
     ${d.paths?.length?`<div><h4>本次变化 · ${num(d.paths.length)} 个文件</h4><div class="changedlist">${d.paths.slice(0,10).map(x=>fileButton(x)).join('')}</div></div>`:''}
     </div>

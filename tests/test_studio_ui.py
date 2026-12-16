@@ -271,6 +271,15 @@ class StudioUI(unittest.TestCase):
         row.locator('[data-action="assetFile"][data-path="partial.py"]').click()
         p.locator("#filecontent").filter(has_text="first").wait_for()
         self.tap("close")
+        def old_activity(route):
+            response = route.fetch()
+            data = response.json()
+            for node in data["nodes"]:
+                if node["id"] == "T3":
+                    node["activity"] = [{"label": "正在核对本地文件", "elapsed_seconds": 137}]
+            route.fulfill(response=response, json=data)
+
+        p.route("**/workspace/outcome?view=overview*", old_activity)
         self.visit("w/" + key + "/graph")
         p.set_viewport_size({"width": 1140, "height": 740})
         p.wait_for_selector(".tile[data-taskid=T3]")
@@ -283,7 +292,10 @@ class StudioUI(unittest.TestCase):
             self.tap("planPreview")
             p.locator("#preview").filter(has_text="保留成果").wait_for()
             self.tap("close")
+            self.assertIn("上次更新 2 分", p.locator(".tile[data-taskid=T3] .tilebottom").inner_text())
             p.locator(".tile[data-taskid=T3] .nodetitle").click()
+            p.locator(".liveevents").filter(has_text="2 分 17 秒 前").wait_for()
+            self.assertIn("正在核对本地文件", p.locator(".liveevents").inner_text())
             self.button("进入 Agent 对话").click()
             p.fill("#agentform textarea", "当前文件如何？")
             p.locator("#agentform button[type=submit]").click()

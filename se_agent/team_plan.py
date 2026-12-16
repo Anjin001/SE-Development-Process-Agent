@@ -181,7 +181,7 @@ def static_page_assets(requirement):
     return ("index.html",) if single else ("web/index.html", "web/view.css", "web/view.mjs")
 
 
-def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
+def team_tasks(review, modules, *, minimum=False, profile_requirement=None, model_owned=False):
     spec = review["specification"]
     requirement = review["requirement"]
     requirements = [item["id"] for item in requirement["items"]]
@@ -307,6 +307,8 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
     if not web_team:
         tasks = _application_tasks(profile, windows_exe, requirements, modules, task, git, spec)
         return _apply_module_outputs(tasks, modules, first_task=1)
+    if model_owned:
+        return _model_owned_web_tasks(requirements, modules, task, git)
 
     owner_notes = "；".join(f"{m['slug']}：{m['scope']}" for m in modules)
     tasks = [task("T1","技术交接：定接口、数据结构和分支边界","planning","plan",requirements,[],
@@ -349,6 +351,31 @@ def team_tasks(review, modules, *, minimum=False, profile_requirement=None):
         "以实际代码和验收记录编写安装、启动、测试命令，列出尚待验证或修复的功能。"
         "交付清单引用实际提交；禁止声称未执行的测试已经通过。",True))
     return _apply_module_outputs(tasks, modules, first_task=2)
+
+
+def _model_owned_web_tasks(requirements, modules, task, git):
+    """A fresh model-owned split needs no invented Web/SQL bootstrap."""
+    ids = {m["slug"]:f"T{i}" for i,m in enumerate(modules,1)}
+    tasks=[]
+    for m in modules:
+        direct = m["inputs_from"]
+        handoff = "；".join(f"{ids[slug]} 提供 {why}" for slug,why in direct.items())
+        tasks.append(task(ids[m["slug"]],m["title"],"development","develop",m["requirement_ids"],
+            [ids[slug] for slug in direct],git(*m["file_paths"]),m["minutes"]*60,
+            m["scope"] + ("。直接前置产物："+handoff if handoff else ""),True))
+    integrated=f"T{len(tasks)+1}"
+    tasks.append(task(integrated,"合并各业务产物并检查实际入口","integration","integrate",
+        requirements,list(ids.values()),git("docs/integration-evidence.md"),480,
+        "合并模型明确所有权的实际产物；从确认规格要求的真实入口联通主要使用路径。"
+        "记录实际入口、直接交接和未解决的问题。此任务不擅自另加服务、接口、存储或产品文件。",True))
+    verified=f"T{len(tasks)+1}"
+    tasks.append(task(verified,"独立执行验收并核对结果","verification","review",requirements,[integrated],
+        git("tests/test_integration.py"),480,
+        "调用合并后的实际入口，执行至少一个主要业务场景和一个失败场景，断言用户可见结果。"
+        "不能把说明当成实跑，也不因验收另加产品入口、框架或持久化。",True))
+    tasks.append(task(f"T{len(tasks)+1}","记录交付与复验方式","documentation","docs",requirements,[verified],
+        git("README.md"),240,"根据实际入口和输出记录启动命令、执行结果及未测内容。",True))
+    return _apply_module_outputs(tasks,modules,first_task=1)
 
 
 def boundary_tasks(tasks):
@@ -400,6 +427,8 @@ def _apply_module_outputs(tasks, modules, first_task):
                 item["outputs"][0]["validation"] = validation
         if module.get("extra_output_paths"):
             _repair_outputs(item, module["extra_output_paths"], by_id)
+        if "confirmed_decisions" in module:
+            item["decision_ids"] = module["confirmed_decisions"]
     return tasks
 
 
@@ -410,9 +439,11 @@ def _application_tasks(profile, windows_exe, requirements, modules, task, git, s
     for m in modules:
         path = f"app/features/{m['slug']}.py"
         deps = [by_slug[key] for key in m.get("inputs_from", {})]
+        handoff = "；".join(f"{by_slug[slug]} 提供 {purpose}" for slug, purpose in m.get("inputs_from", {}).items())
         tasks.append(task(by_slug[m["slug"]], m["title"], "development", "develop",
                           m["requirement_ids"], deps, git(path, f"tests/test_feature_{m['slug']}.py"), m.get("minutes", 10) * 60,
-                          f"{m['scope']}。提供可直接调用的 Python 接口，公开函数写明输入、返回值和失败条件。用 unittest 从公开入口核对正常结果、边界值和无效输入。", True))
+                          f"{m['scope']}。提供可直接调用的 Python 接口，公开函数写明输入、返回值和失败条件。用 unittest 从公开入口核对正常结果、边界值和无效输入。"
+                          + (" 直接前置产物：" + handoff + "。" if handoff else ""), True))
 
     def append(title, phase, role, deps, paths, condition, checks=()):
         item = task(f"T{len(tasks) + 1}", title, phase, role, requirements, deps,

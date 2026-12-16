@@ -5,6 +5,7 @@ from unittest import TestCase
 from threading import RLock
 from unittest.mock import patch
 
+from se_agent.contracts import InvalidState
 from se_agent.intake import build_snapshot
 from se_agent.steward_pipeline import StewardPipeline
 from se_agent.store import Store
@@ -214,6 +215,101 @@ class ScopedPairedWorkflowTests(TestCase):
         self.assertEqual(self.db.get_plan(pid,original["id"],original["version"])["plan"],original)
         self.assertEqual(repaired["tasks"],verified)
         self.assertEqual(self.db.db.execute("select count(*) from runs where project_id=?",(pid,)).fetchone()[0],0)
+
+    def fresh_development_recheck(self, *, resume_bound_checkpoint):
+        pid,j,review,original=self.seed()
+        original_tasks=deepcopy(original["tasks"])
+        bad="验收用 python -m app.cli 子进程检查 stdout 和退出码，但 CLI 由下游集成任务实现。"
+        good="验收只调用本模块公开接口，断言返回文本和成功或失败状态；正式 CLI 留给下游。"
+        original_tasks[0]["completion_condition"]+=" "+bad
+        enc={"报名表":"--reg-encoding","签到表":"--att-encoding"}
+        bound=annotate(deepcopy(original_tasks),positions=list(ROLE_PAIR),encoding=enc)
+        alternate=annotate(deepcopy(original_tasks),positions=list(reversed(ROLE_PAIR)),encoding=enc)
+        desired=bound[0]["completion_condition"].replace(bad,good)
+        spec=review["specification"]
+        self.assertTrue(paired_cli_invocation_issue(spec,original_tasks))
+        self.assertFalse(paired_cli_invocation_issue(spec,bound))
+        self.assertFalse(paired_cli_invocation_issue(spec,alternate))
+        checkpoint=dict(spec_version=spec["version"],source_plan=None,
+            tasks=bound if resume_bound_checkpoint else original_tasks,
+            feedback="T1 不应依赖下游提供的正式 CLI。" if resume_bound_checkpoint else "",
+            require_change=False, paired_cli_only=resume_bound_checkpoint)
+        self.steward._update(j,stage="plan",status="running",gate=None, reviewed_plan=None,
+                             plan_checkpoint=checkpoint)
+        def fake(stage,payload):
+            self.calls.append((stage,deepcopy(payload)))
+            if stage=="steward_review":
+                current=payload["tasks"][0]["completion_condition"]
+                return dict(approved=good in current,reason="T1 只能验收本模块接口。")
+            self.assertEqual(stage,"steward_plan_repair")
+            def entry_conditions(rows):
+                return [{"id":row["id"],"completion_condition":row["completion_condition"]}
+                        for row in rows if row["phase"] in ("integration","verification")]
+            if not resume_bound_checkpoint and len(self.calls)==1:
+                return {"changes":entry_conditions(bound)}
+            if not payload.get("previous_repair_error"):
+                if resume_bound_checkpoint:
+                    return {"changes":[{"id":"T1","completion_condition":desired},*entry_conditions(alternate)]}
+                return {"changes":[{"id":"T1","completion_condition":desired,
+                                    "add_output_paths":["app/new_owner.py"]}]}
+            self.assertIn("调用已核对",payload["previous_repair_error"])
+            return {"changes":[{"id":"T1","completion_condition":desired}]}
+        self.agent=fake
+        real_project=self.workspace.project
+        def project(*args,**kwargs):
+            result=real_project(*args,**kwargs)
+            return dict(result,target={**result["target"],"repo":"fixture-only-not-a-real-path"})
+        with patch.object(self.workspace,"project",side_effect=project), \
+             patch.object(self.steward,"_plan_baseline",return_value=([],original)), \
+             patch.object(self.steward,"_spawn"):
+            self.steward._advance_stage(j)
+            self.steward._advance_stage(j)
+        final=self.steward.public(j)
+        self.assertEqual((final["gate"],final["run_id"]),("plan",None))
+        wanted=["steward_plan_repair","steward_plan_repair","steward_review"]
+        if not resume_bound_checkpoint:
+            wanted=["steward_plan_repair","steward_review",*wanted]
+        self.assertEqual([stage for stage,_ in self.calls],wanted)
+        self.assertEqual(self.workspace.reviews.get(pid)["versions"][-1],spec)
+        latest=self.workspace.plans.latest(pid)["plan"]
+        self.assertEqual((latest["id"],latest["version"]),(original["id"],original["version"]+1))
+        self.assertEqual(latest["spec_ref"],original["spec_ref"])
+        bound[0]["completion_condition"]=desired
+        self.assertEqual(latest["tasks"],bound)
+        self.assertEqual(self.db.get_plan(pid,original["id"],original["version"])["plan"],original)
+        self.assertEqual(self.db.db.execute("select count(*) from runs where project_id=?",(pid,)).fetchone()[0],0)
+
+    def test_fresh_review_after_invocation_accepts_only_existing_development_conditions(self):
+        self.fresh_development_recheck(resume_bound_checkpoint=False)
+
+    def test_pre_fix_fresh_checkpoint_with_sticky_flag_resumes_without_rebinding_valid_invocation(self):
+        self.fresh_development_recheck(resume_bound_checkpoint=True)
+
+    def test_source_plan_bound_scope_never_unlocks_developer_even_after_invocation_is_valid(self):
+        pid,j,review,original=self.seed()
+        verified=annotate(deepcopy(original["tasks"]),positions=list(ROLE_PAIR),
+                          encoding={"报名表":"--reg-encoding","签到表":"--att-encoding"})
+        self.assertFalse(paired_cli_invocation_issue(review["specification"],verified))
+        self.steward._update(j,stage="plan",status="running",gate=None,
+            plan_checkpoint=dict(spec_version=review["specification"]["version"],
+                source_plan={k:original[k] for k in ("id","version")}, tasks=verified,
+                feedback="尝试修改业务模块完成条件。", require_change=False, paired_cli_only=True))
+        def fake(stage,payload):
+            self.calls.append((stage,payload))
+            self.assertEqual(stage,"steward_plan_repair")
+            return {"changes":[{"id":"T1","completion_condition":"不在已绑定计划修复授权内。"}]}
+        self.agent=fake
+        real_project=self.workspace.project
+        def project(*args,**kwargs):
+            result=real_project(*args,**kwargs)
+            return dict(result,target={**result["target"],"repo":"fixture-only-not-a-real-path"})
+        with patch.object(self.workspace,"project",side_effect=project), \
+             patch.object(self.steward,"_plan_baseline",return_value=([],original)):
+            with self.assertRaisesRegex(InvalidState,"本次只修正入口/验收命令"):
+                self.steward._advance_stage(j)
+        self.assertEqual(len(self.calls),4)
+        self.assertEqual(self.workspace.plans.latest(pid)["plan"],original)
+        self.assertIsNone(self.steward._read(j)["run_id"])
 
     def test_existing_start_attempt_is_routed_to_repair_before_creating_any_run(self):
         pid,j,review,original=self.seed()

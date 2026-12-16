@@ -402,6 +402,11 @@ class PreviewHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def change_review(self, project_id, action, payload, progress=None):
+        if progress is None:
+            return self.server.store.change(project_id, action, payload)
+        return self.server.store.change(project_id, action, payload, progress=progress)
+
     def route(self):
         parts = urlsplit(self.path).path.strip("/").split("/")
         store = self.server.store
@@ -434,11 +439,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     return
                 if len(parts) == 5 and parts[3] == "actions" and self.command == "POST":
                     tracker = getattr(self.server, "progress", None)
-                    if tracker:
-                        result = store.change(parts[2], parts[4], payload, progress=lambda label, seconds=0:
-                                              tracker.record(payload.get("progress_id"), label, seconds))
-                    else:
-                        result = store.change(parts[2], parts[4], payload)
+                    progress = (lambda label, seconds=0: tracker.record(
+                        payload.get("progress_id"), label, seconds)) if tracker else None
+                    result = self.change_review(parts[2], parts[4], payload, progress=progress)
                     self.respond(200, result)
                     return
                 if len(parts) == 7 and parts[3] == "specifications" and parts[5] == "versions" and self.command == "GET":

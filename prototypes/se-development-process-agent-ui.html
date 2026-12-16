@@ -2417,8 +2417,10 @@
       const editLocked = waiting || (live && !live.editable);
       const feedback = el('p', '', 'text-xs text-red-700');
       feedback.setAttribute('role', 'status');
+      const planInputs = [];
+      let refreshDraft = () => {};
       const update = (id, patch) => {
-        try { plannerLink.updatePlannerRow(id, patch); feedback.textContent = ''; }
+        try { plannerLink.updatePlannerRow(id, patch, live.binding); feedback.textContent = ''; refreshDraft(); }
         catch (error) { feedback.textContent = error.message; }
       };
 
@@ -2468,6 +2470,77 @@
       });
       headerCard.append(addTaskBtn);
       wrap.append(headerCard);
+
+      if (live?.tasks.length) {
+        headerCard.querySelector('h2').textContent = '编辑完成条件，核对任务分工与依赖';
+        const editor = el('section', undefined, 'bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-3');
+        editor.setAttribute('aria-label', '工作包完成条件编辑');
+        editor.append(el('h3', '工作包完成条件', 'text-sm font-bold text-slate-900'));
+        const {binding} = live;
+        editor.append(el('p', binding.id + ' v' + binding.version + ' · 规格 ' + binding.specId + ' v' + binding.specVersion,
+          'text-xs text-slate-600 mono'));
+        const help = el('p', '选择工作包，可替换完成条件全文。切换工作包不会提交，改完后一起保存。保存不等于复核或开工。',
+          'text-xs text-slate-600');
+        help.id = 'planner-completion-help';
+        const pickLabel = el('label', '选择工作包', 'block text-xs font-semibold text-slate-700 space-y-1');
+        const pickTask = el('select', undefined, 'w-full border border-slate-300 rounded-lg px-3 py-2 bg-white');
+        for (const task of live.tasks) {
+          const option = el('option', task.id + ' · ' + task.title);
+          option.value = task.id; pickTask.append(option);
+        }
+        pickTask.value = live.tasks.some(task => task.id === live.completionTask) ? live.completionTask : live.tasks[0].id;
+        pickLabel.append(pickTask);
+        const conditionLabel = el('label', '完成条件（全文）', 'block text-xs font-semibold text-slate-700 space-y-1');
+        const condition = el('textarea', undefined, 'w-full min-w-0 border border-slate-300 rounded-lg p-3 bg-white text-sm leading-relaxed');
+        condition.rows = 9;
+        condition.setAttribute('aria-describedby', help.id);
+        conditionLabel.append(condition);
+        const readCondition = () => {
+          try { condition.value = plannerLink.selectCompletionTask(pickTask.value, binding); }
+          catch (error) { condition.readOnly = true; feedback.textContent = error.message; }
+        };
+        pickTask.addEventListener('change', readCondition);
+        condition.addEventListener('input', () => update(pickTask.value, {completion_condition: condition.value}));
+        readCondition();
+
+        const actions = el('div', undefined, 'flex flex-wrap items-center gap-3');
+        const saveDraft = el('button', '保存为未复核草稿',
+          'px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold disabled:opacity-50');
+        saveDraft.type = 'button';
+        const state = el('p', '', 'text-xs text-slate-600');
+        state.setAttribute('role', 'status');
+        actions.append(saveDraft, state);
+        let submitting = false;
+        refreshDraft = () => {
+          const current = plannerLink.plannerDraftState(binding);
+          const locked = submitting || current.saving;
+          saveDraft.disabled = locked || !current.editable || !current.dirty;
+          condition.readOnly = locked || !current.editable;
+          addTaskBtn.disabled = locked || !current.editable;
+          for (const control of planInputs) control.disabled = locked || !current.editable;
+          state.textContent = locked ? '正在保存…' : !current.editable ? '当前版本只读。' :
+            current.dirty ? '本页有未保存修改。' :
+            live.saved ? '已保存新版本 · 待复核，未开工。' : '尚无未保存修改。';
+        };
+        saveDraft.addEventListener('click', async () => {
+          if (submitting || saveDraft.disabled) return;
+          submitting = true; feedback.textContent = ''; refreshDraft();
+          try {
+            const result = await plannerLink.savePlannerPage(undefined, binding);
+            if (result && wrap.isConnected) {
+              renderAll();
+              toast('已保存计划 v' + result.version + '，待复核，未开工。');
+            }
+          } catch (error) {
+            if (wrap.isConnected) feedback.textContent = error.message;
+          } finally {
+            submitting = false;
+            if (wrap.isConnected) refreshDraft();
+          }
+        });
+        editor.append(help, pickLabel, conditionLabel, actions, feedback);
+        wrap.append(editor);
+      }
 
       for (const phase of data.phases) {
         const pBox = el('div', undefined, 'bg-white border border-slate-200 rounded-xl p-5 space-y-3 shadow-2xs');
@@ -2524,7 +2597,10 @@
           }
           statusSel.value = t.status;
           statusSel.disabled = !!live;
-          for (const input of [nameInp, ownerInp, depsInp, estInp]) input.disabled = !!editLocked;
+          for (const input of [nameInp, ownerInp, depsInp, estInp]) {
+            input.disabled = !!editLocked;
+            planInputs.push(input);
+          }
           statusSel.addEventListener('change', () => {
             t.status = statusSel.value;
             toast(`${t.id} 状态已更新`);
@@ -2536,20 +2612,14 @@
         wrap.append(pBox);
       }
 
-      const jumpGraphBtn = el('button', '保存任务清单并查看依赖图 →', 'px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold');
+      const jumpGraphBtn = el('button', '查看依赖图 →', 'px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold');
       jumpGraphBtn.type = 'button';
-      jumpGraphBtn.addEventListener('click', async () => {
-        if (live?.editable) {
-          jumpGraphBtn.disabled = true;
-          try { await plannerLink.savePlannerPage(); }
-          catch (error) { feedback.textContent = error.message; return; }
-          finally { jumpGraphBtn.disabled = false; }
-        }
-        switchModule('workbench', '开发流程工作台');
-      });
-      wrap.append(jumpGraphBtn, feedback);
+      jumpGraphBtn.addEventListener('click', () => switchModule('workbench', '开发流程工作台'));
+      wrap.append(jumpGraphBtn);
+      if (!feedback.parentElement) wrap.append(feedback);
       if (live) plannerLink.appendPlannerActions(wrap);
       container.append(wrap);
+      refreshDraft();
     }
 
     // 模块 4：数字人档案 / 领域经验卡 / 模型路由 / 会话恢复 / Worktree / SQLite (已绑定 getMemoryState() 实现案例下拉联动)

@@ -3,6 +3,7 @@ from collections import Counter
 from copy import deepcopy
 
 from .decision_readiness import unresolved_rule
+from .issue_grounding import local_options
 from .synthesis import _cancellation_suggestion, render_spec_markdown
 
 CARDS = (1, 2, 3, 5, 8, 13)
@@ -10,16 +11,18 @@ TOPICS_PER_CALL = 8
 MAX_OPTIONS = 10
 
 
-def make_topics(specification, drafts, requirement=None):
+def make_topics(specification, drafts, requirement=None, *, grounded=False):
     """Bring the real draft alternatives into each unresolved issue."""
     topics = []
+    grounded_choices = local_options(specification,drafts) if grounded else None
     requirements = {item["id"]: item["text"] for item in requirement["items"]} if requirement else {}
     for issue in specification["open_items"]:
         if issue["resolution"] is not None:
             continue
         refs = set(issue["affected_requirement_ids"])
-        candidates = [o for o in issue.get("options", []) if not unresolved_rule(o["text"])]
-        if len(candidates) < 2:
+        candidates = (grounded_choices.get(issue["id"], []) if grounded else
+                      [o for o in issue.get("options", []) if not unresolved_rule(o["text"])])
+        if not grounded and len(candidates) < 2:
             candidates.extend(dict(claim_id=claim["id"], draft_id=draft["id"], text=claim["text"])
                               for draft in drafts for claim in draft["claims"]
                               if refs.intersection(claim["requirement_ids"]))
@@ -39,6 +42,8 @@ def make_topics(specification, drafts, requirement=None):
                 by_text[text] = dict(id=candidate["claim_id"], text=text, groups=[candidate["draft_id"]],
                                      claim_ids=[candidate["claim_id"]], source="draft",
                                      needs_human=bool(requirement and _cancellation_suggestion(requirement, {"text":text})))
+                if grounded:
+                    by_text[text]["bound_open_id"] = issue["id"]
         question = issue["question"]
         if question.startswith("多组对该需求提出了不同做法") and refs <= requirements.keys():
             excerpt = "、".join(requirements[ref].strip(" 。？") for ref in issue["affected_requirement_ids"])

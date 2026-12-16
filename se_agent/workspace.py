@@ -127,13 +127,35 @@ class ProjectReviews(PreviewStore):
             self.projects[project_id] = original
             raise
 
+    def begin_issue_clarification(self, project_id, job_id, version, *, reopened=None):
+        """Claim a post-discussion draft for the existing versioned reply gate."""
+        project = self.get(project_id)
+        spec = project["versions"][-1] if project["versions"] else None
+        if (not spec or spec["status"] != "draft" or spec["version"] != version
+                or project.get("clarification_job") not in (None,job_id)):
+            raise InvalidState("当前议题草稿或主理对话已经变化，请刷新。")
+        previous = deepcopy(project)
+        try:
+            with self.database.tx():
+                if reopened:
+                    spec = self._change(project_id,"save",reopened,None,"steward")["specification"]
+                if not any(x["blocking"] and x["resolution"] is None for x in spec["open_items"]):
+                    raise InvalidState("没有需要先回答的议题。")
+                project.update(clarification_job=job_id,clarification_blocking_only=True)
+                self._persist(project_id)
+            return deepcopy(spec)
+        except BaseException:
+            self.projects[project_id]=previous
+            raise
+
     def clarification_change(self, project_id, job_id, action, payload):
         """The owning steward is the only writer while human answers are pending."""
         project = self.get(project_id)
         if project.get("clarification_job") != job_id or action not in ("save", "confirm", "publish-intake", "finish-intake"):
             raise InvalidState("当前项目不接受这次澄清写入。")
-        if action == "confirm" and (not project["versions"][-1]["open_items"] or any(
-                item["resolution"] is None for item in project["versions"][-1]["open_items"])):
+        items = project["versions"][-1]["open_items"] if project["versions"] else []
+        required = [i for i in items if i["blocking"]] if project.get("clarification_blocking_only") else items
+        if action == "confirm" and (not required or any(item["resolution"] is None for item in required)):
             raise InvalidState("仍有待确认问题，不能发布方案。")
         original = deepcopy(project)
         try:
@@ -154,6 +176,7 @@ class ProjectReviews(PreviewStore):
                                           payload, None, "steward" if action == "publish-intake" else "human")
                 if action in ("confirm", "finish-intake"):
                     project.pop("clarification_job", None)
+                    project.pop("clarification_blocking_only", None)
                     self._persist(project_id)
             return result
         except Exception:

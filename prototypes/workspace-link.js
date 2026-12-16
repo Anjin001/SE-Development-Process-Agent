@@ -328,14 +328,21 @@ window.createWorkspaceLink = function (hooks) {
   }
   function updateStageBadges() {
     const job=linkedJob();
-    const phase=job?stages.indexOf(job.stage):-1;
+    // The initial question gate shares confirm/spec with the post-race gate,
+    // but the backend marks only the former pre_groups. Empty event/group
+    // lists during a reload are not evidence that the workflow moved back.
+    const preGroups=job?.stage==='confirm' && job.clarification?.pre_groups===true;
+    const intake=job?.stage==='intake' || preGroups;
+    const phase=job?stages.indexOf(intake?'groups':job.stage):-1;
     for(const [module,badge] of stageBadges){
       if(!job){badge.textContent='';continue;}
       const [start,end]=stageBounds[module];
-      const done=phase>end || job.status==='completed';
+      const done=phase>end || (!intake && job.status==='completed');
       const current=phase>=start && phase<=end && !done;
-      badge.textContent=done?'完成':current?(job.status==='gate'?'待确认':job.status==='paused'?'暂停':
-        job.status==='failed'?'卡住':job.status==='cancelled'?'停止':job.status==='pausing'?'收尾':'进行中'):'待开始';
+      const pendingIntake=preGroups && job.status==='gate'
+        ? (job.clarification.ready===true ? '待进入讨论' : '待澄清') : '';
+      badge.textContent=done?'完成':current?(pendingIntake || (job.status==='gate'?'待确认':job.status==='paused'?'暂停':
+        job.status==='failed'?'卡住':job.status==='cancelled'?'停止':job.status==='pausing'?'收尾':intake?'澄清中':'进行中')):'待开始';
       badge.className='sb-hide-on-collapse text-[10px] shrink-0 rounded px-1 '+(done?'text-emerald-700 bg-emerald-50':
         current?'text-indigo-700 bg-indigo-50':'text-slate-500');
     }
@@ -816,7 +823,16 @@ window.createWorkspaceLink = function (hooks) {
       };
     }
     if(discussionCheckpoint(job) && state.reviewTab==='spec')return discussionReview(job);
-    const editable = !state.pending && !!spec && spec.status !== 'confirmed' && permission('review-synthesis');
+    const ref = job?.confirmation;
+    const clarification = job?.clarification;
+    const draftGuard = clarification?.ready && !clarification.pre_groups &&
+      !clarification.pending_answer && job.status === 'gate' && job.stage === 'confirm' &&
+      job.gate === 'spec' && !job.run_id && job.project_id === project.id &&
+      ref?.project_id === project.id && ref?.gate === 'spec' &&
+      spec?.id === ref.id && spec?.version === ref.version
+        ? {job_id:job.id, spec:{...ref}} : null;
+    const editable = !state.pending && !!spec && spec.status !== 'confirmed' &&
+      permission('review-synthesis') && (!clarification || !!draftGuard);
     const evaluations = Object.fromEntries(project.evaluations.map(evaluation => [
       evaluation.draft_id, {
         ...Object.fromEntries(evaluation.criteria.map(item => [item.criterion, item.score])),
@@ -872,6 +888,7 @@ window.createWorkspaceLink = function (hooks) {
       save: () => operate(() => reviewAction('save', {
         expected_version:spec.version, markdown:spec.markdown, notes_markdown:spec.notes_markdown || '',
         decisions:spec.decisions, open_items:spec.open_items,
+        ...(draftGuard ? {draft_guard:draftGuard} : {}),
       })),
       confirm: () => operate(async () => {
         if (state.dirty) throw new Error('请先保存人工编辑。');
@@ -881,6 +898,7 @@ window.createWorkspaceLink = function (hooks) {
       }),
       appendControls: parent => {
         parent.append(...stageActions('review-synthesis'));
+        if (draftGuard) parent.append(text('只保存草稿：可修改非答复类决定的措辞。已保存答复和来源不会改动，也不会开始编排。'));
         if (spec?.status !== 'confirmed' || state.run?.state === 'active') return;
         if (job && (job.project_id !== project.id ||
             !['confirm','plan','start','delivery'].includes(job.stage) ||
@@ -3227,6 +3245,30 @@ window.createWorkspaceLink = function (hooks) {
     historicalPlan: () => state.module === 'workbench' ? state.viewedPlan : null,
     executionSnapshot:()=>state.module === 'workbench' ? state.viewedPlan || state.runPlan : null,
     monitorState: () => ({snapshot: state.runPlan || getPlan(), run: state.run}),
+    studioGraphContext() {
+      const job = linkedJob();
+      const project = state.project?.id;
+      if (state.module !== 'workbench' || !project || job?.project_id !== project ||
+          state.syncedJob !== jobKey(job) || state.pending || state.dirty || isDirty()) return null;
+      const version = state.viewedPlan || state.runPlan || getPlan();
+      const latest = getPlan();
+      const shown = version?.plan;
+      if (!shown || (version.review_id && version.review_id !== project)) return null;
+      // Explicitly viewing a plan snapshot is not viewing a run, even if a
+      // run currently exists. Only publish the current plan as a plan link.
+      const run = state.viewedPlan ? null : state.run;
+      if (run && !state.runPlan?.plan) return null;
+      const current = latest?.review_id === project && matchesConfirmedSpec(latest.plan,state.spec)
+        ? latest.plan : null;
+      return {
+        project,
+        shown: {id:shown.id,version:shown.version},
+        latest: current ? {id:current.id,version:current.version} : null,
+        run: run ? {id:run.id,project_id:run.project_id,plan_ref:run.plan_ref} : null,
+        job: {id:job.id,project_id:job.project_id,status:job.status,gate:job.gate,
+          confirmation:job.confirmation,runs:job.runs},
+      };
+    },
     workbenchWaiting: () => !(state.viewedPlan?.plan && state.project?.id &&
       (!state.viewedPlan.review_id || state.viewedPlan.review_id===state.project.id)) &&
       (!getPlan() || linkedStageWaiting('workbench')),

@@ -1,14 +1,69 @@
-"""Planning-only CLI contract from current confirmed decisions, never from a draft or preference."""
+"""CLI planning contract and verification guidance, without changing product I/O."""
+import ast
 from dataclasses import asdict, dataclass
 import re
 
 from .project_profile import requires_windows_exe
 
 
+CLI_VERIFICATION_PATH = "tests/test_cli.py"
+CLI_TEXT_TEST_GUIDE = (
+    "CLI 验收仅在确认规格未规定逐字节输出或特定换行时，对已按规格解码的 stdout/stderr 逻辑文本比较做 "
+    "CRLF→LF（仅 replace(\"\\r\\n\", \"\\n\")，实际值与期望值同样处理）。"
+    "禁止为过测更改产品输出，不要 strip、丢弃空行、改动单独 CR、忽略尾换行或放宽已规定的顺序和完整内容；"
+    "退出码、错误通道、原文件字节及 SHA-256 仍分别核对。"
+    "如果规格要求 LF/CRLF、逐字节、编码或 BOM，直接捕获原始 bytes 并按要求断言，不能应用文本转换。"
+)
+_CLI_ASSERT_TEXT = r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")"""
+_CLI_ASSERTION = re.compile(rf"^AssertionError: (?P<left>{_CLI_ASSERT_TEXT}) (?P<operator>!=|not found in) "
+                            rf"(?P<right>{_CLI_ASSERT_TEXT})(?:$| : )")
+_CLI_ABBREVIATED = re.compile(r"\[\d+ chars?\]")
+
+
+def cli_line_ending_hint(log):
+    """Advisory unittest evidence only, with no change to exit code or stream bytes."""
+    possible_truncated = False
+    lines = log[-24000:].split("\n")
+    for index, line in enumerate(lines):
+        m = _CLI_ASSERTION.match(line)
+        if not m:
+            continue
+        # Treat candidates as literal repr strings, never eval or execute a test.
+        try:
+            left, right = (ast.literal_eval(m[name]) for name in ("left", "right"))
+        except (ValueError, SyntaxError, RecursionError):
+            continue
+        if not isinstance(left, str) or not isinstance(right, str) or "\r\n" not in left + right:
+            continue
+        a, b = (value.replace("\r\n", "\n") for value in (left, right))
+        shortened = _CLI_ABBREVIATED.search(left) or _CLI_ABBREVIATED.search(right)
+        if (not shortened and ((m["operator"] == "!=" and left != right and a == b)
+                or (m["operator"] == "not found in" and left not in right and a in b))):
+            return ("CLI 验收提示：至少一条文本断言的显示差异可由 CRLF/LF 解释，"
+                    "不表示其他断言通过。若规格未要求精确换行，只修测试的文本比较；原失败和退出码保留。")
+        if shortened and m["operator"] == "!=" and "\r\n" in left and "\r\n" not in right:
+            # unittest often elides long string operands. A same-visible-line
+            # '-' caret is a clue, not proof that the hidden content matches.
+            following = lines[index+1:index+5]
+            if len(following) == 4 and following[1] == "":
+                # A captured text-mode log can render a CRLF diff as an
+                # extra empty line after the removed line.
+                following.pop(1)
+            following = following[:3]
+            if (len(following) == 3 and following[0].startswith("- ") and following[2].startswith("+ ")
+                    and following[0][2:].removesuffix("\r") == following[2][2:]
+                    and re.fullmatch(r"\? +-\r?", following[1])):
+                possible_truncated = True
+    if possible_truncated:
+        return ("CLI 验收提示：截断的文本差异显示 CRLF/LF 迹象，但无法仅凭摘要确认完整文本。"
+                "先检查规格及实际内容；仅普通文本断言可在测试中转换换行，原失败和退出码保留。")
+    return ""
+
+
 _STDIN = r"(?:标准输入|(?<![a-z0-9_])stdin(?![a-z0-9_]))"
 _HELP = r"(?<![\w-])--help(?![\w-])"
 _DENY = r"(?:不(?:再|得)?|无需|无须|不要|禁止|拒绝)"
-_FILE = r"(?:报告文件|输出文件|结果文件|(?:csv|json|txt|pdf)\s*文件|[a-z0-9_-]+\.(?:csv|json|txt|pdf)\b)"
+_FILE = r"(?:报告文件|输出文件|结果(?:数据)?文件|(?:csv|json|txt|pdf)\s*文件|[a-z0-9_-]+\.(?:csv|json|txt|pdf)\b)"
 _NO_STDIN = re.compile(rf"{_DENY}\s*(?:(?:从|通过|使用|读取|读入|接受|接收|支持|允许|提供|打开)\s*){{0,4}}{_STDIN}", re.I)
 _NO_HELP = re.compile(rf"{_DENY}\s*(?:(?:提供|支持|实现|包含|携带)\s*)?{_HELP}", re.I)
 _NO_FILE = re.compile(
@@ -24,6 +79,11 @@ _STDIN_USE = re.compile(rf"(?:从|通过|用|使用|读(?:取|入)|接受|接收
                         rf"{_STDIN}[^，,。；;\n]{{0,20}}?(?:读入|输入|接收|传入|读取|一行|一直到)", re.I)
 _STDOUT = re.compile(r"标准输出|(?<![a-z0-9_])stdout(?![a-z0-9_])|"
                      r"(?:终端|控制台)(?:中|上|里)?(?:直接|显示|打印|输出|展示){1,4}", re.I)
+_TERMINAL_RESULT = re.compile(
+    r"(?:^|(?<=[。；;，,\n]))[ \t]*(?:结果|报告|汇总)(?:仅|只)?(?:直接)?"
+    r"(?:显示|打印|输出|展示)(?:在|于)(?:终端|控制台)(?:中|上|里)?")
+_NO_PARTIAL = re.compile(
+    r"(?:不|不得)(?:输出|显示|打印)(?:(?:任何)?部分|不完整(?:的)?)(?:汇总|统计|结果)")
 _FILE_OUT = re.compile(rf"(?:写入|写出|保存为|保存|生成|导出|输出|提供下载)"
                        rf"[^，,。；;！？!?\n]{{0,24}}?{_FILE}", re.I)
 _NOT_ASSERTED = re.compile(r"^[ \t]*(?:示例|例如|比如|建议|考虑|备选|待确认|待决定|可选提议)[：:]?")
@@ -37,6 +97,22 @@ _NAMED_PAIR = re.compile(
     r"(?P<second>[\u3400-\u9fffA-Za-z][\u3400-\u9fffA-Za-z0-9_-]{1,14}?)(?:的)?(?:文件)?路径"
     r"(?=[，,。；;\n]|\s*$|运行|作为(?:两|位置|命令行))"
 )
+_CSV_ROLE = r"[\u3400-\u9fffA-Za-z][\u3400-\u9fffA-Za-z0-9_-]{0,19}?"
+_CSV_NOUN = r"[ \t]*CSV(?:[ \t]*文件)?(?:[ \t]*路径)?"
+_TYPED_CSV_PAIR = re.compile(
+    r"(?:^|(?<=[：:，,]))[ \t]*(?:用户[ \t]*)?(?:在|于)(?:终端|控制台|命令行)(?:中|里)?[ \t]*"
+    r"(?:(?:运行|执行|调用)(?:命令行工具|命令|程序)[ \t]*(?:并|后)[ \t]*)?"
+    r"(?:同时|分别)?(?:传入|提供|指定|接收|接受)[ \t]*"
+    rf"(?P<first>{_CSV_ROLE}){_CSV_NOUN}[ \t]*(?:和|与|及|、)[ \t]*"
+    rf"(?P<second>{_CSV_ROLE}){_CSV_NOUN}(?=$|[ \t，,。；;！？!?]|运行)",
+    re.I)
+_TYPED_SIDE = re.compile(
+    r"^[ \t，,]*(?:并(?:且)?(?:要)?(?:再)?(?:传入|提供|指定)|以及|和|与|及|、|或|"
+    r"另(?:外|加|须|需|要|需再)|还(?:须|需|要)|再(?:传入|提供|指定)|第三)")
+_EXTRA_TYPED_INPUT = re.compile(
+    r"(?:^|(?<=[：:，,]))[ \t]*(?:用户[ \t]*)?"
+    r"(?:另(?:外|需|须|要)|还(?:需|须|要)|必须再|需要再|再)[ \t]*(?:再)?"
+    r"(?:传入|提供|指定|接收|接受)[^。；;\n]{0,24}(?:CSV|文件路径)", re.I)
 _EXE_HOOK = re.compile(r"\bSE_AGENT_TEST_EXE\b|\bpyinstaller\b|独立安装包验收|安装器验收", re.I)
 _EXPLICIT_WINDOWS_EXE = re.compile(r"(?:打包|交付|构建|生成)(?:为|成)?[ \t]*(?:可运行的[ \t]*)?windows[ \t]+\.?exe\b", re.I)
 _EXE_DENIAL = re.compile(r"(?:不(?:得|应|需要|要求)?|无须|无需|禁止)(?:再|使用|引入|运行|添加|新增|要求|执行|指定|支持|打包|验收){0,3}[ \t]*$")
@@ -58,6 +134,24 @@ def _named_pairs(text):
             if labels[0].casefold()!=labels[1].casefold():
                 result.append(labels)
     return result
+
+
+def _typed_csv_pairs(text):
+    """File-type nouns in an affirmative input clause, not scope labels or examples."""
+    pairs = []
+    for clause in re.split(r"[；;。\n]", text):
+        clause = clause.strip()
+        if _NOT_ASSERTED.match(clause) or clause.endswith(("？", "?")):
+            continue
+        for match in _TYPED_CSV_PAIR.finditer(clause):
+            prefix, tail = clause[:match.start()], clause[match.end():]
+            if (re.search(r"不|无需|无须|禁止|备选|可选|示例|例如|假如|如果|或(?:者)?",prefix)
+                    or _TYPED_SIDE.search(tail)):
+                continue
+            left, right = match.group("first", "second")
+            if left.casefold() != right.casefold():
+                pairs.append((left,right))
+    return pairs
 
 
 def _unsolicited_exe(task):
@@ -109,6 +203,8 @@ def cli_contract(specification):
     seen = {}
     refs = []
     pairs = set()
+    typed_pairs = {}
+    extra_typed_input = False
     for d in specification.get("decisions") or ():
         choice = d.get("choice")
         if not isinstance(choice, str):
@@ -117,9 +213,14 @@ def cli_contract(specification):
                        if not _NOT_ASSERTED.match(piece) and not piece.rstrip().endswith(("？", "?")))
         pos = _positive_text(text)
         hits = _named_pairs(pos)
+        typed_hits = _typed_csv_pairs(pos)
         pairs.update(hits)
+        for pair in typed_hits:
+            typed_pairs.setdefault(frozenset(pair), pair)
+        extra_typed_input |= any(
+            _EXTRA_TYPED_INPUT.search(piece) for piece in re.split(r"[。；;\n]",pos))
         signals = {
-            "paired_paths": bool(hits),
+            "paired_paths": bool(hits or typed_hits),
             "source_comparison": bool(re.search(r"运行前后[^。；;]{0,34}(?:原文件|原表|内容|字节)",text)),
             "windows_exe": (requires_windows_exe({"markdown":pos}) or any(
                 not _EXE_DENIAL.search(pos[:hit.start()]) for hit in _EXPLICIT_WINDOWS_EXE.finditer(pos))),
@@ -128,7 +229,7 @@ def cli_contract(specification):
             "named_path": bool(_PATH.search(pos) and re.search(r"(?<![-\w])--[a-z][a-z0-9-]*", _NO_HELP.sub(" ", pos), re.I)),
             "argv": bool(_ARGV.search(pos)),
             "stdin": bool(_STDIN_USE.search(pos)),
-            "stdout": bool(_STDOUT.search(pos)),
+            "stdout": bool(_STDOUT.search(pos) or _TERMINAL_RESULT.search(pos)),
             "file": bool(_FILE_OUT.search(pos)),
             "forbid_stdin": bool(_NO_STDIN.search(text)),
             "forbid_output_files": bool(_NO_FILE.search(text)),
@@ -139,7 +240,7 @@ def cli_contract(specification):
                 rf"(?:不在|不会在|不得在)(?:原表|输入文件|原文件)(?:旁|所在目录){_GAP}(?:生成|创建|写入)"
                 rf"|(?:输入|原文件)目录{_GAP}(?:无新增|不得新增|不新增|不得产生)", text)),
             "bad_row_warning": bool(re.search(r"行号", text) and re.search(r"跳过|排除|不计入", text)),
-            "no_partial_on_failure": bool(re.search(r"不输出(?:任何)?部分统计|不得输出(?:任何)?部分(?:统计|结果)", text)),
+            "no_partial_on_failure": bool(_NO_PARTIAL.search(text)),
             "deny_help": bool(_NO_HELP.search(text)),
         }
         if any(signals.values()) and d.get("id"):
@@ -148,6 +249,17 @@ def cli_contract(specification):
             if value:
                 seen[key] = True
     enabled = seen.get
+    # Existing explicit path wording keeps its preferred labels. The new
+    # noun-form fallback supplies role labels only when all evidence agrees on
+    # the same two sources. Appearance order is not invocation order.
+    if not extra_typed_input and len(typed_pairs)==1:
+        key, alternative = next(iter(typed_pairs.items()))
+        if not pairs:
+            pairs.add(alternative)
+        elif len(pairs)==1 and frozenset(next(iter(pairs)))!=key:
+            pairs.clear()
+    elif typed_pairs:
+        pairs.clear()
     roles = next(iter(pairs)) if len(pairs)==1 and not (enabled("stdin") and not enabled("forbid_stdin")) else ()
     modes = []
     if roles:
@@ -257,7 +369,7 @@ def cli_plan_conflict(specification, tasks):
                           r"(?:检查|验收|核对)[^。；;\n]{0,30}(?:要求的输出文件|输出文件存在)", condition, re.I)
                     or (t.get("phase")=="integration" and _FILE_OUT.search(_positive_text(condition)))):
                 return "计划仍要求规格未允许的输出文件。"
-    if c.hash_source or c.unchanged_directory or c.bad_row_warning:
+    if c.hash_source or c.unchanged_directory or c.bad_row_warning or c.no_partial_on_failure:
         text = "；".join(t.get("completion_condition", "") for t in tasks if t.get("phase") == "verification")
         if c.path_roles and c.readonly_source and not all(role in text for role in c.path_roles):
             return "独立验收必须保留两个输入角色，分别核对其原文件。"
@@ -280,4 +392,6 @@ def cli_plan_conflict(specification, tasks):
             return "两个输入所在目录和运行目录都要核对，不能只核对其中一处。"
         if c.bad_row_warning and not (re.search(r"行号", text) and re.search(r"坏行|异常行|无效行|空白|格式不合规", text)):
             return "独立验收缺少可定位坏行不计入统计及原表行号核对。"
+        if c.no_partial_on_failure and not _NO_PARTIAL.search(text):
+            return "独立验收缺少文件级失败时不输出不完整汇总的断言。"
     return ""

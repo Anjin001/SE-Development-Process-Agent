@@ -22,6 +22,8 @@ from .browser_probe import FILE_SCENARIO, admit_file_browser
 from .cli_delivery_contract import cli_contract, cli_plan_conflict
 from .cli_invocation import paired_cli_invocation_issue, paired_cli_review_context
 from .cli_work_partition import SPLIT_REPLY, alternative_modules, partition_hint
+from .decomposition_evidence import GUIDANCE as DECOMPOSITION_GUIDANCE, plan_proof, preserve_proof, validate_dynamic
+from . import reviewed_plan_amendment as plan_amendment
 from .candidate_checks import test_paths
 from .execution_context import context_refs
 from .plan_rules import task_validation
@@ -33,7 +35,8 @@ from .decision_readiness import require_ready_decisions, unresolved_rule
 from .discussion_workflow import DiscussionWorkflow, MAX_ROUNDS
 from .clarification_intake import ASK_FIRST, TEXT_ONLY, classify_process_cue, intake_open_items
 from .intake import DraftValidationError, build_snapshot, default_group_prompts, run_group
-from .synthesis import render_spec_markdown
+from .synthesis import _cancellation_suggestion, render_spec_markdown
+from .issue_grounding import legacy_unbound_rows, local_options, read_issue_choices, reopen_payload
 from .synthesis_preview import PreviewError, goal_text
 from .team_plan import (boundary_tasks, fallback_modules, is_windows_desktop, profile_support_issue, project_profile, requires_windows_exe, static_page_assets,
                         bundled_font_decisions, system_font_decisions, validate_modules)
@@ -165,7 +168,8 @@ def _clarification_affinity(reply, item, items):
 
 
 def _clarification_pending(row, spec):
-    pending = {o["id"]: o for o in spec["open_items"] if o["resolution"] is None}
+    pending = {o["id"]:o for o in spec["open_items"] if o["resolution"] is None
+               and (row.get("clarification_scope") != "issue_grounding" or o["blocking"])}
     deferred = [o for o in dict.fromkeys(row.get("clarification_deferred", [])) if o in pending]
     return [v for k, v in pending.items() if k not in deferred] + [pending[k] for k in deferred]
 
@@ -317,9 +321,24 @@ def group_profiles(requirement, settings, agent):
     return profiles
 
 
-def decisions_for(requirement, spec, agent, guidance=""):
+def decisions_for(requirement, spec, agent, guidance="", *, issue_evidence=None):
     pending = [item for item in spec["open_items"] if item["resolution"] is None]
     if not pending:
+        return {}
+    if agent and issue_evidence is not None:
+        candidates = {key:[opt for opt in options if not _cancellation_suggestion(requirement,opt)]
+                      for key,options in issue_evidence.items()}
+        scoped = [item for item in pending if candidates.get(item["id"])]
+        if not scoped:
+            return {}
+        context = dict(requirements=requirement["items"], current_decisions=spec["decisions"],
+                       issues=scoped, issue_evidence={i["id"]:candidates[i["id"]] for i in scoped},
+                       guidance=guidance)
+        for _ in range(2):
+            result = read_issue_choices(agent("steward_decisions",context),scoped,candidates)
+            if result is not None:
+                return result
+            context["validation"] = "每个给定编号仅返回一次；没有可直接回答原问题的候选时返回 needs_user。"
         return {}
     if agent:
         context = dict(requirements=requirement["items"], current_decisions=spec["decisions"],
@@ -333,12 +352,13 @@ def decisions_for(requirement, spec, agent, guidance=""):
             ids = {item["id"] for item in pending}
             if (isinstance(rows, list) and len(rows) == len(ids)
                     and all(isinstance(r, dict) and isinstance(r.get("id"), str)
-                            and isinstance(r.get("choice"), str) and r["choice"].strip()
+                            and (r.get("status") == "needs_user" or (isinstance(r.get("choice"), str) and r["choice"].strip()))
                             and isinstance(r.get("reason"), str) and r["reason"].strip() for r in rows)
                     and {r["id"] for r in rows} == ids):
-                deferred = [r["id"] for r in rows if unresolved_rule(r["choice"])]
+                deferred = [r["id"] for r in rows if r.get("status")!="needs_user" and unresolved_rule(r["choice"])]
                 if not deferred:
-                    return {r["id"]: dict(choice=r["choice"].strip()[:1000], reason=r["reason"].strip()[:500]) for r in rows}
+                    return {r["id"]:dict(choice=r["choice"].strip()[:1000],reason=r["reason"].strip()[:500])
+                            for r in rows if r.get("status")!="needs_user"}
                 context["validation"] = ("下列议题仍是确认后再做等占位，请给出可执行的具体业务选择。"
                                          "不得假称用户已答复：" + "、".join(deferred))
                 continue
@@ -386,9 +406,9 @@ def sync_revised_resolutions(spec, decisions):
     return items
 
 
-def resolve_spec(review, agent, guidance=""):
+def resolve_spec(review, agent, guidance="", *, issue_evidence=None):
     spec = review["specification"]
-    resolutions = decisions_for(review["requirement"], spec, agent, guidance)
+    resolutions = decisions_for(review["requirement"], spec, agent, guidance, issue_evidence=issue_evidence)
     decisions, items = deepcopy(spec["decisions"]), deepcopy(spec["open_items"])
     occupied = {decision["id"] for decision in decisions}
     groups = [draft["id"] for draft in review["drafts"]]
@@ -584,6 +604,8 @@ class StewardPipeline:
                 decisions = {d["id"]: d for d in spec["decisions"]}
                 items = []
                 for item in spec["open_items"]:
+                    if record.get("clarification_scope")=="issue_grounding" and not item["blocking"]:
+                        continue
                     decision = decisions.get(item.get("decision_id"))
                     answered = item["resolution"] is not None
                     items.append(dict(id=item["id"], question=item["question"], answer=item["resolution"],
@@ -609,6 +631,9 @@ class StewardPipeline:
                         text_draft_status=generated["status"] if generated else "summary",
                         text_draft_uses_project_model = self.text_draft_orderer is not None,
                         text_draft_accepted=record.get("text_draft_accepted_version") == spec["version"])
+            amendment = self._amendment_view(record)
+            if amendment:
+                output["plan_amendment"] = amendment
             if record["status"] == "gate":
                 output["confirmation"] = self._confirmation_ref(record, record["gate"])
             discussion = self.discussions.view(record)
@@ -861,6 +886,70 @@ class StewardPipeline:
         if artifact:
             return dict(project_id=pid, gate=name, id=artifact["id"], version=artifact["version"])
 
+    def save_settled_clarification_draft(self, project_id, payload):
+        """Save decision wording only through the owner of a settled issue gate."""
+        required_fields = {"expected_version", "markdown", "notes_markdown", "open_items", "decisions", "draft_guard"}
+        guard = payload.get("draft_guard")
+        spec_ref = guard.get("spec") if isinstance(guard, dict) else None
+        if (not required_fields <= payload.keys() <= required_fields | {"progress_id"}
+                or not isinstance(guard, dict) or set(guard) != {"job_id", "spec"}
+                or not isinstance(guard["job_id"], str) or not isinstance(spec_ref, dict)
+                or spec_ref.get("project_id") != project_id or spec_ref.get("gate") != "spec"
+                or type(spec_ref.get("version")) is not int
+                or type(payload.get("expected_version")) is not int
+                or payload["expected_version"] != spec_ref["version"]):
+            raise PreviewError("INVALID_STATE", "只能保存当前主理人对话的这份待确认草稿。")
+
+        key = guard["job_id"]
+        with self.review_lock, self.db.tx():
+            reviews = self.workspace.reviews
+            project = reviews.get(project_id)
+            if project.get("clarification_job") != key or project.get("clarification_blocking_only") is not True:
+                raise PreviewError("INVALID_STATE", "这份草稿不属于当前主理人澄清。")
+            try:
+                row = self._read(key)
+            except NotFound as error:
+                raise PreviewError("INVALID_STATE", "原主理人对话已不存在。") from error
+            if (row.get("project_id") != project_id or row.get("clarification_hold") is not True
+                    or row.get("clarification_scope") != "issue_grounding"
+                    or (row["status"], row["stage"], row.get("gate")) != ("gate", "confirm", "spec")
+                    or row.get("run_id") or row.get("plan_checkpoint")
+                    or "spec" in (row.get("accepted") or ()) or (row.get("confirmed_versions") or {}).get("spec")
+                    or row.get("clarification_pending_answer") is not None
+                    or any(self.db.db.execute(f"SELECT 1 FROM {table} WHERE project_id=? LIMIT 1",
+                                              (project_id,)).fetchone() for table in ("plans", "runs"))):
+                raise PreviewError("INVALID_STATE", "请先保存全部答复；已确认或已编排的方案不能在此更改。")
+            current = project["versions"][-1] if project["versions"] else None
+            if (not current or current["status"] != "draft" or current.get("confirmed_at")
+                    or current.get("confirmed_by") or self._confirmation_ref(row, "spec") != spec_ref):
+                raise PreviewError("VERSION_CONFLICT", "待确认版本已变化，请刷新后核对。")
+
+            old = current["decisions"]
+            by_id = {item["id"]: item for item in old}
+            required = [item for item in current["open_items"] if item["blocking"]]
+            linked_ids = {item.get("decision_id") for item in current["open_items"]}
+            if not required or any(
+                not isinstance(item["resolution"], str) or not item["resolution"].strip()
+                or (linked := by_id.get(item.get("decision_id"), {})).get("choice") != item["resolution"]
+                or linked.get("reason") != _CLARIFICATION_HUMAN_SOURCE for item in required
+            ):
+                raise PreviewError("INVALID_STATE", "仅可编辑已在本对话逐项保存人工答复的草稿。")
+            intake_answers = {item["answer"] for item in project.get("intake_answers", [])}
+            changed = payload["decisions"]
+            if (payload["markdown"] != current["markdown"] or payload["notes_markdown"] != current["notes_markdown"]
+                    or payload["open_items"] != current["open_items"] or not isinstance(changed, list)
+                    or len(changed) != len(old) or changed == old):
+                raise PreviewError("INVALID_STATE", "这里只能修改已有决定内容，不能更改原回复、来源或补充说明。")
+            for before, after in zip(old, changed, strict=True):
+                if before == after:
+                    continue
+                if (before["id"] in linked_ids or before["choice"] in intake_answers
+                        or before["scope"].startswith("用户答复 · ") or before["reason"] == _CLARIFICATION_HUMAN_SOURCE
+                        or not isinstance(after, dict) or not isinstance(after.get("choice"), str)
+                        or after != {**before, "choice": after.get("choice")}):
+                    raise PreviewError("INVALID_STATE", "不能覆盖已保存答复、调整决定顺序或修改来源。")
+            return reviews.clarification_change(project_id, key, "save", payload)
+
     def _gate(self, row, name, *, required=False):
         with self.db.tx():
             current = self._read(row["id"])
@@ -1024,11 +1113,18 @@ class StewardPipeline:
                     if result["id"] in pending_ids:
                         guidance += "\n" + result["id"] + " 各组公开依据：" + "；".join(
                             v["group_id"] + "组支持" + str(v["option_id"]) + "，" + v["reason"] for v in result["votes"])
-            payload = resolve_spec(review, agent, guidance)
+            grounded = bool(agent and cfg["mode"]!="mock" and (row.get("discussion") or {}).get("mode")=="model")
+            evidence = local_options(review["specification"], review["drafts"]) if grounded else None
+            payload = resolve_spec(review, agent, guidance, issue_evidence=evidence)
             with self.review_lock:
                 if any(o["resolution"] is None for o in review["specification"]["open_items"]):
-                    review = self.workspace.reviews.change(pid, "save", payload, actor="steward")
+                    if (payload["decisions"] != review["specification"]["decisions"]
+                            or payload["open_items"] != review["specification"]["open_items"]):
+                        review = self.workspace.reviews.change(pid, "save", payload, actor="steward")
             spec = review["specification"]
+            if agent and cfg["mode"]!="mock" and any(o["blocking"] and o["resolution"] is None for o in spec["open_items"]):
+                self._open_issue_questions(row,spec)
+                return
             forward("confirm", summary=self._summary(spec))
         elif stage == "confirm":
             if row.get("clarification_hold"):
@@ -1036,7 +1132,13 @@ class StewardPipeline:
                 return
             with self.review_lock, self.db._lock:
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
-                require_ready_decisions(review["specification"])
+                disc = row.get("discussion") or {}
+                spec = review["specification"]
+                if cfg["mode"]!="mock" and disc.get("mode") == "model":
+                    reopened = legacy_unbound_rows(spec,disc.get("topics"))
+                    if reopened and self._open_issue_questions(row,spec,reopened=reopened):
+                        return
+                require_ready_decisions(spec)
                 if self._gate(row, "spec"):
                     return
                 event("规格已整理，主理人发布确认版")
@@ -1050,6 +1152,8 @@ class StewardPipeline:
                 else:
                     forward("plan")
         elif stage == "plan":
+            if (row.get("plan_checkpoint") or {}).get("amendment_review"):
+                return self._amendment_only(key,agent)
             event("生成任务、连接依赖并计算排期")
             self._prepare_plan(key, pid, cfg, agent)
             with self.db.tx():
@@ -1285,6 +1389,31 @@ class StewardPipeline:
             return "待确认问题已答完。请核对当前方案并明确确认后再继续。"
         first = pending[0]
         return f"还有 {len(pending)} 项待确认，不会开始开发。\n{first['question']}"
+
+    def _open_issue_questions(self,row,spec,*,reopened=()):
+        key,pid=row["id"],row["project_id"]
+        with self.review_lock,self.db.tx():
+            current=self._read(key)
+            if current["status"]!="running" or current["stage"] not in ("decisions","confirm") or current.get("run_id"):
+                return False
+            previous=deepcopy(self.workspace.reviews.get(pid))
+            try:
+                saved=self.workspace.reviews.begin_issue_clarification(
+                    pid,key,spec["version"],reopened=reopen_payload(spec,reopened) if reopened else None)
+                updated=dict(clarification_hold=True,clarification_scope="issue_grounding",
+                             issue_grounding_previous_scope=current.get("clarification_scope"),
+                             clarification_deferred=[],clarification_pending_answer=None,
+                             stage="confirm",status="gate",gate="spec",timeout=0,error=None,failure=None,
+                             accepted=[],confirmed_versions={},summary=self._summary(saved),
+                             activity="讨论完成，具体议题仍待答复")
+                self._update(key,**updated)
+                note=self._clarification_notice(saved,_clarification_pending(updated,saved))
+                self._event(key,"讨论保留未决分歧，先由你答复",note)
+                self._message(key,"steward",note)
+                return True
+            except BaseException:
+                self.workspace.reviews.projects[pid]=previous
+                raise
 
     def _hold_clarification(self, row):
         key, pid = row["id"], row["project_id"]
@@ -1564,7 +1693,7 @@ class StewardPipeline:
                     raise InvalidState("还有另一项拟答未处理，请先保存或取消。")
                 order = [item for item in deferred if item != active] + [active]
                 self._update(key, clarification_deferred=order, clarification_pending_answer=None)
-                waiting = _clarification_pending({"clarification_deferred":order}, spec)
+                waiting = _clarification_pending({**row,"clarification_deferred":order}, spec)
                 self._event(key, "已暂缓人工澄清，尚未答复", current["question"])
                 return self._clarification_feedback(key, message, "deferred", active,
                        "这项留到稍后回答，未计为完成。\n"+self._clarification_notice(spec, waiting))
@@ -1602,8 +1731,12 @@ class StewardPipeline:
                 else:
                     spec = self.workspace.reviews.clarification_change(pid, key, "confirm", dict(
                         expected_version=spec["version"]))["specification"]
+                    scope_options = ({"clarification_scope":row.get("issue_grounding_previous_scope"),
+                                      "issue_grounding_previous_scope":None}
+                                     if row.get("clarification_scope")=="issue_grounding" else {})
                     self._update(key, clarification_hold=False, stage="plan", status="running", gate=None,
-                                 accepted=["spec"], summary=self._summary(spec), activity="人工澄清与确认已完成")
+                                 accepted=["spec"], summary=self._summary(spec), activity="人工澄清与确认已完成",
+                                 **scope_options)
                     self._event(key, "人工明确确认后才进入编排")
             else:
                 if len(message) > 2000:
@@ -2544,7 +2677,143 @@ class StewardPipeline:
             raise InvalidState("隔离复验不能证明旧退回草稿可重新编排；保留原计划及门禁。")
         return True
 
+    def _amendment_snapshot(self, row, wanted):
+        pid = wanted["project_id"]
+        if row.get("project_id") != pid or row.get("run_id") or self.db.db.execute(
+                "SELECT 1 FROM runs WHERE project_id=? AND state='active'", (pid,)).fetchone():
+            raise InvalidState("只能复核当前项目尚未开工的计划。")
+        gate = row.get("decomposition_gate") or {}
+        spec = self.workspace.reviews.get(pid)["versions"][-1]
+        if (gate.get("spec_ref") != wanted["spec_ref"] or gate.get("plan_id") != wanted["source_plan"]["id"]
+                or gate.get("verified_plan") != wanted["source_plan"] or row.get("reviewed_plan") != wanted["source_plan"]
+                or spec.get("status") != "confirmed" or plan_amendment.ref(spec) != wanted["spec_ref"]):
+            raise VersionConflict("原计划、复核记录或确认规格已变化。")
+        latest = self.workspace.plans.latest(pid)
+        if not latest or plan_amendment.ref(latest["plan"]) != wanted["draft_plan"]:
+            raise VersionConflict("当前草稿已变化，请重新核对。")
+        old = self.db.get_plan(pid, wanted["source_plan"]["id"], wanted["source_plan"]["version"])["plan"]
+        new = latest["plan"]
+        delta = plan_amendment.completion_delta(old,new)
+        signature = plan_amendment.digest([spec,old,new])
+        return spec,delta,signature
+
+    def _amendment_view(self, row):
+        record = row.get("plan_amendment") or {}
+        gate = row.get("decomposition_gate") or {}
+        if row.get("run_id") or not row.get("project_id") or not gate.get("verified_plan"):
+            return None
+        if row["stage"] == "plan" and record.get("state") in ("queued", "reviewing"):
+            return {"state":"reviewing"}
+        if (row["status"],row["stage"],row["gate"]) != ("gate","start","plan"):
+            return None
+        latest = self.workspace.plans.latest(row["project_id"])
+        if not latest:
+            return None
+        draft, old = plan_amendment.ref(latest["plan"]), gate["verified_plan"]
+        if draft["id"] != old["id"] or draft["version"] <= old["version"]:
+            return None
+        bind = dict(project_id=row["project_id"],spec_ref=gate["spec_ref"],source_plan=old,draft_plan=draft)
+        try:
+            _,changes,_ = self._amendment_snapshot(row,bind)
+        except DomainError as exc:
+            return {"state":"blocked", "message":str(exc)}
+        if record.get("binding") == bind and record.get("state") == "rejected":
+            return {"state":"rejected", "message":record["message"]}
+        return {"state":"ready", "binding":bind, "changed_tasks":[r["task_id"] for r in changes]}
+
+    def request_plan_amendment(self, key, payload):
+        wanted = plan_amendment.parse(payload)
+        with self.review_lock, self.db.tx():
+            row = self._read(key)
+            if row.get("project_id") != wanted["project_id"]:
+                raise InvalidState("草稿不属于这次主理工作。")
+            status = row.get("plan_amendment") or {}
+            latest = self.workspace.plans.latest(row["project_id"])
+            if (status.get("binding") == wanted and latest
+                    and plan_amendment.ref(latest["plan"]) == wanted["draft_plan"]):
+                spec=self.workspace.reviews.get(row["project_id"])["versions"][-1]
+                if (row.get("run_id") or spec.get("status")!="confirmed"
+                        or plan_amendment.ref(spec)!=wanted["spec_ref"]):
+                    raise VersionConflict("运行或规格已更新，不能复用过期的复核请求。")
+                return self.public(key)
+            if (row["status"],row["stage"],row["gate"]) != ("gate","start","plan"):
+                raise InvalidState("仅在当前待开工门复核已保存的修改。")
+            if not self.agent():
+                raise InvalidState("请先配置独立规划复核所用模型；不会从草稿开工。")
+            _,_,signature = self._amendment_snapshot(row,wanted)
+            settings = options({"gates":list(dict.fromkeys([*row["settings"]["gates"],"plan"]))},row["settings"])
+            self._update(key, settings=settings, status="running", stage="plan", gate=None,
+                         accepted=[g for g in row["accepted"] if g!="plan"],
+                         confirmed_versions={k:v for k,v in row.get("confirmed_versions",{}).items() if k!="plan"},
+                         plan_checkpoint={"amendment_review":True},
+                         plan_amendment=dict(binding=wanted, signature=signature, state="queued"),
+                         activity="只复核已保存的任务验收修改", activity_at=time(), timeout=0)
+        self._spawn(key)
+        return self.public(key)
+
+    def _amendment_only(self, key, agent):
+        def close(row, record, ok=False, reason=""):
+            fields=dict(stage="start", status="gate", gate="plan", plan_checkpoint=None,
+                        plan_amendment={**record,"state":"verified" if ok else "rejected", "message":reason},
+                        activity="复核通过，等待另行确认开工" if ok else reason,
+                        activity_at=time(), timeout=0)
+            if ok:
+                draft=record["binding"]["draft_plan"]
+                fields.update(reviewed_plan=draft, decomposition_gate={**row["decomposition_gate"],"verified_plan":draft})
+            self._update(key,**fields)
+            self._event(key,"只复核计划修改通过，未开工" if ok else "计划修改复核未通过，未开工",reason or None)
+        with self.review_lock, self.db.tx():
+            row=self._read(key)
+            if row["stage"]!="plan" or row["status"]!="running" or not (row.get("plan_checkpoint") or {}).get("amendment_review"):
+                return
+            op=row["plan_amendment"]
+            if op["state"]!="queued" or not agent:
+                close(row,op,reason="原复核未完成，未自动重发。请核对并保存新的草稿后再复核。")
+                return
+            try:
+                spec,delta,signature=self._amendment_snapshot(row,op["binding"])
+                if signature!=op["signature"]:
+                    raise VersionConflict("复核内容已变化。")
+            except DomainError:
+                close(row,op,reason="草稿或确认规格已变化，未覆盖原复核记录。")
+                return
+            op={**op,"state":"reviewing"}
+            self._update(key,plan_amendment=op)
+        self._event(key,"独立复核仅比较任务验收差异",timeout=MODEL_TIMEOUT_SECONDS)
+        reason="独立复核未证明所有修改符合确认规格；草稿未获开工资格。"
+        try:
+            verdict=self._agent_stage(agent,"steward_review",dict(
+                task={"title":"仅复核本次行级任务验收修改", "completion_condition":
+                    "逐项对照确认决定、原完成条件和新完成条件，验证实际行为、输入、写边界和可观测验收语义是否一致。"
+                    "不能仅匹配关键词，区分实际操作或时序语义。拒绝无来源新规则、入口或权限。"
+                    "仅审阅，不改变规格、计划、任务、产物或审批，不启动工作。"
+                    "必须返回 approved、reason、amendment_checks；amendment_checks 必须覆盖每个改动任务一次，"
+                    "每项只含 task_id、consistent 布尔、reason 和 decision_ids（引用当前确认决定的真实编号）。"
+                    "对于矛盾或不足的条目返回 false，不得代为补写。"},
+                confirmed_spec_ref=plan_amendment.ref(spec), decisions=spec["decisions"],
+                changes=delta, review_mode="completion_only"))
+            ok=plan_amendment.has_reviewed_delta(verdict,delta,spec["decisions"])
+        except (AgentError, TypeError, ValueError, OSError):
+            ok=False
+            reason="独立复核未完成或未返回有效审阅记录；已保留草稿，不会自动重拆或开工。"
+        with self.review_lock, self.db.tx():
+            row=self._read(key)
+            if row.get("plan_amendment")!=op or row["stage"]!="plan" or row["status"] not in ("running","pausing","paused"):
+                return
+            try:
+                _,_,latest=self._amendment_snapshot(row,op["binding"])
+                if latest!=op["signature"]:
+                    raise VersionConflict("复核内容已变化。")
+            except DomainError:
+                ok=False
+                reason="复核期间草稿或确认方案变化，未覆盖原复核记录。"
+            if row["status"]!="running":
+                ok=False
+                reason="复核已暂停，未晋升新草稿。"
+            close(row,op,ok=ok,reason="" if ok else reason)
+
     def _prepare_plan(self, key, pid, cfg, agent):
+        baseline = None
         with self.review_lock:
             with self.db.tx():
                 job = self._read(key)
@@ -2604,9 +2873,40 @@ class StewardPipeline:
                     target = data["target"]
                 if not real and target["repo"]:
                     raise InvalidState("这份方案绑定了真实 Git 仓库；要模拟时请从对话新建一轮。")
-            font_assets, plan = self._plan_baseline(key, pid, cfg, target, review,
-                                                    release_commit=job.get("revision_base_commit"),
-                                                    profile_requirement=profile_requirement)
+                spec_ref = {k:review["specification"][k] for k in ("id","version")}
+                scope_gate = job.get("decomposition_gate")
+                if scope_gate and scope_gate["spec_ref"] == spec_ref and not agent:
+                    raise InvalidState("当前任务编排仍需要模型复核，暂不能从备用草稿开工。",
+                                       failure_code="DECOMPOSITION_REVIEW_REQUIRED")
+                dynamic = bool(agent and target["repo"] and profile in ("web","service","generic","cli")
+                               and not static_only and interface is None and cfg["delivery_strategy"]!="minimum"
+                               and not linux_qa_active() and not fresh_return and not source_plan
+                               and not job.get("revision_base_commit") and not job.get("revision_base_run")
+                               and not job.get("returned_plan") and not job.get("spec_return")
+                               and not target.get("takeover") and not data.get("run")
+                               and (not checkpoint or bool((scope_gate or {}).get("spec_ref")==spec_ref)))
+                if dynamic:
+                    existing = self.workspace.plans.latest(pid)
+                    same = existing and existing["plan"]["spec_ref"]==spec_ref and existing["plan"]
+                    managed = same and scope_gate and scope_gate["spec_ref"]==spec_ref and scope_gate["plan_id"]==same["id"]
+                    if same and not managed:
+                        # An existing manual or historical plan must never
+                        # become guarded retroactively.
+                        dynamic = False
+                    else:
+                        baseline = self._plan_baseline(key,pid,cfg,target,review,profile_requirement=profile_requirement)
+                        ref = {k:baseline[1][k] for k in ("id","version")}
+                        if not managed:
+                            # The baseline and same-family guard commit together.
+                            history=list(job.get("decomposition_gate_history",[]))
+                            if scope_gate:
+                                history.append(scope_gate)
+                            self._update(key,decomposition_gate=dict(spec_ref=spec_ref,plan_id=ref["id"],
+                                                                    baseline=ref,verified_plan=None),
+                                         decomposition_gate_history=history,reviewed_plan=None)
+            font_assets, plan = baseline or self._plan_baseline(key, pid, cfg, target, review,
+                                                                release_commit=job.get("revision_base_commit"),
+                                                                profile_requirement=profile_requirement)
         iteration_base = None
         if target["repo"] and job.get("revision_base_commit"):
             verifier = self.db.verifier_for(pid)
@@ -2663,6 +2963,7 @@ class StewardPipeline:
         requirements_text = "\n".join(r["text"] for r in requirements)
         proposed_tasks = None
         typed_split = False
+        dynamic_proof = (checkpoint or {}).get("decomposition_proof")
         if returned and not checkpoint:
             proposed_tasks = self._rebind_returned_tasks(returned["tasks"], review["specification"])
             self._event(key, "沿用上一版任务和依赖，核对新版方案",
@@ -2673,6 +2974,10 @@ class StewardPipeline:
                 previous_spec_review=previous_issue, guidance=cfg["guidance"], suggested=[dict(slug=m["slug"],scope=m["scope"]) for m in modules],
                 minimum_modules=minimum_modules, baseline_assets=font_assets,
                 repository=self._repo_brief(pid, target))
+            if dynamic:
+                # These are evidence requirements, not user-set role counts, paths or runtime flags.
+                context.update(minimum_modules=1, suggested=[])
+                context["guidance"] += " " + DECOMPOSITION_GUIDANCE
             if static_only:
                 context["guidance"] += (
                     "这是明确的纯离线静态网页；登录等如被明确要求，也只按已确认本地规则实现。"
@@ -2693,7 +2998,7 @@ class StewardPipeline:
                 if policy.path_roles and not policy.windows_exe:
                     context["guidance"] += " 本轮使用确认规格明示的两个分别有角色的文件路径；正式验收保持两份文件各自哈希和目录，" \
                                            "不新增 EXE、安装器、SE_AGENT_TEST_EXE、输出文件或标准输入替代入口。"
-                if not scoped and not linux_qa_active() and cfg["parallel"] != 1:
+                if not dynamic and not scoped and not linux_qa_active() and cfg["parallel"] != 1:
                     split_hint = partition_hint(review["specification"],policy)
                     if split_hint:
                         context["cli_work_partition"] = split_hint
@@ -2720,10 +3025,45 @@ class StewardPipeline:
                 context["iteration_base"] = iteration_base
             context["project_guidance"] = self._project_guidance(key, pid, "plan", requirements_text, "execution")
             try:
-                proposed = self._agent_stage(agent, "steward_plan", context)
-                validated = validate_modules(proposed.get("modules"), requirements, minimum_modules,
-                                             static_only=static_only, cli=profile == "cli")
-                proposed_tasks = team_tasks(planning_review, validated, minimum=scoped, profile_requirement=profile_requirement)
+                if dynamic:
+                    def check_proposal(value):
+                        checked = validate_dynamic(value, lambda modules:
+                            validate_modules(modules, requirements, 1, cli=profile == "cli"),
+                            review["specification"])
+                        if profile=="cli":
+                            candidate = team_tasks(planning_review,checked,profile_requirement=profile_requirement)
+                        else:
+                            from .team_plan import team_tasks as model_team_tasks
+                            candidate = model_team_tasks(planning_review,checked,profile_requirement=profile_requirement,
+                                                         model_owned=True)
+                        conflict = _plan_delivery_conflict(profile_requirement, review["specification"], candidate,
+                                                           assets=static_assets, require_file_browser=needs_file_browser)
+                        if conflict:
+                            raise ValueError(conflict)
+                        return candidate, plan_proof(candidate, checked)
+                    try:
+                        proposed_tasks, dynamic_proof = check_proposal(self._agent_stage(agent, "steward_plan", context))
+                    except (AgentError, TypeError, ValueError, AttributeError) as exc:
+                        with self.db.tx():
+                            row = self._read(key)
+                            ticket = (row["status"] == "running" and row["stage"] == "plan"
+                                      and row.get("decomposition_review_attempted") != spec_version)
+                            if ticket:
+                                self._update(key, decomposition_review_attempted=spec_version)
+                        if not ticket:
+                            raise
+                        self._event(key, "只复核一次真实职责和产物交接", str(exc)[:300], MODEL_TIMEOUT_SECONDS)
+                        proposed_tasks, dynamic_proof = check_proposal(self._agent_stage(agent, "steward_plan",
+                            dict(context, review_feedback=str(exc)[:300] + "。" + DECOMPOSITION_GUIDANCE)))
+                    validated = None
+                    self._event(key, "已保留模型的实际产物和直接交接，待独立复核",
+                                f"{len(dynamic_proof['owners'])} 个开发责任；不是并行实跑或验收通过的证明。")
+                else:
+                    proposed = self._agent_stage(agent, "steward_plan", context)
+                    validated = validate_modules(proposed.get("modules"), requirements, minimum_modules,
+                                                 static_only=static_only, cli=profile == "cli")
+                    proposed_tasks = team_tasks(planning_review, validated, minimum=scoped,
+                                                profile_requirement=profile_requirement)
                 if split_hint and len(validated) == 1:
                     with self.db.tx():
                         current = self._read(key)
@@ -2759,6 +3099,10 @@ class StewardPipeline:
                     self._event(key, "已采用模型的离线前端工作包",
                                 f"{len(validated)} 个逻辑工作包；单一入口只保留一个写入者。")
             except (AgentError, TypeError, ValueError, AttributeError) as exc:
+                if dynamic:
+                    raise InvalidState("模型未补足可核对的职责或交接证据：" + str(exc)[:300]
+                                       + "。未发布通过复核的工作流，也未开工。",
+                                       failure_code="DECOMPOSITION_UNPROVEN") from None
                 if fresh_return:
                     raise InvalidState("隔离复验未得到新的有效模型计划；保留原草稿及开工门禁。") from None
                 self._event(key, "模型拆分未通过结构检查，生成备用工作包", str(exc)[:600])
@@ -2767,6 +3111,8 @@ class StewardPipeline:
         if interface == "web" and not checkpoint and not returned:
             from .browser_probe import browser_tasks
             tasks = browser_tasks(tasks,previous_issue)
+        if dynamic_proof:
+            preserve_proof(dynamic_proof,tasks)
         if scoped and not checkpoint and not returned:
             tasks = boundary_tasks(tasks)
         file_browser_owner = next((t["id"] for t in tasks if t["phase"] == "verification"
@@ -2805,6 +3151,10 @@ class StewardPipeline:
                                 baseline_assets=font_assets, previous_spec_review=previous_issue,
                                 specification_notes=review["specification"].get("notes_markdown", ""),
                                 repository=self._repo_brief(pid, target))
+            if dynamic_proof:
+                review_input["task"]["completion_condition"] += (
+                    " 核查模型按确认业务分工是否有各自产物和可见结果；"
+                    "只检查实际需要等待的已声明产物，不加无依据边、不为了节点数拆同一个产品文件。")
             if profile == "cli":
                 policy = cli_contract(review["specification"])
                 review_input["cli_contract"] = policy.context()
@@ -2860,7 +3210,7 @@ class StewardPipeline:
                     return
                 self._update(key, plan_checkpoint=dict(spec_version=spec_version, source_plan=source_plan,
                                                        tasks=tasks, feedback=feedback, require_change=require_change,
-                                                       paired_cli_only=paired_cli_only))
+                                                       paired_cli_only=paired_cli_only, decomposition_proof=dynamic_proof))
                 if feedback:
                     self._event(key, f"按退回意见修复已有任务 · 第 {round_+1} 次", feedback, MODEL_TIMEOUT_SECONDS)
                     guidance = self._project_guidance(key, pid, "plan", requirements_text + "\n" + feedback, "execution")
@@ -2872,18 +3222,29 @@ class StewardPipeline:
                         if scoped:
                             repaired = boundary_tasks(repaired)
                         if paired_cli_only:
+                            # A checkpoint can outlive the missing invocation. Only
+                            # a fresh candidate can move to its developer's own
+                            # acceptance after the exact entry/help is already valid.
+                            # A repair bound to a published version stays narrow.
+                            fresh_development_review = (source_plan is None and not
+                                paired_cli_invocation_issue(review["specification"], tasks))
                             originals = {t["id"]:t for t in tasks}
                             for t in repaired:
                                 orig = originals[t["id"]]
-                                editable = (orig["phase"] == "integration" and "app/cli.py" in orig["write_paths"]
-                                            or orig["phase"] == "verification" and "tests/test_cli.py" in orig["write_paths"])
+                                editable = (orig["phase"] == "development" if fresh_development_review else
+                                            (orig["phase"] == "integration" and "app/cli.py" in orig["write_paths"]
+                                             or orig["phase"] == "verification" and "tests/test_cli.py" in orig["write_paths"]))
                                 if ((not editable and t != orig) or (editable and
                                       {k:v for k,v in t.items() if k!="completion_condition"} !=
                                       {k:v for k,v in orig.items() if k!="completion_condition"})):
+                                    if fresh_development_review:
+                                        raise ValueError("调用已核对：只修正开发任务完成条件，不改变现有任务、路径、依赖或入口验收记录")
                                     raise ValueError("本次只修正入口/验收命令与帮助说明，不改变现有任务、路径或依赖")
                             paired_error = paired_cli_invocation_issue(review["specification"], repaired)
                             if paired_error:
                                 raise ValueError(paired_error)
+                        if dynamic_proof:
+                            preserve_proof(dynamic_proof,repaired)
                         if typed_split:
                             owners = {t["id"]:(set(t["write_paths"]),tuple(t["depends_on"]))
                                       for t in tasks if t["phase"]=="development"}
@@ -2909,7 +3270,8 @@ class StewardPipeline:
                     repair_error = ""
                     require_change = False
                     self._update(key, plan_checkpoint=dict(spec_version=spec_version, source_plan=source_plan,
-                                                           tasks=tasks, feedback="", paired_cli_only=paired_cli_only))
+                                                           tasks=tasks, feedback="", paired_cli_only=paired_cli_only,
+                                                           decomposition_proof=dynamic_proof))
                 self._event(key, "复核任务覆盖、接口责任与验收依赖", timeout=MODEL_TIMEOUT_SECONDS)
                 verdict = self._agent_stage(agent, "steward_review", dict(review_input,tasks=tasks,
                     minimum_delivery=scope if scoped else None,
@@ -2944,7 +3306,7 @@ class StewardPipeline:
                     return
                 self._update(key, plan_checkpoint=dict(spec_version=spec_version, source_plan=source_plan,
                                                        tasks=tasks, feedback=feedback, require_change=require_change,
-                                                       paired_cli_only=paired_cli_only))
+                                                       paired_cli_only=paired_cli_only, decomposition_proof=dynamic_proof))
                 detail = f"自动修复仍有问题：{repair_error}。最近的复核意见：{feedback}" if repair_error else feedback or reason
                 raise InvalidState(f"计划复核达到上限，已保留最新草稿：{detail}")
         if self._current_status(key) != "running":
@@ -2970,6 +3332,12 @@ class StewardPipeline:
                 plan = saved["plan"]
             plan_ref = {"id": plan["id"], "version": plan["version"]}
             fields = dict(reviewed_plan=plan_ref if agent and target["repo"] else None, returned_plan=None)
+            if dynamic_proof:
+                gate = current.get("decomposition_gate")
+                if not gate or gate["spec_ref"]!=plan["spec_ref"] or gate["plan_id"]!=plan["id"]:
+                    raise InvalidState("候选工作流的规格审阅凭据已过期。", failure_code="DECOMPOSITION_REVIEW_REQUIRED")
+                preserve_proof(dynamic_proof,plan["tasks"])
+                fields["decomposition_gate"] = {**gate,"verified_plan":plan_ref}
             feedback = current.get("spec_return")
             if feedback and feedback.get("confirmed_version") == spec_version and not feedback.get("result_plan"):
                 fields["spec_return"] = {**feedback, "result_plan": plan_ref}
@@ -3895,6 +4263,8 @@ class StewardPipeline:
                         return self.public(key)
             with self.review_lock, self.db.tx():
                 row = self._read(key)
+                if row["gate"]=="plan" and self._amendment_view(row):
+                    raise InvalidState("当前修改草稿尚未复核，不能确认开工。")
                 if confirmation is not None or observed_version is not None:
                     actual = self._confirmation_ref(row, row["gate"]) if row["status"] == "gate" else None
                     expected = observed_version if confirmation is None else confirmation

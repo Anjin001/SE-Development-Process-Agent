@@ -310,8 +310,21 @@
     return left && right && left.project_id === right.project_id && left.gate === right.gate &&
       left.id === right.id && left.version === right.version;
   }
+  function visibleAmendmentBinding(job, {view,run,runChoice,missingRun,plan}) {
+    const pending = job?.plan_amendment, binding = pending?.binding;
+    if (job?.status !== 'gate' || job.gate !== 'plan' || job.run_id || pending?.state !== 'ready' ||
+        view !== 'graph' || run || missingRun || (runChoice && runChoice !== 'plan') ||
+        !binding || binding.project_id !== job.project_id || !binding.draft_plan || !binding.spec_ref ||
+        binding.draft_plan.id !== plan?.id || binding.draft_plan.version !== plan?.version ||
+        binding.spec_ref.id !== plan?.spec_ref?.id || binding.spec_ref.version !== plan?.spec_ref?.version) return null;
+    return binding;
+  }
+  function studioStageLabel(job, hasActiveRun, fallback = '项目推进') {
+    if (job.status === 'gate' && job.gate === 'plan' && !job.run_id && !hasActiveRun) return '待开工';
+    return labels[job.stage] || fallback;
+  }
   function versionedApproval(job, {view,run,runChoice,missingRun,plan,spec}) {
-    if (job?.status !== 'gate' || !['plan','spec'].includes(job.gate) ||
+    if (job?.status !== 'gate' || !['plan','spec'].includes(job.gate) || job.plan_amendment ||
         job.clarification?.questions?.[0]?.question || job.spec_return?.question) return null;
     const {id:jobId,project_id:projectId,gate} = job;
     const pending = job.confirmation;
@@ -422,7 +435,7 @@
     const completed = Object.values(run?.tasks || {}).filter(item=>item.state === 'done').length;
     byId('phase').textContent = logPlanSelected() ? '当前计划 · 未选运行' :
       run ? completed+' / '+tasks().length+' 完成' :
-      job ? '第 '+job.phase+' 轮 · '+(labels[job.stage] || '项目推进') : '';
+      job ? '第 '+job.phase+' 轮 · '+studioStageLabel(job,active()) : '';
     const nav = byId('navigation');
     if (nav.dataset.view !== state.view) {
       nav.dataset.view = state.view;
@@ -445,12 +458,29 @@
     panel.textContent = state.panel ? '收起节点面板' : '展开节点面板';
     renderRunStrip();
     const approval = versionedApproval(job,state);
-    const headerKey = JSON.stringify([state.view,state.runChoice,job?.id,job?.status,job?.stage,job?.gate,job?.next_iteration_at,job?.spec_return,job?.clarification,job?.waiting_for_verification,job?.waiting_for_dispatch,job?.restart,job?.execution_recovery,run?.id,needsModelSetup(job),approval]);
+    const amendmentBinding = visibleAmendmentBinding(job,state);
+    const headerKey = JSON.stringify([state.view,state.runChoice,job?.id,job?.status,job?.stage,job?.gate,job?.next_iteration_at,job?.spec_return,job?.clarification,job?.waiting_for_verification,job?.waiting_for_dispatch,job?.restart,job?.execution_recovery,run?.id,needsModelSetup(job),approval,job?.plan_amendment,amendmentBinding]);
     if (headerKey !== state.headerKey) {
       state.headerKey = headerKey;
       const controls = byId('controls'); controls.replaceChildren();
       if (job) {
-        if (active() && job.waiting_for_verification) {
+        if (job.plan_amendment) {
+          const review = job.plan_amendment, binding = amendmentBinding;
+          if (binding) {
+            controls.append(operation('仅复核当前修改计划',async () => {
+              const current = visibleAmendmentBinding(state.job,state);
+              if (state.job?.id !== job.id || !current || JSON.stringify(current) !== JSON.stringify(binding))
+                throw new Error('计划已更新，请重新核对。');
+              await request('/workspace/steward/'+job.id+'/plan-amendment',binding);
+              await refresh(); return '已请求独立复核，未开工。';
+            },'primary'));
+          } else if (review.state === 'ready' && state.view !== 'graph') {
+            controls.append(button('查看当前修改草稿',()=>openView('graph')));
+          } else {
+            const note=el('span',review.message || (review.state === 'ready' ? '当前计划与待复核版本不一致，请刷新核对。' : '正在独立复核计划修改，未开工。'),'muted');
+            note.setAttribute('role','status'); controls.append(note);
+          }
+        } else if (active() && job.waiting_for_verification) {
           controls.append(button('查看待验收节点',() => openRoom('task',job.waiting_for_verification),'primary'));
         } else if (active() && job.waiting_for_dispatch) {
           controls.append(operation('单步派发',async () => {
@@ -495,7 +525,12 @@
       }
       if (job?.restart && !job.clarification) controls.append(button('重新出案',() => confirmRestart('rerace')));
     }
-    const graphKey = JSON.stringify([state.view,headerKey,job?.releases,state.view === 'delivery' && run?.plan_ref,
+    const flowScope = state.view === 'graph' ? JSON.stringify([job?.id,job?.project_id,state.plan?.id,state.plan?.version,run?.id]) : null;
+    if (flowScope && flowScope !== state.handoffScope) {
+      state.handoffScope = flowScope; state.handoffMode = 'focus';
+    }
+    const flowKey = flowScope && [flowScope,state.handoffMode,focusTask(),run?.revision];
+    const graphKey = JSON.stringify([state.view,headerKey,flowKey,job?.releases,state.view === 'delivery' && run?.plan_ref,
       state.view === 'versions' && [job?.run_id,job?.summary?.mode],job?.discussion?.revision,
       state.view === 'discussion' && [job?.groups,job?.proposal_room,state.discussionGroup],
       job?.delivery_scope,job?.iteration_base,job?.runs,state.view === 'board' && run?.revision,state.spec?.version,state.plan?.tasks,state.coordination.amendments,
@@ -512,7 +547,12 @@
       const oldControl=document.activeElement;
       const focusKey=byId('page').contains(oldControl) ? oldControl?.dataset?.deliveryFocus : null;
       const beforeReleaseScope=releaseView;
+      const flowFocusKey = flowScope && byId('page').contains(oldControl) ? oldControl?.dataset?.graphFocus : null;
       renderPage();
+      if (flowFocusKey && !oldControl.isConnected && document.activeElement===document.body) {
+        [...byId('page').querySelectorAll('[data-graph-focus]')].find(control=>
+          control.dataset.graphFocus===flowFocusKey && control.getClientRects().length)?.focus({preventScroll:true});
+      }
       if (focusKey && beforeReleaseScope && releaseView===beforeReleaseScope &&
           !oldControl.isConnected && document.activeElement===document.body) {
         const replacement=[...byId('page').querySelectorAll('[data-delivery-focus]')]
@@ -564,7 +604,7 @@
     const planOnly = logPlanSelected(), showJobError = !planOnly && (!run || active());
     const summary = planOnly ? '当前计划 · 未选运行' : run && !active() ? run.id+' · '+({stopped:'已归档',completed:'已完成'}[run.state] || '运行记录') :
       job.error && failed ? failed.id+' · '+summarizeAttempt(latest(failed.id)) :
-      (job.error ? conciseError(job.error) : conciseError(job.activity)) || labels[job.stage] || '正在准备';
+      (job.error ? conciseError(job.error) : conciseError(job.activity)) || studioStageLabel(job,active(),'正在准备');
     const selectedRun = !planOnly && run?.id && run.id === job.run_id ? runRecord(run.id) : null;
     const scheduled = job.status === 'completed' && run?.state === 'completed' &&
       Number.isFinite(job.next_iteration_at) && job.next_iteration_at > 0;
@@ -705,23 +745,33 @@
     }
     if (view === 'graph') {
       const wrap = card('任务依赖');
+      const expectedRun = state.missingRun || state.runChoice === 'plan' ? null : state.runChoice || job.run_id;
+      const model = graphHandoffModel(plan,run,job.project_id,expectedRun);
       if (plan?.tasks?.length) {
         const tool = el('div',null,'graph-toolbar');
         const zoom = el('span','100%','zoom-label');
-        const graph = diagram(factor=>{ zoom.textContent = Math.round(factor*100)+'%'; });
+        const graph = diagram(factor=>{ zoom.textContent = Math.round(factor*100)+'%'; },model);
         tool.append(button('−',()=>graph.zoom(.8)),zoom,button('＋',()=>graph.zoom(1.25)),
           button('适应画布',()=>graph.fit()),button('定位当前节点',()=>graph.locate(focusTask())));
         tool.firstChild.setAttribute('aria-label','缩小画布');
         tool.children[2].setAttribute('aria-label','放大画布');
-        wrap.classList.add('graph-card');
+        wrap.classList.add('graph-card','has-flow-summary');
+        if (graph.compact) wrap.classList.add('flow-compact');
         const activeCount = tasks().filter(task=>snapshot(task.id)?.state === 'running').length;
-        const parallel = el('span',run ? '正在执行 '+activeCount+' 项 · 并行上限 '+plan.max_parallel :
-          '并行上限 '+plan.max_parallel,'muted');
-        wrap.firstChild.append(parallel);
-        wrap.append(graph.element,tool);
+        const limit = Number.isSafeInteger(plan.max_parallel) && plan.max_parallel > 0 ?
+          '计划并行上限 '+plan.max_parallel : '并行上限未登记';
+        const parallel = el('span',model.bound ? '当前执行 '+activeCount+' 项 · '+limit : limit,'muted');
+        const goto = button('查看直接交接',() => {
+          const handoff = byId('studio-handoffs');
+          handoff?.scrollIntoView({block:'start'});
+          handoff?.querySelector('h2')?.focus({preventScroll:true});
+        });
+        goto.classList.add('flow-jump');
+        goto.dataset.graphFocus = 'handoff-jump';
+        wrap.firstChild.append(parallel,goto);
+        wrap.append(renderGraphPlanSummary(plan,model),graph.element,tool);
       } else wrap.append(el('p','编排完成后会显示节点和依赖。','muted'));
-      root.append(wrap);
-      root.append(renderGraphContract());
+      root.append(wrap,renderGraphHandoffs(model),renderGraphContract());
       return;
     }
     const locationButton = job.project_id ? button('仓库与交付位置',event=>{
@@ -1362,6 +1412,157 @@
       path.split('/').some(part => ['fixtures','testdata','test_data'].includes(part)));
   }
   const roleLabels = {plan:'规划 Agent',develop:'开发 Agent',integrate:'集成 Agent',review:'验收 Agent',docs:'交付 Agent'};
+  const graphPhaseNames = {planning:'规划',development:'业务开发',integration:'集成',verification:'验收',documentation:'说明'};
+  // Snapshot id/version pairs are exact claim receipts; producer and output
+  // ownership come from the selected run's artifact records, never from IDs.
+  function recordedRefKey(ref) {
+    return typeof ref?.id === 'string' && ref.id && Number.isSafeInteger(ref.version) && ref.version > 0
+      ? JSON.stringify([ref.id,ref.version]) : null;
+  }
+  function claimedArtifactIndex(tasks) {
+    const index = new Map();
+    for (const [taskId,task] of Object.entries(tasks)) {
+      for (const record of Array.isArray(task?.artifacts) ? task.artifacts : []) {
+        const key = recordedRefKey(record);
+        if (key === null) continue;
+        // Refuse duplicate keys anywhere in the received run, even if only
+        // one copy looks approved or belongs to a direct predecessor.
+        if (index.has(key)) index.set(key,null);
+        else index.set(key,{taskId,record,ownerMatches:
+          (!Object.hasOwn(task,'task_id') || task.task_id === taskId) &&
+          (!Object.hasOwn(record,'task_id') || record.task_id === taskId)});
+      }
+    }
+    return index;
+  }
+  function graphHandoffModel(plan, run, projectId, expectedRunId) {
+    const list = Array.isArray(plan?.tasks) ? plan.tasks : [];
+    const byId = new Map(list.map(task=>[task.id,task]));
+    const phases = new Map();
+    for (const task of list) {
+      const phase = Object.hasOwn(graphPhaseNames,task.phase) ? task.phase : 'other';
+      phases.set(phase,(phases.get(phase) || 0)+1);
+    }
+    const groups = [...Object.entries(graphPhaseNames),['other','其它阶段']]
+      .map(([key,label])=>({label,count:phases.get(key) || 0})).filter(group=>group.count);
+    const bound = Boolean(run && projectId && expectedRunId && run.id === expectedRunId &&
+      run.project_id === projectId && run.plan_ref?.id === plan?.id && run.plan_ref?.version === plan?.version);
+    const scopedTasks = bound ? run.tasks || {} : {};
+    const recordIndex = claimedArtifactIndex(scopedTasks);
+    const edges = [];
+    let missing = 0;
+    for (const consumer of list) {
+      for (const id of new Set(Array.isArray(consumer.depends_on) ? consumer.depends_on : [])) {
+        const producer = byId.get(id);
+        if (!producer || producer === consumer) { missing++; continue; }
+        const planned = (producer.outputs || []).map(out=>({id:out.id,
+          label:out.path || (out.kind === 'text' ? (out.id ? '文本 '+out.id : '文本') : '')}));
+        const paths = new Map(planned.filter(out=>out.id && out.label).map(out=>[out.id,out.label]));
+        const format = out=>(paths.get(out.output_id) || out.output_id+'（计划路径未登记）')+' · v'+out.version+
+          (typeof out.commit_sha === 'string' && /^[a-f0-9]{40}$/i.test(out.commit_sha) ? ' · '+out.commit_sha.slice(0,8) : '');
+        const records = (scopedTasks[id]?.artifacts || []).filter(out=>typeof out?.id === 'string' && out.id &&
+          typeof out.output_id === 'string' && out.output_id && Number.isSafeInteger(out.version) && out.version > 0);
+        const approved = new Map();
+        for (const out of records) if (out.status === 'approved' &&
+            (approved.get(out.output_id)?.version || 0) < out.version) approved.set(out.output_id,out);
+        const runningTask = scopedTasks[consumer.id];
+        const attempt = runningTask?.attempts?.at(-1);
+        const inputs = typeof attempt?.id === 'string' && attempt.id &&
+          Number.isSafeInteger(attempt.number) && attempt.number > 0 &&
+          (!Object.hasOwn(runningTask,'task_id') || runningTask.task_id === consumer.id) &&
+          (!Object.hasOwn(attempt,'task_id') || attempt.task_id === consumer.id) &&
+          Array.isArray(attempt.input_versions) ? attempt.input_versions : [];
+        const consumed = new Set();
+        for (const input of inputs) {
+          const match = recordIndex.get(recordedRefKey(input));
+          if (!match?.ownerMatches || match.taskId !== id) continue;
+          const exact = match.record;
+          if (exact.status !== 'approved' || !paths.has(exact.output_id) ||
+              Object.keys(input).some(key=>!['id','version','task_id','output_id'].includes(key)) ||
+              (Object.hasOwn(input,'task_id') && input.task_id !== id) ||
+              (Object.hasOwn(input,'output_id') && input.output_id !== exact.output_id)) continue;
+          consumed.add(format(exact));
+        }
+        edges.push({producer,consumer,planned:planned.map(out=>out.label).filter(Boolean),
+          approved:[...approved.values()].map(format),consumed:[...consumed],attempt:attempt?.number});
+      }
+    }
+    return {bound,groups,edges,missing};
+  }
+  function renderGraphPlanSummary(plan, model) {
+    const wrap = el('div',null,'flow-summary');
+    const version = [plan.id,Number.isSafeInteger(plan.version) ? 'v'+plan.version : ''].filter(Boolean).join(' ');
+    const pending = state.job.confirmation;
+    const waiting = state.job.status === 'gate' && state.job.gate === 'plan' &&
+      pending?.project_id === state.job.project_id && pending?.id === plan.id && pending?.version === plan.version;
+    const amended = state.job.plan_amendment;
+    const runLabel = model.bound ? '所选运行 '+state.run.id :
+      state.run ? '计划与所选运行不匹配 · 不显示运行证据' :
+      amended ? (amended.state === 'reviewing' ? '仅复核计划修改 · 未开工' : '修改草稿 · 尚未复核 · 未开工') :
+      waiting ? '待确认计划 · 未选运行' :
+      state.job.stage === 'plan' && state.job.status !== 'completed' ? '编排草案 · 未选运行' :
+      '当前计划快照 · 未选运行';
+    wrap.append(el('p',version+' · '+runLabel,'flow-scope'));
+    const groups = el('ul',null,'flow-stages');
+    groups.setAttribute('aria-label','按计划阶段统计任务');
+    for (const group of model.groups) groups.append(el('li',group.label+' '+group.count));
+    wrap.append(groups);
+    return wrap;
+  }
+  function renderGraphHandoffs(model) {
+    const wrap = card('直接交接');
+    wrap.classList.add('flow-handoffs');
+    wrap.id = 'studio-handoffs';
+    wrap.querySelector('h2').tabIndex = -1;
+    if (!tasks().length) {
+      wrap.append(el('p','编排完成后才显示直接前置和交接。','muted'));
+      return wrap;
+    }
+    const all = state.handoffMode === 'all', selected = focusTask();
+    const toggle = button(all ? '只看所选节点' : '查看全部交接',() => {
+      state.handoffMode = all ? 'focus' : 'all'; render();
+    });
+    toggle.dataset.graphFocus = 'handoff-mode';
+    wrap.firstChild.append(toggle);
+    const controls = el('label','聚焦节点','flow-focus');
+    const select = pick(el('select'),tasks().map(t=>[t.id,t.id+' · '+t.title]));
+    select.dataset.graphFocus = 'handoff-node';
+    select.value = selected || '';
+    select.onchange = () => {
+      state.task = select.value;
+      state.handoffMode = 'focus'; saveView(); render();
+    };
+    controls.append(select); wrap.append(controls);
+    const simulated = model.bound && (state.run.mode === 'mock' ||
+      (state.run.id === state.job.run_id && state.job.summary?.mode === 'mock'));
+    wrap.append(el('p',model.edges.length+' 条直接前置；'+
+      (simulated ? '以下运行记录来自模拟，不代表真实交付。' :
+      '计划产物、批准记录与实际领用分开显示。'),'muted'));
+    if (model.missing) wrap.append(el('p','有 '+model.missing+' 条前置没有可识别的任务，不列为交接。','muted'));
+    function edgeLine(edge) {
+      const li = el('li',null,'flow-edge');
+      li.append(el('h4',edge.producer.id+' · '+edge.producer.title+' → '+edge.consumer.id+' · '+edge.consumer.title));
+      li.append(el('p','上游计划产物：'+(edge.planned.join('、') || '未登记，交接对象未知')));
+      if (model.bound) {
+        li.append(el('p','本运行已批准：'+(edge.approved.join('、') || '没有对应批准记录'),'muted'));
+        const attempt = Number.isSafeInteger(edge.attempt) && edge.attempt > 0 ? '第 '+edge.attempt+' 次尝试' : '所选下游';
+        li.append(el('p',attempt+'领用：'+(edge.consumed.join('、') || '未登记具体交接对象'),'muted'));
+      }
+      return li;
+    }
+    function section(title, edges, empty) {
+      const section = el('section',null,'flow-direction'); section.append(el('h3',title+' · '+edges.length+' 条'));
+      if (!edges.length) section.append(el('p',empty,'muted'));
+      else { const list = el('ul',null,'flow-edge-list'); list.append(...edges.map(edgeLine)); section.append(list); }
+      return section;
+    }
+    const grid = el('div',null,all ? 'flow-directions all' : 'flow-directions');
+    if (all) grid.append(section('全部直接交接',model.edges,'当前计划没有直接前置。'));
+    else grid.append(section('上游',model.edges.filter(edge=>edge.consumer.id===selected),'没有直接上游。'),
+      section('下游',model.edges.filter(edge=>edge.producer.id===selected),'没有直接下游。'));
+    wrap.append(grid);
+    return wrap;
+  }
   function renderGraphContract() {
     const wrap = card('节点契约');
     const task = tasks().find(item => item.id === focusTask()) || tasks()[0];
@@ -1405,26 +1606,29 @@
     wrap.append(button('打开任务对话', () => chooseTask(task.id), 'text-link'));
     return wrap;
   }
-  function diagram(onZoom) {
+  function diagram(onZoom, model) {
     const wrap = el('div',null,'diagram'), size = el('div',null,'diagram-size');
     const layers = el('div',null,'layers'), canvas = el('canvas');
     canvas.setAttribute('aria-hidden','true'); layers.append(canvas); size.append(layers); wrap.append(size);
     const depths = new Map(), columns = new Map(), nodes = new Map(), remaining = new Set(tasks());
+    let validLayers = true;
     while (remaining.size) {
       const ready = [...remaining].filter(task => (task.depends_on || []).every(id => depths.has(id)));
-      if (!ready.length) { for (const task of remaining) depths.set(task.id,0); break; }
+      if (!ready.length) { validLayers = false; for (const task of remaining) depths.set(task.id,0); break; }
       for (const task of ready) {
         depths.set(task.id,Math.max(0,...(task.depends_on || []).map(id=>depths.get(id)+1))); remaining.delete(task);
       }
     }
     for (const task of tasks()) {
-      const depth = depths.get(task.id), status = snapshot(task.id)?.state || 'planned';
+      const depth = depths.get(task.id), status = (model.bound ? snapshot(task.id)?.state : null) || 'planned';
       if (!columns.has(depth)) columns.set(depth,el('div',null,'layer'));
       const control = button(null,() => chooseTask(task.id),'node '+status);
       control.append(el('strong',task.title));
       control.title = task.title;
-      control.setAttribute('aria-pressed',String(state.task === task.id));
-      control.prepend(el('small',task.id+' · '+(statuses[status] || '已规划')));
+      control.dataset.graphFocus = 'flow-node:'+task.id;
+      control.setAttribute('aria-pressed',String(focusTask() === task.id));
+      const phase = Object.hasOwn(graphPhaseNames,task.phase) ? graphPhaseNames[task.phase] : '其它阶段';
+      control.prepend(el('small',task.id+' · '+phase+' · '+(statuses[status] || '已规划')));
       control.append(el('small','角色：'+(roleLabels[task.role] || task.role || '执行')));
       const outputs = plannedOutputs(task);
       if (outputs.length) control.append(el('small','计划产物：'+short(outputs.join('、'),46)));
@@ -1484,7 +1688,9 @@
     state.graphObserver = new ResizeObserver(draw);
     state.graphObserver.observe(wrap);
     requestAnimationFrame(draw);
-    return {element:wrap,fit,zoom(multiplier) { state.graphScale = factor*multiplier; display(state.graphScale); },
+    const compact = validLayers && nodes.size <= 6 && columns.size <= 5 &&
+      [...columns.values()].every(column=>column.childElementCount <= 2);
+    return {element:wrap,compact,fit,zoom(multiplier) { state.graphScale = factor*multiplier; display(state.graphScale); },
       locate(id) {
         const target = nodes.get(id);
         if (!target) return;
@@ -1547,7 +1753,7 @@
   }
   function chooseTask(id) {
     if (state.view === 'graph') {
-      state.task = id; state.panel = true; saveView(); render(); return;
+      state.task = id; state.handoffMode = 'focus'; state.panel = true; saveView(); render(); return;
     }
     openRoom('task',id);
   }

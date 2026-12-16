@@ -11,6 +11,66 @@ def _text(value, label, limit):
     return value.strip()
 
 
+# Only a deliberately small, data-only snapshot goes to the native builder.
+# Secret-looking fields are omitted rather than truncated into the prompt.
+_ROLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_PRIVATE_TEXT = re.compile(
+    r"(?i)(?:\bbearer\s+\S{8,}|\b(?:api[_ -]?key|access[_ -]?token|password|passwd|"
+    r"client[_ -]?secret|authorization)\s*[:=]\s*\S|(?:密码|密钥|访问令牌)\s*[:：=]\s*\S|"
+    r"\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|-----BEGIN [^-\n]{0,40}PRIVATE KEY-----)"
+)
+
+
+def _role_text(value, limit):
+    if not isinstance(value, str) or not value.strip() or _PRIVATE_TEXT.search(value):
+        return None
+    if any(ord(char) < 32 and char not in "\r\n\t" for char in value):
+        return None
+    try:
+        return value if len(value.encode("utf-8")) <= limit else None
+    except UnicodeError:
+        return None
+
+
+def _role_id(value):
+    return isinstance(value, str) and _ROLE_ID.fullmatch(value) is not None
+
+
+def native_role_context(scope, task, coordination, approved_inputs):
+    """Versioned communication facts only; never paths, tools or permissions."""
+    amendments = []
+    published = coordination["contract_amendments"]
+    for item in published[-3:]:
+        if (item.get("outcome") != "amend" or task["id"] not in item.get("audience", [])
+                or type(item.get("version")) is not int or type(item.get("issue_id")) is not int):
+            continue
+        clause = _role_text(item.get("clause"), 2048)
+        amendments.append({"version":item["version"], "issue_id":item["issue_id"],
+                           **({"clause":clause} if clause is not None else {"clause_unavailable":True})})
+    artifacts = []
+    for item in approved_inputs:
+        owner, output, version = (item.get(k) for k in ("task_id", "output_id", "version"))
+        if (item.get("status") != "approved" or owner not in task["depends_on"] or not _role_id(owner)
+                or not _role_id(output) or type(version) is not int or version < 1
+                or item.get("kind") not in ("text", "git_commit")):
+            continue
+        ref = {"task_id":owner, "output_id":output, "version":version, "kind":item["kind"]}
+        if item["kind"] == "git_commit":
+            sha = item.get("commit_sha")
+            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", sha):
+                continue
+            ref["commit_sha"] = sha
+        artifacts.append(ref)
+        if len(artifacts) == 12:
+            break
+    notes = coordination.get("native_direct_notes", [])
+    if not (notes or amendments or artifacts):
+        return None
+    return {"scope":scope, "direct_notes":notes, "published_interface_amendments":amendments,
+            "omitted_amendment_count":len(published) - len(amendments),
+            "approved_upstream_artifacts":artifacts}
+
+
 def failed_test_cases(evidence):
     """Stable IDs for actual failing checks, independent of traceback line numbers."""
     matches = re.findall(r"(?m)^(?:FAIL|ERROR): ([^\n]+)|^(?:FAILED|ERROR) ([^\s]+::[^\s]+)",
@@ -155,10 +215,24 @@ class Arbitration:
             self.store._bump(db,run_id)
             return self.read(run_id)
 
-    def context(self, run_id, task_id):
+    def context(self, run_id, task_id, *, include_native_notes=False):
         state = self.read(run_id)
-        return {
+        result = {
             "contract_amendments": [item for item in state["amendments"] if task_id in item["audience"]],
             "room_messages": [item["message"] for item in state["messages"]
                               if item["recipient"] in ("team",task_id) and not item.get("reply_to")][-8:],
         }
+        if include_native_notes:
+            notes = []
+            authors = {"你":"human", "主理人":"steward"}
+            for item in reversed(state["messages"]):
+                if (item["recipient"] != task_id or item.get("reply_to") is not None
+                        or "issue_id" in item or item.get("author") not in authors):
+                    continue
+                text = _role_text(item.get("message"), 768)
+                if text is not None:
+                    notes.append({"message_id":item["id"], "source":authors[item["author"]], "text":text})
+                if len(notes) == 3:
+                    break
+            result["native_direct_notes"] = list(reversed(notes))
+        return result

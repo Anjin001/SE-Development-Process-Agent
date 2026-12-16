@@ -171,6 +171,17 @@ class Handler(WorkbenchHandler):
             return
         super().route()
 
+    def change_review(self, project_id, action, payload, progress=None):
+        if action != "save" or "draft_guard" not in payload:
+            return super().change_review(project_id, action, payload, progress)
+        try:
+            self.require_local_json()
+            if not self._local_release_access():
+                raise PermissionError("请从本地工作台页面执行此操作。")
+        except PermissionError as exc:
+            raise PreviewError("FORBIDDEN", str(exc), 403) from exc
+        return self.server.steward.save_settled_clarification_draft(project_id, payload)
+
     def _local_release_access(self):
         port = self.server.server_port
         return (self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -412,7 +423,7 @@ class Handler(WorkbenchHandler):
                                                      payload.get("project_id"),
                                                      source_project_id=payload.get("source_project_id")))
                     return
-                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|locations|discussion|task-repair)", path)
+                match = re.fullmatch(r"/workspace/steward/([a-f0-9]{32})/(chat|gates|locations|discussion|task-repair|plan-amendment)", path)
                 if match:
                     key, action = match.groups()
                     if action != "chat":
@@ -422,6 +433,8 @@ class Handler(WorkbenchHandler):
                     if action == "chat":
                         self.respond(200, pipeline.chat(key, payload.get("message"), payload.get("command"),
                                                         payload.get("settings"), payload.get("confirmation")))
+                    elif action == "plan-amendment":
+                        self.respond(200, pipeline.request_plan_amendment(key, payload))
                     elif action == "gates":
                         self.respond(200, pipeline.set_gates(key, payload.get("gates")))
                     elif action == "locations":

@@ -31,6 +31,9 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
   let draft = [];
   let dirty = false;
   let busy = false;
+  let plannerSaving = false;
+  let completionTask = null;
+  let savedDraft = null;
   let mode = '本地模拟';
   let parallel = 2;
   let extension = null;
@@ -50,7 +53,17 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
     if (!response.ok) throw new Error(data.error?.message || '请求失败，请重试。');
     return data;
   }
+  function planBinding(data = snapshot) {
+    const plan = data?.plan;
+    return plan && {project: data.review_id, id: plan.id, version: plan.version,
+      specId: plan.spec_ref.id, specVersion: plan.spec_ref.version};
+  }
+  function samePlan(left, right) {
+    return !!left && !!right && left.project === right.project && left.id === right.id &&
+      left.version === right.version && left.specId === right.specId && left.specVersion === right.specVersion;
+  }
   function accept(data) {
+    if (!samePlan(planBinding(data), planBinding())) completionTask = null;
     snapshot = data;
     draft = structuredClone(data.plan.tasks);
     dirty = false;
@@ -440,9 +453,55 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
     return { phases, badge: '计划 v' + view.plan.version, reworkEdges: extension?.reworkEdges() || [] };
   }
 
+  function studioGraphHref(binding) {
+    if (!binding) return '';
+    const {job,project,shown,latest,run} = binding;
+    const samePlan = (a,b) => typeof a?.id === 'string' && Number.isInteger(a.version) &&
+      a.version > 0 && a.id === b?.id && a.version === b.version;
+    if (!/^[a-f0-9]{32}$/.test(job?.id || '') || !/^[a-f0-9]{32}$/.test(project || '') ||
+        job.project_id !== project) return '';
+    let view = 'plan';
+    if (run) {
+      if (run.project_id !== project || !/^RUN-[0-9]+$/.test(run.id || '') ||
+          !samePlan(shown,run.plan_ref) || !job.runs?.some(item => item.id === run.id &&
+            item.plan_id === shown.id && item.plan_version === shown.version)) return '';
+      view = run.id;
+    } else {
+      const gate = job.confirmation;
+      // Studio's plan-only route means the current plan, not an arbitrary
+      // snapshot shown in Classic. Require its own current, reviewed gate.
+      if (!samePlan(shown,latest) || job.status !== 'gate' || job.gate !== 'plan' ||
+          gate?.gate !== 'plan' || gate.project_id !== project || !samePlan(shown,gate)) return '';
+    }
+    return '/studio?' + new URLSearchParams({discussion:job.id,view:'graph',run:view});
+  }
+
+  const studioGraphLink = el('a','工作室同图',
+    'px-2.5 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-indigo-50 text-[11px] font-semibold');
+  studioGraphLink.id = 'wb-open-same-graph-in-studio';
+  studioGraphLink.title = '在本标签页打开研发工作室的同一份任务图';
+  studioGraphLink.hidden = true;
+  q('#graph-caption')?.after(studioGraphLink);
+  function renderStudioGraphLink(module) {
+    const href = module === 'workbench' ? studioGraphHref(extension?.studioGraphContext?.()) : '';
+    studioGraphLink.hidden = !href;
+    if (href) studioGraphLink.setAttribute('href',href);
+    else studioGraphLink.removeAttribute('href');
+  }
+  studioGraphLink.addEventListener('click',event => {
+    const href = studioGraphHref(extension?.studioGraphContext?.());
+    if (!href || href !== studioGraphLink.getAttribute('href')) {
+      // Scope changed while navigating: do not take the stale link or fall
+      // back to the latest project. Re-render only the local link.
+      event.preventDefault();
+      renderStudioGraphLink('workbench');
+    }
+  });
+
   function render(module) {
     if (extension) {
       extension.render(module);
+      renderStudioGraphLink(module);
       return false;
     }
     const frame = module === 'intake-race' ? intake : module === 'review-synthesis' ? review : null;
@@ -490,7 +549,8 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
   if (window.createWorkspaceLink) {
     extension = window.createWorkspaceLink({ q, el, open, action, download, toast,
       getPlan: () => snapshot, accept, setSpecification: value => { specification = value; },
-      renderGantt, stewardViews, showTask, editTask, showPlanVersion, isDirty: () => dirty, clearPlan: () => { snapshot = null; draft = []; dirty = false; },
+      renderGantt, stewardViews, showTask, editTask, showPlanVersion, isDirty: () => dirty,
+      clearPlan: () => { snapshot = null; draft = []; dirty = false; completionTask = null; savedDraft = null; },
     });
   }
   const requirementMarker = '\n\n人工补充要求：\n';
@@ -563,24 +623,67 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
   function plannerPage(template) {
     if (!snapshot) return null;
     const layout = graphData(template, {...snapshot, plan: {...snapshot.plan, tasks: draft}});
-    return {layout, editable: extension?.canEditPlan() ?? true};
+    const binding = planBinding();
+    return {layout, binding, editable: extension?.canEditPlan() ?? true,
+      tasks: draft.map(({id,title,completion_condition}) => ({id,title,completion_condition})),
+      completionTask, saved: samePlan(savedDraft,binding)};
   }
 
-  function updatePlannerRow(id, patch) {
-    if (!(extension?.canEditPlan() ?? true)) throw new Error('当前计划暂不可编辑。');
+  function plannerDraftState(binding) {
+    const current = samePlan(binding,planBinding());
+    return {dirty: current && dirty, saving: plannerSaving,
+      editable: current && (extension?.canEditPlan() ?? true)};
+  }
+
+  function selectCompletionTask(id, binding) {
+    if (!samePlan(binding,planBinding())) throw new Error('计划版本已变化，请重新打开当前任务分解。');
+    completionTask = id;
+    return draft.find(row => row.id === id)?.completion_condition ?? '';
+  }
+
+  function updatePlannerRow(id, patch, binding = null) {
+    if (plannerSaving || !(extension?.canEditPlan() ?? true) ||
+        (binding && !samePlan(binding,planBinding()))) throw new Error('当前计划或版本暂不可编辑。');
     const task = draft.find(row => row.id === id);
     if (!task) throw new Error('该任务已不存在。');
     Object.assign(task, patch);
-    dirty = true;
+    dirty = parallel !== snapshot.plan.max_parallel || JSON.stringify(draft) !== JSON.stringify(snapshot.plan.tasks);
   }
 
-  async function savePlannerPage(maxParallel = snapshot?.plan.max_parallel) {
-    if (!snapshot || !(extension?.canEditPlan() ?? true)) throw new Error('当前计划暂不可保存。');
-    if (!dirty && maxParallel === snapshot.plan.max_parallel) return;
-    accept(await post('/preview/plans/edit', {
-      review_id: snapshot.review_id, expected_version: snapshot.plan.version,
-      tasks: draft, max_parallel: maxParallel,
-    }));
+  async function savePlannerPage(maxParallel = snapshot?.plan.max_parallel, binding = null) {
+    if (!snapshot || !(extension?.canEditPlan() ?? true) ||
+        (binding && !samePlan(binding,planBinding()))) throw new Error('计划版本已变化或暂不可保存。');
+    if (plannerSaving) throw new Error('正在保存，请勿重复提交。');
+    if (!dirty && maxParallel === snapshot.plan.max_parallel) return null;
+    const source = snapshot;
+    if (binding) {
+      const old = new Map(source.plan.tasks.map(task => [task.id,task.completion_condition]));
+      for (const task of draft) {
+        const condition = task.completion_condition;
+        if (old.get(task.id) !== condition && (!condition?.trim() || [...condition].length > 4000))
+          throw new Error(task.id + ' 的完成条件必须为 1–4000 字。草稿未提交。');
+      }
+    }
+    plannerSaving = true;
+    try {
+      const data = await post('/preview/plans/edit', {
+        review_id: source.review_id, expected_version: source.plan.version,
+        tasks: structuredClone(draft), max_parallel: maxParallel,
+      });
+      // An old response must not replace another project's open draft.
+      if (snapshot !== source) return null;
+      if (binding) {
+        const received = planBinding(data);
+        if (!received || !Number.isSafeInteger(received.version) || received.version <= binding.version ||
+            !samePlan({...received,version:binding.version},binding))
+          throw new Error('未能核对保存回执，请重新读取该项目，不要重复提交。');
+        savedDraft = received;
+      }
+      accept(data);
+      return data.plan;
+    } finally {
+      plannerSaving = false;
+    }
   }
 
   async function saveConcurrency(value) {
@@ -657,7 +760,8 @@ window.createPlannerLink = function ({ q, el, switchModule, toast, showTask, sho
   return { render, graphData, open, editTask, nodeEditData, saveNodeEdit,
     intakePage: () => extension?.intakePage(),
     reviewPage: () => extension?.reviewPage(),
-    plannerPage, updatePlannerRow, savePlannerPage, addPlannerRow, graphEditInfo, editGraph,
+    plannerPage, plannerDraftState, selectCompletionTask, updatePlannerRow, savePlannerPage,
+    addPlannerRow, graphEditInfo, editGraph,
     appendPlannerActions: parent => extension?.planActions(parent, snapshot, () => dirty),
     showSteward: container => extension?.showSteward(container),
     historicalPlan: () => extension?.historicalPlan(),

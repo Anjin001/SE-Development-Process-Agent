@@ -19,7 +19,7 @@ import re
 import sqlite3
 
 from .api_contract import service_units
-from .arbitration import Arbitration
+from .arbitration import Arbitration, native_role_context
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -327,6 +327,7 @@ class Store:
         pending = set(self.open_items(project_id, plan["spec_version"]))
         now = _stamp(self.now())
         with self.tx() as db:
+            self._require_model_plan_review(db, project_id, plan)
             prior = self._revision_run(project_id, plan["base_commit"], revision_source)
             run_id = self._run_id(project_id)
             db.execute(
@@ -353,6 +354,47 @@ class Store:
                 self._inherit_approved_outputs(db, run_id, plan, prior, tasks, pending, now)
             self._recompute(db, run_id)
         return self.snapshot(run_id)
+
+    @staticmethod
+    def _require_model_plan_review(db, project_id, plan):
+        # The same guarded transaction protects Studio, normal Workbench and
+        # v2. Legacy/standalone Stores may not have loaded the steward table.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='steward_jobs'").fetchone():
+            return
+        rows = db.execute(
+            "SELECT payload FROM steward_jobs WHERE json_extract(payload,'$.project_id')=?"
+            " AND (json_type(payload,'$.decomposition_gate')='object'"
+            " OR json_type(payload,'$.decomposition_gate_history')='array')",(project_id,)).fetchall()
+        spec_ref = {"id":plan["spec_id"],"version":plan["spec_version"]}
+        def matches(candidate):
+            return candidate.get("plan_id")==plan["id"] and candidate.get("spec_ref")==spec_ref
+        active = []
+        historic = False
+        for row in rows:
+            job=json.loads(row["payload"])
+            if matches(job.get("decomposition_gate") or {}):
+                active.append(job)
+            historic |= any(matches(entry) for entry in job.get("decomposition_gate_history",[]))
+        if not active and not historic:
+            return
+        ref = {"id":plan["id"], "version":plan["version"]}
+        # The Workspace JSON is authoritative even before the next spec is
+        # copied to the normalized tables by plan generation.
+        review = (db.execute("SELECT payload FROM workspace_reviews WHERE id=?",(project_id,)).fetchone()
+                  if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_reviews'").fetchone()
+                  else None)
+        versions = json.loads(review["payload"]).get("versions",[]) if review else []
+        current = versions[-1] if versions else {}
+        if (current.get("status")!="confirmed" or current.get("id")!=plan["spec_id"]
+                or current.get("version")!=plan["spec_version"]):
+            raise InvalidState("当前已另有更新或未确认规格，不能从旧计划开工。",
+                               failure_code="DECOMPOSITION_REVIEW_REQUIRED")
+        newest = db.execute("SELECT id,version FROM plans WHERE project_id=? AND id=? ORDER BY version DESC LIMIT 1",
+                           (project_id, plan["id"])).fetchone()
+        if (historic or not newest or dict(newest)!=ref or len(active)!=1 or active[0].get("reviewed_plan")!=ref
+                or active[0]["decomposition_gate"].get("verified_plan")!=ref):
+            raise InvalidState("当前仅有任务编排草稿，或计划已变更。请回主理流程复核当前工作流后再开工。",
+                               failure_code="DECOMPOSITION_REVIEW_REQUIRED")
 
     def _revision_run(self, project_id, baseline, source):
         if not source or not baseline:
@@ -721,10 +763,17 @@ class Store:
                     if check["status"] == "passed" and check.get("exit_code") == 0:
                         acceptance_evidence.append({"task_id":owner,"kind":check["kind"],"path":check["path"],
                             "command":check.get("command"),"image":check.get("image"),"summary":check.get("detail","")[-450:]})
+        coordination = self.arbitration.context(run["id"], task["id"], include_native_notes=True)
+        role_context = native_role_context(
+            {"project_id":run["project_id"], "run_id":run["id"], "task_id":task["id"], "attempt_id":attempt_id,
+             "plan_ref":{"id":plan["id"], "version":plan["version"]},
+             "spec_ref":{"id":plan["spec_id"], "version":plan["spec_version"]}},
+            task, coordination, inputs)
+        coordination.pop("native_direct_notes", None)
         return {"project_id": run["project_id"], "run_id": run["id"],
                 "attempt_id": attempt_id, "task": task, **feedback,
                 **({"acceptance_evidence":acceptance_evidence[:12]} if acceptance_evidence else {}),
-                **self.arbitration.context(run["id"],task["id"]),
+                **coordination, **({"native_role_context":role_context} if role_context else {}),
                 "other_source_owners":{o["path"]:t["id"] for t in future if t["id"] != task["id"]
                                        for o in t["outputs"] if (o.get("path") or "").endswith(".py")},
                 "regression_test_paths": regression,

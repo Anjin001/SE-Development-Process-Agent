@@ -126,6 +126,9 @@ def validate_evaluation(requirement, draft, evaluation):
     claims = validate_draft(requirement, draft)
     _object(evaluation, "evaluation")
     _check(evaluation.get("draft_id") == draft["id"], "评价对象与草案不一致", "evaluation.draft_id")
+    if evaluation.get("mode") == "narrative":
+        _text(evaluation.get("assessment"), "evaluation.assessment")
+        return
     criteria = evaluation.get("criteria")
     _rows(criteria, "evaluation.criteria", True)
     names = []
@@ -354,7 +357,8 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
         context["intake_constraint"] = "这些是逐项保存并确认的用户业务规则，不可覆盖、否定或重新作为讨论备选。"
     if cli_review_guidance is not None:
         context["internal_cli_review_guidance"] = cli_review_guidance
-    if recover_invalid and project_profile(requirement) == "desktop" and not profile_support_issue(requirement):
+    from .outcome.dialog import enabled as outcome_dialog
+    if not outcome_dialog() and recover_invalid and project_profile(requirement) == "desktop" and not profile_support_issue(requirement):
         context["desktop_runtime"] = "内置桌面实现、窗口探针和打包均使用 Tkinter。对未指定框架的需求采用 Tkinter。"
     source = "mock" if agent is mock_agent else "model"
 
@@ -373,7 +377,7 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
         return value
 
     def verified_fallback(error):
-        if agent is mock_agent or not recover_invalid:
+        if agent is mock_agent or not recover_invalid or outcome_dialog():
             raise error
         fallback = mock_agent("synthesize", context)
         validate_proposal(requirement, drafts, fallback)
@@ -400,7 +404,7 @@ def propose_spec(requirement, drafts, evaluations, selection, *, agent=mock_agen
         except SynthesisError as repeated:
             return verified_fallback(repeated)
 
-    if agent is not mock_agent:
+    if agent is not mock_agent and not outcome_dialog():
         guard = mock_agent("synthesize", context)
         for issue in guard["open_items"]:
             if "options" not in issue:

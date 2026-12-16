@@ -1,0 +1,301 @@
+"""Functional decomposition. The model decides implementation; Git is the handoff."""
+
+from pathlib import Path
+
+from ..agent_client import inspection_snapshot
+from ..contracts import InvalidState
+from ..schedule import _topological
+from .capabilities import require_tools
+from .protocol import POLICY, Blocked, digest, dump, object_reply, redact
+
+PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库，按可独立验证的用户行为拆开发任务。
+只把真正需要先拿到的成果写进依赖，能同时做的并行做。覆盖所有必需结果，不得擅自删减。
+自行决定模块数量、技术栈和检查方式。工作台会追加合并复验与独立验收，无需安排填写报告。
+返回简短对象 {"tasks":[{"id":"a","title":"具体功能","acceptance":"可观察结果","tests":"怎么验证","depends_on":[]}],
+"entry":"真实用户从哪里进入，如何核验","browser":false}。网页需要浏览器实测时 browser 为 true。
+除标题外可省略无关字段。不在此处规定文件名、内部字段或测试框架。"""
+PLAN_REVIEW = """你是独立可行性审查人。对照确认结果、仓库、依赖，判断能否开工。
+只阻止确实缺少的用户行为、真实依赖错误或不可实施的任务，允许不同的实现和测试办法。
+可行回答 OK 或 {"ok":true}，否则说清必须怎样调整，可直接给修订的 tasks。"""
+
+
+def _list(value):
+    return value if isinstance(value, list) else ([value] if value else [])
+
+
+def _text(value):
+    return "\n".join(str(v).strip() for v in _list(value) if v).strip()
+
+
+def task_def(index, title, deps, req, spec, *, phase="development", acceptance="", tests="", role=None):
+    role = role or {"development": "develop", "integration": "integrate", "verification": "review"}[phase]
+    return dict(
+        id=f"T{index}",
+        title=title,
+        phase=phase,
+        role=role,
+        depends_on=deps,
+        write_paths=[],
+        review_required=False,
+        estimate_seconds=None,
+        outputs=[dict(id=f"OUT-{index:02d}", kind="git_commit", path=None, policy=POLICY)],
+        requirement_ids=[item["id"] for item in req["items"]],
+        decision_ids=[item["id"] for item in spec.get("decisions", [])],
+        open_item_ids=[],
+        completion_condition=(acceptance or title)
+        + "\n测试用例："
+        + (tests or "根据本任务实际行为运行检查，核对正常和异常结果。"),
+    )
+
+
+def normalize(proposal, requirement, spec):
+    items = proposal.get("tasks") or proposal.get("modules")
+    if not isinstance(items, list) or not items:
+        raise ValueError("没有可执行的功能任务，请按已确认需求补充实际开发工作。")
+    units, ids = [], {}
+    for i, item in enumerate(items, 1):
+        if isinstance(item, str):
+            item = {"title": item}
+        if not isinstance(item, dict):
+            raise ValueError("每个任务需说明要完成的功能")
+        title = _text(item.get("title") or item.get("name") or item.get("goal"))
+        raw = str(item.get("id") or f"T{i}")
+        if not title or raw in ids:
+            raise ValueError("需要可区分的任务名称和编号")
+        ids[raw] = f"T{i}"
+        units.append((title, item))
+    tasks = []
+    for i, (title, unit) in enumerate(units, 1):
+        deps = _list(unit.get("depends_on") or unit.get("dependencies"))
+        if any(str(d) not in ids for d in deps):
+            raise ValueError(f"{title} 的依赖不存在，请核对任务编号。")
+        tasks.append(
+            task_def(
+                i,
+                title,
+                list(dict.fromkeys(ids[str(d)] for d in deps)),
+                requirement,
+                spec,
+                acceptance=_text(
+                    unit.get("acceptance") or unit.get("completion_condition") or unit.get("goal")
+                ),
+                tests=_text(unit.get("tests") or unit.get("test_cases")),
+            )
+        )
+    _topological(tasks)
+    used = {dep for t in tasks for dep in t["depends_on"]}
+    tips = [t["id"] for t in tasks if t["id"] not in used]
+    tasks.append(
+        task_def(
+            len(tasks) + 1,
+            "合并分支并联调",
+            tips,
+            requirement,
+            spec,
+            phase="integration",
+            acceptance="合入全部上游，解决代码和行为冲突，修复后重跑受影响检查。",
+            tests="合并后运行适用回归和跨模块真实操作。",
+        )
+    )
+    tasks.append(
+        task_def(
+            len(tasks) + 1,
+            "从用户入口验收",
+            [tasks[-1]["id"]],
+            requirement,
+            spec,
+            phase="verification",
+            acceptance="逐项对照原始需求与已确认决定，检查最终交付内容和兼容性。",
+            tests=_text(proposal.get("entry")) or "在目标环境实际操作完整用户路径并核对结果。",
+        )
+    )
+    return tasks
+
+
+def render(plan):
+    phases = {"development": "开发", "integration": "集成", "verification": "验收"}
+    lines = ["# 本轮任务", ""]
+    for t in plan["tasks"]:
+        acceptance, _, tests = t["completion_condition"].partition("\n测试用例：")
+        lines.extend(
+            [
+                "## " + t["title"],
+                "",
+                "- **阶段**  " + phases.get(t["phase"], t["phase"]),
+                "- **需求**  " + t["title"],
+                "- **验收条件**  " + acceptance,
+                "- **测试用例**  " + tests,
+                "",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def save_requirements(store, db, pid, review):
+    spec, req = review["specification"], review["requirement"]
+    if spec["status"] != "confirmed":
+        raise InvalidState("请先确认方案")
+    db.execute(
+        "INSERT OR IGNORE INTO requirements VALUES (?,?,?,?)",
+        (pid, req["version"], req["markdown"], store.now().isoformat()),
+    )
+    for item in req["items"]:
+        source = item["source"]
+        db.execute(
+            "INSERT OR IGNORE INTO requirement_items VALUES (?,?,?,?,?,?,?,?)",
+            (
+                pid,
+                req["version"],
+                item["id"],
+                item["title"],
+                item["text"],
+                source["section"],
+                source["start_line"],
+                source["end_line"],
+            ),
+        )
+    if not db.execute(
+        "SELECT 1 FROM specifications WHERE project_id=? AND version=?", (pid, spec["version"])
+    ).fetchone():
+        store.save_spec(
+            pid,
+            dict(
+                spec,
+                requirement_version=req["version"],
+                requirements=req["items"],
+                open_items=[
+                    dict(i, requirement_ids=i["affected_requirement_ids"]) for i in spec["open_items"]
+                ],
+            ),
+        )
+
+
+def plan_job(pipeline, row, cli):
+    key, pid = row["id"], row["project_id"]
+    workspace, store, cfg = pipeline.workspace, pipeline.db, row["settings"]
+    if not cli or getattr(cli, "execution_backend", None) != row.get("outcome_provider"):
+        raise InvalidState("当前执行器与本轮绑定不一致，请恢复原配置。")
+
+    def progress(message, *_):
+        pipeline._event(key, message)
+
+    capabilities = require_tools(cli, progress)
+    with pipeline.review_lock, store.tx():
+        data = workspace.project(pid)
+        target = data["target"]
+        review = data["review"]
+        spec, requirement = review["specification"], review["requirement"]
+        if not target["repo"]:
+            root = pipeline.output_root or Path.home() / "Documents" / "Codex" / "SE-Agent-Projects"
+            path = cfg["directory"].strip() or str(root / pid[:12])
+            target = workspace.delivery.configure(
+                pid,
+                path,
+                True,
+                cfg.get("repository_intent") or "new",
+                delivery_path=cfg.get("delivery_directory") or None,
+            )
+        verifier = store.verifier_for(pid)
+        parent = row.get("revision_base_commit") or verifier.head()
+        if not verifier.exists(parent):
+            raise InvalidState("选中的交付提交无法读取，请核对历史版本。")
+        pipeline._update(key, target=target)
+    inputs = dict(
+        requirement=requirement["markdown"],
+        decisions=spec["decisions"],
+        plan=spec.get("markdown"),
+        answers=spec["open_items"],
+        user_decisions=row.get("boundary_answers", []),
+        guidance=cfg.get("guidance"),
+        base=parent,
+        iteration=row.get("spec_return"),
+        feedback=row.get("plan_checkpoint"),
+    )
+    with inspection_snapshot(target["repo"], parent) as source:
+        if not source:
+            raise InvalidState("无法检出方案复核所需的版本。")
+        attempted = set()
+        feedback = ""
+        while True:
+
+            def ask(guide, context, name):
+                if pipeline._current_status(key) != "running":
+                    raise InvalidState("已暂停编排")
+                from .dialog import invoke
+
+                progress(name)
+                return invoke(cli, guide + "\n" + dump(redact(context)), workdir=source, mode="ask")
+
+            reply = ask(PLAN_GUIDE, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作")
+            try:
+                proposal = object_reply(reply)
+                tasks = normalize(proposal, requirement, spec)
+                answer = ask(
+                    PLAN_REVIEW, dict(confirmed=inputs, proposal=proposal), "独立复核可行性和遗漏的用户行为"
+                )
+                if str(answer).strip().lower() not in ("ok", "通过", "可行"):
+                    try:
+                        verdict = object_reply(answer)
+                    except ValueError:
+                        verdict = {}
+                    if verdict.get("ok") is not True and verdict.get("approved") is not True:
+                        raise ValueError(str(verdict.get("reason") or answer))
+                break
+            except ValueError as exc:
+                feedback = str(exc)[:2400]
+                fingerprint = digest(reply, feedback)
+                if fingerprint in attempted:
+                    raise InvalidState("编排未出现新证据，已停止重复生成。" + feedback)
+                attempted.add(fingerprint)
+                progress("按审查意见修订编排 · " + feedback[:180])
+    if proposal.get("browser") is True and not capabilities.get("browser"):
+        raise Blocked(
+            "environment", "本轮需要浏览器，实测未通过。" + capabilities.get("browser_error", "请复测浏览器")
+        )
+    with pipeline.review_lock, store.tx() as db:
+        current = pipeline._read(key)
+        if current["status"] != "running" or current["stage"] != "plan":
+            return
+        latest = workspace.reviews.get(pid)["versions"][-1]
+        if latest["version"] != spec["version"] or latest["status"] != "confirmed":
+            raise InvalidState("方案已变更，请按最新确认内容编排")
+        save_requirements(store, db, pid, review)
+        plan = dict(
+            id=store._plan_id(pid),
+            version=1,
+            spec_ref={"id": spec["id"], "version": spec["version"]},
+            base_commit=parent,
+            max_parallel=cfg["parallel"] or 3,
+            tasks=tasks,
+        )
+        store._insert_plan(db, pid, plan)
+        settings = dict(
+            policy=POLICY,
+            provider=cli.execution_backend,
+            job=key,
+            browser=proposal.get("browser") is True,
+            entry=_text(proposal.get("entry")),
+            max_calls=cfg["max_calls"],
+            max_seconds=cfg["max_seconds"],
+            planning_calls=current.get("planning_calls", 0),
+            planning_seconds=current.get("planning_seconds", 0),
+            parent_run=row.get("revision_base_run"),
+            parent_release=row.get("revision_parent_release"),
+            base=parent,
+            goal=requirement["markdown"],
+            decisions=spec["decisions"],
+            answers=spec["open_items"],
+            clarification=[*(row.get("intake_answers") or []), *row.get("boundary_answers", [])],
+            environment=capabilities,
+        )
+        db.execute("INSERT INTO outcome_plans VALUES(?,?,?,?)", (pid, plan["id"], 1, dump(redact(settings))))
+        pipeline._update(
+            key,
+            reviewed_plan={"id": plan["id"], "version": 1},
+            plan_checkpoint=None,
+            delivery_scope=None,
+            stage="start",
+            planning_calls=0,
+            planning_seconds=0,
+        )
+        progress(f"编排完成，共 {len(tasks)} 项。功能分支独立，合并后从用户入口复验。")

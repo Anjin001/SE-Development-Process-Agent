@@ -53,7 +53,10 @@ def probe(cli, *, refresh=False, browser=True, progress=lambda *_: None):
             )
             try:
                 progress("检查当前执行器实际读取、写入和命令结果")
-                reply = cli.run(
+                from .dialog import invoke
+
+                reply = invoke(
+                    cli,
                     "这是一项隔离能力检查。读取 input.txt 中的随机字符串，将它原样写入 answer.txt，"
                     "再读回并在最终回答中给出该字符串。不要改其他文件。",
                     workdir=root,

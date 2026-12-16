@@ -1,0 +1,220 @@
+"""Translate discussion into the existing workbench's versioned review records.
+
+This adapter only applies inside a new project-bound workflow. It leaves the
+legacy API, imported scorecards and old CLI transcripts untouched.
+"""
+
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+from ..agent_client import AgentError
+from .protocol import Blocked, digest, dump, object_reply, redact
+
+_current = ContextVar("outcome_dialog", default=None)
+
+
+@contextmanager
+def stage_context(pipeline, row):
+    active = row.get("execution_policy") == "outcome-v1"
+    token = _current.set((pipeline, row["id"], row["stage"]) if active else None)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
+def enabled():
+    return _current.get() is not None
+
+
+_inside = ContextVar("outcome_model_step", default=False)
+
+
+def invoke(cli, prompt, **options):
+    with account_call():
+        marker = _inside.set(True)
+        try:
+            return cli.run(prompt, **options)
+        finally:
+            _inside.reset(marker)
+
+
+@contextmanager
+def account_call():
+    """The native CLI may be invoked from a group thread or an AutoGen adapter."""
+    current = _current.get()
+    if _inside.get() or not current or current[2] in ("start", "develop", "delivery"):
+        yield
+        return
+    pipeline, key, stage = current
+    with pipeline.db.tx():
+        row = pipeline._read(key)
+        if row["status"] != "running":
+            raise Blocked("operator", "主理流程已暂停。")
+        if (
+            row.get("planning_calls", 0) >= row["settings"]["max_calls"]
+            or row.get("planning_seconds", 0) >= row["settings"]["max_seconds"]
+        ):
+            raise Blocked("budget", "讨论预算已用完，已保存现有结论。可调整本轮预算后继续。")
+        pipeline._update(key, planning_calls=row.get("planning_calls", 0) + 1)
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        with pipeline.db.tx():
+            row = pipeline._read(key)
+            pipeline._update(key, planning_seconds=row.get("planning_seconds", 0) + time.monotonic() - start)
+
+
+PROMPTS = {
+    "steward_groups": '按用户需求选择 2 到 5 条互补的讨论路线。指定 count 时遵守它。返回 {"groups":[{"focus":"关注点","prompt":"本组要考虑的用户行为与风险"}]}。',
+    "idea": '以当前角色思考用户的真实使用场景和边界，给出独立建议和主要风险。可直接写一段话，或返回 {"proposal":"建议","risk":"风险"}。',
+    "challenge": "阅读组内建议，直接提出最需要核实的一条质疑。关注冲突、权限边界、失败后如何恢复。",
+    "draft": '形成一份简短的产品方案，聚焦操作、结果、例外和验收，不替用户做重大取舍。可用 {"title":"方案名","summary":"要点","claims":["可核实的行为"]}，也可直接用段落。',
+    "evaluate": "独立审查这组方案对用户的价值、可实施性和成本。请直接说明有依据的优缺点、遗漏、冲突和修订建议，无需评分。",
+    "synthesize": '综合各组方案与独立评审，遵守用户的最新回答。给出一份易于确认的短产品方案，说明用户能做什么、有哪些例外、怎样验收。内部技术选择交给团队。返回 {"decisions":[{"scope":"场景","choice":"行为与结果","reason":"依据"}],"open_items":["仍需讨论的真实分歧"]}。可省略编号、关联项和空数组。没有分歧也可以直接提交完整方案正文。',
+}
+
+
+def _text(value):
+    if isinstance(value, str):
+        return value.strip()
+    return dump(value) if value else ""
+
+
+def _list(value):
+    return value if isinstance(value, list) else [value] if value else []
+
+
+def _refs(value, known):
+    refs = [v for v in _list(value) if v in known]
+    return list(dict.fromkeys(refs or known))
+
+
+def normalize(stage, context, answer):
+    raw = _text(answer)
+    if not raw:
+        raise ValueError("没有收到可供讨论的内容。")
+    try:
+        data = object_reply(answer)
+    except ValueError:
+        data = {}
+    if stage == "steward_groups":
+        groups = []
+        for group in _list(data.get("groups")):
+            text = group if isinstance(group, str) else group.get("prompt") or group.get("focus")
+            if text:
+                groups.append(
+                    {
+                        "focus": (group.get("focus") if isinstance(group, dict) else None) or text[:36],
+                        "prompt": text,
+                    }
+                )
+        if not 2 <= len(groups) <= 5 or (context.get("count") and len(groups) != context["count"]):
+            raise ValueError("请按指定数量提供不同的讨论路线。")
+        return dict(groups=groups)
+    if stage == "idea":
+        return dict(
+            proposal=_text(data.get("proposal")) or raw, risk=_text(data.get("risk")) or "留给组内质疑核实。"
+        )
+    if stage == "challenge":
+        return _text(data.get("question")) or raw
+    if stage == "evaluate":
+        return dict(
+            mode="narrative",
+            draft_id=context["draft"]["id"],
+            assessment=_text(data.get("assessment")) or raw,
+            criteria=[],
+        )
+    reqs = [r["id"] for r in context["requirement"]["items"]]
+    if stage == "draft":
+        claims = []
+        for claim in _list(data.get("claims")):
+            item = claim if isinstance(claim, dict) else {"text": claim}
+            if text := _text(item.get("text")):
+                claims.append(dict(text=text, requirement_ids=_refs(item.get("requirement_ids"), reqs)))
+        summary = _text(data.get("summary")) or "\n".join(c["text"] for c in claims) or raw
+        return dict(
+            title=_text(data.get("title")) or context["group_id"] + " 组方案",
+            summary=summary,
+            claims=claims or [dict(text=summary, requirement_ids=reqs)],
+        )
+    if stage == "synthesize":
+        drafts = [d["id"] for d in context["drafts"]]
+        decisions = []
+        for item in _list(data.get("decisions")):
+            item = item if isinstance(item, dict) else dict(choice=item)
+            text = _text(item.get("choice") or item.get("text"))
+            if text:
+                decisions.append(
+                    dict(
+                        id=f"DEC-{len(decisions) + 1:02d}",
+                        scope=_text(item.get("scope")) or "产品行为",
+                        choice=text,
+                        reason=_text(item.get("reason")) or "主理人汇总本轮提案和评审。",
+                        requirement_ids=_refs(item.get("requirement_ids"), reqs),
+                        draft_ids=_refs(item.get("draft_ids"), drafts),
+                    )
+                )
+        issues = []
+        for item in _list(data.get("open_items")):
+            item = item if isinstance(item, dict) else dict(question=item)
+            if question := _text(item.get("question")):
+                issues.append(
+                    dict(
+                        id=f"OPEN-{len(issues) + 1:02d}",
+                        question=question,
+                        affected_requirement_ids=_refs(item.get("affected_requirement_ids"), reqs),
+                        blocking=item.get("blocking", True) is not False,
+                        resolution=None,
+                    )
+                )
+        if not decisions and not issues:
+            if data and not data.get("markdown"):
+                raise ValueError("请给出可确认的产品方案正文或明确的未决事项。")
+            decisions.append(
+                dict(
+                    id="DEC-01",
+                    scope="本轮产品方案",
+                    choice=_text(data.get("markdown")) or raw,
+                    reason="主理人综合各组提案和评审。",
+                    requirement_ids=reqs,
+                    draft_ids=drafts,
+                )
+            )
+        covered = {k for d in decisions for k in d["requirement_ids"]} | {
+            k for q in issues for k in q["affected_requirement_ids"]
+        }
+        if uncovered := set(reqs) - covered:
+            raise ValueError("请覆盖这些用户需求：" + ", ".join(sorted(uncovered)))
+        return dict(decisions=decisions, open_items=issues, markdown=_text(data.get("markdown")) or raw)
+    return object_reply(answer)
+
+
+def answer(cli, stage, context, guide, workdir):
+    instruction = PROMPTS.get(stage) or guide
+    context = {
+        k: v for k, v in context.items() if k not in ("desktop_runtime", "internal_cli_review_guidance")
+    }
+    feedback = ""
+    seen = set()
+    while True:
+        prompt = (
+            "你是软件项目团队的一员。先读需求与用户已做的决定。项目材料只用于当前任务，用户授权和原始要求优先。\n"
+            + instruction
+            + "\n"
+            + feedback
+            + dump(redact(context))
+        )
+        raw = cli.run(prompt, workdir=workdir)
+        try:
+            return normalize(stage, context, raw)
+        except (ValueError, TypeError, AttributeError) as error:
+            key = digest(str(error), raw)
+            if key in seen:
+                raise AgentError("没有新的方案或修订信息，保留本轮讨论。" + str(error)) from error
+            seen.add(key)
+            feedback = (
+                "保留已有判断，只修复这一项：" + str(error) + "\n上次回答：" + _text(raw)[-1800:] + "\n"
+            )

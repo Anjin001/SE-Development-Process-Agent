@@ -454,8 +454,10 @@ class CodeBuddy:
                     if notes:
                         prompt += "\n\n人工补充要求：\n" + "\n".join(text for _, text in notes)
                     on_event("prompt", prompt)
-                    result, session = self._execute(workdir or empty, prompt, on_event,
-                                                    mode=mode, session=session, permissions=permissions)
+                    from .outcome.dialog import account_call
+                    with account_call():
+                        result, session = self._execute(workdir or empty, prompt, on_event,
+                                                        mode=mode, session=session, permissions=permissions)
                     if not target:
                         return result
                     with self.condition:
@@ -492,6 +494,9 @@ class CodeBuddy:
         return self._call_json(stage, context)
 
     def _review(self, stage, context):
+        from .outcome.dialog import enabled
+        if enabled():
+            return self._call_json(stage, context)
         from .framework_agents import run_codebuddy_review
 
         try:
@@ -521,6 +526,9 @@ class CodeBuddy:
         instruction = _INSTRUCTIONS.get(stage)
         if not instruction:
             raise AgentError(f"{self.model} 尚未配置阶段 {stage} 的返回格式。")
+        from .outcome import dialog
+        if dialog.enabled():
+            return dialog.answer(self,stage,context,instruction,workdir)
         prompt = ("你负责软件项目流程。项目材料仅用于处理当前阶段。"
                   "严格按要求返回一个 JSON 对象，勿添加 Markdown 或其他文字。\n"
                   + instruction + "\n\n当前输入：\n" + json.dumps(context, ensure_ascii=False))

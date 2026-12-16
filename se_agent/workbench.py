@@ -16,7 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 from shutil import copyfileobj
 from threading import RLock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from .api_v2 import Router
@@ -232,7 +232,7 @@ class Handler(WorkbenchHandler):
         workspace = self.server.workspace
         try:
             with workspace.database._lock:
-                path = workspace.delivery.release_file(project_id, release_id, name)
+                path, filename = workspace.delivery.release_download(project_id, release_id, name)
                 file = path.open("rb")
         except (DomainError, OSError) as error:
             self.problem(error)
@@ -240,7 +240,9 @@ class Handler(WorkbenchHandler):
         with file:
             self.send_response(200)
             self.send_header("Content-Type", "application/zip" if name.endswith(".zip") else "application/octet-stream")
-            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            disposition = (f'attachment; filename="{name}"' if name == filename
+                           else "attachment; filename*=UTF-8''" + quote(filename, safe=""))
+            self.send_header("Content-Disposition", disposition)
             self.send_header("Content-Length", str(os.fstat(file.fileno()).st_size))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")

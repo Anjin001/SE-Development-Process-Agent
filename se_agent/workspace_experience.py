@@ -90,6 +90,9 @@ class ProjectDelivery:
                        (project_id, run_id, json.dumps({**artifact, "run_id":run_id}, ensure_ascii=False)))
 
     def release_file(self, project_id, release_id, name):
+        return self.release_download(project_id, release_id, name)[0]
+
+    def release_download(self, project_id, release_id, name):
         release = next((item for item in self.releases(project_id) if item["release_id"] == release_id), None)
         if not release or name not in release.get("release_files", []) or not release.get("release_directory"):
             raise NotFound("这次交付没有归档该文件。")
@@ -101,7 +104,12 @@ class ProjectDelivery:
         expected = release.get("hashes",{}).get(name)
         if expected and self._file_sha256(path)!=expected:
             raise InvalidState("归档文件摘要不符，已阻止下载。", failure_code="ARCHIVE_MISMATCH")
-        return path
+        label = (release.get("products") or {}).get(name)
+        if isinstance(label, str) and label:
+            original = label.replace("\\", "/").split("/")[-1]
+            if original not in ("", ".", "..") and not any(ord(c)<32 for c in original):
+                return path, original
+        return path, name
 
     def budget(self, project_id):
         row = self.database.db.execute(

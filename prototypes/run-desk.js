@@ -153,12 +153,12 @@
     const headers={graph:'编排画布',files:'项目产物',activity:'执行记录',versions:'交付版本'};
     let job=null,selected=null,info=null,node=null,task=null,attempt=null,tab='graph',panelTab='overview',
         expanded=false,active=false,current=null,pending=null,synchronizing=false,nextRefresh,revision=0,initial=true;
-    let journal=[],events=[],search='',graphFilter='all',dense=false,focusFiles='',scale=1;
+    let journal=[],events=[],search='',graphFilter='all',dense=false,focusFiles='',scale=1,autoScale=true;
     let channel='note',cache={},driver=false,smallDetail=false;
     const drafts=new Map();
     let errorTimer=0;
     const showAlert=(message,bad=false)=>{
-      clearTimeout(errorTimer);alert.hidden=false;alert.dataset.error=String(bad);
+      clearTimeout(errorTimer);delete alert.dataset.holdTask;alert.hidden=false;alert.dataset.error=String(bad);
       alert.replaceChildren(txt(message),button('关闭',()=>alert.hidden=true,'ow-link'));
       if(!bad)errorTimer=setTimeout(()=>alert.hidden=true,5900);
     };
@@ -201,6 +201,7 @@
         if(stamp===scoped() && active){
           if(!opts.quiet)showAlert(intent==='takeover'?(result.state==='held'?'已接管。交还后会重新验证。':'正在等待当前调用停稳。'):
             intent==='return'?'已交还，等待复验。':result.paused?'已登记，项目仍保持暂停。':'已登记 '+short(result.request_id)+'，请查看操作记录。');
+          if(intent==='takeover'&&result.state!=='held')alert.dataset.holdTask=currentTask;
           if(!opts.noRefresh)reload(true);
         }
         return result;
@@ -514,11 +515,29 @@
       searchBox.type='search';searchBox.oninput=()=>{search=searchBox.value;draw();};
       const graphMode=button(dense?'依赖图':'列表',()=>{dense=!dense;cache.stage='';render();},'ow-icon-btn',dense?'graph':'path');
       const zoom=box('ow-zoom');
-      const zoomTo=amount=>{
-        scale=Math.max(.55,Math.min(1.5,amount));canvas.style.zoom=String(scale);scaleLabel.textContent=Math.round(scale*100)+'%';
+      const zoomTo=(amount,automatic=false)=>{
+        autoScale=automatic;scale=Math.max(.55,Math.min(1.5,Math.round(amount*100)/100));
+        canvas.style.zoom=String(scale);scaleLabel.textContent=Math.round(scale*100)+'%';
       };
-      const scaleLabel=button(Math.round(scale*100)+'%',()=>zoomTo(1),'ow-link');
-      zoom.append(button('−',()=>zoomTo(scale-.1),'ow-link'),scaleLabel,button('＋',()=>zoomTo(scale+.1),'ow-link'));
+      const fit=()=>{
+        if(!viewport.clientWidth||!viewport.clientHeight)return;
+        const rows=[...canvas.querySelectorAll('.ow-band')];
+        if(!rows.length)return;
+        const style=getComputedStyle(canvas);
+        const height=rows.reduce((sum,r)=>sum+r.offsetHeight,0)+parseFloat(style.rowGap)*(rows.length-1)
+          +parseFloat(style.paddingTop)+parseFloat(style.paddingBottom);
+        const width=Math.max(...rows.map(r=>{
+          const layer=r.querySelector('.ow-layer'),cards=[...layer.children];
+          return cards.reduce((sum,c)=>sum+c.offsetWidth,0)+parseFloat(getComputedStyle(layer).columnGap)*(cards.length-1);
+        }))+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight);
+        const ratio=Math.min(1,viewport.clientHeight/height,viewport.clientWidth/width);
+        zoomTo(Math.max(.80,Math.floor(100*ratio)/100),true);
+      };
+      const scaleLabel=button(Math.round(scale*100)+'%',fit,'ow-link');
+      scaleLabel.title='自动适应画布';
+      const less=button('−',()=>zoomTo(scale-.1),'ow-link'),more=button('＋',()=>zoomTo(scale+.1),'ow-link');
+      less.setAttribute('aria-label','缩小画布');more.setAttribute('aria-label','放大画布');
+      zoom.append(less,scaleLabel,more);
       zoom.hidden=dense;
       toolbar.append(box('ow-search',icon('search'),searchBox),filter,graphMode,zoom);
       const viewport=box('ow-viewport'),canvas=box('ow-graph');
@@ -530,6 +549,9 @@
         const matches=n=>(!search || (n.title+' '+n.id).toLowerCase().includes(search.trim().toLowerCase())) &&
           (graphFilter==='all'||graphFilter==='held' && n.hold||n.state===graphFilter);
         const hit=info.nodes.filter(matches);
+        graphObserver?.disconnect();
+        zoom.hidden=dense||!!search||graphFilter!=='all';
+        canvas.style.zoom=zoom.hidden?'1':String(scale);
         if(!hit.length){canvas.replaceChildren(empty('没有匹配的节点','可以更换筛选条件。'));return;}
         if(dense || search || graphFilter!=='all'){
           canvas.replaceChildren(taskRows(hit));canvas.classList.add('ow-list-graph');return;
@@ -589,8 +611,12 @@
             pointer.setAttribute('class',wire.getAttribute('class'));wires.append(pointer);
           }
         };
-        graphObserver?.disconnect();
-        graphObserver=new ResizeObserver(drawEdges);graphObserver.observe(canvas);
+        if(autoScale)fit();
+        graphObserver=new ResizeObserver(entries=>{
+          if(autoScale&&entries.some(e=>e.target===viewport))fit();
+          drawEdges();
+        });
+        graphObserver.observe(viewport);graphObserver.observe(canvas);
         requestAnimationFrame(drawEdges);
       }
       draw();
@@ -639,7 +665,7 @@
         if(hold.mine && hold.stop_token)actions.append(button('停止本次调用',safe(async()=>{
           if(!confirm('只停止当前节点的这一次 CLI 调用。保留已写入的文件，确认停稳后再编辑或交还。'))return;
           await runAction('interrupt',{hold_id:hold.request_id,call_token:hold.stop_token},{quiet:true});
-          showAlert('正在等待当前调用结束，已保留接管申请。');
+          showAlert('正在等待当前调用结束，已保留接管申请。');alert.dataset.holdTask=task;
         }),'ow-soft ow-stop','pause'));
       }
       return actions;
@@ -726,12 +752,13 @@
           aid=r.attempt;list.append(box('ow-divider',txt('执行记录 · '+aid)));
         }
         let bubble;
-        const name=actionNames[b.action]||b.action||'任务';
+        const name=b.action==='implement'?({integration:'合并与联调',verification:'按需求验收'}[chosen().phase]||'开发任务'):
+          b.action==='diagnosis'?'主理人诊断':actionNames[b.action]||b.action||'任务';
         if(r.kind==='user'){
           bubble=box('ow-bubble own',between(title(b.actor+' · '+(intentNames[b.intent]||'操作')),pill(b.state)),
             p(b.payload.text||'已登记'),txt('回执 '+short(b.request_id),'ow-time'));
         }else if(r.kind==='prompt'){
-          const first=String(text).split('\n')[0];
+          const first=b.action==='implement'?(node.spec?.completion_condition||chosen().title):String(text).split('\n')[0];
           const raw=details('查看完整提示词 · '+text.length+' 字符',copyButton(text),pre(text));
           bubble=box('ow-bubble prompt',line(icon('chat'),title((question?'用户':'主理人')+' · '+name)),
             p(b.question||first),raw);
@@ -890,7 +917,7 @@
       }),'ow-primary','next');
       input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&(e.metaKey||e.ctrlKey)){e.preventDefault();run.click();}};
       m.body.append(p('命令在这个工作区中直接执行，无交互式输入。使用本机账户权限，仅运行可信项目命令。','ow-warn'),
-        p(node.workspace,'ow-mono'),input,between(txt('Ctrl + Enter 执行 · 命令结果会记入实测记录','ow-muted'),run),output);
+        details('当前工作区路径',p(node.workspace,'ow-mono')),input,between(txt('Ctrl + Enter 执行 · 命令结果会记入实测记录','ow-muted'),run),output);
       input.focus();
     }
     function filePanel(){
@@ -1062,6 +1089,7 @@
     };
     const shortProblem=value=>{
       const lines=String(value||'').trim().split('\n').map(x=>x.trim()).filter(Boolean);
+      if(lines[0]?.startsWith('验证文件有变动，请用 test_change'))return '测试已修改，正在核对修改依据和替代验证。'+(lines[0].split('。')[1]||'');
       const issue=lines.findLast(x=>/^\w*(Error|Exception|Failure)\b|^error\b|^错误/.test(x));
       const useful=lines.filter(x=>!/^(\^+|Traceback|File |命令退出码|at |.*se-agent-inspect-)/.test(x));
       return String(issue||useful.at(-1)||lines.at(-1)||'未返回诊断信息').slice(0,280);
@@ -1208,11 +1236,13 @@
       const files=r.release_files||r.files||[];
       const names=[...new Set([...Object.keys(r.products||{}),r.source_archive,...files].filter(v=>v&&files.includes(v)))];
       for(const file of names){
-        const a=download(path+encodeURIComponent(file),file);
         const product=r.products?.[file];
+        const basename=product?.split('/').pop()||file;
+        const a=download(path+encodeURIComponent(file),basename);
         const head=product||fileTitles[file]||(file.startsWith('release-')?'交付清单':file);
         a.className='ow-download';
-        a.replaceChildren(icon(file===r.source_archive?'folder':'file'),box('ow-grow',title(head),txt(file,'ow-muted')),icon('down'));
+        const hint=product?('验收产物 · '+(basename.includes('.')?basename.split('.').pop().toUpperCase():'文件')):file;
+        a.replaceChildren(icon(file===r.source_archive?'folder':'file'),box('ow-grow',title(head),txt(hint,'ow-muted')),icon('down'));
         (product||file===r.source_archive?downloads:aux).append(a);
       }
       if(downloads.children.length)body.append(caption('交付物'),downloads);
@@ -1228,7 +1258,7 @@
           const data=await runAction('rebuild',{release_id:r.release_id},{quiet:true});
           versionFocus=data.release_id;showAlert('已重建交付 '+short(data.release_id));
         }),'ow-link','retry');
-        body.append(details('文件缺失或校验异常',p('可以用原提交和实测记录重新打包。','ow-muted'),rebuild));
+        body.append(details('重新打包',p('需要恢复文件时，可从原提交和实测记录重建交付，保留原版本。','ow-muted'),rebuild));
       }
       stage.replaceChildren(lineage,body);
     }
@@ -1326,6 +1356,10 @@
     }
     function render(){
       if(!active||!info)return;
+      if(alert.dataset.holdTask&&!alert.hidden){
+        const waiting=info.nodes.find(n=>n.id===alert.dataset.holdTask);
+        if(waiting?.hold?.state==='held'&&waiting?.hold?.mine)showAlert(waiting.title+' 已停稳，可以检查文件或执行项目命令。');
+      }
       const split=tab==='graph'||tab==='files';
       content.dataset.detail=String(smallDetail||expanded);
       content.dataset.tab=tab;content.dataset.expanded=String(expanded);content.dataset.chosen=String(!!task);
@@ -1419,7 +1453,7 @@
       const nextRun=opts.run||s.run_id;
       if(!active||nextRun!==selected||job?.id!==s.id){
         stopPoll();cache={};info=null;node=null;events=[];journal=[];task=null;attempt=null;versionFocus=null;
-        graphFilter=logFilter=logAttempt=logCategory='all';shownEvents=100;logSearch=search=focusFiles='';scale=1;
+        graphFilter=logFilter=logAttempt=logCategory='all';shownEvents=100;logSearch=search=focusFiles='';scale=1;autoScale=true;
         top.replaceChildren(button('主理人',api.goHome,'ow-soft','back'),title('读取运行信息…'));
         stats.replaceChildren();row.replaceChildren();panel.replaceChildren();
         panel.hidden=true;stage.hidden=false;stage.replaceChildren(empty('正在读取编排…'));

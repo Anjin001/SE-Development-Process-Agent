@@ -80,6 +80,11 @@ class RunDesk(unittest.TestCase):
         p.locator('.ow-task[data-task="T3"]').click()
         p.locator(".ow-panel-head h3").filter(has_text="合并分支").wait_for()
         self.assertIn("T2", p.locator(".ow-panel .ow-chips").first.inner_text())
+        initial_scale = p.locator(".ow-zoom button").nth(1).inner_text()
+        self.button("缩小画布").click()
+        self.assertNotEqual(initial_scale, p.locator(".ow-zoom button").nth(1).inner_text())
+        p.locator(".ow-zoom button").nth(1).click()
+        self.assertEqual(initial_scale, p.locator(".ow-zoom button").nth(1).inner_text())
         self.button("进入对话", p.locator(".ow-panel")).click()
         prompt = p.locator(".ow-bubble.prompt").first
         prompt.locator("summary").first.click()
@@ -112,6 +117,11 @@ class RunDesk(unittest.TestCase):
         with ZipFile(saved.value.path()) as archive:
             self.assertIn(b"/booking", archive.read("page.py"))
         self.assertIn(job["delivery"]["release_id"], p.locator(".ow-version-detail").inner_text())
+        self.assertNotIn("文件缺失或校验异常", p.locator(".ow-version-detail").inner_text())
+        with p.expect_download() as product:
+            p.locator('.ow-download[download="sample.txt"]').click()
+        self.assertEqual("sample.txt", product.value.suggested_filename)
+        self.assertEqual(b"booked", product.value.path().read_bytes())
         p.set_viewport_size({"width": 390, "height": 844})
         self.button("编排画布", p.locator(".ow-tabs")).click()
         p.locator('.ow-task[data-task="T4"]').click()

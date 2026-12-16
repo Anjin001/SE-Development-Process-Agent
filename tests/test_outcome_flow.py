@@ -1,0 +1,588 @@
+"""Integration fixtures. Actual SQLite, Git, Python and HTTP with an offline CLI double."""
+
+import json
+import threading
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from se_agent.workbench import make_server
+from se_agent.worker import Worker
+
+
+class Team:
+    execution_backend = "offline-fixture"
+    model = "offline-fixture"
+
+    def __init__(self):
+        self.barrier = threading.Barrier(2, timeout=15)
+        self.events = []
+        self.roots = {}
+        self.calls = []
+        self.fail = None
+
+    def __call__(self, stage, context):
+        from se_agent.intake import _mock_agent
+        from se_agent.synthesis import mock_agent
+
+        if stage == "steward_groups":
+            return {"groups": [{"focus": f, "prompt": f} for f in ("流程", "边界")]}
+        if stage in ("evaluate", "synthesize"):
+            return mock_agent(stage, context)
+        if stage == "draft":
+            self.events.append((context["group_id"], "draft"))
+            self.latest = context["requirement"].get("user_decisions")
+            return dict(
+                title="预约体验",
+                summary="用户可预约",
+                claims=[
+                    dict(
+                        text="预约提交后锁定时段", requirement_ids=[context["requirement"]["items"][0]["id"]]
+                    )
+                ],
+            )
+        return _mock_agent(stage, context)
+
+    def run(self, prompt, workdir=None, mode="ask", progress=None):
+        p = Path(workdir) if workdir else None
+        self.calls.append(prompt)
+        if prompt.startswith("# 小组反问"):
+            return (
+                "OK"
+                if json.loads(prompt.splitlines()[-1])["answers"]
+                else dict(question="待审批时是否占用时段？", recommendation="先锁定", groups=["A"])
+            )
+        if "隔离能力检查" in prompt:
+            text = (p / "input.txt").read_text()
+            (p / "answer.txt").write_text(text)
+            return text
+        if "按可独立验证" in prompt:
+            return "计划如下\n" + json.dumps(
+                dict(tasks=[dict(title="预约页面"), dict(title="预约服务")], entry="通过预约页提交并查看记录")
+            )
+        if "独立可行性审查" in prompt:
+            return "OK"
+        if "当前节点受阻" in prompt:
+            return json.dumps(dict(blocked="需要检查 " + prompt[-360:]))
+        payload = json.loads(prompt.splitlines()[-1])
+        tid, action = payload["task"]["id"], payload["action"]
+        self.events.append((tid, action))
+        if action == "review":
+            return "OK"
+        self.roots[tid] = p
+        if action == "merge":
+            (p / "shared").write_text("both")
+            return "合并完成"
+        if self.fail:
+            override = self.fail(tid, p, payload)
+            if override is not None:
+                return override
+        if tid in ("T1", "T2"):
+            if action == "implement":
+                self.barrier.wait()
+            (p / "shared").write_text(tid)
+            (p / "__pycache__").mkdir(exist_ok=True)
+            (p / "__pycache__" / "generated.pyc").write_bytes(b"x")
+            if tid == "T1":
+                (p / "page.py").write_text("path='/reserve'\n")
+                (p / "check-page").write_text(
+                    "import page\nassert page.path.startswith('/')\nprint('page ok')"
+                )
+                args = ["python", "check-page"]
+            else:
+                (p / "service.py").write_text("routes={'/booking': 'ok'}\n")
+                (p / "check-service").write_text("import service\nassert 'ok' in service.routes.values()\n")
+                args = ["python", "check-service"]
+            return json.dumps(dict(summary="分支自测", checks=[args]))
+        if tid == "T3":
+            (p / "flow.py").write_text(
+                "import page, service\nassert service.routes.get(page.path)=='ok', 'route mismatch'\nprint('booked')\n"
+            )
+            if action == "repair" and "route mismatch" in json.dumps(payload):
+                (p / "page.py").write_text("path='/booking'\n")
+                (p / "requirements.txt").write_text("# optional dependencies\n")
+            return json.dumps(dict(summary="核对页面与服务的实际请求", checks=[["python", "flow.py"]]))
+        (p / "accept").write_text(
+            "import flow\nfrom pathlib import Path\nPath('sample.txt').write_text('booked')"
+        )
+        return json.dumps(
+            dict(
+                summary="完成预约流程",
+                checks=[
+                    dict(kind="entry", argv=["python", "accept"], expect="booked", produces=["sample.txt"])
+                ],
+            )
+        )
+
+
+class RealFlow(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.cli = Team()
+        self.server = make_server(0, self.home / "isolated.sqlite3", worker=Worker(native_cli=self.cli))
+        self.server.agent = self.cli
+        self.server.store.agent = {"agent": self.cli}
+        self.pipeline = self.server.steward
+        self.pipeline.output_root = self.home / "projects"
+        self.store = self.server.workspace.database
+        self.addCleanup(self.close_server)
+
+    def close_server(self):
+        self.cli.barrier.abort()
+        self.server.workspace.dispatch.close()
+        for key in list(self.pipeline.threads):
+            self.pipeline._update(key, status="cancelled")
+        end = time.monotonic() + 12
+        while (self.pipeline.threads or self.server.workspace.dispatch.busy) and time.monotonic() < end:
+            time.sleep(0.05)
+        self.server.server_close()
+        self.store.close()
+
+    def wait(self, key, *statuses, seconds=95):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            job = self.pipeline.public(key)
+            if job["status"] in statuses:
+                return job
+            if job["status"] in ("failed", "cancelled"):
+                self.fail(str(job.get("error"))[:600] + " " + str(self.cli.events[-7:]))
+            time.sleep(0.1)
+        self.fail(str((job["stage"], job.get("error"), job.get("activity"), self.cli.events[-7:])))
+
+    def begin(self, **kwargs):
+        settings = dict(
+            goal_only=True,
+            mode="real",
+            gates=["spec"],
+            engine="outcome",
+            parallel=2,
+            delivery_directory=str(self.home / "delivery"),
+        )
+        settings.update(kwargs)
+        job = self.pipeline.start("用户预约设备并查看结果", settings)
+        job = self.wait(job["id"], "gate")
+        self.assertEqual("spec", job["gate"])
+        self.pipeline.chat(job["id"], "确认方案", "continue", confirmation=job["confirmation"])
+        return job["id"]
+
+    def test_parallel_real_merge_repair_and_release(self):
+        job = self.wait(self.begin(), "completed")
+        run = self.server.workspace.run(job["project_id"], job["run_id"])
+        self.assertEqual("completed", run["state"])
+        self.assertEqual(4, len(set(self.cli.roots.values())))
+        self.assertIn(("T3", "merge"), self.cli.events)
+        self.assertIn(("T3", "repair"), self.cli.events)
+        self.assertEqual(1, len(run["tasks"]["T1"]["attempts"]))
+        self.assertEqual(1, len(run["tasks"]["T2"]["attempts"]))
+        self.assertIn("requirements.txt", run["tasks"]["T3"]["artifacts"][0]["changed_paths"])
+        self.assertTrue(Path(job["delivery"]["release_directory"], "source.zip").is_file())
+        self.assertFalse(Path(job["target"]["repo"], "page.py").exists())
+        self.assertTrue(
+            any(
+                e["kind"] == "check" and e["body"]["status"] == "failed"
+                for e in self.store.board.journal(run["id"], "T3")
+            )
+        )
+
+    def test_boundary_revises_only_affected_group(self):
+        from se_agent.contracts import InvalidState
+
+        job = self.pipeline.start("用户预约设备并查看结果", dict(engine="outcome", discussion_mode="classic"))
+        job = self.wait(job["id"], "gate")
+        self.assertEqual(job["gate"], "boundary")
+        self.assertIn("占用", job["boundary"]["question"])
+        old = job["confirmation"]
+        self.pipeline.chat(job["id"], "占用时段", "answer_boundary", confirmation=old)
+        job = self.wait(job["id"], "gate")
+        self.assertEqual("spec", job["gate"])
+        self.assertEqual(self.cli.events.count(("A", "draft")), 2)
+        self.assertEqual(self.cli.events.count(("B", "draft")), 1)
+        self.assertEqual("占用时段", self.cli.latest[0]["answer"])
+        with self.assertRaises(InvalidState):
+            self.pipeline.chat(job["id"], "不要占用", "answer_boundary", confirmation=old)
+        self.assertFalse(job["run_id"])
+
+    def test_release_recovery_and_corrupt_download(self):
+        from unittest.mock import patch
+
+        from se_agent.contracts import InvalidState
+        from se_agent.outcome import delivery
+
+        with patch.object(delivery, "_publish_ref", side_effect=OSError("模拟归档后关机")):
+            job = self.wait(self.begin(), "failed")
+        self.assertEqual("delivery", job["stage"], job["error"])
+        key, pid, rid = job["id"], job["project_id"], job["run_id"]
+        self.pipeline.chat(key, "继续", "continue")
+        final = self.wait(key, "completed")
+        result = final["delivery"]
+        self.assertEqual(final["run_id"], rid)
+        service = self.server.workspace.delivery
+        self.assertEqual(1, len(service.releases(pid)))
+        files = result["products"]
+        self.assertEqual(["sample.txt"], list(files.values()))
+        name = next(iter(files))
+        path = service.release_file(pid, result["release_id"], name)
+        self.assertEqual(path.read_text(), "booked")
+        project = self.server.workspace.delivery_project(pid, rid)
+        self.assertEqual(service.export(project)["release_id"], result["release_id"])
+        path.write_text("damaged")
+        with self.assertRaises(InvalidState):
+            service.release_file(pid, result["release_id"], name)
+        with self.assertRaises(InvalidState):
+            service.export(project)
+        fixed = delivery.publish(service, project, self.store.board.info(rid), rebuild=True)
+        self.assertNotEqual(fixed["release_id"], result["release_id"])
+        self.assertEqual("damaged", path.read_text())
+        self.assertEqual("booked", service.release_file(pid, fixed["release_id"], name).read_text())
+        self.assertEqual(2, len(service.releases(pid)))
+
+    def test_exhaustion_does_not_spend_again(self):
+        from se_agent.agent_client import AgentError
+
+        def fail(tid, p, payload):
+            if tid == "T3" and payload["action"] == "implement":
+                (p / "partial.py").write_text("message='saved'\n")
+                raise AgentError("insufficient_quota")
+
+        self.cli.fail = fail
+        job = self.wait(self.begin(), "failed")
+        self.assertEqual(self.cli.events.count(("T3", "implement")), 1, (job.get("error"), self.cli.events))
+        self.assertEqual("paused", self.store.snapshot(job["run_id"])["dispatch"])
+        self.cli.fail = None
+        self.pipeline.chat(job["id"], "恢复", "continue")
+        final = self.wait(job["id"], "completed")
+        self.assertEqual(final["run_id"], job["run_id"])
+        self.assertEqual("message='saved'\n", (self.cli.roots["T3"] / "partial.py").read_text())
+        restored = [
+            e["body"] for e in self.store.board.journal(job["run_id"], "T3") if e["kind"] == "restore"
+        ]
+        self.assertIn("partial.py", restored[0]["paths"])
+
+    def http(self):
+        from urllib.parse import urlencode
+        from urllib.request import Request, urlopen
+
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 4)
+        self.addCleanup(self.server.shutdown)
+        root = f"http://127.0.0.1:{self.server.server_port}"
+
+        def request(query=None, body=None, owner="我", origin=root):
+            data = None if body is None else json.dumps(body).encode()
+            path = "/workspace/outcome" + ("?" + urlencode(query) if query else "")
+            req = Request(
+                root + path,
+                data=data,
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": origin,
+                    "X-Window-Id": owner if owner.isascii() else "local",
+                },
+            )
+            with urlopen(req, timeout=15) as resp:
+                if resp.headers.get_content_type() == "application/octet-stream":
+                    return resp.read()
+                return json.load(resp)
+
+        return request
+
+    def wait_held(self, rid, tid):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if (self.store.board.hold(rid, tid) or {}).get("state") == "held":
+                return
+            time.sleep(0.07)
+        self.fail("接管没有停稳")
+
+    def test_safe_takeover_edit_handback_and_replay(self):
+        from urllib.error import HTTPError
+
+        req = self.http()
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def block(tid, p, payload):
+            if tid == "T3" and payload["action"] == "implement":
+                (p / "partial.py").write_text("name='first'\n")
+                entered.set()
+                release.wait(24)
+
+        self.cli.fail = block
+        key = self.begin()
+        self.assertTrue(entered.wait(35))
+        job = self.pipeline.public(key)
+        pid, rid = job["project_id"], job["run_id"]
+        address = dict(project=pid, run=rid)
+        node = dict(**address, task="T3")
+        query = dict(**node, view="task")
+        result = req(query)
+        self.assertIn("partial.py", result["paths"])
+        self.assertIn("T4", result["impact"]["affected"])
+        self.assertIn("T2", result["spec"]["depends_on"])
+        aid = result["attempt"]["id"]
+        take = dict(**node, intent="takeover", owner="a", request_id="1", attempt_id=aid)
+        try:
+            with self.assertRaises(HTTPError) as bad:
+                req(body=take, origin="https://not.local")
+            self.assertEqual(bad.exception.code, 403)
+            self.assertEqual(req(body=take)["state"], "requested")
+            self.assertTrue(req(body=take)["duplicate"])
+            with self.assertRaises(HTTPError):
+                req(body=dict(take, request_id="2", owner="b"))
+            with self.assertRaises(HTTPError):
+                req(body=dict(take, request_id="3", intent="return"))
+        finally:
+            release.set()
+        self.wait_held(rid, "T3")
+        req2 = req(query, owner="a")
+        self.assertTrue(req2["hold"]["mine"])
+        self.assertNotIn("owner", req2["hold"])
+        self.assertFalse(req(query, owner="b")["hold"]["mine"])
+        with self.assertRaises(HTTPError):
+            req(dict(query, project="fake"))
+        file = dict(**node, view="file", path="partial.py")
+        info = req(file)
+        self.assertEqual((self.cli.roots["T3"] / "partial.py").read_bytes(), info["content"].encode("utf-8"))
+        for invalid in ("../a", ".git/HEAD", ".env", "C:/test", "a/../b"):
+            with self.subTest(invalid=invalid), self.assertRaises(HTTPError):
+                req(dict(file, path=invalid))
+        edit = dict(
+            take,
+            request_id="4",
+            intent="write",
+            expected=info["sha256"],
+            path="partial.py",
+            content="name='manual'\n",
+        )
+        with self.assertRaises(HTTPError):
+            req(body=dict(edit, owner="b"))
+        self.assertTrue(req(body=edit)["backup"])
+        self.assertTrue(req(body=edit)["duplicate"])
+        with self.assertRaises(HTTPError):
+            req(body=dict(edit, request_id="5"))
+        action = dict(
+            take,
+            intent="command",
+            request_id="6",
+            argv=["python", "-c", "import partial; print(partial.name)"],
+        )
+        command = req(body=action)
+        self.assertEqual("manual", command["detail"])
+        self.assertEqual(0, command["exit_code"])
+        receipt = dict(take, intent="note", text="保留手工修订", request_id="7")
+        self.assertEqual(req(body=receipt)["state"], "queued")
+        self.assertTrue(req(body=receipt)["duplicate"])
+        self.pipeline.chat(key, "暂停", "pause")
+        self.wait(key, "paused")
+        with self.assertRaises(HTTPError):
+            req(body=dict(take, request_id="8", intent="return", owner="other"))
+        self.assertTrue(req(body=dict(take, request_id="9", intent="return"))["paused"])
+        self.assertEqual("paused", self.pipeline.public(key)["status"])
+        self.assertEqual("paused", self.store.snapshot(rid)["dispatch"])
+        self.pipeline.chat(key, "继续", "continue")
+        final = self.wait(key, "completed")
+        self.assertEqual(rid, final["run_id"])
+        self.assertEqual("name='manual'\n", (self.cli.roots["T4"] / "partial.py").read_text())
+        summary = req(address)
+        self.assertEqual(summary["state"], "completed")
+        self.assertEqual(len(summary["releases"]), 1)
+        self.assertEqual(
+            "verified", next(a for a in summary["instructions"] if a["request_id"] == "7")["state"]
+        )
+        with self.assertRaises(HTTPError):
+            req(body=dict(take, request_id="10"))
+        logs = req(dict(query, task="T4"))["journal"]
+        check = next(c for c in logs if c["kind"] == "check" and c["body"]["kind"] == "entry")
+        self.assertEqual(
+            req(dict(file, task="T4", view="download", seq=check["seq"], path="sample.txt")), b"booked"
+        )
+        with self.assertRaises(HTTPError):
+            req(dict(file, view="download", seq=check["seq"], path="sample.txt"))
+
+    def test_retry_plan_edit_is_transactional(self):
+        from se_agent.contracts import InvalidState
+        from se_agent.outcome.changes import amend
+        from se_agent.outcome.operations import adjust_budget, dispatch
+
+        job = self.wait(self.begin(max_calls=3), "failed")
+        pid, rid = job["project_id"], job["run_id"]
+        self.assertIsNotNone(rid)
+        self.assertEqual(3, self.store.board.info(rid)["calls"])
+        with self.assertRaises(InvalidState):
+            self.pipeline.chat(job["id"], "resume", "continue")
+        with self.assertRaises(ValueError):
+            amend(self.store, rid, "T1", reason="循环校验", depends_on=["T1"])
+        self.assertEqual(1, self.store.snapshot(rid)["plan_ref"]["version"])
+        action = dict(
+            intent="amend", text="缺少预约冲突复现", repair="补充预约冲突", request_id="add", version=1
+        )
+        change = dispatch(self.pipeline, pid, rid, "T4", action)
+        self.assertEqual(change["impact"]["new_task"], "T5")
+        self.assertTrue(dispatch(self.pipeline, pid, rid, "T4", action)["duplicate"])
+        ref = self.store.snapshot(rid)["plan_ref"]
+        self.assertEqual(ref["version"], 2)
+        tasks = self.store.plan_tasks(pid, ref["id"], 2)
+        graph = {t["id"]: t["depends_on"] for t in tasks}
+        self.assertEqual(["T3"], graph["T4"])
+        self.assertEqual(["T5"], graph["T3"])
+        self.assertEqual(["T1", "T2"], graph["T5"])
+        self.assertEqual(4, len(self.store.plan_tasks(pid, ref["id"], 1)))
+        adjust_budget(self.pipeline, pid, rid, dict(max_calls=50))
+        self.assertEqual(50, self.store.board.info(rid)["max_calls"])
+
+    def test_native_conversation_uses_narrative_reviews_and_counts_requests(self):
+        from se_agent.codebuddy_runtime import CodeBuddy
+
+        class WireDouble(CodeBuddy):
+            execution_backend = "offline-fixture"
+
+            def _execute(self, workdir, prompt, on_event, **kwargs):
+                if "互补的讨论路线" in prompt:
+                    reply = '两个小组\n{"groups":["用户体验","预约冲突分析"]}'
+                elif "独立建议和主要风险" in prompt:
+                    reply = "保留未提交草稿，防止用户丢失数据。"
+                elif "组内建议" in prompt:
+                    reply = "重复提交会发生什么？"
+                elif "简短的产品方案" in prompt:
+                    reply = "给用户一个可反复查看的已预约列表。"
+                elif "# 小组反问" in prompt:
+                    reply = "OK"
+                elif "这组方案对用户的价值" in prompt:
+                    reply = "流程简短，需保留重复操作的检查。"
+                elif "综合各组方案与独立评审" in prompt:
+                    reply = '{"decisions":[{"choice":"可预约并查看完成的预约"}]}'
+                else:
+                    raise AssertionError(prompt[:140])
+                on_event("cli", dict(type="result", result=reply))
+                return reply, None
+
+        wire = WireDouble(self.home / "offline.db", executable=self.home / "no-executable")
+        self.server.agent = wire
+        self.server.store.agent = {"agent": wire}
+        self.server.workspace.dispatch.worker.native_cli = wire
+        job = self.pipeline.start("用户可预约设备。", dict(engine="outcome", discussion_mode="classic"))
+        record = self.wait(job["id"], "gate")
+        self.assertEqual("spec", record["gate"])
+        review = self.server.workspace.project(record["project_id"])["review"]
+        self.assertEqual(2, len(review["evaluations"]))
+        self.assertIn("流程简短", review["evaluations"][0]["assessment"])
+        saved = wire._query("SELECT COUNT(*) FROM node_events WHERE kind='prompt'")
+        self.assertEqual(saved[0][0], self.pipeline._read(job["id"])["planning_calls"])
+        self.assertGreaterEqual(saved[0][0], 10)
+
+    def test_iterate_selected_release_with_parent_regression(self):
+        from zipfile import ZipFile
+
+        req = self.http()
+        v1 = self.wait(self.begin(), "completed")
+        pid = v1["project_id"]
+        first = v1["delivery"]
+        original = Path(first["release_directory"]) / "source.zip"
+        old = original.read_bytes()
+
+        def add_file(tid, root, context):
+            if tid == "T1":
+                self.assertTrue((root / "flow.py").is_file())
+                (root / "improvement.py").write_text("show_title=True\n")
+
+        self.cli.fail = add_file
+        for version in ("二", "三"):
+            job = req(
+                body=dict(
+                    project=pid,
+                    run=v1["run_id"],
+                    intent="iterate",
+                    release_id=first["release_id"],
+                    text=version + "版增加显示预约标题",
+                )
+            )
+            revision = self.wait(job["id"], "gate")
+            self.assertEqual("spec", revision["gate"])
+            self.assertEqual(first["git_commit"], revision["iteration_base"]["commit"])
+            self.pipeline.chat(job["id"], "确认方案", "continue", confirmation=revision["confirmation"])
+            done = self.wait(job["id"], "completed")
+            self.assertNotEqual(v1["run_id"], done["run_id"])
+            self.assertEqual(first["release_id"], done["delivery"]["parent_release"])
+            self.assertIn("improvement.py", done["delivery"]["changed_paths"])
+            self.assertEqual(old, original.read_bytes())
+            with ZipFile(Path(done["delivery"]["release_directory"]) / "source.zip") as f:
+                self.assertIn("improvement.py", f.namelist())
+            self.assertTrue(
+                any(
+                    r["kind"] == "regression" and r["body"]["run"] == v1["run_id"]
+                    for r in self.store.board.journal(done["run_id"], "T4")
+                )
+            )
+        self.assertEqual(3, len(self.server.workspace.delivery.releases(pid)))
+
+    def test_restore_crashed_process_reuses_partial_files_and_chat_receipts(self):
+        import sqlite3
+
+        from se_agent.agent_client import AgentError
+        from se_agent.outcome.operations import chat_action
+
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def failure(tid, path, context):
+            if tid == "T3" and context["action"] == "implement":
+                (path / "partial.txt").write_text("saved-at-crash")
+                entered.set()
+                release.wait(35)
+                raise AgentError("insufficient_quota")
+
+        self.cli.fail = failure
+        key = self.begin()
+        self.assertTrue(entered.wait(40))
+        dbfile = self.home / "restart.sqlite3"
+        try:
+            job = self.pipeline.public(key)
+            rid = job["run_id"]
+            self.assertIsNone(chat_action(self.pipeline, job, "T3 怎么了？", None))
+            for _ in range(2):
+                self.pipeline.chat(
+                    key, "发给 T3 修复接口，保留现有实现", settings=dict(request_id="delivery-1")
+                )
+            self.assertEqual(len(self.store.board.pending(rid, "T3")), 1)
+            with self.store._lock:
+                db = sqlite3.connect(dbfile)
+                try:
+                    self.store.db.backup(db)
+                finally:
+                    db.close()
+        finally:
+            release.set()
+        self.wait(key, "failed")
+        self.close_server()
+        self.cli = Team()
+        self.server = make_server(0, dbfile, worker=Worker(native_cli=self.cli))
+        self.pipeline = self.server.steward
+        self.store = self.server.workspace.database
+        done = self.wait(key, "completed")
+        self.assertEqual(rid, done["run_id"])
+        self.assertEqual("saved-at-crash", (self.cli.roots["T4"] / "partial.txt").read_text())
+        self.assertEqual("verified", self.store.board.entries(rid, "T3")[0]["state"])
+        self.assertNotIn(("T1", "implement"), self.cli.events)
+        self.assertNotIn(("T2", "implement"), self.cli.events)
+        self.assertIn(("T3", "repair"), self.cli.events)
+
+    def test_user_pause_survives_restart(self):
+        from unittest.mock import patch
+
+        with patch.object(self.pipeline, "_spawn"):
+            job = self.pipeline.start("查看预约", dict(mode="real", engine="outcome"))
+            self.pipeline._update(job["id"], stage="plan", status="pausing")
+        self.close_server()
+        self.cli = Team()
+        self.server = make_server(0, self.home / "isolated.sqlite3", worker=Worker(native_cli=self.cli))
+        self.pipeline = self.server.steward
+        self.store = self.server.workspace.database
+        self.assertEqual("paused", self.pipeline.public(job["id"])["status"])
+        self.assertFalse(self.cli.calls)
+        self.assertFalse(self.pipeline.threads)

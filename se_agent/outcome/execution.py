@@ -1,0 +1,417 @@
+"""Work on the actual branch, measure, repair, review. No file or framework contract."""
+
+import time
+from uuid import uuid4
+
+from ..agent_client import inspection_snapshot
+from ..codebuddy_runtime import cli_node
+from .branches import Branch, git
+from .evidence import missing_proof
+from .protocol import (
+    Blocked,
+    category,
+    digest,
+    dump,
+    object_reply,
+    redact,
+    stable_problem,
+)
+from .runner import run_check
+
+WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
+遵守已确认的用户行为。实现方法由你决定。不要改 Git、密钥、项目外文件或系统配置。
+开发仅为本任务自测，集成负责合并、补联调与复验，验收从真实入口验证全部用户要求。
+直接在当前目录工作。工作台在该次候选的独立副本代你执行命令，结果会回传。最后给出简短 JSON：
+{"summary":"完成的行为","checks":[{"kind":"test","argv":["工具","参数"]}]}。
+按需使用 setup(项目依赖安装)、inspect(诊断)、test(功能检查)、entry(实际入口验证)、browser(浏览器)。
+可选 expect 为标准输出必须包含的内容，produces 为需检查并随交付打包的项目相对文件名数组。
+可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
+同批命令按顺序共享目录。诊断结果或失败后可继续修改。不做虚假验证，不以版本或帮助信息代替测试。
+浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
+"selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口通过 PORT 或 {port} 传入。
+静态站省略 argv。可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as。
+回归会继承上游测试。若现有测试错误，请说明 test_change 的依据，列明调整后的等效验证；不得降低用户要求。
+需要其他节点配合时可回传 repair 对象，说明 target、reason 和处理策略。无须等待人工批准普通调整。
+不要自行启动长驻服务，传给工作台执行。不要将测试运行时的临时文件提交。"""
+REVIEW = """你独立审查本次提交。请读取当前副本的真实代码及所附实测结果，按当前阶段核对用户行为。
+不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
+核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
+通过请回复 OK 或 {"ok":true}，否则指出可复现的具体问题和修复建议。不要修改文件。"""
+
+
+def accepted(answer):
+    if str(answer).strip().lower() in ("ok", "通过", "approve", "approved", "pass", "可交付"):
+        return True
+    try:
+        data = object_reply(answer)
+    except ValueError:
+        return False
+    return (
+        data.get("ok") is True or data.get("approved") is True or data.get("verdict") in ("pass", "approve")
+    )
+
+
+def normalize_checks(answer):
+    items = answer.get("checks") or answer.get("commands") or answer.get("tests") or []
+    if not items and (answer.get("argv") or answer.get("command")):
+        items = [answer]
+    if isinstance(items, dict) or isinstance(items, list) and items and isinstance(items[0], str):
+        items = [items]
+    specs = []
+    for check in items:
+        if isinstance(check, list):
+            check = {"argv": check}
+        if not isinstance(check, dict):
+            raise ValueError("命令请按 argv 数组提供")
+        spec = {
+            k: check[k]
+            for k in ("steps", "expect", "path", "produces", "cwd", "timeout_seconds")
+            if k in check
+        }
+        spec.update(kind=check.get("kind", "test"), argv=check.get("argv") or check.get("command") or [])
+        if not isinstance(spec["argv"], list) or any(not isinstance(x, str) for x in spec["argv"]):
+            raise ValueError("命令请按 argv 数组提供")
+        if any(k in spec and not isinstance(spec[k], list) for k in ("steps", "produces")):
+            raise ValueError("steps 和 produces 需要数组")
+        specs.append(spec)
+    return specs
+
+
+def _unique(items):
+    return list({digest(item): item for item in items}.values())
+
+
+class Attempt:
+    def __init__(self, worker, req, session, progress):
+        self.cli = worker.native_cli
+        self.request, self.session, self.progress = req, session, progress
+        self.board = session.store.board
+        self.project, self.run, self.task, self.aid = (
+            req["project_id"],
+            req["run_id"],
+            req["task"],
+            req["attempt_id"],
+        )
+        self.tid, self.policy = self.task["id"], req["outcome"]
+        self.inputs = [
+            {k: ref[k] for k in ("id", "version", "commit_sha", "task_id", "output_id")}
+            for ref in req["inputs"]
+        ]
+        self.stamp = digest(req["spec_ref"], req["base_commit"], self.inputs)
+        self.branch = Branch(worker.repo_root, req)
+        self.attempt_checks = []
+        self.history = []
+        self.role = self.task["role"]
+
+    def log(self, kind, value):
+        self.board.put(self.run, self.tid, self.aid, kind, value)
+
+    def record(self, **values):
+        self.board.checkpoint(self.session, self.tid, self.stamp, **values)
+
+    def guard(self):
+        with self.board.store._lock:
+            self.session._active(self.board.db)
+            if self.board.hold(self.run, self.tid):
+                raise Blocked("operator", "已停稳，可在独立目录检查或修改，交还后会复验。")
+            if (
+                self.board.db.execute("SELECT dispatch FROM runs WHERE id=?", (self.run,)).fetchone()[0]
+                == "paused"
+            ):
+                raise Blocked("suspended", "本轮已暂停，工作区保留至恢复。")
+            if self.board.info(self.run)["stop_reason"]:
+                raise Blocked("suspended", "本轮已挂起，改动已保留。")
+
+    def ask(self, guide, details, *, write=True, folder=None, label="implement"):
+        self.guard()
+        messages = self.board.pending(self.run, self.tid) if write and label != "merge" else []
+        for m in messages:
+            if m["payload"].get("role"):
+                self.role = str(m["payload"]["role"])
+        prompt = (
+            guide
+            + "\n"
+            + dump(
+                redact(
+                    dict(
+                        action=label,
+                        role=self.role,
+                        task=self.task,
+                        confirmed={
+                            k: self.policy.get(k)
+                            for k in ("goal", "decisions", "answers", "clarification", "entry", "browser")
+                        },
+                        instructions=[m["payload"]["text"] for m in messages],
+                        **details,
+                    )
+                )
+            )
+        )
+        self.board.reserve(self.run)
+        self.log("prompt", dict(role=self.role, action=label, text=prompt))
+        self.progress("独立核对代码与实测结果" if not write else "正在处理 " + self.task["title"])
+        started = time.monotonic()
+        try:
+            with cli_node("task", self.run, self.tid, project_id=self.project):
+                reply = self.cli.run(
+                    prompt,
+                    workdir=folder or self.branch.path,
+                    mode="craft" if write else "ask",
+                    progress=self.progress,
+                )
+        finally:
+            self.board.charge(self.run, started)
+        self.log("reply", dict(role=self.role, action=label, text=reply))
+        self.board.consume(self.session, self.tid, [m["request_id"] for m in messages])
+        self.guard()
+        return reply
+
+    def resolve(self, paths):
+        self.progress("正在合并，处理冲突文件 " + "、".join(paths))
+        self.log("conflict", dict(files=paths, inputs=self.inputs))
+        self.ask(
+            "按确认需求处理以下 Git 冲突，读取冲突双方代码并直接修正冲突文件，清除冲突标记。"
+            "由工作台提交，后续继续执行联调。",
+            dict(paths=paths, inputs=self.inputs),
+            label="merge",
+        )
+
+    def inherited(self):
+        specs = []
+        with self.board.store._lock:
+            for item in self.request["inputs"]:
+                checks = self.board.store.validation_checks(
+                    self.run, item["task_id"], {item["output_id"]: item["version"]}
+                )
+                specs.extend(
+                    c["spec"]
+                    for c in checks
+                    if c.get("spec") and c["kind"] != "inspect" and c["status"] == "passed"
+                )
+            parent = self.policy.get("parent_run")
+            if parent and self.task["phase"] == "verification" and self.board.info(parent):
+                store = self.board.store
+                old = store.snapshot(parent)
+                if old["project_id"] == self.project and old["state"] == "completed":
+                    ref = old["plan_ref"]
+                    for node in store.plan_tasks(self.project, ref["id"], ref["version"]):
+                        if node["phase"] != "verification":
+                            continue
+                        passed = old["tasks"][node["id"]]["attempts"][-1].get("validation_checks") or []
+                        previous = [
+                            c["spec"]
+                            for c in passed
+                            if c.get("spec") and c["kind"] != "inspect" and c["status"] == "passed"
+                        ]
+                        self.log("regression", dict(run=parent, checks=previous))
+                        specs.extend(previous)
+        return _unique(specs)
+
+    def prepare(self):
+        if self.cli is None or self.cli.execution_backend != self.policy["provider"]:
+            raise Blocked("capability", "本轮指定的执行器不可用，请恢复原执行器。")
+        old = self.board.previous(self.run, self.tid, self.stamp, self.aid)
+        self.progress("准备独立分支并纳入上游提交")
+        branch = self.branch
+        self.record(workspace=str(branch.path), ref=branch.ref, inputs=self.inputs, base=branch.base)
+        branch.init()
+        branch.merge(self.resolve)
+        self.record(checkout=branch.checkout)
+        self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
+        if old:
+            restored = branch.restore(old)
+            self.log("restore", dict(source=old["attempt"], paths=restored))
+            self.history.append(
+                dict(
+                    previous=old.get("summary"),
+                    diagnosis=old.get("failure"),
+                    restored=restored,
+                    strategy=old.get("strategy"),
+                    checks=old.get("last_results"),
+                )
+            )
+        self.guard()
+
+    def check(self, tree, sha, specs):
+        checks = []
+        for spec in specs:
+            self.guard()
+            folder = self.branch.home / "evidence" / uuid4().hex
+            started = time.monotonic()
+            try:
+                item = run_check(tree, spec, folder, self.progress)
+            finally:
+                self.board.charge(self.run, started)
+            item.update(commit_sha=sha, tool="workbench", folder=folder.name, inputs=self.inputs)
+            self.log("check", item)
+            self.attempt_checks.append(item)
+            checks.append(item)
+            self.record(last_results=checks)
+            if item["status"] != "passed":
+                break
+        return checks
+
+    def fail(self, problem, *, sha=None, strategy="", records=None):
+        reason = redact(str(problem))
+        fault = stable_problem(reason)
+        self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy))
+        self.record(failure=reason, strategy=strategy)
+        self.history.append(dict(problem=reason, commit=sha, strategy=strategy, checks=records))
+        # Different evidence or a genuinely different strategy may proceed. Time,
+        # the attempt number and empty commits do not represent progress.
+        tree = git(self.branch.path, "rev-parse", "HEAD^{tree}")
+        marker = digest(self.stamp, tree, fault)
+        if self.board.repeated(self.run, self.tid, marker, stable_problem(strategy)):
+            raise Blocked("stalled", "没有新的诊断、改动或修复策略。" + reason[:2000])
+        self.progress("未通过检查，已记录证据并调整处理方式")
+
+    def work(self):
+        self.prepare()
+        branch = self.branch
+        inherited = self.inherited()
+        required = list(inherited)
+        last_failed = []
+        while True:
+            self.guard()
+            board = self.board.shared(self.run)
+            context = dict(
+                blackboard=board,
+                inputs=self.inputs,
+                checkout=branch.checkout,
+                regression=required,
+                feedback=self.request.get("retry_feedback"),
+                recent=self.history[-2:],
+                coordination=self.request.get("contract_amendments", []),
+                profile=self.request.get("profile"),
+            )
+            answer = self.ask(WORK, context, label="repair" if self.history else "implement")
+            try:
+                response = object_reply(answer)
+                specs = normalize_checks(response)
+            except (ValueError, TypeError) as exc:
+                self.fail(exc, strategy="修正命令协议")
+                continue
+            summary = str(response.get("summary") or response.get("reason") or self.task["title"])
+            strategy = str(response.get("strategy") or response.get("test_change") or "")
+            self.record(summary=summary, strategy=strategy)
+            if isinstance(response.get("repair"), dict):
+                self.record(proposal=response["repair"])
+                raise Blocked("reassign", str(response["repair"].get("reason") or summary))
+            if not specs:
+                self.fail("请提供实际检查命令，可先请求诊断。", strategy=strategy)
+                continue
+            sha, paths = branch.save(self.tid + " " + self.task["title"][:120])
+            self.record(candidate=sha, paths=paths)
+            self.log("change", dict(summary=summary, files=paths, commit=sha))
+            if response.get("test_change"):
+                self.log(
+                    "test_change",
+                    dict(reason=response["test_change"], previous=last_failed, replacement=specs),
+                )
+                # A superseded assertion requires a replacement and independent review.
+                if last_failed and any(s["kind"] in ("test", "entry", "browser") for s in specs):
+                    required = [s for s in required if s not in last_failed]
+            all_checks = _unique([*specs, *required])
+            all_checks.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
+            key = digest(
+                "commands",
+                self.stamp,
+                git(branch.path, "rev-parse", "HEAD^{tree}"),
+                all_checks,
+                self.request.get("retry_feedback"),
+                [r["request_id"] for r in self.board.entries(self.run, self.tid)],
+            )
+            if self.board.repeated(self.run, self.tid, key, stable_problem(strategy)):
+                raise Blocked("stalled", "相同代码和输入已执行过这些检查，请改用新策略或补充诊断。")
+            with inspection_snapshot(branch.path, sha) as tree:
+                if tree is None:
+                    raise ValueError("无法检出待验证提交")
+                records = self.check(tree, sha, all_checks)
+            last_failed = [c["spec"] for c in records if c["status"] != "passed"]
+            required = _unique([*required, *[s for s in specs if s["kind"] != "inspect"]])
+            problem = missing_proof(self.task, self.policy, records, sha)
+            if problem:
+                detail = next((c["detail"] for c in records if c["status"] != "passed"), "")
+                self.fail(problem + "\n" + detail, sha=sha, strategy=strategy, records=records)
+                continue
+            if self.board.pending(self.run, self.tid):
+                self.history.append(dict(previous=summary, reason="收到新的人工补充，按新要求复验"))
+                continue
+            with inspection_snapshot(branch.path, sha) as review_tree:
+                if not review_tree:
+                    raise ValueError("无法检出供评审阅读的候选")
+                verdict = self.ask(
+                    REVIEW,
+                    dict(
+                        paths=paths,
+                        checks=records,
+                        summary=summary,
+                        changed_tests=response.get("test_change"),
+                        previous=self.history[-1:],
+                        inputs=self.inputs,
+                        commit=sha,
+                    ),
+                    write=False,
+                    folder=review_tree,
+                    label="review",
+                )
+            if not accepted(verdict):
+                self.fail("独立复核反馈：" + str(verdict), sha=sha, strategy=strategy, records=records)
+                continue
+            if self.board.pending(self.run, self.tid):
+                continue
+            self.guard()
+            self.progress("核对实测版本并保存分支")
+            branch.publish(sha)
+            self.session.record_repair_scope(paths)
+            self.record(
+                verified=sha,
+                proof=digest(sha, records, self.inputs, paths),
+                verified_checks=records,
+                summary=summary,
+                review=str(verdict),
+            )
+            self.log("verified", dict(commit=sha, paths=paths, summary=summary))
+            return [
+                dict(
+                    output_id=self.task["outputs"][0]["id"],
+                    commit_sha=sha,
+                    changed_paths=paths,
+                    content=redact(summary),
+                )
+            ], records
+
+
+def execute(worker, req, session, progress, started_at):
+    state = dict(
+        provider=req["outcome"]["provider"],
+        model=getattr(worker.native_cli, "model", None),
+        checkout_commit=None,
+        usage=None,
+    )
+    attempt = None
+    try:
+        attempt = Attempt(worker, req, session, progress)
+        artifacts, checks = attempt.work()
+        state.update(checkout_commit=attempt.branch.checkout, validation_checks=checks)
+        return worker._result(req, "succeeded", started_at, state=state, artifacts=artifacts)
+    except Exception as exc:
+        kind = category(exc)
+        message = redact(str(exc)) or type(exc).__name__
+        if attempt:
+            state.update(checkout_commit=attempt.branch.checkout, validation_checks=attempt.attempt_checks)
+            attempt.log("blocked", dict(category=kind, reason=message))
+            attempt.record(failure=message, category=kind)
+            if kind in ("login", "permission", "quota", "budget", "capability"):
+                attempt.board.suspend(attempt.run, message)
+        return worker._result(
+            req,
+            "failed",
+            started_at,
+            state=state,
+            error=dict(
+                code="OUTCOME_" + kind.upper(),
+                message=message,
+                details={"category": kind, "exception_type": type(exc).__name__},
+            ),
+        )

@@ -1,0 +1,82 @@
+"""Start an independent conversation from an exact archived specification and Git tip."""
+
+from copy import deepcopy
+from time import time
+
+from ..contracts import InvalidReference, InvalidState, NotFound
+
+
+def begin(pipeline, pid, rid, body):
+    message = body.get("text")
+    if not isinstance(message, str) or not message.strip():
+        raise InvalidReference("请说明这一版希望增加、修改或移除什么。")
+    service = pipeline.workspace.delivery
+    reviews = pipeline.workspace.reviews
+    with pipeline.review_lock, pipeline.db.tx():
+        history = service.releases(pid)
+        release = next(
+            (x for x in history if x.get("release_id") == body.get("release_id") and x.get("run_id") == rid),
+            None,
+        )
+        if not release:
+            raise NotFound("项目与发布记录不匹配。")
+        parent = release.get("git_commit")
+        if not parent or not service.verifier(pid) or not service.verifier(pid).exists(parent):
+            raise InvalidState("找不到父版本提交，请先恢复项目仓库。")
+        if release.get("hashes"):
+            from .delivery import verify
+
+            verify(release["release_directory"], release["hashes"])
+        data = pipeline.workspace.delivery_project(pid, rid)
+        if data["run"]["id"] != rid or data["run"]["state"] != "completed":
+            raise InvalidState("请选择已完成的运行。")
+        spec = data["review"]["specification"]
+        state = deepcopy(reviews.get(pid))
+        if any(
+            row["project_id"] == pid and row["status"] not in ("cancelled", "completed")
+            for row in pipeline._all()
+        ):
+            raise InvalidState("同一项目还有未结束的迭代。请先返回当前项目。")
+        version = state["versions"][-1]["version"]
+        try:
+            if spec["version"] != version:
+                spec = reviews.change(
+                    pid,
+                    "inherit-version",
+                    dict(expected_version=version, spec_id=spec["id"], base_version=spec["version"]),
+                    actor="steward",
+                )["specification"]
+            cfg = dict(
+                engine="outcome",
+                mode="real",
+                gates=["spec"],
+                goal_only=not data["review"].get("drafts"),
+                discussion_mode="classic",
+            )
+            start = pipeline.start(
+                None,
+                cfg,
+                project_id=pid,
+                phase=len({r["run_id"] for r in history}) + 1,
+                prior_messages=[dict(role="user", text=message, time=time())],
+                defer_revision=True,
+            )
+            key = start["id"]
+            pipeline._update(
+                key,
+                revision_base_commit=parent,
+                revision_base_run=rid,
+                revision_parent_release=release["release_id"],
+                title=message.strip()[:70],
+                markdown=data["review"]["requirement"]["markdown"],
+                target=service.target(pid),
+            )
+            pipeline._message(
+                key,
+                "steward",
+                f"从 {rid} 的交付 {release['release_id'][:8]} 继承代码和已确认要求，保留其他版本。",
+            )
+            return pipeline._begin_project_revision(key, message, follow_gates=True)
+        except BaseException:
+            reviews.projects[pid] = state
+            raise

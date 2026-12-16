@@ -1070,6 +1070,9 @@ class Worker:
     def execute(self, request, progress=None, *, session=None):
         progress = progress or (lambda *args: None)
         started_at = now_iso()
+        if request.get("outcome") and session is not None:
+            from .outcome.execution import execute
+            return execute(self, request, session, progress, started_at)
         task = request["task"]
         mode = self._mode_for(request)
         routing_context = dict(request.get("spec_context") or {})

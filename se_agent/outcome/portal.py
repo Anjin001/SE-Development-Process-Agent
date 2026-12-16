@@ -1,0 +1,338 @@
+"""Local HTTP projection of a run. Every read resolves project → run → task → attempt."""
+
+import difflib
+import shutil
+from base64 import b64encode
+from urllib.parse import parse_qs, quote, urlsplit
+
+from ..agent_client import AgentError
+from ..contracts import InvalidReference, InvalidState, NotFound
+from .branches import changed, git
+from .changes import impact
+from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
+from .protocol import Blocked, project_path, redact
+
+TEXT_LIMIT = 384 * 1024
+
+
+def _owner(hold, owner):
+    if not hold:
+        return None
+    return dict(
+        state=hold["state"], mine=bool(owner and owner == hold["owner"]), request_id=hold["request_id"]
+    )
+
+
+def _visible(row, owner):
+    return dict(
+        request_id=row["request_id"],
+        intent=row["intent"],
+        attempt=row["attempt"],
+        state=row["state"],
+        payload=row["payload"],
+        created=row["created"],
+        task=row["task"],
+        actor=(
+            "主理人"
+            if row["owner"] in ("steward", "lead-local")
+            else "本窗口"
+            if row["owner"] == owner
+            else "其他窗口"
+        ),
+    )
+
+
+def overview(pipeline, pid, rid, owner, after=0):
+    store = pipeline.db
+    board = store.board
+    with store._lock:
+        state, policy, job = identify(pipeline, pid, rid)
+        ref = state["plan_ref"]
+        tasks = store.plan_tasks(pid, ref["id"], ref["version"])
+        nodes = []
+        for spec in tasks:
+            tid = spec["id"]
+            task = state["tasks"][tid]
+            last = (task["attempts"] or [{}])[-1]
+            data = (board.get(last["id"]) or {}) if last else {}
+            checks = data.get("last_results") or last.get("validation_checks") or []
+            artifact = next((f for f in reversed(task["artifacts"]) if f["status"] == "approved"), {})
+            nodes.append(
+                dict(
+                    id=tid,
+                    title=spec["title"],
+                    phase=spec["phase"],
+                    role=spec["role"],
+                    depends_on=spec["depends_on"],
+                    state=task["state"],
+                    hold=_owner(board.hold(rid, tid), owner),
+                    summary=artifact.get("content") or data.get("summary"),
+                    activity=task.get("activity"),
+                    blockers=task["blockers"],
+                    attempt=last.get("id"),
+                    count=len(task["attempts"]),
+                    commit=artifact.get("commit_sha") or data.get("candidate"),
+                    error=last.get("error"),
+                    paths=artifact.get("changed_paths") or data.get("paths", []),
+                    passed=sum(c.get("status") == "passed" for c in checks),
+                    checks=len(checks),
+                    waiting=len(board.pending(rid, tid)),
+                )
+            )
+        versions = [
+            dict(row)
+            for row in store.db.execute(
+                "SELECT id,started_at,ended_at,plan_id,plan_version,state "
+                "FROM runs WHERE project_id=? ORDER BY rowid DESC",
+                (pid,),
+            )
+        ]
+        releases = pipeline.workspace.delivery.releases(pid)
+        result = {
+            k: v
+            for k, v in state.items()
+            if k
+            in (
+                "id",
+                "state",
+                "dispatch",
+                "project_id",
+                "plan_ref",
+                "mode",
+                "revision",
+                "latest_event_seq",
+                "started_at",
+                "ended_at",
+                "outcome",
+            )
+        }
+        active = bool(
+            policy
+            and job
+            and job["run_id"] == rid
+            and job["stage"] == "develop"
+            and state["state"] == "active"
+            and job["status"] in ("paused", "failed", "running")
+        )
+        result.update(
+            nodes=nodes,
+            runs=versions,
+            releases=releases,
+            active=active,
+            parent=(policy or {}).get("base"),
+            job=(policy or {}).get("job"),
+            job_status=(job or {}).get("status"),
+            goal=(policy or {}).get("goal"),
+            events=store.events(rid, after, 150),
+            environment=(policy or {}).get("environment"),
+            instructions=[_visible(x, owner) for x in board.entries(rid)],
+            latest_journal=store.db.execute(
+                "SELECT max(seq) FROM outcome_journal WHERE run=?", (rid,)
+            ).fetchone()[0],
+        )
+        return redact(result)
+
+
+def detail(pipeline, pid, rid, task, attempt, owner, after):
+    store = pipeline.db
+    board = store.board
+    with store._lock:
+        state, policy, job = identify(pipeline, pid, rid, task)
+        ref = state["plan_ref"]
+        node = state["tasks"][task]
+        spec = next(t for t in store.plan_tasks(pid, ref["id"], ref["version"]) if t["id"] == task)
+        item, data, folder = locate(pipeline, pid, rid, task, attempt)
+        journal = board.journal(rid, task, after=after, limit=121, attempt=attempt)
+        result = dict(
+            spec=spec,
+            task=node,
+            attempt=item,
+            checkpoint=data,
+            workspace=str(folder) if folder else None,
+            hold=_owner(board.hold(rid, task), owner),
+            impact=impact(store, rid, task),
+            busy=bool(board.tool_locks.get((rid, task))),
+            journal=journal[:120],
+            more=len(journal) > 120,
+            actions=[_visible(row, owner) for row in board.entries(rid, task)],
+        )
+    result["paths"] = list(data.get("paths", []))
+    if folder:
+        try:
+            base = data.get("checkout") or data.get("base")
+            if base and (folder / ".git").is_dir():
+                result["paths"] = changed(folder, base)
+        except (OSError, ValueError):
+            result["listing_pending"] = True
+    return redact(result)
+
+
+def listing(pipeline, pid, rid, task, attempt, directory=""):
+    _, _, folder = locate(pipeline, pid, rid, task, attempt)
+    if not folder:
+        raise NotFound("这个节点没有可浏览的独立工作区。")
+    root = project_path(folder, directory) if directory else folder
+    if not root.is_dir():
+        raise NotFound("未找到此目录。")
+    entries = []
+    for f in root.iterdir():
+        name = f.relative_to(folder).as_posix()
+        try:
+            f = project_path(folder, name)
+            if f.is_dir() or f.is_file():
+                entries.append(
+                    dict(path=name, directory=f.is_dir(), size=f.stat().st_size if f.is_file() else None)
+                )
+        except (Blocked, OSError):
+            continue
+    return dict(
+        directory=directory, entries=sorted(entries, key=lambda x: (not x["directory"], x["path"].lower()))
+    )
+
+
+def _source(pipeline, pid, rid, task, attempt, seq, name):
+    item, data, folder = locate(pipeline, pid, rid, task, attempt)
+    if not folder:
+        raise NotFound("工作区不存在。可从对应的历史交付下载源码。")
+    if seq:
+        checks = pipeline.db.board.journal(rid, task, after=int(seq) - 1, limit=1, attempt=item["id"])
+        if not checks or checks[0]["seq"] != int(seq) or checks[0]["kind"] not in ("check", "manual"):
+            raise NotFound("没有找到对应的实测记录。")
+        check = checks[0]["body"]
+        expected = next((f for f in check.get("files", []) if f["name"] == name), None)
+        if not expected or not check.get("folder"):
+            raise NotFound("文件不在实测记录内。")
+        root = folder.parent / "evidence" / check["folder"]
+        if root.resolve() != root or root.parent != folder.parent / "evidence":
+            raise InvalidState("文件目录有变化。")
+        path = project_path(root, name)
+        if file_hash(path) != expected["sha256"]:
+            raise InvalidState("实测文件已被改动或移走，无法作为原始证据。")
+        return path, None, None
+    return project_path(folder, name), folder, data.get("checkout") or data.get("base")
+
+
+def read_file(pipeline, pid, rid, task, attempt, seq, name, handler=None):
+    path, folder, base = _source(pipeline, pid, rid, task, attempt, seq, name)
+    exists = path.is_file()
+    if handler:
+        if not exists:
+            raise NotFound("这个文件已被移除。")
+        if not seq:
+            raise InvalidReference("请在版本记录下载完整的代码归档。")
+        with path.open("rb") as fp:
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/octet-stream")
+            handler.send_header("X-Content-Type-Options", "nosniff")
+            handler.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
+            handler.send_header("Cache-Control", "no-store")
+            handler.send_header("Content-Length", str(path.stat().st_size))
+            handler.end_headers()
+            shutil.copyfileobj(fp, handler.wfile)
+        return
+    size = path.stat().st_size if exists else 0
+    response = dict(name=name, size=size, exists=exists, sha256=file_hash(path))
+    if exists:
+        with path.open("rb") as fp:
+            raw = fp.read(4 * 1024 * 1024 + 1)
+    else:
+        raw = b""
+    for magic, mime in [
+        (b"\x89PNG\r\n\x1a\n", "image/png"),
+        (b"\xff\xd8\xff", "image/jpeg"),
+        (b"GIF8", "image/gif"),
+    ]:
+        if raw.startswith(magic) and size <= 4 * 1024 * 1024:
+            return {**response, "image": "data:" + mime + ";base64," + b64encode(raw).decode("ascii")}
+    try:
+        if b"\x00" in raw[:4096]:
+            return response
+        text = raw[:TEXT_LIMIT].decode("utf-8", "replace" if size > TEXT_LIMIT else "strict")
+    except UnicodeError:
+        return response
+    response.update(
+        truncated=size > TEXT_LIMIT,
+        content=redact(text),
+        editable=redact(text) == text and size <= TEXT_LIMIT,
+    )
+    if folder and base and size <= TEXT_LIMIT:
+        ref = base + ":" + name
+        stat = git(folder, "cat-file", "-s", ref, check=False)
+        if not stat.returncode and int(stat.stdout) <= TEXT_LIMIT:
+            old = git(folder, "show", ref, raw=True).decode("utf-8", "replace")
+            diff = difflib.unified_diff(
+                old.splitlines(), text.splitlines(), "上游/" + name, "当前/" + name, lineterm=""
+            )
+            response["diff"] = redact("\n".join(diff)[:TEXT_LIMIT])
+    return response
+
+
+def handle(handler):
+    try:
+        if not handler._local_release_access():
+            raise PermissionError("请从本机工作台访问。")
+        steward = handler.server.steward
+        if handler.command == "GET":
+            q = {k: v[0] for k, v in parse_qs(urlsplit(handler.path).query).items()}
+            pid, rid, task, aid = (q.get(k) for k in ("project", "run", "task", "attempt"))
+            view = q.get("view", "overview")
+            owner = handler.headers.get("X-Window-Id", "")
+            after = max(0, int(q.get("after", 0)))
+            if view == "overview":
+                result = overview(steward, pid, rid, owner, after)
+            elif view == "task" and task:
+                result = detail(steward, pid, rid, task, aid, owner, after)
+            elif view == "tree" and task:
+                result = listing(steward, pid, rid, task, aid, q.get("path", ""))
+            elif view in ("file", "download") and task:
+                result = read_file(
+                    steward,
+                    pid,
+                    rid,
+                    task,
+                    aid,
+                    q.get("seq"),
+                    q.get("path"),
+                    handler if view == "download" else None,
+                )
+                if result is None:
+                    return
+            else:
+                raise InvalidReference("请指定正确的视图。")
+        else:
+            # Drain the size-bounded body before rejecting a cross-origin POST.
+            # Otherwise Windows can reset the socket before the client reads 403.
+            body = handler.body()
+            handler.require_local_json()
+            pid, rid, task, intent = (body.get(k) for k in ("project", "run", "task", "intent"))
+            if intent in ("delete", "write", "command", "question") and task:
+                result = manual(steward, pid, rid, task, body)
+            elif intent == "iterate":
+                from .iterations import begin
+
+                result = begin(steward, pid, rid, body)
+            elif intent == "budget":
+                result = adjust_budget(steward, pid, rid, body)
+            elif intent == "rebuild":
+                from .delivery import publish
+
+                with steward.review_lock, steward.db._lock:
+                    state, policy, job = identify(steward, pid, rid)
+                    if not policy or state["state"] != "completed" or not body.get("release_id"):
+                        raise InvalidState("当前运行没有可重建的交付。")
+                    service = steward.workspace.delivery
+                    prior = next((r for r in service.releases(pid) if r["run_id"] == rid), None)
+                    if not prior or prior["release_id"] != body["release_id"]:
+                        raise InvalidState("本次交付已更新，请刷新版本列表。")
+                    result = publish(
+                        service, steward.workspace.delivery_project(pid, rid), policy, rebuild=True
+                    )
+                    if job["run_id"] == rid:
+                        steward._update(job["id"], delivery=result)
+            elif task:
+                result = dispatch(steward, pid, rid, task, body)
+            else:
+                raise InvalidReference("请选择要操作的节点。")
+        handler.respond(200, result)
+    except (ValueError, TypeError, PermissionError, OSError, KeyError, AgentError) as error:
+        handler.problem(error)

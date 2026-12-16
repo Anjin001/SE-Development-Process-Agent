@@ -1,0 +1,332 @@
+"""Durable, per-run coordination on the Store connection.
+
+The normal scheduler owns task state. This service owns operator intent, evidence
+and recovery checkpoints, never a second dispatch queue.
+"""
+
+import json
+import time
+
+from ..contracts import InvalidReference, InvalidState, NotFound
+from .protocol import Blocked, dump, redact
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS outcome_plans(
+ project TEXT, plan TEXT, version INTEGER, settings TEXT NOT NULL,
+ PRIMARY KEY(project,plan,version));
+CREATE TABLE IF NOT EXISTS outcome_runs(
+ run TEXT PRIMARY KEY REFERENCES runs(id), settings TEXT NOT NULL,
+ calls INTEGER NOT NULL DEFAULT 0, seconds REAL NOT NULL DEFAULT 0,
+ stop_reason TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS outcome_attempts(
+ attempt TEXT PRIMARY KEY REFERENCES attempts(id), run TEXT, task TEXT,
+ stamp TEXT, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS outcome_attempt_lookup ON outcome_attempts(run,task);
+CREATE TABLE IF NOT EXISTS outcome_commands(
+ run TEXT,request_id TEXT,digest TEXT NOT NULL,result TEXT,PRIMARY KEY(run,request_id));
+CREATE TABLE IF NOT EXISTS outcome_actions(
+ run TEXT, request_id TEXT, task TEXT, intent TEXT, owner TEXT,
+ payload TEXT, state TEXT, attempt TEXT, created REAL,
+ PRIMARY KEY(run,request_id));
+CREATE INDEX IF NOT EXISTS outcome_action_lookup ON outcome_actions(run,task,state);
+CREATE TABLE IF NOT EXISTS outcome_failures(
+ run TEXT, task TEXT, fingerprint TEXT, solution TEXT, created REAL,
+ PRIMARY KEY(run,task,fingerprint,solution));
+CREATE TABLE IF NOT EXISTS outcome_journal(
+ seq INTEGER PRIMARY KEY, run TEXT, task TEXT, attempt TEXT,
+ kind TEXT, body TEXT, created REAL);
+CREATE INDEX IF NOT EXISTS outcome_journal_lookup ON outcome_journal(run,task,seq);
+"""
+
+
+class Board:
+    def __init__(self, store):
+        self.store = store
+        self.db = store.db
+        self.db.executescript(SCHEMA)
+        self.tool_locks = {}
+
+    def start(self, db, run, plan):
+        row = db.execute(
+            "SELECT settings FROM outcome_plans WHERE project=? AND plan=? AND version=?",
+            (plan["project_id"], plan["id"], plan["version"]),
+        ).fetchone()
+        if not row:
+            return None
+        db.execute("INSERT INTO outcome_runs(run,settings) VALUES(?,?)", (run, row["settings"]))
+        return json.loads(row["settings"])
+
+    def info(self, run):
+        with self.store._lock:
+            row = self.db.execute("SELECT * FROM outcome_runs WHERE run=?", (run,)).fetchone()
+            if not row:
+                return None
+            return {
+                **json.loads(row["settings"]),
+                "calls": row["calls"],
+                "seconds": round(row["seconds"], 1),
+                "stop_reason": row["stop_reason"],
+            }
+
+    def reserve(self, run):
+        with self.store.tx() as db:
+            info = self.info(run)
+            if info["stop_reason"]:
+                raise Blocked("suspended", info["stop_reason"])
+            if info["calls"] >= info["max_calls"] or info["seconds"] >= info["max_seconds"]:
+                raise Blocked("budget", "本次运行的调用或执行时间预算已用完，保留候选和所有测试记录。")
+            db.execute("UPDATE outcome_runs SET calls=calls+1 WHERE run=?", (run,))
+
+    def charge(self, run, started):
+        with self.store.tx() as db:
+            db.execute(
+                "UPDATE outcome_runs SET seconds=seconds+? WHERE run=?",
+                (max(0, time.monotonic() - started), run),
+            )
+
+    def suspend(self, run, reason):
+        with self.store.tx() as db:
+            db.execute(
+                "UPDATE outcome_runs SET stop_reason=? WHERE run=? AND stop_reason=''", (redact(reason), run)
+            )
+            if db.execute(
+                "SELECT 1 FROM runs WHERE id=? AND dispatch='active' AND state='active'", (run,)
+            ).fetchone():
+                self.store.set_dispatch(run, True)
+
+    def put(self, run, task, attempt, kind, body):
+        with self.store.tx() as db:
+            db.execute(
+                "INSERT INTO outcome_journal(run,task,attempt,kind,body,created) VALUES(?,?,?,?,?,?)",
+                (run, task, attempt, kind, dump(redact(body)), time.time()),
+            )
+
+    def journal(self, run, task=None, *, after=0, limit=100, attempt=None):
+        with self.store._lock:
+            rows = self.db.execute(
+                "SELECT * FROM outcome_journal WHERE run=? AND (? IS NULL OR task=?) "
+                "AND (? IS NULL OR attempt=?) AND seq>? ORDER BY seq LIMIT ?",
+                (run, task, task, attempt, attempt, after, min(limit, 300)),
+            )
+            return [{**dict(r), "body": json.loads(r["body"])} for r in rows]
+
+    def checkpoint(self, session, task, stamp, **values):
+        with self.store.tx() as db:
+            session._active(db)
+            before = self.get(session.attempt_id) or {}
+            data = dict(before, **values)
+            db.execute(
+                "INSERT INTO outcome_attempts VALUES(?,?,?,?,?) ON CONFLICT(attempt) DO UPDATE SET "
+                "data=excluded.data",
+                (session.attempt_id, session.run_id, task, stamp, dump(redact(data))),
+            )
+
+    def get(self, attempt):
+        with self.store._lock:
+            row = self.db.execute("SELECT data FROM outcome_attempts WHERE attempt=?", (attempt,)).fetchone()
+            return json.loads(row["data"]) if row else None
+
+    def previous(self, run, task, stamp, attempt):
+        with self.store._lock:
+            row = self.db.execute(
+                "SELECT b.attempt,b.data FROM outcome_attempts b JOIN attempts a ON a.id=b.attempt "
+                "WHERE b.run=? AND b.task=? AND b.attempt<>? AND b.stamp=? AND a.state<>'running' "
+                "ORDER BY a.number DESC LIMIT 1",
+                (run, task, attempt, stamp),
+            ).fetchone()
+            return {**json.loads(row["data"]), "attempt": row["attempt"]} if row else None
+
+    def repeated(self, run, task, fingerprint, solution):
+        with self.store.tx() as db:
+            return (
+                db.execute(
+                    "INSERT OR IGNORE INTO outcome_failures VALUES(?,?,?,?,?)",
+                    (run, task, fingerprint, solution, time.time()),
+                ).rowcount
+                == 0
+            )
+
+    def entries(self, run, task=None):
+        with self.store._lock:
+            rows = self.db.execute(
+                "SELECT * FROM outcome_actions WHERE run=? AND (? IS NULL OR task=?) ORDER BY rowid",
+                (run, task, task),
+            )
+            return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
+
+    def hold(self, run, task):
+        with self.store._lock:
+            row = self.db.execute(
+                "SELECT owner,state,request_id FROM outcome_actions WHERE run=? AND task=? "
+                "AND intent='takeover' AND state IN ('requested','held')",
+                (run, task),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def ready(self, run, task):
+        return not self.hold(run, task)
+
+    def settle(self, db, run, task, attempt, passed):
+        db.execute(
+            "UPDATE outcome_actions SET state='held' WHERE run=? AND task=? AND intent='takeover' "
+            "AND state='requested'",
+            (run, task),
+        )
+        db.execute(
+            "UPDATE outcome_actions SET state=? WHERE run=? AND task=? AND attempt=? AND state='applied'",
+            ("verified" if passed else "attempted", run, task, attempt),
+        )
+
+    def pending(self, run, task):
+        return [r for r in self.entries(run, task) if r["state"] == "queued"]
+
+    def consume(self, session, task, ids):
+        with self.store.tx() as db:
+            session._active(db)
+            for request in ids:
+                db.execute(
+                    "UPDATE outcome_actions SET state='applied',attempt=? WHERE run=? AND task=? "
+                    "AND request_id=? AND state='queued'",
+                    (session.attempt_id, session.run_id, task, request),
+                )
+
+    def operate(self, project, run, task, body):
+        """One operation for UI, steward and arbitration. Responses are idempotent."""
+        request = body.get("request_id")
+        owner = body.get("owner") or "lead-local"
+        intent = body.get("intent")
+        text = body.get("text") or ""
+        if not all(isinstance(x, str) and x.strip() and len(x) <= 160 for x in (request, owner)):
+            raise InvalidReference("需要操作编号和操作者")
+        if not isinstance(text, str) or (intent in ("note", "repair", "amend") and not text.strip()):
+            raise InvalidReference("请填写给节点的具体要求")
+        payload = redact(
+            {
+                "text": text.strip(),
+                "role": body.get("role"),
+                "repair": body.get("repair"),
+                "depends_on": body.get("depends_on"),
+            }
+        )
+        with self.store.tx() as db:
+            current, rows = self.store._task_map(db, run)
+            if current["project_id"] != project or task not in rows or not self.info(run):
+                raise NotFound("项目、运行和节点不匹配")
+            saved = db.execute(
+                "SELECT * FROM outcome_actions WHERE run=? AND request_id=?", (run, request)
+            ).fetchone()
+            if saved:
+                if (saved["task"], saved["intent"], saved["owner"], saved["payload"]) != (
+                    task,
+                    intent,
+                    owner,
+                    dump(payload),
+                ):
+                    raise InvalidReference("操作编号已被另一条消息使用")
+                return dict(
+                    request_id=request, state=saved["state"], attempt=saved["attempt"], duplicate=True
+                )
+            if current["state"] != "active":
+                raise InvalidState("历史运行只读，可从该交付发起迭代。")
+            if body.get("version") is not None and body["version"] != current["plan_version"]:
+                raise InvalidState("任务依赖已调整。请核对当前编排。")
+            if body.get("attempt_id"):
+                latest = db.execute(
+                    "SELECT id FROM attempts WHERE run_id=? AND task_id=? ORDER BY number DESC LIMIT 1",
+                    (run, task),
+                ).fetchone()
+                if not latest or latest["id"] != body["attempt_id"]:
+                    raise InvalidState("这个节点已开始新的尝试，请刷新再操作。")
+            held = self.hold(run, task)
+            state = rows[task]["state"]
+            if self.tool_locks.get((run, task)):
+                raise InvalidState("正在执行人工操作，完成后再交还。")
+            if intent == "takeover":
+                if held:
+                    if held["state"] != "held" or body.get("replace") != held["request_id"]:
+                        raise InvalidState("该节点已被接管或正在停稳。")
+                    db.execute(
+                        "UPDATE outcome_actions SET state='transferred' WHERE run=? AND request_id=?",
+                        (run, held["request_id"]),
+                    )
+                status = "requested" if state == "running" else "held"
+            elif intent == "return":
+                if not held or held["owner"] != owner or held["state"] != "held":
+                    raise InvalidState("仅当前接管者可以在停稳后交还")
+                db.execute(
+                    "UPDATE outcome_actions SET state='returned' WHERE run=? AND request_id=?",
+                    (run, held["request_id"]),
+                )
+                status = "queued"
+            elif intent in ("note", "repair", "amend"):
+                if held and held["owner"] != owner:
+                    raise InvalidState("当前由其他窗口接管")
+                status = "queued"
+            else:
+                raise InvalidReference("操作类型无效")
+            scope = None
+            if intent == "amend" and (payload["repair"] or payload["depends_on"] is not None):
+                from .changes import amend
+
+                scope = amend(
+                    self.store,
+                    run,
+                    task,
+                    reason=text,
+                    depends_on=payload["depends_on"],
+                    repair=payload["repair"],
+                )
+            if state == "done" and not scope and intent not in ("takeover", "return", "repair", "amend"):
+                raise InvalidState("已完成节点请选择定向修复，并核对下游影响。")
+            db.execute(
+                "INSERT INTO outcome_actions VALUES (?,?,?,?,?,?,?,?,?)",
+                (run, request, task, intent, owner, dump(payload), status, None, time.time()),
+            )
+            self.store._emit(
+                db, run, "operator." + intent, task, payload=dict(request_id=request, state=status, **payload)
+            )
+            if scope:
+                pass
+            elif intent in ("takeover", "repair", "return", "amend") and state == "done":
+                from .changes import reopen
+
+                scope = reopen(self.store, run, task, text or "接管并重新验证受影响的工作")
+            elif (
+                intent in ("repair", "return", "note", "amend")
+                and state == "failed"
+                and not self.hold(run, task)
+            ):
+                self.store.retry(run, task, note=text or "核对人工修改并重新验证")
+            self.store._bump(db, run)
+            return dict(request_id=request, state=status, attempt=None, duplicate=False, impact=scope)
+
+    def shared(self, run):
+        """Only share conclusions across branches. Large raw transcripts stay per attempt."""
+        with self.store._lock:
+            result = self.store.snapshot(run)
+            tasks = self.store.plan_tasks(
+                result["project_id"], result["plan_ref"]["id"], result["plan_ref"]["version"]
+            )
+            return dict(
+                tasks=[
+                    dict(
+                        id=t["id"],
+                        title=t["title"],
+                        depends_on=t["depends_on"],
+                        state=result["tasks"][t["id"]]["state"],
+                    )
+                    for t in tasks
+                ],
+                decisions=[r["payload"]["text"] for r in self.entries(run) if r["intent"] == "amend"],
+                results=[
+                    dict(
+                        task=r["task_id"],
+                        commit=r["commit_sha"],
+                        summary=(r["content"] or "")[:800],
+                        paths=json.loads(r["changed_paths"])[:35],
+                    )
+                    for r in self.db.execute(
+                        "SELECT * FROM artifacts WHERE run_id=? AND status='approved' ORDER BY rowid", (run,)
+                    )
+                ],
+            )

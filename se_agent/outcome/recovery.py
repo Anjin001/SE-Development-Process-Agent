@@ -1,0 +1,247 @@
+"""Classify failures once. Plan changes, local repair and takeover share the same store."""
+
+import json
+from time import monotonic, sleep
+
+from ..contracts import InvalidState
+from .changes import amend
+from .protocol import (
+    Blocked,
+    category,
+    digest,
+    dump,
+    object_reply,
+    redact,
+    stable_problem,
+)
+
+DIAGNOSE = """当前节点受阻。对照输入、失败输出和已尝试策略定位根因，提出不同且可执行的处理方式。
+可以自己接手、交给其他角色、派回责任节点、插入临时修复任务、修改依赖或内部约定。
+请返回 {"strategy":"诊断依据与具体操作","target":"节点编号"}，可选 role、repair（新增任务标题）、
+depends_on（重排依赖）、agreement（内部约定）。无安全可行途径时请写 {"blocked":"原因和恢复条件"}。
+不得降低用户确认的要求。技术问题无需用户重做方案。"""
+
+
+def stage_failure(pipeline, row, error):
+    kind = category(error)
+    text = redact(str(error))
+    key = row["id"]
+    previous = row.get("stage_problem")
+    problem = digest(row["stage"], kind, stable_problem(text))
+    if kind == "network" and previous != problem:
+        pipeline._update(key, stage_problem=problem)
+        pipeline._event(key, "临时断线，保存进度并延迟重连", text[:450])
+        sleep(2)
+        return
+    pipeline._pause_run(row)
+    pipeline._update(
+        key,
+        status="failed",
+        error=text[:1200],
+        timeout=0,
+        failure={"failure_code": "OUTCOME_" + kind.upper(), "category": kind},
+    )
+    pipeline._event(key, "已保留进度，请从当前步骤恢复", text[:500])
+    pipeline._message(key, "steward", text[:900])
+
+
+def resume(pipeline, row, run):
+    store = pipeline.db
+    info = store.board.info(run["id"])
+    if info["provider"] != getattr(pipeline.agent(), "execution_backend", None):
+        raise InvalidState("执行器已变化，请切回原执行器继续")
+    if info["calls"] >= info["max_calls"] or info["seconds"] >= info["max_seconds"]:
+        raise InvalidState("运行预算已用完。请先调整本轮预算。")
+    with store.tx() as db:
+        db.execute("UPDATE outcome_runs SET stop_reason='' WHERE run=?", (run["id"],))
+        for t in run["tasks"].values():
+            if t["state"] == "failed" and not store.board.hold(run["id"], t["task_id"]):
+                store.retry(run["id"], t["task_id"], note="用户已请求恢复，先检查上次中断时的现场和环境。")
+        if run["dispatch"] == "paused":
+            store.set_dispatch(run["id"], False)
+
+
+def _diagnose(pipeline, cli, run, task, error):
+    store = pipeline.db
+    board = store.board
+    rid, tid = run["id"], task["task_id"]
+    aid = task["attempts"][-1]["id"]
+    candidate = board.get(aid) or {}
+    prompt = (
+        DIAGNOSE
+        + "\n"
+        + dump(
+            redact(
+                dict(
+                    task=tid,
+                    error=error,
+                    plan=board.shared(rid),
+                    proposal=candidate.get("proposal"),
+                    strategy=candidate.get("strategy"),
+                    evidence=candidate.get("last_results"),
+                    last_summary=candidate.get("summary"),
+                    actions=[r["payload"] for r in board.entries(rid, tid)[-6:]],
+                )
+            )
+        )
+    )
+    board.reserve(rid)
+    board.put(rid, tid, aid, "prompt", dict(role="steward", action="diagnosis", text=prompt))
+    start = monotonic()
+    try:
+        reply = cli.run(prompt, workdir=candidate.get("workspace"), mode="ask")
+    finally:
+        board.charge(rid, start)
+    board.put(rid, tid, aid, "reply", dict(role="steward", action="diagnosis", text=reply))
+    decision = object_reply(reply)
+    if decision.get("blocked") or not decision.get("strategy"):
+        return str(decision.get("blocked") or "主理人没有发现新的可执行策略。")
+    target = decision.get("target") or tid
+    if target not in run["tasks"]:
+        return "主理人指定的节点不在当前运行中，请核对任务。"
+    strategy = str(decision["strategy"])
+    fingerprint = digest(candidate.get("inputs"), stable_problem(error.get("message", "")))
+    if board.repeated(rid, tid, fingerprint, digest(decision)):
+        return "同一问题没有新策略，已保留现场。可补充要求或接管后交还。"
+    with store.tx():
+        if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
+            return None
+        if decision.get("repair") or "depends_on" in decision:
+            amend(
+                store,
+                rid,
+                target,
+                reason=strategy,
+                depends_on=decision.get("depends_on"),
+                repair=decision.get("repair"),
+            )
+        agreement = decision.get("agreement")
+        receipt = dict(
+            intent="amend" if agreement else "repair",
+            text=(str(agreement) + "\n" if agreement else "") + strategy,
+            owner="steward",
+            request_id=digest(aid, decision),
+            role=decision.get("role") or "steward",
+        )
+        board.operate(run["project_id"], rid, target, receipt)
+        if target != tid and store.snapshot(rid)["tasks"][tid]["state"] == "failed":
+            store.retry(rid, tid, note=strategy)
+    return None
+
+
+def advance(pipeline, row, cli, run, plan):
+    if run["state"] == "completed":
+        return True
+    if run["state"] != "active":
+        raise InvalidState("本次运行已结束。")
+    store, key, rid = pipeline.db, row["id"], run["id"]
+    board = store.board
+    policy = board.info(rid)
+    if not policy or getattr(cli, "execution_backend", None) != policy["provider"]:
+        raise Blocked("capability", "执行器不一致，已保留原始运行")
+    if policy["stop_reason"]:
+        raise Blocked("suspended", policy["stop_reason"])
+    if run["mode"] == "manual" or run["dispatch"] == "paused":
+        return False
+    jobs = list(run["tasks"].values())
+    for task in jobs:
+        tid = task["task_id"]
+        if task["state"] != "failed" or board.hold(rid, tid) or pipeline._current_status(key) != "running":
+            continue
+        attempt = task["attempts"][-1]
+        error = attempt.get("error") or {}
+        error = json.loads(error) if isinstance(error, str) else error
+        kind = (error.get("details") or {}).get("category") or category(error.get("message", ""))
+        code = error.get("code")
+        attempt_id = attempt["id"]
+        if kind in (
+            "operator",
+            "login",
+            "quota",
+            "permission",
+            "isolation",
+            "budget",
+            "capability",
+            "suspended",
+        ):
+            raise Blocked(kind, error.get("message", kind))
+        if board.pending(rid, tid) or code in ("NEW_INSTRUCTION", "CONTRACT_UPDATED"):
+            store.retry(rid, tid, note="读取刚收到的要求并重新实测")
+            continue
+        if kind in ("network", "context") or code == "WORKER_TIMEOUT":
+            if not board.repeated(rid, tid, digest(kind, code, attempt.get("input_versions")), "restore"):
+                pipeline._event(key, tid + " 已中断，将核对候选后从新会话继续")
+                if kind == "network":
+                    sleep(2)
+                if pipeline._current_status(key) == "running":
+                    store.retry(rid, tid, note="检查中断前的改动，在新会话恢复")
+                continue
+        cached = (board.get(attempt_id) or {}).get("blocked_reason")
+        if cached:
+            if any(t["state"] in ("ready", "running") for t in jobs):
+                continue
+            raise Blocked(kind, cached)
+        pipeline._event(key, tid + " 遇到阻塞，主理人正在核对证据")
+        blocked = _diagnose(pipeline, cli, run, task, error)
+        if blocked:
+            if any(t["state"] in ("ready", "running") for t in jobs):
+                with store.tx() as db:
+                    db.execute(
+                        "UPDATE outcome_attempts SET data=json_set(data,'$.blocked_reason',?) WHERE attempt=?",
+                        (blocked, attempt_id),
+                    )
+                continue
+            raise Blocked(kind, blocked)
+        pipeline._event(key, tid + " 已调整修复策略，在当前运行中继续")
+        return False
+    return False
+
+
+def resume_interrupted(pipeline):
+    """Restart only a formerly running, confirmed, automatic job on its original executor."""
+    pending = []
+    with pipeline.db.tx():
+        for row in pipeline._all():
+            if not row.pop("recover_after_restart", False):
+                continue
+            key = row["id"]
+            if row["status"] != "paused" or row.get("execution_policy") != "outcome-v1":
+                pipeline._save(row)
+                continue
+            cli = pipeline.agent()
+            actual = getattr(cli, "execution_backend", None)
+            worker = getattr(pipeline.workspace.dispatch.worker, "native_cli", None)
+            eligible = actual and row.get("outcome_provider") == actual and worker is cli
+            run = None
+            if row.get("run_id"):
+                run = pipeline.workspace.run(row["project_id"], row["run_id"])
+                info = pipeline.db.board.info(run["id"])
+                eligible = (
+                    eligible
+                    and info
+                    and info["job"] == key
+                    and info["provider"] == actual
+                    and not info["stop_reason"]
+                    and run["mode"] == "auto"
+                    and (
+                        run["state"] == "completed"
+                        or (
+                            run["state"] == "active"
+                            and info["calls"] < info["max_calls"]
+                            and info["seconds"] < info["max_seconds"]
+                        )
+                    )
+                )
+            if not eligible:
+                row["activity"] = "服务已恢复，请核对预算和原执行器后继续。"
+                pipeline._save(row)
+                continue
+            if run and run["state"] == "active" and run["dispatch"] == "paused":
+                pipeline.db.set_dispatch(run["id"], False)
+            row.update(status="running", activity="服务重启，核对已保存的分支、操作和发布记录。", timeout=0)
+            pipeline._save(row)
+            pipeline._event(key, row["activity"])
+            pending.append(key)
+    for key in pending:
+        pipeline._spawn(key)
+    return pending

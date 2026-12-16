@@ -57,9 +57,20 @@ class ProjectDelivery:
                             "(project_id TEXT NOT NULL, run_id TEXT NOT NULL, payload TEXT NOT NULL, "
                             "PRIMARY KEY(project_id, run_id))")
 
+        from .outcome.delivery import SCHEMA
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                database.db.execute(statement)
+
     def releases(self, project_id):
-        return [json.loads(row["payload"]) for row in self.database.db.execute(
-            "SELECT payload FROM workspace_releases WHERE project_id=? ORDER BY rowid DESC", (project_id,))]
+        # The old table remains a last-per-run index, also readable after rollback.
+        releases = {}
+        for table in ("release_receipts","workspace_releases"):
+            for row in self.database.db.execute(
+                    f"SELECT payload FROM {table} WHERE project_id=? ORDER BY rowid DESC",(project_id,)):
+                item = json.loads(row["payload"])
+                releases.setdefault(item["release_id"],item)
+        return list(releases.values())
 
     def remember_release(self, project_id, run_id, artifact):
         if not run_id or not artifact or not artifact.get("release_id"):
@@ -67,6 +78,14 @@ class ProjectDelivery:
         conflict = ("DO UPDATE SET payload=excluded.payload"
                     if artifact.get("release_directory") else "DO NOTHING")
         with self.database.tx() as db:
+            if artifact.get("release_directory"):
+                old = db.execute("SELECT payload FROM workspace_releases WHERE project_id=? AND run_id=?",
+                                 (project_id,run_id)).fetchone()
+                history = ([json.loads(old["payload"])] if old else []) + [{**artifact,"run_id":run_id}]
+                for item in history:
+                    if item.get("release_directory"):
+                        db.execute("INSERT OR IGNORE INTO release_receipts VALUES(?,?,?,?)",
+                                   (project_id,item["release_id"],run_id,json.dumps(item,ensure_ascii=False)))
             db.execute("INSERT INTO workspace_releases VALUES(?,?,?) ON CONFLICT(project_id,run_id) " + conflict,
                        (project_id, run_id, json.dumps({**artifact, "run_id":run_id}, ensure_ascii=False)))
 
@@ -79,6 +98,9 @@ class ProjectDelivery:
         if (not root.is_absolute() or root.name != release_id or root.parent.name != "releases"
                 or root.resolve() != root or path.is_symlink() or path.resolve().parent != root or not path.is_file()):
             raise NotFound("找不到归档文件。请检查交付目录是否被移动。")
+        expected = release.get("hashes",{}).get(name)
+        if expected and self._file_sha256(path)!=expected:
+            raise InvalidState("归档文件摘要不符，已阻止下载。", failure_code="ARCHIVE_MISMATCH")
         return path
 
     def budget(self, project_id):
@@ -311,6 +333,9 @@ class ProjectDelivery:
 
     def export(self, project, *, require_delivery_evidence=False, expected_commit=None):
         review, planning, run = (project[k] for k in ("review", "planning", "run"))
+        if run and run.get("state")=="completed" and (settings := self.database.board.info(run["id"])):
+            from .outcome.delivery import publish
+            return publish(self,project,settings)
         target = self.target(review["id"])
         windows_release = self.windows_delivery_names(review["requirement"]["markdown"])
         completed_run = bool(run and run["state"] == "completed")
@@ -424,6 +449,7 @@ class ProjectDelivery:
                            release_files=[*files, *verified_files, *([manifest["source_archive"]] if tip else [])],
                            run_id=run["id"], plan_ref=run["plan_ref"], spec_ref=plan["spec_ref"],
                            baseline=manifest["baseline"], source_archive=manifest["source_archive"])
+            release["hashes"] = {name:self._file_sha256(archive/name) for name in release["release_files"]}
             if tip:
                 release["git_commit"] = tip
                 branch = f"se-agent/releases/{release_id}"
@@ -490,7 +516,10 @@ class ProjectDelivery:
             if manifest["source_archive"]:
                 expected_files.append(manifest["source_archive"])
             if (any((target / name).is_symlink() or not (target / name).is_file() for name in expected_files)
-                    or (target / manifest_name).read_text(encoding="utf8") != files[manifest_name]):
+                    or (target / manifest_name).read_text(encoding="utf8") != files[manifest_name]
+                    or any(cls._file_sha256(target / name)!=sha for name,sha in manifest["verified_files"].items())
+                    or any((target/name).read_text(encoding="utf8")!=text for name,text in files.items()
+                           if name!="project-delivery.json")):
                 raise InvalidState("已发布的归档不完整。请恢复已有交付包后重试。")
             return target
         releases.mkdir(exist_ok=True)

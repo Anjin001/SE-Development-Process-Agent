@@ -231,6 +231,7 @@ def _clarification_requested(markdown):
 
 def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
+                  engine="auto", max_calls=160, max_seconds=14400,
                   guidance="", directory="", delivery_directory="", repository_intent=None,
                   mode="auto", discussion_mode="classic",
                   discussion_rounds=3, discussion_pause=False, delivery_strategy="full", goal_only=False,
@@ -242,6 +243,11 @@ def options(body, previous=None):
     for field in result:
         if field in body:
             result[field] = body[field]
+    if result["engine"] not in ("auto","classic","outcome"):
+        raise InvalidReference("请选择可用的编排策略")
+    for k in ("max_calls","max_seconds"):
+        if type(result[k]) is not int or result[k]<1:
+            raise InvalidReference("运行预算需要填写正整数")
     gates = result["gates"]
     if not isinstance(gates, list) or any(not isinstance(x, str) or x not in GATES for x in gates):
         raise InvalidReference("确认点无效。")
@@ -462,11 +468,17 @@ class StewardPipeline:
         with self.db.tx():
             for record in self._all():
                 if record["status"] in RUNNING:
+                    if (record.get("execution_policy")=="outcome-v1" and record["status"]=="running"
+                            and record["stage"] in ("plan","start","develop","delivery")
+                            and not record.get("manual_debug")):
+                        record["recover_after_restart"]=True
                     record.update(status="paused", activity="服务重启，等待从上次检查点继续。")
                     if record["run_id"]:
                         run = self.db.snapshot(record["run_id"])
                         if run["state"] == "active" and run["dispatch"] == "active":
                             self.db.set_dispatch(run["id"], True)
+                        elif run["state"] == "active":
+                            record.pop("recover_after_restart",None)
                     for route in record.get("race_progress", {}).values():
                         if route["status"] == "running":
                             route.update(status="queued", step="服务重启，等待继续出案。")
@@ -578,6 +590,8 @@ class StewardPipeline:
                       "activity_at", "timeout", "events", "messages", "settings", "gate",
                       "project_id", "run_id", "summary", "target", "delivery")}
             output["execution_backend"] = getattr(self.agent(), "execution_backend", "api")
+            output["execution_policy"] = record.get("execution_policy","classic")
+            output["bound_provider"] = record.get("outcome_provider")
             if record.get("revision_base_commit"):
                 output["iteration_base"] = {"commit":record["revision_base_commit"],
                                             "run_id":record.get("revision_base_run")}
@@ -636,6 +650,8 @@ class StewardPipeline:
                 output["plan_amendment"] = amendment
             if record["status"] == "gate":
                 output["confirmation"] = self._confirmation_ref(record, record["gate"])
+            if record.get("boundary") or record.get("boundary_answers"):
+                output.update(boundary=record.get("boundary"),boundary_answers=record.get("boundary_answers",[]))
             discussion = self.discussions.view(record)
             if discussion is not None:
                 output["discussion"] = discussion
@@ -742,8 +758,16 @@ class StewardPipeline:
                          execution_mode=(row.get("summary") or {}).get("mode"))
                     for row in self._all()][:25]
 
-    def start(self, markdown, settings, project_id=None, *, phase=1, prior_messages=None, source_project_id=None):
+    def start(self, markdown, settings, project_id=None, *, phase=1, prior_messages=None, source_project_id=None,
+              defer_revision=False):
         config = options(settings or {})
+        native = getattr(self.workspace.dispatch.worker, "native_cli", None)
+        use_outcome = (config["mode"]!="mock" and config["engine"]!="classic"
+                       and native is not None and callable(getattr(native,"run",None)))
+        if config["engine"]=="outcome" and not use_outcome:
+            raise InvalidState("自主编排需要项目执行器。请检查服务实际绑定的 CLI。")
+        if use_outcome and "spec" not in config["gates"]:
+            config["gates"].append("spec")
         if not project_id and "discussion_mode" not in (settings or {}):
             config["discussion_mode"] = "poker"
         source = None
@@ -801,8 +825,13 @@ class StewardPipeline:
                             metrics_enabled=True,
                             events=[], messages=prior_messages or [dict(role="user", text=markdown, time=now)],
                             settings=config, gate=None, accepted=[], project_id=project_id, run_id=None,
+                            execution_policy="outcome-v1" if use_outcome else "classic",
+                            outcome_provider=native.execution_backend if use_outcome else None,
                             clarification_hold=clarification_hold, clarification_scope=clarification_scope,
                             intake_stage="pending" if stage == "intake" else None, summary=None, target=None, delivery=None, groups=groups, drafts=drafts, resolutions={}, retries={}))
+        if defer_revision:
+            self._update(id_,status="paused")
+            return self.public(id_)
         self._message(id_, "steward", "已载入原项目的小组草案。我会从评审开始，讨论结果会保存在新项目中。"
                       if source else "收到。本轮只在这里整理文字草案，不编排也不开发软件。"
                       if clarification_scope == TEXT_ONLY else "收到。我会先整理要问的问题。答完并确认前不会编排或开发。"
@@ -830,6 +859,9 @@ class StewardPipeline:
             if record["status"] != "running":
                 return
             message = getattr(err, "message", str(err))
+            if record.get("execution_policy")=="outcome-v1":
+                from .outcome.recovery import stage_failure
+                return stage_failure(self,record,err)
             if isinstance(err, AgentError) and "your workspace is out of credits" in message.lower():
                 self._pause_run(record)
                 notice = "执行器工作区额度已用完。请工作区管理员补充额度后，从当前检查点继续。已保留本轮进度。"
@@ -882,6 +914,9 @@ class StewardPipeline:
                 self._spawn(key)
 
     def _confirmation_ref(self, row, name):
+        if name=="boundary" and row.get("boundary"):
+            from .outcome.questions import ref
+            return ref(row)
         if name not in ("spec", "plan") or not row["project_id"]:
             return None
         pid = row["project_id"]
@@ -999,9 +1034,11 @@ class StewardPipeline:
     def _advance_stage(self, key):
         from .codebuddy_runtime import cli_node
 
+        from .outcome.dialog import stage_context
+
         with self.db._lock:
-            stage = self._read(key)["stage"]
-        with cli_node("workflow", key, stage):
+            row = self._read(key)
+        with stage_context(self, row), cli_node("workflow", key, row["stage"]):
             return self._advance_stage_active(key)
 
     def _advance_stage_active(self, key):
@@ -1039,6 +1076,9 @@ class StewardPipeline:
         inputs = {**req, "confirmed_intake_answers": row["intake_answers"]} if req and row.get("intake_answers") else req
         if inputs and row.get("revision_intake"):
             inputs = {**inputs, "iteration_context": row["revision_intake"]}
+        if inputs and row.get("boundary_answers"):
+            inputs = {**inputs, "user_decisions":row["boundary_answers"]}
+            req = {**req, "user_decisions":row["boundary_answers"]}
         if stage == "intake":
             self._begin_intake_clarification(row, agent)
         elif stage == "goal":
@@ -1065,6 +1105,10 @@ class StewardPipeline:
             drafts = self._race(row, inputs, agent)
             if drafts is None:
                 return
+            if row.get("execution_policy")=="outcome-v1":
+                from .outcome.questions import review_drafts
+                if review_drafts(self,row,agent,inputs,drafts):
+                    return
             with self.review_lock, self.db.tx():
                 if self._read(key)["status"] != "running":
                     return
@@ -1160,6 +1204,9 @@ class StewardPipeline:
                 else:
                     forward("plan")
         elif stage == "plan":
+            if row.get("execution_policy")=="outcome-v1":
+                from .outcome.planning import plan_job
+                return plan_job(self,row,agent)
             if (row.get("plan_checkpoint") or {}).get("amendment_review"):
                 return self._amendment_only(key,agent)
             event("生成任务、连接依赖并计算排期")
@@ -1190,9 +1237,10 @@ class StewardPipeline:
                 require_ready_decisions(spec)
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
                 interface = (row.get("spec_return") or {}).get("interface")
-                effective = planning_profile_requirement(review["requirement"], spec, interface=interface)
-                assets = static_page_assets(effective) if static_site(effective) else ()
-                conflict = _plan_delivery_conflict(effective, spec, plan["tasks"], assets=assets,
+                outcome = row.get("execution_policy")=="outcome-v1"
+                effective = {} if outcome else planning_profile_requirement(review["requirement"], spec, interface=interface)
+                assets = static_page_assets(effective) if not outcome and static_site(effective) else ()
+                conflict = "" if outcome else _plan_delivery_conflict(effective, spec, plan["tasks"], assets=assets,
                     require_file_browser=_needs_file_browser(assets, agent, real=bool(plan["base_commit"])))
                 if conflict:
                     self._event(key, "当前交付规格与旧计划不兼容，先重新编排", conflict)
@@ -1200,7 +1248,7 @@ class StewardPipeline:
                             accepted=[gate for gate in row["accepted"] if gate != "plan"])
                     return
                 invocation = (paired_cli_invocation_issue(spec, plan["tasks"])
-                              if project_profile(effective) == "cli" and plan["base_commit"] else "")
+                              if not outcome and project_profile(effective) == "cli" and plan["base_commit"] else "")
                 if invocation:
                     if not (agent and plan["base_commit"]):
                         raise InvalidState(invocation, failure_code="CLI_INVOCATION_INCOMPLETE")
@@ -1252,7 +1300,7 @@ class StewardPipeline:
                 data = self.workspace.delivery_project(pid, row["run_id"])
                 target = data["target"]
                 if target["path"]:
-                    if requires_windows_exe(data["review"]["requirement"]) and row.get("windows_build_signature"):
+                    if row.get("execution_policy")!="outcome-v1" and requires_windows_exe(data["review"]["requirement"]) and row.get("windows_build_signature"):
                         run = data["run"]
                         readme = next((artifact for task in run["tasks"].values()
                                        for artifact in task["artifacts"] if artifact["status"] == "approved"
@@ -2259,7 +2307,9 @@ class StewardPipeline:
             if asks_first:
                 return self._begin_revision_ask_first(row, project, message, feedback=feedback,
                     release_run=release_run, release_commit=release_commit)
-            if not settings.get("goal_only") and not follow_gates and deadline is None:
+            if row.get("execution_policy")=="outcome-v1":
+                settings = options({"gates":list(dict.fromkeys([*settings["gates"],"spec"]))},settings)
+            elif not settings.get("goal_only") and not follow_gates and deadline is None:
                 settings = options({"gates": list(dict.fromkeys([*settings["gates"], "spec", "plan"]))},settings)
             self._update(key, stage="decisions", status="running", gate=None, error=None, failure=None,
                          revision_intake=None, intake_stage=None, clarification_hold=False, clarification_scope=None,
@@ -3445,6 +3495,9 @@ class StewardPipeline:
         with self.db._lock:
             run = self.workspace.run(pid, rid)
             plan = self.db.get_plan(pid, run["plan_ref"]["id"], run["plan_ref"]["version"])["plan"]
+        if row.get("execution_policy")=="outcome-v1":
+            from .outcome.recovery import advance
+            return advance(self,row,agent,run,plan)
         if self._requires_desktop_replan(row, plan):
             raise InvalidState("当前运行仍绑定旧版 Web 计划。请按桌面模板重新编排后再构建 EXE。",
                                failure_code="DESKTOP_REPLAN_REQUIRED")
@@ -4020,6 +4073,9 @@ class StewardPipeline:
                 raise InvalidState("这个任务不属于主理人当前运行。请刷新工作台。")
             if row["status"] not in ("failed", "paused", "running"):
                 raise InvalidState("当前流程正在收尾或等待确认，请先处理该检查点。")
+            if row.get("execution_policy")=="outcome-v1":
+                from .outcome.operations import repair
+                return repair(self,row,body)
             upstream = "target_task_id" in body
             if upstream:
                 self.db.arbitration.report(run_id, {"source":task_id,"owner":body["target_task_id"],
@@ -4084,13 +4140,24 @@ class StewardPipeline:
         if not isinstance(message, str) or not message.strip() or len(message.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InvalidReference("请输入给主理人的消息（最多 1 MB（UTF-8））。")
         message = message.strip()
+        if command == "answer_boundary":
+            from .outcome.questions import answer
+            return answer(self,key,message,confirmation)
         if command == "answer_spec_return":
             return self._answer_spec_return(key, message, settings, confirmation)
         with self.db._lock:
             row = self._read(key)
+            if row.get("boundary") and row.get("gate")=="boundary" and command not in ("status","cancel"):
+                raise InvalidState("请直接在小组反问中答复，这一步不会确认产品方案。")
             observed_gate = (row["status"], row["stage"], row["gate"])
             observed_version = self._confirmation_ref(row, row["gate"]) if row["status"] == "gate" else None
 
+        if (not command and row.get("execution_policy")=="outcome-v1" and row["stage"]=="develop"
+                and row.get("run_id") and not CHAT_QUESTION.search(message)):
+            from .outcome.operations import chat_action
+            dispatched = chat_action(self,row,message,settings)
+            if dispatched is not None:
+                return dispatched
         if row.get("clarification_hold") and row["status"] == "gate" and row["gate"] == "spec":
             return self._clarification_chat(key, message, command, settings, confirmation)
         if row.get("clarification_scope") == TEXT_ONLY:
@@ -4374,7 +4441,10 @@ class StewardPipeline:
                     was_pausing = row["status"] == "pausing"
                     if row["status"] != "gate" and row["stage"] == "develop" and row["run_id"]:
                         run = self.workspace.run(row["project_id"], row["run_id"])
-                        if run["state"] == "active" and run["mode"] != "manual":
+                        if run["state"]=="active" and row.get("execution_policy")=="outcome-v1":
+                            from .outcome.recovery import resume
+                            resume(self,row,run)
+                        elif run["state"] == "active" and run["mode"] != "manual":
                             for task in run["tasks"].values():
                                 if task["state"] != "failed":
                                     continue

@@ -76,6 +76,8 @@ class Store:
         from .domain_memory import DomainMemory
         self.memory = DomainMemory(store=self)
         self.arbitration = Arbitration(self)
+        from .outcome.board import Board
+        self.board = Board(self)
         self.runtime_memory = None
 
     def close(self):
@@ -340,7 +342,12 @@ class Store:
                 db.execute(
                     "INSERT INTO run_tasks(run_id, task_id, state, blockers, missing_input_ids)"
                     " VALUES (?,?,?,?,?)", (run_id, task["id"], WAITING, "[]", _dump(missing)))
+            outcome = self.board.start(db, run_id, plan)
             payload = {"plan_ref": {"id": plan_id, "version": plan_version}}
+            if outcome:
+                payload.update(policy=outcome["policy"], provider=outcome["provider"])
+                db.execute("UPDATE outcome_runs SET calls=?, seconds=? WHERE run=?",
+                           (outcome.get("planning_calls",0),outcome.get("planning_seconds",0),run_id))
             if prior:
                 payload["revision_source"] = revision_source
             if git_workflow and plan["base_commit"]:
@@ -350,7 +357,7 @@ class Store:
             if product_version:
                 payload["product_version"] = product_version
             self._emit(db, run_id, "run.started", payload=payload)
-            if prior:
+            if prior and not outcome:
                 self._inherit_approved_outputs(db, run_id, plan, prior, tasks, pending, now)
             self._recompute(db, run_id)
         return self.snapshot(run_id)
@@ -643,6 +650,8 @@ class Store:
                 return []                       # manual dispatch only follows step()
             order = queued or sorted(task_id for task_id, row in rows.items()
                                      if row["state"] == READY)
+            if self.board.info(run_id):
+                order = [key for key in order if self.board.ready(run_id,key)]
             batch = self._admit(db, run, rows, tasks, order)
             if limit is not None:
                 batch = batch[:limit]
@@ -670,7 +679,7 @@ class Store:
                     (attempt_id, run_id, task_id, number, "running", worker_id,
                      _stamp(now + timedelta(seconds=lease_seconds)),
                      _stamp(now), _stamp(now), _dump([
-                         {key: item[key] for key in ("id", "version", "commit_sha")} for item in inputs])))
+                         {key: item[key] for key in ("id", "version", "commit_sha", "task_id", "output_id")} for item in inputs])))
                 db.execute("UPDATE run_tasks SET state=?, blockers='[]' WHERE run_id=? AND task_id=?",
                            (RUNNING, run_id, task_id))
                 request = self._worker_request(db, run, plan, tasks[task_id],attempt_id,inputs)
@@ -699,6 +708,13 @@ class Store:
                 feedback["repair_paths"] = payload["repair_paths"]
             feedback["retry_feedback"] = (feedback["retry_feedback"] + "\n待复验的修复要求：" + note).strip()
             feedback["repair_note_event"] = retry_note["seq"]
+        policy = self.board.info(run["id"])
+        if policy:
+            return dict(project_id=run["project_id"],run_id=run["id"],attempt_id=attempt_id,task=task,
+                        outcome=policy,inputs=inputs,git_workflow=True,base_commit=plan["base_commit"],
+                        spec_context=self._spec_context(run["project_id"],plan["spec_version"],task),
+                        spec_ref={"id":plan["spec_id"],"version":plan["spec_version"]},
+                        **feedback,**self.arbitration.context(run["id"],task["id"]))
         candidate = self._revalidation_candidate(db, run["id"], task, attempt_id, inputs)
         rework = self._pending_upstream_rework(db, run["id"], task["id"])
         handoff = ""
@@ -1029,6 +1045,12 @@ class Store:
                     run["project_id"], run["plan_id"], run["plan_version"])
                     if item["id"] == task_id)
                 now = _stamp(self.now())
+                outcome = self.board.info(run_id)
+                if outcome and status=="succeeded":
+                    from .outcome.evidence import check_report
+                    problem = check_report(self,run,task,attempt,artifacts,validation_checks,checkout_commit)
+                    if problem:
+                        status, error = "failed", problem
                 if status == "succeeded":
                     dispatched = db.execute("SELECT seq FROM events WHERE run_id=? AND attempt_id=?"
                                             " AND type='task.dispatched'", (run_id,attempt_id)).fetchone()
@@ -1091,6 +1113,9 @@ class Store:
                         self._emit(db,run_id,"worker.check_finished",task_id,attempt_id,
                                    {key:check[key] for key in ("kind","path","status","exit_code","command","detail")
                                     if key in check})
+                if outcome:
+                    state = db.execute("SELECT state FROM attempts WHERE id=?", (attempt_id,)).fetchone()["state"]
+                    self.board.settle(db,run_id,task_id,attempt_id,state=="succeeded")
                 self._recompute(db, run_id)
                 self._bump(db, run_id)
         if expired:
@@ -1223,6 +1248,7 @@ class Store:
                    (now, _dump({"code": "WORKER_TIMEOUT", "message": "租约到期"}), attempt["id"]))
         db.execute("UPDATE run_tasks SET state=? WHERE run_id=? AND task_id=?",
                    (FAILED, run_id, attempt["task_id"]))
+        self.board.settle(db,run_id,attempt["task_id"],attempt["id"],False)
         self._emit(db, run_id, "task.failed", task_id=attempt["task_id"],
                    attempt_id=attempt["id"], payload={"code": "WORKER_TIMEOUT"})
 

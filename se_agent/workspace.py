@@ -236,6 +236,10 @@ class ProjectPlans:
             " ON s.project_id=r.project_id AND s.requirement_version=r.requirement_version"
             " WHERE s.project_id=? AND s.version=?",
             (project_id,result["plan"]["spec_ref"]["version"])).fetchall()
+        if self.database.db.execute("SELECT 1 FROM outcome_plans WHERE project=? AND plan=? AND version=?",
+                                    (project_id,plan_id,version)).fetchone():
+            from .outcome.planning import render
+            return dict(result,review_id=project_id,task_markdown=render(result["plan"]))
         return dict(result,review_id=project_id,
                     task_markdown=render_plan_markdown(result["plan"],requirement_items))
 
@@ -600,6 +604,9 @@ class Workspace:
         snapshot = self.database.snapshot(run_id)
         if snapshot["project_id"] != project_id:
             raise NotFound("运行不属于该项目")
+        info = self.database.board.info(run_id)
+        if info:
+            snapshot["outcome"] = {k:info[k] for k in ("policy","provider","max_calls","max_seconds","calls","seconds","stop_reason")}
         latest = {task["attempts"][-1]["id"]: task["attempts"][-1]
                   for task in snapshot["tasks"].values() if task["attempts"]}
         for row in self.database.db.execute(

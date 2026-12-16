@@ -1,0 +1,121 @@
+"""Amend the internal DAG in place, with immutable old plans and limited invalidation."""
+
+from copy import deepcopy
+
+from ..contracts import InvalidReference, InvalidState
+from ..schedule import _topological
+
+
+def impact(store, run, task):
+    data, rows = store._task_map(store.db, run)
+    tasks = {t["id"]: t for t in store.plan_tasks(data["project_id"], data["plan_id"], data["plan_version"])}
+    if task not in tasks:
+        raise InvalidReference("节点不存在")
+    affected = [task, *store._descendants(tasks, task)]
+    return {
+        "affected": affected,
+        "retained": [t for t in tasks if t not in affected],
+        "busy": [t for t in affected if rows[t]["state"] == "running"],
+    }
+
+
+def reopen(store, run, task, reason):
+    with store.tx() as db:
+        current, rows = store._task_map(db, run)
+        if current["state"] != "active" or not store.board.info(run):
+            raise InvalidState("不能更改历史运行")
+        scope = impact(store, run, task)
+        if scope["busy"]:
+            raise InvalidState("影响范围内的节点还在写入，请在停稳后操作。", **scope)
+        for target in scope["affected"]:
+            db.execute(
+                "UPDATE artifacts SET status='superseded' WHERE run_id=? AND task_id=? "
+                "AND status IN ('draft','approved')",
+                (run, target),
+            )
+            db.execute(
+                "UPDATE run_tasks SET state='waiting',blockers='[]' WHERE run_id=? AND task_id=?",
+                (run, target),
+            )
+        store._emit(db, run, "task.reopened", task, payload={**scope, "reason": reason})
+        store._recompute(db, run)
+        store._bump(db, run)
+        return scope
+
+
+def amend(store, run, task, *, reason, depends_on=None, repair=None):
+    """Insert a focused repair upstream of its consumer or change real dependencies."""
+    with store.tx() as db:
+        current, _ = store._task_map(db, run)
+        if not reason or not store.board.info(run) or current["state"] != "active":
+            raise InvalidState("需要活动运行和调整依据")
+        pid = current["project_id"]
+        plan = store.get_plan(pid, current["plan_id"], current["plan_version"])["plan"]
+        tasks = plan["tasks"]
+        graph = {t["id"]: t for t in tasks}
+        if task not in graph:
+            raise InvalidReference("未找到要调整的任务")
+        consumer = graph[task]
+        integration = next(t for t in tasks if t["phase"] == "integration")
+        if repair and consumer["phase"] == "verification":
+            # A repair needs to reach integration before the final acceptance.
+            consumer = integration
+        if depends_on is not None:
+            if (
+                consumer["phase"] != "development"
+                or not isinstance(depends_on, list)
+                or any(d not in graph or graph[d]["phase"] != "development" for d in depends_on)
+            ):
+                raise InvalidReference("请指定有效的开发任务依赖")
+            consumer["depends_on"] = list(dict.fromkeys(depends_on))
+        if repair:
+            if not isinstance(repair, str) or not repair.strip():
+                raise InvalidReference("请填写明确的临时修复目标。")
+            extra = deepcopy(consumer)
+            extra.update(
+                id=f"T{len(tasks) + 1}",
+                title=str(repair),
+                phase="development",
+                role="develop",
+                completion_condition=reason + "\n测试用例：复现原问题，修改后运行原失败场景。",
+            )
+            extra["outputs"][0]["id"] = f"OUT-{len(tasks) + 1:02d}"
+            tasks.insert(tasks.index(consumer), extra)
+            consumer["depends_on"] = [extra["id"]]
+        elif depends_on is None:
+            raise InvalidReference("请说明依赖变化或修复目标")
+        used = {d for t in tasks if t["phase"] == "development" for d in t["depends_on"]}
+        # Always include every development tip in the integration candidate.
+        integration["depends_on"] = list(
+            dict.fromkeys([t["id"] for t in tasks if t["phase"] == "development" and t["id"] not in used])
+        )
+        _topological(tasks)
+        scope = reopen(store, run, consumer["id"], reason)
+        old = plan["version"]
+        plan["version"] = store._next_plan_version(pid, plan["id"])
+        store._insert_plan(db, pid, plan)
+        db.execute(
+            "INSERT INTO outcome_plans SELECT project,plan,?,settings FROM outcome_plans "
+            "WHERE project=? AND plan=? AND version=?",
+            (plan["version"], pid, plan["id"], old),
+        )
+        if repair:
+            db.execute(
+                "INSERT INTO run_tasks(run_id,task_id,state) VALUES(?,?,'waiting')", (run, extra["id"])
+            )
+        db.execute("UPDATE runs SET plan_version=? WHERE id=?", (plan["version"], run))
+        store._emit(
+            db,
+            run,
+            "plan.adjusted",
+            task,
+            payload=dict(
+                reason=reason,
+                before=old,
+                version=plan["version"],
+                new_task=extra["id"] if repair else None,
+                **scope,
+            ),
+        )
+        store._recompute(db, run)
+        return {"version": plan["version"], "new_task": extra["id"] if repair else None, **scope}

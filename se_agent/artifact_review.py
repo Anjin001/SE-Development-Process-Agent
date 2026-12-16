@@ -22,7 +22,7 @@ def review_candidate(agent, task, artifacts, checks, *, guidance=None, validatio
     context["feedback_format"] = (
         "只复核当前 task 的产物和完成条件。构建说明按所写命令、路径与验收步骤复核；"
         "实际构建或启动证据由承担实跑验收的任务提交，除非当前任务明确要求。"
-        "批准时给出 approved=true 和 reason。退回时附 findings 数组。每项有 requirement_id、path、"
+        "无关的改进建议、非用户指定的技术偏好请随批准意见给出。批准时给出 approved=true 和 reason。退回时附 findings 数组。每项有 requirement_id、path、"
         "observed、expected。observed 逐字引用该文件可见的一小段内容，或引用同路径实测记录的 check_id。"
         "expected 说明该需求预期的可验证行为。摘录省略不构成缺陷证据。"
     )
@@ -55,5 +55,8 @@ def review_candidate(agent, task, artifacts, checks, *, guidance=None, validatio
                 notes.append(f"{ref} {path}，依据 {observed[:150]}，预期 {expected[:160]}")
             if notes and len(notes) == len(findings):
                 return "reject", ("\n".join(notes) + "\n" + reason)[:1550]
-        context["validation_error"] = "上一次结论缺字段或依据无法在所列文件/检查中定位。请仅修正复核结论。"
+        context = {**context, "previous_verdict":str(result)[:1600],
+                   "valid_check_refs":[list(pair) for pair in sorted(check_ids)],
+                   "eligible_files":list(paths)}
+        context["validation_error"] = "上一次结论缺字段或依据无法在所列文件/检查中定位。请仅修正复核结论。observed 只填一段连续源码或对应 valid_check_refs 的第二项，不要在 observed 内加行号、说明或省略号。"
     raise ReviewEvidenceError(f"{task['id']} 的评审意见未能引用对应源码或实跑记录。候选和实跑记录已保留。")

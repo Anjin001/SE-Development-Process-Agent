@@ -564,7 +564,7 @@ window.createWorkspaceLink = function (hooks) {
     const data=await get('/workspace/config');
     if (!data || !Array.isArray(data.projects) || !data.projects.every(item=>
           typeof item?.id==='string' && typeof item?.title==='string') ||
-        !['model','mock'].includes(data.discussion_mode) || !['api','codebuddy'].includes(data.execution_backend) ||
+        !['model','mock'].includes(data.discussion_mode) || !['api','codebuddy','codex'].includes(data.execution_backend) ||
         typeof data.real_available!=='boolean' || typeof data.key_set!=='boolean' ||
         !['base_url','discussion_model','low_cost_model','high_capability_model'].every(field=>typeof data[field]==='string')) {
       throw new Error('执行配置暂时无法确认。');
@@ -584,7 +584,7 @@ window.createWorkspaceLink = function (hooks) {
   function showModelMode() {
     const badge = q('#planner-model-mode');
     const backend = steward?.current()?.execution_backend || state.config?.execution_backend;
-    badge.textContent = backend === 'codebuddy' ? '主流程 · CodeBuddy CLI' : state.config?.discussion_mode === 'model' ? '真实使用 · 模型已配置' : '工作台 · 配置 API';
+    badge.textContent = backend === 'codex' ? '主流程 · Codex CLI' : backend === 'codebuddy' ? '主流程 · CodeBuddy CLI' : state.config?.discussion_mode === 'model' ? '真实使用 · 模型已配置' : '工作台 · 配置 API';
   }
   picker.onchange = () => changeProject(picker.value);
   function changeProject(id,retry=false) {
@@ -1016,7 +1016,7 @@ window.createWorkspaceLink = function (hooks) {
     const target={scope:'task',owner:run.id,node:task.id};
     const box=el('section',null,'cli-history');
     const head=el('div',null,'cli-history-header');
-    const title=el('strong','主理人 ↔ CodeBuddy');
+    const title=el('strong','主理人 ↔ CLI');
     const list=el('div',null,'cli-history-list');
     const hint=el('small','正在读取执行对话…');
     head.append(title);
@@ -1027,7 +1027,11 @@ window.createWorkspaceLink = function (hooks) {
     function append(entry){
       const raw=entry.body;
       let data;
-      try{data=JSON.parse(raw.split('\n\n人工补充要求：')[0]);}catch{}
+      const payload=raw.split('\n\n人工补充要求：')[0];
+      try{data=JSON.parse(payload);}catch{
+        const index=payload.indexOf('\n{');
+        if(index>=0)try{data=JSON.parse(payload.slice(index+1));}catch{}
+      }
       const stamp=new Date(entry.time.replace(' ','T')+'Z').toLocaleString('zh-CN',{hour12:false});
       const row=el('article',null,'cli-turn');
       let label,body,detail;
@@ -1037,7 +1041,7 @@ window.createWorkspaceLink = function (hooks) {
         pending=true;
         const retry=data?.repair_notes;
         label=review?'主理人 · 请求复核':retry?'主理人 · 返修要求':'主理人 · 下发任务';
-        body=retry || data?.task?.completion_condition ||
+        body=data?.steward_repair || retry || data?.task?.completion_condition ||
           raw.split('当前输入：')[0];
         detail='完整提示词';
         row.classList.add('cli-request');
@@ -1045,9 +1049,9 @@ window.createWorkspaceLink = function (hooks) {
         label='人工介入';body=data?.text || raw;
       }else{
         pending=false;
-        label=entry.kind==='error'?'CodeBuddy · 调用失败':review?'CodeBuddy · 复核'+
-          (data?.approved===true?'通过':data?.approved===false?'退回':'结果'):'CodeBuddy · 执行回复';
-        body=data?.reason || raw;
+        label=entry.kind==='error'?'CLI · 调用失败':review?'CLI · 复核'+
+          (data?.approved===true?'通过':data?.approved===false?'退回':'结果'):'CLI · 执行回复';
+        body=data?.summary || data?.reason || raw;
         if(body!==raw)detail='原始回复';
       }
       row.append(el('strong',label),el('small','第 '+rounds+' 轮 · '+stamp));
@@ -1087,7 +1091,7 @@ window.createWorkspaceLink = function (hooks) {
             history.rows.push(entry);append(entry);
           }
         }while(page.more);
-        title.textContent='主理人 ↔ CodeBuddy · '+rounds+' 轮';
+        title.textContent='主理人 ↔ CLI · '+rounds+' 轮';
         hint.textContent=!history.rows.length?'本节点尚无 CLI 对话记录。':pending?'这轮尚未记录最终回复，请查看工具日志。':'';
       }catch(e){hint.textContent='读取执行对话失败。'+e.message;}
       if(panel.isConnected && run.state==='active')setTimeout(load,3000);
@@ -1207,7 +1211,7 @@ window.createWorkspaceLink = function (hooks) {
       } else entry.append(el('p',body));
       return entry;
     }
-    const transcript=(job?.execution_backend || state.config?.execution_backend)==='codebuddy'
+    const transcript=['codex','codebuddy'].includes((job?.execution_backend || state.config?.execution_backend))
       ? cliHistory(run,task,chat,panel) : null;
     function renderTurns() {
       if (!panel.isConnected) return;
@@ -2327,6 +2331,10 @@ window.createWorkspaceLink = function (hooks) {
 
   function renderModelSettings(wrap, reread = null) {
     const settings = state.config;
+    if(settings?.execution_backend==='codex'){
+      wrap.append(action('Codex CLI · 打开执行器配置',()=>document.getElementById('cli-settings').click()));
+      return;
+    }
     if(settings && (steward?.current()?.execution_backend || settings.execution_backend)==='codebuddy'){
       const box=card('CodeBuddy CLI · 模型与思考深度');
       const model=el('select',null,inputClass), effort=el('select',null,inputClass);
@@ -2500,7 +2508,7 @@ window.createWorkspaceLink = function (hooks) {
   function showModelSettings() {
     if (modelSettingsWritePending) { toast('正在保存模型设置，请稍后再打开。'); return; }
     const backend=steward?.current()?.execution_backend || state.config?.execution_backend;
-    const {body, close} = dialog(backend==='codebuddy'?'本机执行器':'模型 API 配置');
+    const {body, close} = dialog(['codex','codebuddy'].includes(backend)?'本机执行器':'模型 API 配置');
     const content=el('div');
     let paintedRequest=null;
     async function reread(retry, inFlight=null) {
@@ -3371,7 +3379,7 @@ window.createWorkspaceLink = function (hooks) {
       }
     },
     taskCliNode(id) {
-      return (steward?.current()?.execution_backend || state.config?.execution_backend)==='codebuddy' && state.run?.id ?
+      return ['codex','codebuddy'].includes((steward?.current()?.execution_backend || state.config?.execution_backend)) && state.run?.id ?
         {scope:'task',owner:state.run.id,node:id,project_id:state.project?.id} : null;
     },
     taskStatusActions(id, {worktree = false} = {}) {

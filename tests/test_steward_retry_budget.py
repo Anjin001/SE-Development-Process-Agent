@@ -27,6 +27,17 @@ class StewardRetryBudgetTest(unittest.TestCase):
         self.issue = {"id": 1, "source": "T2", "attempt_id": "T2.3",
                       "decision": {"outcome": "keep", "diagnosis": "test", "reason": "修复测试替身"}}
 
+    def test_credit_exhaustion_does_not_retry_groups(self):
+        from se_agent.agent_client import AgentError
+        self.pipeline._update(self.key, stage="race", run_id=None, status="running")
+        with patch.object(self.pipeline, "_advance", side_effect=AgentError(
+                "A 组：Codex 执行失败（1）Your workspace is out of credits.")) as call:
+            self.pipeline._background(self.key)
+        call.assert_called_once()
+        row=self.pipeline._read(self.key)
+        self.assertEqual(row["failure"]["failure_code"],"PROVIDER_CREDITS_EXHAUSTED")
+        self.assertFalse(row.get("stage_retries"))
+
     def test_varying_evidence_stops_before_more_model_calls_and_keeps_final_issue(self):
         issues = []
 

@@ -439,7 +439,7 @@ def _plan_delivery_conflict(profile_requirement, specification, tasks, *, assets
 
 def _needs_file_browser(assets, agent, *, real):
     return (assets[:1] == ("index.html",) and real and os.name == "nt"
-            and getattr(agent, "execution_backend", "") == "codebuddy")
+            and getattr(agent, "execution_backend", "") in ("codebuddy", "codex"))
 
 
 class StewardPipeline:
@@ -830,6 +830,14 @@ class StewardPipeline:
             if record["status"] != "running":
                 return
             message = getattr(err, "message", str(err))
+            if isinstance(err, AgentError) and "your workspace is out of credits" in message.lower():
+                self._pause_run(record)
+                notice = "执行器工作区额度已用完。请工作区管理员补充额度后，从当前检查点继续。已保留本轮进度。"
+                self._update(key, status="failed", error=notice, timeout=0,
+                             failure={"failure_code":"PROVIDER_CREDITS_EXHAUSTED"})
+                self._event(key, "额度用完，已停止重复请求", message[:700])
+                self._message(key, "steward", notice)
+                return
             if isinstance(err, AgentError) and not isinstance(err, AgentConfigurationError) and record["stage"] not in ("start", "delivery"):
                 with self.db.tx():
                     current = self._read(key)
@@ -2977,7 +2985,9 @@ class StewardPipeline:
             if dynamic:
                 # These are evidence requirements, not user-set role counts, paths or runtime flags.
                 context.update(minimum_modules=1, suggested=[])
-                context["guidance"] += " " + DECOMPOSITION_GUIDANCE
+                context["guidance"] += " " + DECOMPOSITION_GUIDANCE + (
+                    "只列业务源码与本模块自测。工作台另行负责 README.md、集成、复验和产物归档。"
+                    "不要将 README.md、生成的样本二进制或交付包列作业务源码或开发前置。")
             if static_only:
                 context["guidance"] += (
                     "这是明确的纯离线静态网页；登录等如被明确要求，也只按已确认本地规则实现。"
@@ -2986,6 +2996,12 @@ class StewardPipeline:
                     "单文件入口归同一个开发任务，工作包不分别声明该入口的写权限。"
                 )
                 context["suggested"] = []
+            if profile == "web" and not static_only and interface != "web" and dynamic:
+                context["guidance"] += (
+                    "本机动态网页需要真实浏览器验收。请为前端和后端分别安排可独立开发和自测的业务模块，"
+                    "用共享的最小接口样例解除不必要的依赖。由业务模块交付实际入口，"
+                    "工作台根据合并提交中的 Python 服务模块启动，服务读取 PORT 环境变量并在回环地址提供首页。"
+                    "工作台另行安排 docs/integration-evidence.md、tests/test_integration.py 和 tests/browser.json。")
             if interface == "web":
                 context["guidance"] += ("本轮在原产品上新增网页，保留原入口。请拆分独立的前端和后端工作包，各自单测。"
                     "使用 file_paths 指明模块产物与自测文件，明确双方交互样例，允许独立分支用样例开发。"
@@ -3002,7 +3018,7 @@ class StewardPipeline:
                     split_hint = partition_hint(review["specification"],policy)
                     if split_hint:
                         context["cli_work_partition"] = split_hint
-                context["guidance"] += ("只规划独立开发模块及各自的单测。工作台随后自动追加命令行入口 app/cli.py、"
+                context["guidance"] += ("只规划独立开发模块及各自的单测。业务模块路径以 app/ 开头，单测路径为 tests/test_*.py，不在仓库根目录。工作台随后自动追加命令行入口 app/cli.py、"
                     "合并复验 tests/test_cli.py 和 README.md，请勿在模块中重复安排这些文件。"
                     "按已有代码识别能独立开发、分别自测的改动，用样例输入解除不必要的串行依赖。"
                     "复用已有模块时在 file_paths 给出原源码和对应单测，分别保留原有功能。"
@@ -3027,6 +3043,16 @@ class StewardPipeline:
             try:
                 if dynamic:
                     def check_proposal(value):
+                        if isinstance(value,dict) and isinstance(value.get("modules"),list):
+                            for module in value["modules"]:
+                                if not isinstance(module,dict):
+                                    continue
+                                for field in ("file_paths","extra_output_paths"):
+                                    paths = module.get(field)
+                                    if isinstance(paths,list) and "README.md" in paths and (
+                                            field=="extra_output_paths" or len(paths)>1):
+                                        module[field] = [p for p in paths if p!="README.md"]
+                                        self._event(key, "使用说明由交付节点统一汇总，已消除重复文件分工")
                         checked = validate_dynamic(value, lambda modules:
                             validate_modules(modules, requirements, 1, cli=profile == "cli"),
                             review["specification"])
@@ -3111,6 +3137,14 @@ class StewardPipeline:
         if interface == "web" and not checkpoint and not returned:
             from .browser_probe import browser_tasks
             tasks = browser_tasks(tasks,previous_issue)
+        elif profile == "web" and dynamic_proof and not static_only and not checkpoint and not returned:
+            from .browser_probe import SCENARIO, DYNAMIC_GUIDE
+            from .team_plan import _repair_outputs
+            for verifier_task in tasks:
+                if verifier_task["phase"] == "verification":
+                    if SCENARIO not in verifier_task["write_paths"]:
+                        _repair_outputs(verifier_task,[SCENARIO],{t["id"]:t for t in tasks})
+                    verifier_task["completion_condition"] += DYNAMIC_GUIDE
         if dynamic_proof:
             preserve_proof(dynamic_proof,tasks)
         if scoped and not checkpoint and not returned:
@@ -3153,6 +3187,8 @@ class StewardPipeline:
                                 repository=self._repo_brief(pid, target))
             if dynamic_proof:
                 review_input["task"]["completion_condition"] += (
+                    " 可以通过 add_output_paths 给原负责人增加尚无人负责的依赖清单等文本文件，系统同步登记路径与产物。"
+                    " 不把后续集成验收提前到独立开发分支。非明确要求打包项目不要安排 EXE 验收。"
                     " 核查模型按确认业务分工是否有各自产物和可见结果；"
                     "只检查实际需要等待的已声明产物，不加无依据边、不为了节点数拆同一个产品文件。")
             if profile == "cli":
@@ -3187,6 +3223,24 @@ class StewardPipeline:
                     files=baseline.get("source_paths", []), baseline_status=baseline["test_status"],
                     instruction="检查本次任务是否覆盖受影响的既有行为。基线文件清单不能证明测试已通过。")
             review_input["project_guidance"] = self._project_guidance(key, pid, "review", requirements_text, "review")
+            review_input["scheduling_rules"] = {
+                "fixed_dependencies": {t["id"]: t["depends_on"] for t in tasks if t["phase"] != "development"},
+                "instruction": (
+                    "以上依赖是调度器保留的阶段验收顺序，依赖已传递，不要求改成直接依赖。"
+                    "早期任务只负责自己的可验证行为，禁止要求早期任务等待后续说明或端到端验收。"
+                    "若出现隐式循环，请调整相应 completion_condition，把联调、样例实跑留给下游，"
+                    "文档根据已验证步骤汇总。修订时非开发任务省略 depends_on。"
+                    "只评审用户可观察结果是否有落实和验证路径，具体命令、参数、实现选型可由开发时决定。"
+                    "不把建议性改进、环境假设或未要求的错误场景当成否决条件。"
+                )}
+
+            from .cli_sample import wants_sample
+            if profile == "cli" and wants_sample(requirements_text):
+                review_input["sample_delivery"] = (
+                    "若需求确认无参数出卷，工作台将从验收通过的合并提交在独立副本运行 python -m app.cli，"
+                    "校验新生成 PDF 可解析且有页面，并作为独立文件附到版本归档。禁止把归档记录或归档后的检查放在发布前的节点。只需程序默认在当前目录或其子目录生成一份 PDF。"
+                    "开发任务自测公开接口，验收任务实跑正式命令核对内容、排版和可打印性，文档记录已验证的用法。"
+                    "实跑记录由工作台传递。通过自动渲染与文字位置检查核对可读性，无须另写验收报告、打包器、提交二进制文件、人工目视或到场打印。")
             if cfg.get("goal_only"):
                 review_input["task"]["completion_condition"] += (
                     " 本轮以用户原文为准。模型提出的文件名、技术框架和发布脚本不是用户约束。"
@@ -3203,6 +3257,13 @@ class StewardPipeline:
             feedback = invocation or ((checkpoint or {}).get("feedback") or "")
             repair_error = ""
             require_change = bool(checkpoint and checkpoint.get("require_change"))
+            native_flow = getattr(agent,"execution_backend",None) in ("codebuddy","codex")
+            if native_flow:
+                review_input["review_policy"] = (
+                    "只在用户明确要求未覆盖、真实依赖循环、验收不可执行时否决。"
+                    "文件名、实现细节、测试框架、报告格式均为建议。开发与合并分支可以增改其他源码。"
+                    "缺少说明或优化建议请在 reason 中备注并批准，交主理人跟进。"
+                    "否决时附 blocking=true，建议附 blocking=false。")
             for round_ in range(4):
                 if self._current_status(key) != "running":
                     return
@@ -3218,6 +3279,16 @@ class StewardPipeline:
                                                                   previous_repair_error=repair_error,
                                                                   project_guidance=guidance))
                     try:
+                        # A model may echo an alternative ordering alongside valid scope edits.
+                        # Keep scheduler-owned dependencies and independently review the result.
+                        fixed = review_input["scheduling_rules"]["fixed_dependencies"]
+                        if isinstance(correction, dict) and isinstance(correction.get("changes"), list):
+                            for change in correction["changes"]:
+                                if (isinstance(change, dict) and isinstance(change.get("id"), str)
+                                        and change["id"] in fixed and "depends_on" in change
+                                        and change["depends_on"] != fixed[change["id"]]):
+                                    self._event(key, f"保留 {change['id']} 的阶段验收顺序，单独复核其他修改")
+                                    change.pop("depends_on")
                         repaired = repair_tasks(tasks, correction)
                         if scoped:
                             repaired = boundary_tasks(repaired)
@@ -3244,7 +3315,9 @@ class StewardPipeline:
                             if paired_error:
                                 raise ValueError(paired_error)
                         if dynamic_proof:
-                            preserve_proof(dynamic_proof,repaired)
+                            from .decomposition_evidence import restore_handoff_text, extend_review_outputs
+                            restore_handoff_text(dynamic_proof, repaired)
+                            revised_proof = extend_review_outputs(dynamic_proof,repaired)
                         if typed_split:
                             owners = {t["id"]:(set(t["write_paths"]),tuple(t["depends_on"]))
                                       for t in tasks if t["phase"]=="development"}
@@ -3266,6 +3339,8 @@ class StewardPipeline:
                         repair_error = str(exc)[:500]
                         continue
                     require_qa_cli_plan(repaired, planning_review, profile=profile)
+                    if dynamic_proof:
+                        dynamic_proof = revised_proof
                     tasks = repaired
                     repair_error = ""
                     require_change = False
@@ -3284,6 +3359,10 @@ class StewardPipeline:
                     reason = "模型连续未提供有效的复核结论"
                     continue
                 reason = str(verdict.get("reason") or "没有说明理由")
+                if (native_flow and verdict["approved"] is False and verdict.get("blocking") is False
+                        and not verdict.get("return_to") and not require_change and not invocation):
+                    self._event(key,"主理人保留非阻塞建议，继续派发",reason)
+                    break
                 if verdict["approved"]:
                     self._event(key, "计划复核通过", reason)
                     break
@@ -3400,6 +3479,8 @@ class StewardPipeline:
                 if run["mode"] == "manual":
                     continue
                 detail = self._failure_reason(rid,id_,task,limit=3000) or "没有记录详细失败原因"
+                if "your workspace is out of credits" in detail.lower():
+                    raise AgentError(f"{id_}：{detail}")
                 details = self._attempt_error_details(task)
                 attempt = (task["attempts"] or [{}])[-1]
                 if details.get("workbench_fault"):
@@ -3415,6 +3496,15 @@ class StewardPipeline:
                 if details.get("merge_conflict"):
                     stalled_repairs.append({"task_id":id_, "attempt_id":attempt.get("id"), "diagnostic":detail})
                     continue
+                # A report-only integrator cannot reconcile incompatible product code.
+                # Ask arbitration before spending the retry budget rewriting its report.
+                integration = next((t for t in plan["tasks"] if t["id"]==id_ and t["phase"]=="integration"),None)
+                if (agent and getattr(agent,"execution_backend",None) not in ("codebuddy","codex") and plan.get("base_commit") and integration and integration["write_paths"]
+                        and all(p.lower().endswith(".md") for p in integration["write_paths"])
+                        and any(a.get("status")=="rejected" and a.get("attempt_id")==attempt.get("id")
+                                for a in task.get("artifacts",[]))):
+                    stalled_repairs.append({"task_id":id_, "attempt_id":attempt.get("id"), "diagnostic":detail})
+                    continue
                 recent = task["attempts"][-3:]
                 verification_stalled = (id_ in verification_ids and len(recent) == 3 and all(
                     a.get("state") == "failed" and "OUTPUT_INVALID" in str(a.get("error", ""))
@@ -3424,8 +3514,13 @@ class StewardPipeline:
                 repeated_tests = (bool(cases) and previous_attempt.get("state") == "failed"
                                   and cases == failed_test_cases(self._failure_reason(rid,id_,
                                       {"attempts":[previous_attempt]},limit=3000)))
+                unchanged = False
+                if (previous_attempt.get("state") == "failed" and previous_attempt.get("error")
+                        and attempt.get("error") and not details.get("transport_interrupted")):
+                    previous_reason = self._failure_reason(rid,id_,{"attempts":[previous_attempt]},limit=3000)
+                    unchanged = bool(previous_reason and failure_key(previous_reason)==failure_key(detail))
                 if (plan.get("base_commit") and not details.get("upstream_repair_path") and not details.get("environment_blocked") and not details.get("transport_interrupted")
-                        and (repeated_tests or verification_stalled or self.db.repeated_repair(rid, id_).get("consecutive_failures", 0) >= 3)):
+                        and (unchanged or repeated_tests or verification_stalled or self.db.repeated_repair(rid, id_).get("consecutive_failures", 0) >= 3)):
                     stalled_repairs.append({"task_id": id_, "attempt_id": attempt.get("id"), "diagnostic": detail})
                     continue
                 upstream_path = details.get("upstream_repair_path")
@@ -3809,15 +3904,12 @@ class StewardPipeline:
                     summaries.append(dict(kind=item["kind"], paths=outputs, content=content))
                 review_text = "\n".join([definition["title"], definition["completion_condition"], *definition["write_paths"]])
                 guidance = self._project_guidance(key, pid, "review", review_text, "review")
-                boundary = None
-                if definition["phase"] == "development" and static_site({"markdown":row["markdown"]}) and own_paths & {"index.html", "web/index.html"}:
-                    owners = [t["id"] for t in definitions if t["phase"] == "verification"
-                              and id_ in t["depends_on"] and "tests/site.test.mjs" in t["write_paths"]]
-                    if owners:
-                        boundary = dict(current_task=id_, verification_tasks=owners,
-                            note="当前节点只审核页面源码及它自己绑定的验证项。下游负责实际交互测试。"
-                                 "不能因当前节点没有自行打开浏览器或没有下游验收记录而拒绝源码。"
-                                 "独立验收尚未通过前不得声称产物已验收或已经交付。")
+                boundary = dict(current_task=id_, phase=definition["phase"],
+                    verification_tasks=[t["id"] for t in definitions if t["phase"]=="verification"],
+                    note="仅按当前阶段的真实可见结果复核。开发分支自测自身功能，合并节点修复跨模块问题，"
+                         "合并之后再跑整体验收和浏览器检查。正式交付、归档、附件标识在所有节点通过后由工作台生成。"
+                         "不得要求上游出示未来步骤的记录，也不得声明其已完成。实跑通过的测试及源码共同证明对应断言。"
+                         "用户没有明确要求时，使用等效自动验证，不要求人工操作或指定内部实现。")
                 try:
                     review_agent = with_project_tools(agent, verifier.repo if verifier else None,
                                                      next(iter(inspected)) if len(inspected) == 1 else None)

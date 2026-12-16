@@ -190,6 +190,38 @@ def acceptance_routes(tasks, owners):
     return routes
 
 
+def extend_review_outputs(proof, tasks):
+    """After repair_tasks validates additions, retain the original ownership as a floor."""
+    revised = deepcopy(proof)
+    by_id = {t["id"]: t for t in tasks}
+    for owner in revised["owners"]:
+        task = by_id.get(owner["id"])
+        if not task:
+            continue
+        paths, outputs = task["write_paths"], task["outputs"]
+        if paths[:len(owner["paths"])] != owner["paths"] or outputs[:len(owner["outputs"])] != owner["outputs"]:
+            continue
+        additions = outputs[len(owner["outputs"]):]
+        if additions and all(o["kind"] == "git_commit" for o in additions) and (
+                [o["path"] for o in additions] == paths[len(owner["paths"]):]):
+            owner.update(paths=list(paths), outputs=deepcopy(outputs))
+    preserve_proof(revised, tasks)
+    return revised
+
+
+def restore_handoff_text(proof, tasks):
+    """Render unchanged typed edges again after an agent rewrites acceptance prose."""
+    by_id = {t["id"]: t for t in tasks}
+    for owner in proof["owners"]:
+        task = by_id.get(owner["id"])
+        if not task or task["depends_on"] != owner["depends"]:
+            continue
+        for edge in owner["handoff"]:
+            label = f"{edge['producer']} 提供 {edge['path']} :: {edge['purpose']}"
+            if label not in task["completion_condition"]:
+                task["completion_condition"] += "。直接前置产物：" + label
+
+
 def preserve_proof(proof, tasks):
     by_id={t["id"]:t for t in tasks if t["phase"]=="development"}
     if set(by_id)!={r["id"] for r in proof["owners"]}:

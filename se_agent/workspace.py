@@ -707,7 +707,20 @@ class Workspace:
             related = [entry["decision"] for entry in current["issues"]
                        if entry["source"] == issue["source"] and entry.get("decision")
                        and failure_key(entry["evidence"]) == failure_key(issue["evidence"])]
-            result = arbiter("boundary_arbiter", {**context,"prior_decisions_for_this_failure":related[-3:]})
+            payload = {**context,"prior_decisions_for_this_failure":related[-3:]}
+            if body.get("diagnose_before_retry") is True:
+                payload["repair_choices"] = {
+                    t["id"]: [o["path"] for o in t["outputs"] if o["kind"] == "git_commit"]
+                    for t in self.database.plan_tasks(project_id,run["plan_ref"]["id"],run["plan_ref"]["version"])}
+            result = arbiter("boundary_arbiter", payload)
+            if "repair_choices" in payload and isinstance(result,dict) and result.get("outcome") == "keep":
+                target = result.get("repair_task_id") or issue["source"]
+                paths = result.get("repair_paths")
+                if (result.get("diagnosis") not in ("test","implementation")
+                        or not isinstance(paths,list) or not paths or not isinstance(target,str)
+                        or any(path not in payload["repair_choices"].get(target,[]) for path in paths)):
+                    result = arbiter("boundary_arbiter", {**payload, "previous_reply":result,
+                        "feedback":"上次未定位到有效文件。核对异常末行和源码，keep 需 test 或 implementation 和负责节点 repair_choices 中的具体文件。证据不足不得猜测。"})
             if not isinstance(result,dict):
                 raise InvalidState("仲裁模型没有给出有效结论，问题仍在待处理列表。")
             if body.get("diagnose_before_retry") is True:

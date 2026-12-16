@@ -27,6 +27,11 @@ HTTPServer(('127.0.0.1',int(os.environ['PORT'])), Handler).serve_forever()
             steps=[dict(action="click",selector="button"),dict(action="contains",selector="button",value="done")]
             scenario.write_text(json.dumps(steps))
             self.assertIn("done",probe(root,base/"out",print))
+            scenario.write_text(json.dumps({"module":"app.main","steps":steps}))
+            self.assertIn("done",probe(root,base/"dynamic",print))
+            scenario.write_text(json.dumps({"module":"../app.main","steps":steps}))
+            with self.assertRaises(ValueError):
+                probe(root,base/"escape",print)
             steps[1]["value"]="wrong"
             scenario.write_text(json.dumps(steps))
             with self.assertRaisesRegex(RuntimeError,"第 2 步"):

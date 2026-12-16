@@ -87,6 +87,19 @@ class Handler(WorkbenchHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if path == "/workspace/cli-config":
+            try:
+                self.require_local_json()
+                port = self.server.server_port
+                if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+                    raise PermissionError("仅限本地工作台")
+                body = self.body()
+                if not isinstance(body, dict):
+                    raise ValueError("需要配置对象")
+                self.respond(200, self.server.registry.handle(body, self.server.codebuddy))
+            except (ValueError, OSError, AgentError, TypeError, PermissionError) as exc:
+                self.respond(400, {"message":str(exc)})
+            return
         if path == "/workspace/node-cli":
             self.node_cli_route()
             return
@@ -111,7 +124,7 @@ class Handler(WorkbenchHandler):
         if self.command == "GET" and path == "/studio":
             self.respond(200, (PROTOTYPES / "studio.html").read_bytes(), "text/html; charset=utf-8")
             return
-        assets = {"/cli-workbench.js": "text/javascript", "/cli-workbench.css": "text/css",
+        assets = {"/cli-config.js":"text/javascript", "/cli-workbench.js": "text/javascript", "/cli-workbench.css": "text/css",
                   "/studio.js": "text/javascript", "/studio.css": "text/css",
                   "/workflow-cli-node.js": "text/javascript",
                   "/workspace-link.js": "text/javascript", "/steward-link.js": "text/javascript",
@@ -624,7 +637,7 @@ class Handler(WorkbenchHandler):
         return dict(mode="real" if real_available else "mock", real_available=real_available,
                     router=worker.router.describe(), discussion_mode="model" if agent else "mock",
                     saved_settings_unavailable=self.server.saved_settings_unavailable,
-                    execution_backend="codebuddy" if self.server.codebuddy else "api",
+                    execution_backend=self.server.codebuddy.execution_backend if self.server.codebuddy else "api",
                     cli_selection=self.server.codebuddy.selection if self.server.codebuddy else None,
                     base_url=agent.base_url if agent else os.environ.get("SE_AGENT_SETUP_BASE_URL", ""),
                     discussion_model=agent.model if agent else os.environ.get("SE_AGENT_SETUP_DISCUSSION_MODEL", ""),
@@ -736,14 +749,21 @@ def check_codebuddy_startup(db):
         raise AgentError("CodeBuddy 主流程需要 LangGraph 和 AutoGen。请安装 requirements-workbench.txt，或不加 --codebuddy 启动普通工作台。")
 
 
-def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebuddy=False,
+def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebuddy=False, codex=False,
                 clarification_model_review=False, text_draft_model=False,
                 clarification_review_timeout=12):
     if type(clarification_review_timeout) is not int or not 12 <= clarification_review_timeout <= 60:
         raise ValueError("澄清核对等待时间须为 12–60 秒（整数）。")
     if clarification_review_timeout != 12 and not clarification_model_review:
         raise ValueError("先启用澄清模型核对，才能调整该核对的等待时间。")
-    if codebuddy:
+    from .cli_registry import Registry, discover
+    registry = Registry(db)
+    if not codebuddy and not codex and worker is None:
+        codex = registry.state.get("default") == "codex"
+        codebuddy = registry.state.get("default") == "codebuddy"
+    if codebuddy and codex:
+        raise ValueError("请选择一个 CLI")
+    if codebuddy or codex:
         check_codebuddy_startup(db)
     # Reserve the listener before opening or initializing a database. Keep this
     # same listener for the server so a second bind cannot race the first.
@@ -758,10 +778,18 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebudd
         from .linux_bwrap_contract import active as qa_backend_active
         server.qa_plan_review_db = (Path(db).resolve() if db != ":memory:" and
             os.environ.get("SE_AGENT_QA_PLAN_REVIEW_STATUS") == "1" and qa_backend_active() else None)
+        server.registry = registry
         server.codebuddy = None
-        if codebuddy:
+        if codebuddy or codex:
+            from .codex_runtime import Codex
             db_path = Path(db).resolve()
-            server.codebuddy = CodeBuddy(db_path.with_name(db_path.stem + "-node-cli.sqlite3"))
+            key = "codex" if codex else "codebuddy"
+            manual = registry.state.get(key)
+            binary = discover(key, manual)
+            if manual and not binary:
+                raise AgentError("已保存的 CLI 路径不可用，请检查 " + str(registry.path))
+            database_file = db_path.with_name(db_path.stem + ("-codex-cli.sqlite3" if codex else "-node-cli.sqlite3"))
+            server.codebuddy = (Codex if codex else CodeBuddy)(database_file, **({"executable":binary} if binary else {}))
         server.agent = server.codebuddy or configured_agent()
         if server.codebuddy and worker is None:
             worker = Worker(native_cli=server.codebuddy)
@@ -868,6 +896,7 @@ def main():
     parser.add_argument("--port", type=int, default=8008)
     parser.add_argument("--open-browser", action="store_true", help="服务启动成功后打开本机工作台")
     parser.add_argument("--db", default="data/workbench.sqlite3", help="工作台数据库；运行多个实例时为每个实例指定独立文件")
+    parser.add_argument("--codex", action="store_true", help="使用本机 Codex CLI 执行主流程")
     parser.add_argument("--codebuddy", action="store_true", help="使用本机 CodeBuddy 执行主流程")
     parser.add_argument("--clarification-model-review", action="store_true",
                         help="主动允许向已配置项目 API 发送当前澄清问题和原答，仅核对拟答，不会自动保存")
@@ -886,7 +915,9 @@ def main():
         load_env()
     except UnicodeDecodeError:
         parser.exit(1, "无法读取 .env 配置：文件不是 UTF-8。请保留原文件，用 UTF-8 保存一份副本后再启动。\n")
-    if args.codebuddy:
+    if args.codebuddy and args.codex:
+        parser.error("只能选择一个 CLI")
+    if args.codebuddy or args.codex:
         try:
             check_codebuddy_startup(args.db)
         except (AgentError, ValueError) as error:
@@ -900,7 +931,7 @@ def main():
 
 def run_source_cli(args, parser):
     try:
-        server = make_server(args.port, args.db, codebuddy=args.codebuddy,
+        server = make_server(args.port, args.db, codebuddy=args.codebuddy, codex=args.codex,
                              clarification_model_review=args.clarification_model_review, text_draft_model=args.text_draft_model,
                              clarification_review_timeout=args.clarification_review_timeout)
     except DispatchStartupError as error:

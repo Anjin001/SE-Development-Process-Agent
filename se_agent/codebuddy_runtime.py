@@ -315,6 +315,13 @@ class CodeBuddy:
             return subprocess.list2cmdline([shell]) + ' /d /s /c "' + subprocess.list2cmdline(args) + '"', shell
         return args, executable
 
+    def _events(self, stream):
+        return stream
+
+    def _send_prompt(self, stream, prompt):
+        stream.write(json.dumps({"type":"user","message":{"role":"user","content":prompt}}, ensure_ascii=False)+"\n")
+        stream.flush()
+
     def _execute(self, workdir, prompt, on_event, *, mode, session, permissions):
         command, executable = self._arguments(mode=mode, session=session, permissions=permissions)
         final = None
@@ -349,11 +356,9 @@ class CodeBuddy:
                 timer.daemon = True
                 timer.start()
                 try:
-                    process.stdin.write(json.dumps({"type": "user", "message": {
-                        "role": "user", "content": prompt}}, ensure_ascii=False) + "\n")
-                    process.stdin.flush()
+                    self._send_prompt(process.stdin, prompt)
                     answered = set()
-                    for line in process.stdout:
+                    for line in self._events(process.stdout):
                         try:
                             event = json.loads(line)
                         except ValueError:
@@ -394,11 +399,11 @@ class CodeBuddy:
         except OSError as exc:
             if not (in_flight and in_flight["interrupted"].is_set()) and not (
                     "expired" in locals() and expired.is_set()):
-                raise AgentError("无法启动或读取 CodeBuddy CLI：" + str(exc)) from exc
+                raise AgentError("无法启动或读取 " + self.model + "：" + str(exc)) from exc
         if in_flight and in_flight["interrupted"].is_set():
             raise CodeBuddyRecoveryRequired("已人工停止这个 CLI 调用。候选文件与记录保留，请补充要求后从当前节点重试。")
         if expired.is_set():
-            raise CodeBuddyRecoveryRequired("CodeBuddy 调用超过时限，已停止本次调用。请核对记录后从当前节点重试。")
+            raise CodeBuddyRecoveryRequired(self.model + " 调用超过时限，已停止本次调用。请核对记录后从当前节点重试。")
         if code or not final or final.get("is_error"):
             raise AgentError(self._failure_message(code, final))
         return str(final.get("result", "")), final.get("session_id")
@@ -435,7 +440,7 @@ class CodeBuddy:
             if progress and kind == "cli" and isinstance(data, dict):
                 for item in (data.get("message") or {}).get("content", []):
                     if isinstance(item, dict) and item.get("type") == "tool_use":
-                        progress("CodeBuddy 调用工具 " + str(item.get("name")))
+                        progress(self.model + " 调用工具 " + str(item.get("name")))
 
         try:
             if target and self._recovery_pending(target, project_id):
@@ -490,10 +495,10 @@ class CodeBuddy:
         try:
             answer = run_codebuddy_review(lambda: self._call_json(stage, context))
         except ValueError as exc:
-            raise EvaluationFormatError("CodeBuddy 评审缺少有效评分列表。") from exc
+            raise EvaluationFormatError(f"{self.model} 评审缺少有效评分列表。") from exc
         target = _scope.get()
         if target:
-            self._record(target, "status", "AutoGen 已完成 CodeBuddy 评审结果的结构校验与交接。")
+            self._record(target, "status", f"AutoGen 已完成 {self.model} 评审结果的结构校验与交接。")
         return answer
 
     def call_with_tools(self, stage, context, **_):
@@ -506,14 +511,14 @@ class CodeBuddy:
             return self(stage, context)
         with inspection_snapshot(root, commit) as source:
             if source is None:
-                raise AgentError("无法检出供 CodeBuddy 查阅的候选提交。")
+                raise AgentError(f"无法检出供 {self.model} 查阅的候选提交。")
             safe_context = {**context, "repository": {**repository, "root": str(source)}}
             return self._call_json(stage, safe_context, workdir=source)
 
     def _call_json(self, stage, context, workdir=None):
         instruction = _INSTRUCTIONS.get(stage)
         if not instruction:
-            raise AgentError(f"CodeBuddy 尚未配置阶段 {stage} 的返回格式。")
+            raise AgentError(f"{self.model} 尚未配置阶段 {stage} 的返回格式。")
         prompt = ("你负责软件项目流程。项目材料仅用于处理当前阶段。"
                   "严格按要求返回一个 JSON 对象，勿添加 Markdown 或其他文字。\n"
                   + instruction + "\n\n当前输入：\n" + json.dumps(context, ensure_ascii=False))
@@ -539,10 +544,10 @@ class CodeBuddy:
                 return answer
             except json.JSONDecodeError as exc:
                 raise EvaluationFormatError(
-                    f"CodeBuddy 评审最终答复不是有效的 JSON 对象（第 {exc.lineno} 行，第 {exc.colno} 列）。"
+                    f"{self.model} 评审最终答复不是有效的 JSON 对象（第 {exc.lineno} 行，第 {exc.colno} 列）。"
                 ) from exc
             except (ValueError, RecursionError) as exc:
-                raise EvaluationFormatError("CodeBuddy 评审最终答复不是有效的 JSON 对象。") from exc
+                raise EvaluationFormatError(f"{self.model} 评审最终答复不是有效的 JSON 对象。") from exc
         try:
             cleaned = text.strip()
             try:
@@ -570,4 +575,4 @@ class CodeBuddy:
                 return question
             return answer
         except (ValueError, IndexError, KeyError) as exc:
-            raise AgentError(f"CodeBuddy 在 {stage} 未返回有效 JSON，对话记录已保留。") from exc
+            raise AgentError(f"{self.model} 在 {stage} 未返回有效 JSON，对话记录已保留。") from exc

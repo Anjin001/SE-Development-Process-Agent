@@ -131,7 +131,7 @@ def _service_requested(text, *, offline_html):
 def project_profile(requirement):
     text = interface_text(_text(requirement))
     # Prefer the interface requested by the user over its packaging format.
-    if re.search(r"命令行|终端工具|command[- ]line|\bcli\b", text):
+    if re.search(r"命令行|终端工具|无参数(?:的)?(?:本地)?命令|command[- ]line|\bcli\b", text):
         return "cli"
     if re.search(r"桌面|图形界面|\btkinter\b|\bdesktop app\b", text):
         return "desktop"

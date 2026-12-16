@@ -36,6 +36,14 @@ GUIDE = """工作台在合并后的临时快照启动 python -m app.main，自�
 浏览器由工作台执行，无需自己安装、启动或模拟。"""
 
 
+DYNAMIC_GUIDE = """独立验收时，工作台在临时副本启动服务，用 Edge 实跑 tests/browser.json。
+格式为 {"module":"实际可导入的 Python 服务模块名（无 .py）","steps":[{"action":"visible","selector":"CSS"}]}。
+服务按 python -m 模块启动，读取 PORT 环境变量并在本机回环地址提供首页。步骤共 2 至 80 个，
+可用 click、fill、check、uncheck、select（按 option value）、visible、hidden、contains、reload。
+除 reload 外都要 selector，fill/select/contains 还需 value 字符串，日期可填 {{tomorrow}}。
+必须进行真实交互并核对结果，服务重启持久性另用正式入口的集成测试核对。不要生成运行记录冒充实测。"""
+
+
 def admit_file_browser(tasks):
     """Attach an independent file:// check to the existing static verifier."""
     from .team_plan import _repair_outputs
@@ -80,6 +88,15 @@ def port_number():
 def probe(root, output, progress):
     from playwright.sync_api import sync_playwright
     steps = json.loads((root / SCENARIO).read_text(encoding="utf-8-sig"))
+    module, readiness = "app.main", "/health"
+    if isinstance(steps,dict):
+        module, readiness = steps.get("module"), "/"
+        if not isinstance(module,str) or not all(s.isidentifier() for s in module.split(".")):
+            raise ValueError("请声明可导入的 Python 服务模块")
+        entry = root.joinpath(*module.split(".")).with_suffix(".py")
+        if not entry.is_file() or entry.resolve()!=entry.absolute():
+            raise ValueError("服务模块不在本次提交中")
+        steps = steps.get("steps")
     if not isinstance(steps,list) or not 2 <= len(steps) <= 80:
         raise ValueError("请按提示提供浏览器操作数组")
     output.mkdir(parents=True,exist_ok=True)
@@ -88,7 +105,7 @@ def probe(root, output, progress):
     with tempfile.TemporaryDirectory(prefix="se-browser-") as folder, tempfile.TemporaryFile() as log:
         snapshot = Path(folder)/"app-snapshot"
         shutil.copytree(root,snapshot,ignore=shutil.ignore_patterns(".git",".se_agent_worktrees","node_modules","__pycache__",".venv"))
-        server = subprocess.Popen([sys.executable,"-B","-m","app.main"],cwd=snapshot,
+        server = subprocess.Popen([sys.executable,"-B","-m",module],cwd=snapshot,
             env={**build_process_env(),"HOST":"127.0.0.1","PORT":str(port)},stdout=log,stderr=log)
         try:
             for _ in range(80):
@@ -97,7 +114,7 @@ def probe(root, output, progress):
                     raise RuntimeError("服务退出 "+log.read().decode(errors="replace")[-800:])
                 client = HTTPConnection("127.0.0.1",port,timeout=1)
                 try:
-                    client.request("GET","/health")
+                    client.request("GET",readiness)
                     if client.getresponse().status // 100 == 2:
                         break
                 except OSError:
@@ -222,7 +239,7 @@ def _interact(start_context, url, steps, output, progress, *, blocked=None):
     i, step = 0, {}
     errors, trace = [], []
     names={"click":"点击","fill":"填写","select":"选择","check":"勾选","uncheck":"取消勾选",
-           "visible":"检查可见","contains":"核对内容","download":"下载","reload":"刷新"}
+           "visible":"检查可见","hidden":"检查不可见","contains":"核对内容","download":"下载","reload":"刷新"}
     if file_mode:
         names.update(hidden="检查不可见", reopen="真实重启浏览器",
                      click_accept_dialog="点击并接受原生确认", click_dismiss_dialog="点击并取消原生确认")
@@ -246,6 +263,9 @@ def _interact(start_context, url, steps, output, progress, *, blocked=None):
         ctx = start_context()
         page = new_page()
         for i,step in enumerate(steps,1):
+            if not file_mode and step.get("value")=="{{tomorrow}}":
+                from datetime import date, timedelta
+                step=dict(step,value=(date.today()+timedelta(days=1)).isoformat())
             action=step["action"]
             label=f"{i}. {names[action]} {step.get('selector','')} {step.get('value','')}"
             progress("浏览器实测 "+label)

@@ -394,6 +394,27 @@ class ProjectDelivery:
             manifest["restore_scope"] = ("在项目仓库执行 restore_source 可将交付源码恢复到独立目录。数据库及外部配置需按交付说明单独恢复。"
                                          if tip else "未找到包含所有批准改动的单一提交；按任务提交追溯。")
             manifest["source_archive"] = "source.zip" if tip else None
+            from .cli_sample import wants_sample, generate_sample
+            if (tip and require_delivery_evidence and not windows_release and manifest.get("verification")
+                    and wants_sample(review["requirement"]["markdown"])
+                    and any("app/cli.py" in t.get("write_paths",[]) for t in plan_tasks)
+                    and re.search(r"无(?:需|须)?(?:任何)?参数|不带参数|不需要参数|无需设置出题参数|不传参数|无需传参|零参数",
+                                  review["requirement"]["markdown"] + "\n".join(d.get("choice","") for d in decisions))):
+                content, relative, pages = generate_sample(verifier,tip)
+                name = "sample-" + tip[:12] + ".pdf"
+                sample = root / name
+                if sample.is_symlink():
+                    raise InvalidState("样卷路径不可指向链接。")
+                tmp = root / (".sample-" + uuid4().hex)
+                try:
+                    with tmp.open("xb") as dest:
+                        dest.write(content)
+                    os.replace(tmp, sample)
+                finally:
+                    tmp.unlink(missing_ok=True)
+                verified_files = [*verified_files, name]
+                manifest["sample"] = dict(command="python -m app.cli", generated_path=relative,
+                                          pages=pages, file=name, commit=tip)
             manifest["verified_files"] = {name:self._file_sha256(root / name) for name in verified_files}
             manifest_text = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2)
             release_id = hashlib.sha256(manifest_text.encode()).hexdigest()[:16]

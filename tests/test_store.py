@@ -397,9 +397,11 @@ class ArbitrationTest(StoreTestCase):
         body = {"action":"arbitrate","issue_id":new["id"],"diagnose_before_retry":True}
         with self.assertRaisesRegex(InvalidState,"定位"):
             workspace.coordinate(self.project,rid,body,Mock(return_value={"outcome":"keep","reason":"重试"}))
-        agent = Mock(return_value=action)
+        agent = Mock(side_effect=[{"outcome":"keep","reason":"重试"},action])
         with self.assertRaisesRegex(InvalidState,"仍然失败"):
             workspace.coordinate(self.project,rid,body,agent)
+        self.assertEqual(agent.call_count,2)
+        self.assertIn("app/status.py", agent.call_args.args[1]["repair_choices"]["T1"])
         self.assertEqual(agent.call_args.args[1]["prior_decisions_for_this_failure"][0]["issue_id"],old["id"])
         self.assertNotIn("decision",arbiter.read(rid)["issues"][-1])
 

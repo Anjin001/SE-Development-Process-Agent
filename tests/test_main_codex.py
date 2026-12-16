@@ -1,0 +1,173 @@
+import json
+import unittest
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, mock
+from se_agent.cli_registry import Registry
+from se_agent.codex_runtime import Codex
+from se_agent.codebuddy_runtime import cli_node
+
+
+class MainCodexTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name)/"project.sqlite3"
+        self.exe = self.db.with_name("codex.exe")
+        self.exe.touch()
+        self.cli = Codex(self.db, self.exe)
+
+    def test_selection(self):
+        registry = Registry(self.db)
+        data = registry.handle(dict(action="select",key="codex",path=str(self.exe)),None)
+        self.assertEqual(len(data["tools"]),5)
+        self.assertEqual(data["active"],"api")
+        self.assertEqual(Registry(self.db).state["default"],"codex")
+        with self.assertRaises(ValueError):
+            registry.handle(dict(action="select",key="qwen",path=str(self.exe)),None)
+
+    def test_permissions(self):
+        for mode, permission in [("ask","read-only"),("craft","workspace-write")]:
+            args,_ = self.cli._arguments(mode=mode)
+            self.assertEqual(args[args.index("--sandbox")+1],permission)
+
+    def test_history(self):
+        stream = [json.dumps(e) + "\n" for e in [
+            dict(type="thread.started",thread_id="a"*32),
+            dict(type="item.completed",item=dict(type="agent_message",text="已完成")),
+            dict(type="turn.completed")]]
+        with mock.patch("se_agent.codebuddy_runtime.subprocess.Popen") as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.stdout=stream
+            proc.wait.return_value=0
+            with cli_node("task","RUN-01","T1"):
+                self.assertEqual(self.cli.run("测试"),"已完成")
+        history=self.cli.conversation(("task","RUN-01","T1"))
+        self.assertEqual([e["body"] for e in history["events"]],["测试","已完成"])
+
+    def test_incomplete_turn(self):
+        event = json.loads(list(self.cli._events(['{"type":"turn.failed","error":{"message":"failed"}}']))[-1])
+        self.assertTrue(event["is_error"])
+        self.assertEqual(event["result"],"failed")
+
+class RegistryBrowserTest(TestCase):
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"),"requires Edge")
+    def test_configuration(self):
+        from threading import Thread
+        from playwright.sync_api import sync_playwright
+        from se_agent.workbench import make_server
+        with TemporaryDirectory() as directory:
+            db = Path(directory)/"local.sqlite3"
+            server = make_server(0,str(db),codex=True)
+            Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                with sync_playwright() as pw:
+                    browser=pw.chromium.launch(channel="msedge",headless=True,chromium_sandbox=True)
+                    page=browser.new_page(viewport={"width":1440,"height":900})
+                    errors=[]
+                    page.on("pageerror",lambda e:errors.append(str(e)))
+                    page.goto(f"http://127.0.0.1:{server.server_port}/?new=1")
+                    page.locator("#cli-settings").click(timeout=6000)
+                    modal=page.locator("#cli-registry")
+                    modal.get_by_text("DeepSeek",exact=True).wait_for(timeout=5000)
+                    self.assertEqual(modal.locator("section").count(),5)
+                    row=modal.locator("section").first
+                    row.get_by_role("button",name="设为默认").click()
+                    row.get_by_text("已保存",exact=False).wait_for(timeout=4000)
+                    self.assertEqual(Registry(db).state["default"],"codex")
+                    modal.get_by_role("button",name="关闭").click()
+                    self.assertFalse(errors,errors)
+                    browser.close()
+            finally:
+                server.shutdown()
+                server.workspace.dispatch.close()
+                server.server_close()
+                server.workspace.database.close()
+
+
+class ManagedExecutionTests(TestCase):
+    def setUp(self):
+        import subprocess
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name).resolve()
+        subprocess.run(["git","init","-q"],cwd=self.root,check=True)
+        self.cli=Codex(self.root/"events.sqlite3", "codex.exe")
+        self.cli._tools_ready=False
+        self.task={"outputs":[{"path":"src/demo.py","kind":"git_commit"}]}
+
+    def test_missing_file_tool_uses_harness_and_steward(self):
+        answer=json.dumps({"files":{"src/demo.py":"def value(): return 2"},"summary":"done"})
+        events=[]
+        with mock.patch.object(self.cli,"run",side_effect=["check source",answer]) as cli:
+            self.cli.develop('{"repair_notes":"expected 2"}',self.root,self.task,events.append)
+            self.assertIn("check source",cli.call_args.args[0])
+        self.assertIn("return 2",(self.root/"src/demo.py").read_text())
+        self.assertTrue(any("主理人" in msg for msg in events))
+
+    def test_integration_can_request_upstream_correction(self):
+        from se_agent.worker import UpstreamRepairRequired
+        import subprocess
+        (self.root/"service.py").write_text("resource = '/bookings'")
+        subprocess.run(["git","add","service.py"],cwd=self.root,check=True)
+        reply = json.dumps({"upstream_path":"service.py","observed":"'/bookings'","reason":"client calls reservations"})
+        with mock.patch.object(self.cli,"run",return_value=reply), self.assertRaises(UpstreamRepairRequired):
+            self.cli.develop("{}",self.root,dict(self.task,phase="integration"),lambda _:None)
+        self.assertFalse((self.root/"src/demo.py").exists())
+
+    def test_preflight_reports_real_failure_before_submission(self):
+        task = {"phase":"development","outputs":[{"path":"tests/test_demo.py","kind":"git_commit"}]}
+        def reply(value):
+            source = "import unittest\nclass Demo(unittest.TestCase):\n    def test_sum(self): self.assertEqual(2,"+value+")"
+            return json.dumps({"files":{"tests/test_demo.py":source}})
+        with mock.patch.object(self.cli,"run",side_effect=[reply("3"),"repair",reply("2")]) as cli:
+            self.cli.develop("{}",self.root,task,lambda _:None)
+            self.assertIn("2 != 3",cli.call_args.args[0])
+        self.assertIn("2,2", (self.root/"tests/test_demo.py").read_text())
+
+    def test_rejects_extra_file_without_partial_writes(self):
+        from se_agent.agent_client import AgentError
+        answer=json.dumps({"files":{"src/demo.py":"x","extra":"y"}})
+        with mock.patch.object(self.cli,"run",return_value=answer):
+            with self.assertRaises(AgentError):
+                self.cli.develop('{}',self.root,self.task,lambda _:None)
+        self.assertFalse((self.root/"src/demo.py").exists())
+
+    def test_profile_without_cli_keyword(self):
+        from se_agent.project_profile import project_profile
+        self.assertEqual(project_profile({"markdown":"在 Windows 使用无参数命令导出一份文件。"}),"cli")
+
+    def test_refresh_restores_direct_tools_on_repair(self):
+        from se_agent.cli_registry import Registry
+        def run(prompt, workdir, **kwargs):
+            folder = Path(workdir)
+            if folder==self.root:
+                (folder/"src").mkdir()
+                (folder/"src/demo.py").write_text("value=1")
+                return "direct"
+            (folder/"result.txt").write_bytes((folder/"probe.txt").read_bytes())
+            return "ok"
+        with mock.patch.object(self.cli,"run",side_effect=run):
+            result=Registry(self.root/"test.sqlite3").handle({"action":"permissions"},self.cli)
+            self.assertIn("读写通过",result["status"])
+            self.assertEqual("direct",self.cli.develop('{"repair_notes":"fix"}',self.root,self.task,lambda _:None))
+
+    def test_probe_checks_file_not_claim(self):
+        self.cli._tools_ready=None
+        with mock.patch.object(self.cli,"run",return_value="成功"):
+            self.assertFalse(self.cli._check_tools(lambda _:None))
+
+    def test_sample_from_archived_code(self):
+        from se_agent.cli_sample import generate_sample
+        from types import SimpleNamespace
+        import subprocess
+        app=self.root/"app"
+        app.mkdir()
+        (app/"cli.py").write_text("from pypdf import PdfWriter\nw=PdfWriter()\nw.add_blank_page(595,842)\nw.write('sample.pdf')\n")
+        subprocess.run(["git","add","app"],cwd=self.root,check=True)
+        subprocess.run(["git","-c","user.name=Unit","-c","user.email=test@example.org","commit","-qm","fixture"],cwd=self.root,check=True)
+        data,path,pages=generate_sample(SimpleNamespace(repo=self.root),"HEAD")
+        self.assertEqual((path,pages),("sample.pdf",1))
+        self.assertTrue(data.startswith(b"%PDF-"))
+        self.assertFalse((self.root/"sample.pdf").exists())

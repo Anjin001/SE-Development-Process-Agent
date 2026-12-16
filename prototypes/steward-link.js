@@ -782,7 +782,11 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     line(action('从已确认方案编排并单步',()=>send('从任务编排开始，单步调试','replan_manual')),
       action('从需求重新出案',()=>restart()),action('打开任务分解',()=>open('task-planner'))));
   advanced.append(settings);
-  advanced.append(gateBar);
+  const handsOff=action('只确认方案，之后自动交付',()=>{
+    cfg.gates=['spec'];
+    if(selected) updateGates(); else render();
+  });
+  advanced.append(handsOff,gateBar);
   const root=el('div',null,'sw-workspace');
   const projectTitle=el('h2',null,'sw-title');
   const workflowLink=action('开发工作流',()=>openProject(selected.project_id));
@@ -897,7 +901,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   }
   function openNodeActivity(node,task) {
     const job=selected;
-    if(!job?.id || (job.execution_backend || executionBackend?.())!=='codebuddy') return;
+    if(!job?.id || !['codex','codebuddy'].includes((job.execution_backend || executionBackend?.()))) return;
     const flow=phases.map(([id,label])=>({target:{scope:'workflow',owner:job.id,node:id},label}));
     const tasks=job.run_id?(job.execution?.nodes || []).map(n=>({
       target:{scope:'task',owner:job.run_id,node:n.id,project_id:job.project_id},label:n.id+' · '+n.title
@@ -1087,7 +1091,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       children.get(parent).push(run);
     }
     productGraph.replaceChildren(el('h2','产品版本图','font-bold'));
-    if(job?.execution?.nodes?.length && job.run_id && window.openWorkflowCliNode && (job.execution_backend || executionBackend?.())==='codebuddy'){
+    if(job?.execution?.nodes?.length && job.run_id && window.openWorkflowCliNode && ['codex','codebuddy'].includes((job.execution_backend || executionBackend?.()))){
       const board=el('div',null,'grid gap-2 my-3');
       board.style.gridTemplateColumns='repeat(auto-fit,minmax(min(100%,210px),1fr))';
       const states={running:'执行中',review:'复核中',waiting:'等待前置',blocked:'受阻',ready:'待派发',failed:'待修复',done:'已通过'};
@@ -1176,7 +1180,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   const offlineRevisionHelp='修改要求已保存，尚未应用到规格。离线演示不能自动修订；当前规格页仅供核对。';
   function offlineRevisionNeedsManualReview(job){
     const receipt=job?.spec_return, project=existingProject()?.id, spec=existingProject()?.specification;
-    if(modelMode()!=='mock' || executionBackend?.()!=='api' || job?.execution_backend==='codebuddy' ||
+    if(modelMode()!=='mock' || executionBackend?.()!=='api' || ['codex','codebuddy'].includes(job?.execution_backend) ||
        job?.status!=='failed' || job.stage!=='decisions' || job.run_id || job.project_id!==project ||
        job.error!=='方案退回意见已保存，请配置模型后重试，或在方案页修改。' ||
        receipt?.kind!=='revision' || receipt.pending!==true || receipt.revised_version || receipt.source_run ||
@@ -1458,7 +1462,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     render();
     try {
       const value = await post('/workspace/steward', {source_project_id: project.id,
-        settings: {discussion_mode: 'poker', gates: [...defaultGates]}});
+        settings: {discussion_mode: 'poker', gates: [...cfg.gates]}});
       switchDraft(value.id);
       remember(value.id);
       selected = value;
@@ -1526,7 +1530,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     return job?.status==='failed' && job.stage==='plan' && job.settings?.mode==='real' &&
       (job.failure?.failure_code==='REAL_MODEL_REQUIRED' ||
         (!job.failure?.failure_code && job.error==='你选择了真实开发，请配置模型 API，然后对主理人说「重试」。')) &&
-      modelMode()!=='model' && executionBackend?.()!=='codebuddy';
+      modelMode()!=='model' && !['codex','codebuddy'].includes(executionBackend?.());
   }
   function mockExeDeliveryBlocked(job) {
     return job?.status === 'failed' && job.stage === 'delivery' && job.summary?.mode === 'mock' &&
@@ -1755,7 +1759,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
       strip.setAttribute('aria-label','项目流程');
       visiblePhases.forEach(([key,label],phaseIndex)=>{
         const phase=el('li');
-        if(s?.id && (s.execution_backend || executionBackend?.())==='codebuddy' && window.openWorkflowCliNode){
+        if(s?.id && ['codex','codebuddy'].includes((s.execution_backend || executionBackend?.())) && window.openWorkflowCliNode){
           const node=el('button',label,'hover:underline focus:underline text-inherit');
           node.type='button';
           node.title='查看该阶段的 CLI 提示词与日志';
@@ -1876,7 +1880,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     const stageLabel = s?.stage === 'plan' ? '任务分解与编排' :
       s?.stage === 'race' ? '各组独立出案' : phases[index]?.[1] || '准备中';
     let indicator=s? '第 '+s.phase+' 轮 · '+stageLabel :
-      (executionBackend?.()==='codebuddy'?'CodeBuddy CLI 已配置 · 可直接交给主理人':
+      (executionBackend?.()==='codex'?'Codex CLI 已配置':executionBackend?.()==='codebuddy'?'CodeBuddy CLI 已配置 · 可直接交给主理人':
         modelMode()==='model'?'已配置模型 · 讨论可能调用已配置模型':
         modelMode()==='mock'?'未配置模型 API · 可先跑离线演示':'正在确认模型配置');
     if(s?.stage==='race' && s.groups.length){
@@ -1995,12 +1999,12 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
         }
       }
     }
-    const modelReady = executionBackend?.()==='codebuddy' || modelMode()==='model';
+    const modelReady = ['codex','codebuddy'].includes(executionBackend?.()) || modelMode()==='model';
     const offlineOnly = !modelReady && modelMode()==='mock';
     const simulated = s?.summary?.mode ? s.summary.mode==='mock' : cfg.mode==='mock' || (cfg.mode==='auto' && offlineOnly);
     const gateSummary = cfg.gates.map(key => gateLabels[key] || key).join('、') || '不主动暂停';
     const modeLabel = simulated ? (offlineOnly ? '离线演示' : '模拟开发 · 讨论可用模型') :
-      s?.summary?.mode==='real' ? '真实开发' : executionBackend?.()==='codebuddy' ? 'CodeBuddy CLI' :
+      s?.summary?.mode==='real' ? '真实开发' : executionBackend?.()==='codex' ? 'Codex CLI' : executionBackend?.()==='codebuddy' ? 'CodeBuddy CLI' :
       modelReady ? '模型 API' : offlineOnly ? '真实开发 · 尚未配置模型' : '正在确认模型配置';
     type.title = cfg.mode==='mock' ? (offlineOnly ? '未配置讨论模型，不会生成真实源码。' :
       '仅模拟代码执行；需求讨论、评审及编排仍可能调用配置的模型。') :
@@ -2114,6 +2118,7 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     discussion?.render(s && s.discussion ? s : null);
     rooms?.render(visibleJob && presentedMessages !== visibleJob.messages ?
       {...visibleJob,messages:presentedMessages} : visibleJob);
+    handsOff.disabled=busy || savingGates;
     gateInputs.forEach(({key,input})=>{input.checked=cfg.gates.includes(key); input.disabled=busy || savingGates;});
   }
   let initialized=false;

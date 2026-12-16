@@ -139,6 +139,19 @@ class ToolAgnosticEvidenceTests(TestCase):
                 with self.assertRaises(ValueError):
                     checked(review(WEB),payload,cli=False)
 
+    def test_review_accepts_new_owned_output_and_protects_it(self):
+        from se_agent.decomposition_evidence import extend_review_outputs
+        from se_agent.team_plan import repair_tasks
+        rv=review(WEB); modules=checked(rv,triple(),cli=False); tasks=team_tasks(rv,modules)
+        proof=plan_proof(tasks,modules)
+        change = {"id":proof["owners"][0]["id"],"add_output_paths":["deps.txt"]}
+        revised = repair_tasks(tasks, {"changes":[change]})
+        extended = extend_review_outputs(proof,revised)
+        preserve_proof(extended,revised)
+        with self.assertRaises(ValueError):
+            extend_review_outputs(extended,tasks)
+        preserve_proof(proof,tasks)
+
     def test_review_does_not_silently_destroy_real_edges_or_independent_acceptance(self):
         rv=review(WEB); modules=checked(rv,triple(),cli=False); tasks=team_tasks(rv,modules)
         proof=plan_proof(tasks,modules)

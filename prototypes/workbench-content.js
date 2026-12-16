@@ -234,7 +234,7 @@
         exampleTray.open = toolsTray.open = projectFold.open = false;
       }
       currentJob = job;
-      nodeActivity.hidden=job?.execution_backend!=='codebuddy' || !job?.id;
+      nodeActivity.hidden=!['codex','codebuddy'].includes(job?.execution_backend) || !job?.id;
       const active = !!job;
       root.dataset.start = String(!active);
       start.hidden = active;

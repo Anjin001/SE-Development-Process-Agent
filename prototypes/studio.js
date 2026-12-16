@@ -224,12 +224,12 @@
   const modelSaveWait = '正在保存模型设置，请等保存结束后再打开。';
   function modelRequired(job) {
     return job?.status === 'failed' && job.stage === 'plan' && job.settings?.mode === 'real' &&
-      job.execution_backend !== 'codebuddy' &&
+      !['codex','codebuddy'].includes(job.execution_backend) &&
       (job.failure?.failure_code === 'REAL_MODEL_REQUIRED' ||
         (!job.failure?.failure_code && job.error === '你选择了真实开发，请配置模型 API，然后对主理人说「重试」。'));
   }
   function readyModel(config) {
-    return config?.discussion_mode === 'model' || config?.execution_backend === 'codebuddy';
+    return config?.discussion_mode === 'model' || ['codex','codebuddy'].includes(config?.execution_backend);
   }
   function needsModelSetup(job) {
     return modelRequired(job) && state.modelReady !== true;

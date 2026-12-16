@@ -41,12 +41,35 @@
       } else row.append(el('p',text));
       return row;
     }
+    if(responseType==='result' && typeof value.result==='string'){
+      let reply=value.result;
+      try{
+        const data=JSON.parse(reply);
+        reply=data.summary || data.reason || (data.modules && Array.isArray(data.modules) && data.modules.map(m=>m.title).join('、')) || reply;
+      }catch{}
+      row.append(el('p',reply.length>450?reply.slice(0,450)+'…':reply));
+      if(reply!==value.result || reply.length>450){
+        const full=el('details');
+        full.append(el('summary','查看完整回复'),el('pre',value.result));
+        row.append(full);
+      }
+      return row;
+    }
+    const labelsByType={'thread.started':'已建立 CLI 会话','turn.started':'正在处理任务','turn.completed':'本轮调用结束','turn.failed':'本轮调用失败'};
+    if(labelsByType[responseType]) row.append(el('p',labelsByType[responseType]));
+    if(value?.item){
+      const tool=value.item;
+      const phase=responseType==='item.started'?'开始':'完成';
+      const desc={command_execution:'运行命令',file_change:'更新文件',mcp_tool_call:'调用工具',agent_message:'收到回复'};
+      const label=desc[tool.type];
+      if(label) row.append(el('p',phase+' · '+label+' '+(tool.command || tool.tool || tool.changes?.map(c=>c.path).join('、') || '')));
+    }
     const parts=Array.isArray(value?.message?.content)?value.message.content:[];
     const text=parts.filter(p=>p.type==='text').map(p=>p.text || '').join('');
     if(text) row.append(el('p',text));
     if(!text || parts.some(p=>p.type!=='text')) {
       const detail=el('details');
-      const titles={result:value.is_error?'CodeBuddy 调用失败':'CodeBuddy 已返回结果',
+      const titles={result:value.is_error?'CLI 调用失败':'CLI 已返回结果',
         control_request:'工具权限请求',system:'会话状态'};
       detail.append(el('summary',titles[responseType] || parts.find(x=>x.name)?.name || responseType || '详细记录'),
         el('pre',JSON.stringify(value,null,2)));
@@ -79,7 +102,7 @@
     const filters=el('div',null,'wb-node-filters');
     const filter=el('select');
     filter.setAttribute('aria-label','筛选节点记录');
-    filter.replaceChildren(...[['dialogue','对话记录'],['all','全部运行日志'],['prompt','提示词'],['reply','模型回复'],['human','人工补充']].map(([k,v])=>new Option(v,k)));
+    filter.replaceChildren(...[['dialogue','对话记录'],['status','分支与复验进度'],['all','全部运行日志'],['prompt','提示词'],['reply','模型回复'],['human','人工补充']].map(([k,v])=>new Option(v,k)));
     const logs=el('div',null,'wb-node-log');
     logs.tabIndex=0;
     logs.setAttribute('aria-label','节点记录');
@@ -123,7 +146,7 @@
     const controls=new Map();
     function filterRows(){
       for(const row of logs.children){
-        const kinds=filter.value==='dialogue'?['prompt','reply','human','recovery']:[filter.value];
+        const kinds=filter.value==='dialogue'?['prompt','reply','human','recovery','status']:[filter.value];
         row.hidden=!!row.dataset.kind && filter.value!=='all' && !kinds.includes(row.dataset.kind);
       }
     }

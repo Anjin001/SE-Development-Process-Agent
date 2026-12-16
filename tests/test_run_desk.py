@@ -98,8 +98,14 @@ class RunDesk(unittest.TestCase):
         self.assertIn("/booking", p.locator(".ow-modal .ow-fold pre").inner_text())
         self.button("关闭", p.locator(".ow-modal")).click()
         self.button("执行记录", p.locator(".ow-tabs")).click()
+        p.get_by_label("按节点筛选").select_option("T3")
+        p.get_by_label("按尝试筛选").select_option(index=1)
+        self.button("异常与冲突").click()
+        p.locator(".ow-event").filter(has_text="该节点后续已通过").first.wait_for()
         p.get_by_label("搜索执行记录").fill("route mismatch")
         self.assertGreaterEqual(p.locator(".ow-event").count(), 1)
+        p.locator(".ow-event .ow-fold summary").first.click()
+        self.assertIn("route mismatch", p.locator(".ow-event .ow-fold[open] pre").first.inner_text())
         self.button("交付版本", p.locator(".ow-tabs")).click()
         with p.expect_download() as saved:
             p.locator('.ow-download[download="source.zip"]').click()
@@ -146,6 +152,14 @@ class RunDesk(unittest.TestCase):
         p = self.page
         panel = p.locator(".ow-panel")
         try:
+            self.button("协作", panel).click()
+            panel.get_by_label("协作方式").select_option("repair")
+            panel.get_by_label("临时任务名称").fill("复查预约冲突")
+            panel.get_by_label("调整依据").fill("不要覆盖我的草稿")
+            self.button("详情", panel).click()
+            self.button("协作", panel).click()
+            self.assertEqual("复查预约冲突", panel.get_by_label("临时任务名称").input_value())
+            self.assertEqual("不要覆盖我的草稿", panel.get_by_label("调整依据").input_value())
             self.button("接管节点", panel).click()
             p.locator(".ow-alert").filter(has_text="停稳").wait_for()
         finally:

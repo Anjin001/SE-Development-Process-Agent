@@ -53,7 +53,7 @@
   const phases={development:'开发',integration:'集成',verification:'验收',planning:'编排',documentation:'交付',contract:'接口约定'};
   const roleNames={develop:'开发 Agent',integrate:'集成仲裁 Agent',review:'验收 Agent',steward:'项目主理人',arbiter:'仲裁 Agent',test:'测试 Agent'};
   const checks={inspect:'环境检查',setup:'依赖配置',browser:'浏览器实测',test:'功能测试',entry:'真实入口',unit_tests:'单元测试',syntax:'语法检查'};
-  const intentNames={note:'追加要求',repair:'定向修复',takeover:'接管',return:'交还复验',amend:'调整协作',write:'修改文件',delete:'移除文件',command:'执行命令',question:'提问'};
+  const intentNames={interrupt:'停止本次调用',note:'追加要求',repair:'定向修复',takeover:'接管',return:'交还复验',amend:'调整协作',write:'修改文件',delete:'移除文件',command:'执行命令',question:'提问'};
   const label=s=>stat[s]||s||'待处理';
   const pill=(s,value)=>make('span','ow-pill is-'+s,value||label(s));
   const clock=t=>t?new Date(typeof t==='number'?t*1000:t).toLocaleTimeString('zh-CN',{hour12:false}):'';
@@ -671,8 +671,8 @@
       const n=chosen(),body=box('ow-scroll ow-stack'),data=node.checkpoint||{};
       const inputs=n.depends_on.map(id=>info.nodes.find(a=>a.id===id)).filter(Boolean);
       const outputs=info.nodes.filter(a=>a.depends_on.includes(n.id));
-      const failed=attempt?data.failure:n.state==='failed';
-      const summary=attempt?(data.failure||data.summary):describe(n);
+      const failed=attempt?!data.verified&&data.failure:n.state==='failed';
+      const summary=attempt?(failed||data.summary):describe(n);
       if(failed){
         const issue=attempt && attempt!==n.attempt?null:n.issue;
         const problem=box('ow-result ow-attention',caption(issue?.title||'需要跟进'));
@@ -749,11 +749,15 @@
         }else if(r.kind==='check'){
           bubble=box('ow-small-log',pill(b.status),txt((checks[b.kind]||b.kind)+' · '+(b.command?.join(' ')||b.path||'')),
             button('详情',()=>switchPanel('checks'),'ow-link'));
-        }else if(r.kind==='diagnosis'||r.kind==='conflict'||r.kind==='verified'||r.kind==='change'||r.kind==='error'){
-          const titleText={diagnosis:'诊断与下一步',conflict:'合并冲突',verified:'复验完成',change:'提交改动',error:'遇到问题'}[r.kind];
+        }else if(['diagnosis','conflict','resolution','test_change','verified','change','error','restore','blocked','regression'].includes(r.kind)){
+          const titleText={diagnosis:'诊断与下一步',conflict:'合并冲突',resolution:'保留人工解决结果',test_change:'调整测试的依据与替代验证',
+            verified:'复验完成',change:'提交改动',error:'遇到问题',restore:'恢复候选文件',blocked:'本次尝试受阻',regression:'继承上版实测'}[r.kind];
           bubble=box('ow-small-log',details(titleText+(b.summary?' · '+b.summary:''),pre(b)));
         }
-        if(bubble){bubble.append(txt(clock(r.created),'ow-time'));list.append(bubble);}
+        if(bubble){
+          bubble.querySelectorAll('details').forEach((el,i)=>el.dataset.persist=(r.seq||b.request_id)+'-'+i);
+          bubble.append(txt(clock(r.created),'ow-time'));list.append(bubble);
+        }
       }
       if(!list.children.length)list.append(empty('暂时没有对话','首次派发后，这里会保留提示词、回复和你的跟进记录。'));
       return list;
@@ -950,17 +954,27 @@
       if(canEdit()&&(!node.hold || node.hold.mine)){
         const choices=[['amend','补充内部约定'],['repair','派发临时修复'],['role','重新分配角色']];
         if(chosen().phase==='development')choices.push(['depends','调整上游依赖']);
+        const key=scoped()+'-coordination',state=drafts.get(key)||{};
         const edits=box('ow-stack');
-        const kind=selectRow('协作方式',choices,'amend',v=>draw(v));
-        const note=field('调整依据','说明问题、新约定或期望修复的结果。','',true);
-        const name=field('临时任务名称','描述这个修复任务');
-        const role=field('接手角色','例如：主理人、数据迁移工程师');
+        const kind=selectRow('协作方式',choices,state.kind||'amend',v=>{draw(v);save();});
+        const note=field('调整依据','说明问题、新约定或期望修复的结果。',state.note||'',true);
+        const name=field('临时任务名称','描述这个修复任务',state.name||'');
+        const role=field('接手角色','例如主理人、数据迁移工程师',state.role||'');
+        const upstream=state.version===info.plan_ref.version && state.deps?state.deps:chosen().depends_on;
+        if(state.version && state.version!==info.plan_ref.version)
+          body.append(p('编排已更新。文字草稿仍在，请按当前依赖核对调整。','ow-warn'));
         const tick=box('ow-stack');
         for(const n of info.nodes.filter(x=>x.id!==task&&x.phase==='development')){
-          const c=make('input');c.value=n.id;c.type='checkbox';c.checked=chosen().depends_on.includes(n.id);
+          const c=make('input');c.value=n.id;c.type='checkbox';c.checked=upstream.includes(n.id);c.onchange=save;
           const l=make('label','ow-line');l.append(c,txt(n.id+' · '+n.title));tick.append(l);
         }
         function draw(v){edits.replaceChildren();if(v==='repair')edits.append(name);if(v==='depends')edits.append(tick);if(v==='role')edits.append(role);}
+        function save(){
+          drafts.set(key,{version:info.plan_ref.version,kind:kind.value,note:note.value,role:role.value,name:name.value,
+            deps:[...tick.querySelectorAll(':checked')].map(c=>c.value)});
+        }
+        for(const input of [note,name,role])input.oninput=save;
+        draw(kind.value);
         const ok=button('应用调整',safe(async()=>{
           if(!note.value.trim()){note.focus();return;}
           const extra={text:note.value.trim()};
@@ -969,8 +983,13 @@
             if(!name.value.trim()){name.focus();return;}
             extra.repair=name.value.trim();
           }else if(kind.value==='depends')extra.depends_on=[...tick.querySelectorAll(':checked')].map(c=>c.value);
+          const sent=drafts.get(key);
           const res=await runAction('amend',extra);
-          note.value='';name.value='';
+          if(sent===drafts.get(key)){
+            drafts.delete(key);
+            note.value='';name.value='';role.value='';
+            if(key===scoped()+'-coordination')cache.panel='';
+          }
           if(res.impact?.new_task)showAlert('已插入临时修复任务 '+res.impact.new_task);
         }),'ow-primary','check');
         body.append(caption('调整本轮工作'),kind,edits,note,p('只调整执行方法，已确认的用户需求仍然有效。','ow-muted'),ok);
@@ -1030,34 +1049,114 @@
       'task.retry':'发起修复','task.retried':'重新派发','task.started':'执行任务','worker.check_finished':'实测结束',
       'worker.progress':'工作进展','worker.repair_scope':'确认改动范围','worker.failed':'执行失败','artifact.approved':'成果已采纳',
       'node.change':'工作区产生改动','node.diagnosis':'诊断失败原因','node.conflict':'合并遇到冲突','node.restore':'恢复中断前的文件',
+      'node.resolution':'人工解决冲突','node.test_change':'调整测试','plan.adjusted':'修改依赖或编排','task.reopened':'重新验证受影响的任务',
       'node.verified':'完成复验','node.manual':'人工操作','node.blocked':'当前节点受阻','artifact.submitted':'提交成果','release.completed':'交付已生成','budget.adjusted':'调整预算','executor.authorized':'授权备用执行器',
       'executor.revoked':'撤回备用授权','executor.switched':'切换执行器','plan.amended':'调整任务编排','run.paused':'暂停派发','run.resumed':'恢复派发'
     };
-    let logFilter='all',logSearch='',following=true;
+    let logFilter='all',logAttempt='all',logCategory='all',logSearch='',following=true,shownEvents=100;
+    const eventClass=ev=>{
+      const bad=['node.blocked','task.failed','worker.failed','node.diagnosis','node.conflict'].includes(ev.type)
+        ||['failed','blocked','error'].includes(ev.payload?.status);
+      return bad?'problem':ev.type==='worker.check_finished'?'test':
+        ev.type.startsWith('operator.')||['node.manual','node.resolution','node.test_change','plan.adjusted'].includes(ev.type)?'action':'work';
+    };
+    const shortProblem=value=>{
+      const lines=String(value||'').trim().split('\n').map(x=>x.trim()).filter(Boolean);
+      const issue=lines.findLast(x=>/^\w*(Error|Exception|Failure)\b|^error\b|^错误/.test(x));
+      const useful=lines.filter(x=>!/^(\^+|Traceback|File |命令退出码|at |.*se-agent-inspect-)/.test(x));
+      return String(issue||useful.at(-1)||lines.at(-1)||'未返回诊断信息').slice(0,280);
+    };
+    const eventSummary=(ev,n)=>{
+      const d=ev.payload||{},version=d.version?' v'+d.version:'';
+      switch(ev.type){
+        case 'release.completed':return '版本 '+short(d.release_id)+' 已归档，来自提交 '+short(d.commit)+'。';
+        case 'run.started':return '已载入确认方案'+(d.plan_ref?.version?'，按编排 v'+d.plan_ref.version+' 开始':'')+'。';
+        case 'artifact.approved':return '本次成果'+version+' 已可供下游使用。';
+        case 'artifact.submitted':return '已提交候选成果'+version+'，等待核对。';
+        case 'task.dispatched':return (roleNames[n?.role]||'Agent')+' 已收到任务，正在准备工作区。';
+        case 'node.verified':return (d.summary||'检查通过')+(d.commit?' · 提交 '+short(d.commit):'');
+        case 'node.change':return [d.summary,d.files?.length?d.files.length+' 个路径发生变化':null,d.commit?'提交 '+short(d.commit):null].filter(Boolean).join(' · ');
+        case 'node.conflict':return '文件冲突　'+(d.files||[]).join('、');
+        case 'node.diagnosis':return [d.strategy?'处理思路　'+d.strategy:'',shortProblem(d.problem)].filter(Boolean).join(' · ');
+        case 'node.resolution':return '已保留人工解决的冲突，将继续联调。'+(d.files||[]).join('、');
+        case 'node.manual':return d.action==='interrupt'?'已申请停止这一条调用，保留本次工作。':(intentNames[d.action]||'人工操作')+'　'+(d.file||d.command?.join?.(' ')||d.error||'');
+        case 'task.failed':
+        case 'node.blocked':
+          if(n?.attempt===ev.attempt_id && n.issue?.title)return n.issue.title+'。'+n.issue.guidance;
+          return d.reason||d.error?.message?shortProblem(d.reason||d.error.message):'该次尝试未通过，可打开节点查看上下文和后续实测。';
+        case 'worker.check_finished':
+          return [checks[d.kind]||'实测',d.command?.join?.(' ')||d.path,d.exit_code!=null?'退出码 '+d.exit_code:null].filter(Boolean).join(' · ');
+        case 'plan.adjusted':return '更新为编排'+version+(d.new_task?'，新增 '+d.new_task:'')+'。'+(d.reason||'');
+        case 'run.paused':return '暂停派发新任务，保留已有分支和工作进展。';
+        case 'run.resumed':return '从当前运行继续。';
+      }
+      return d.message||d.text||d.command?.join?.(' ')||d.paths?.join?.('、')||d.reason||d.summary||d.error?.message||d.problem||d.file||d.files?.join?.('、')||d.release_id||'';
+    };
     function historyLog(){
       const list=box('ow-scroll ow-history');
-      const select=selectRow('按节点筛选',[['all','全部节点'],...info.nodes.map(n=>[n.id,n.id+' · '+n.title])],logFilter,v=>{logFilter=v;draw();});
+      const count=txt('','ow-muted');
+      const reset=()=>{shownEvents=100;list.scrollTop=0;draw();};
+      const select=selectRow('按节点筛选',[['all','全部节点'],...info.nodes.map(n=>[n.id,n.id+' · '+n.title])],logFilter,v=>{
+        logFilter=v;logAttempt='all';updateAttempts();reset();
+      });
+      const attempts=selectRow('按尝试筛选',[],logAttempt,v=>{logAttempt=v;reset();});
+      function updateAttempts(){
+        const ids=[...new Set(events.filter(ev=>ev.task_id===logFilter&&ev.attempt_id).map(ev=>ev.attempt_id))];
+        attempts.hidden=logFilter==='all'||!ids.length;
+        attempts.replaceChildren(new Option('全部尝试','all'),...ids.map((id,i)=>new Option('第 '+(i+1)+' 次',id)));
+        attempts.value=logAttempt;
+      }
+      updateAttempts();
       const term=field('搜索执行记录','搜索命令、文件或错误',logSearch);
-      term.type='search';term.oninput=()=>{logSearch=term.value;draw();};
-      const order=button(following?'最新在前':'最早在前',()=>{following=!following;cache.stage='';render();},'ow-soft','clock');
-      stage.replaceChildren(box('ow-graph-tools',box('ow-search',icon('search'),term),select,order),list);
+      term.type='search';term.oninput=()=>{logSearch=term.value;reset();};
+      const order=button(following?'最新在前':'最早在前',()=>{following=!following;order.querySelector('span').textContent=following?'最新在前':'最早在前';reset();},'ow-soft','clock');
+      const facets=line();
+      const problemN=events.filter(ev=>eventClass(ev)==='problem').length;
+      for(const [id,name] of [['all','全部'],['problem','异常与冲突'],['test','实测'],['action','人工与协作']]){
+        const b=button(name,()=>{logCategory=id;reset();},'ow-filter');
+        b.dataset.facet=id;
+        if(id==='problem'&&problemN)b.title='包括已经解决的历史异常';
+        facets.append(b);
+      }
+      const filters=box('ow-graph-tools ow-log-tools',box('ow-search',icon('search'),term),select,attempts,order);
+      stage.replaceChildren(filters,box('ow-line ow-between ow-log-controls',facets,count),list);
       function draw(){
-        list.replaceChildren();
-        const visible=events.filter(x=>(logFilter==='all'||x.task_id===logFilter) && (!logSearch||JSON.stringify(x).toLowerCase().includes(logSearch.toLowerCase())||eventText[x.type]?.includes(logSearch)));
+        const needle=logSearch.trim().toLowerCase();
+        const visible=events.filter(ev=>{
+          if((logFilter!=='all'&&ev.task_id!==logFilter)||(logAttempt!=='all'&&ev.attempt_id!==logAttempt))return false;
+          if(logCategory!=='all' && (logCategory==='test'?ev.type!=='worker.check_finished':logCategory!==eventClass(ev)))return false;
+          if(!needle)return true;
+          const n=info.nodes.find(x=>x.id===ev.task_id);
+          return [eventText[ev.type],n?.title,eventSummary(ev,n),JSON.stringify(ev)].some(s=>String(s||'').toLowerCase().includes(needle));
+        });
         if(following)visible.reverse();
-        for(const ev of visible){
+        facets.querySelectorAll('button').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.facet===logCategory)));
+        count.textContent=visible.length+' 条记录'+(logCategory==='problem'?' · 包含已解决的问题':'');
+        list.replaceChildren();
+        for(const ev of visible.slice(0,shownEvents)){
           const d=ev.payload||{},kind=ev.type.split('.');
           const titleText=eventText[ev.type] || (kind[0]==='operator'?intentNames[kind[1]]:null) || ev.type;
           const n=info.nodes.find(x=>x.id===ev.task_id);
-          const summary=d.message||d.text||d.command?.join?.(' ')||d.paths?.join('、')||d.reason||d.summary||d.error?.message||d.problem||d.file||d.files?.join('、')||d.release_id||'';
-          const toggle=details('原始记录',pre(ev));
+          const summary=eventSummary(ev,n);
+          const toggle=details('原始记录',pre(ev));toggle.dataset.persist='ev-'+ev.seq;
           const check=ev.type==='worker.check_finished';
+          const head=line(title(titleText),d.status?pill(d.status):null);
+          if(n?.state==='done' && eventClass(ev)==='problem')head.append(pill('passed','该节点后续已通过'));
+          if(n)head.append(button(n.id+' · '+n.title,()=>selectNode(n.id,check?'checks':'chat',true,ev.attempt_id),'ow-link'));
+          if(ev.attempt_id)head.append(txt('第 '+ev.attempt_id.split('.').at(-1)+' 次','ow-muted'));
+          if(ev.type==='release.completed')head.append(button('查看交付',()=>{versionFocus=d.release_id;navigate('versions');},'ow-link','down'));
           const lineItem=box('ow-event',box('ow-event-time',txt(clock(ev.created_at)),txt('#'+ev.seq,'ow-muted')),
-            box('ow-event-main',line(title(titleText),d.status?pill(d.status):null,n?button(n.id+' · '+n.title,()=>selectNode(n.id,check?'checks':'chat',true,ev.attempt_id),'ow-link'):null),
-              summary?p(String(summary).slice(0,320)):null,check && d.status==='failed'?p(String(d.detail||'').slice(-220),'ow-problem'):null,toggle));
-          lineItem.dataset.key=ev.seq;list.append(lineItem);
+            box('ow-event-main',head,summary?p(String(summary).slice(0,320)):null,
+              check && d.status!=='passed'?p(shortProblem(d.detail),'ow-problem'):null,toggle));
+          lineItem.dataset.key=ev.seq;lineItem.dataset.category=eventClass(ev);list.append(lineItem);
         }
-        if(!visible.length)list.append(empty('没有匹配的执行记录'));
+        if(!visible.length)list.append(empty('没有匹配的执行记录','可以更换关键词、节点或事件类型。'));
+        else if(visible.length>shownEvents)list.append(button('再显示 '+Math.min(100,visible.length-shownEvents)+' 条',()=>{
+          const y=list.scrollTop;
+          const open=[...list.querySelectorAll('details[open]')].map(e=>e.dataset.persist);
+          shownEvents+=100;draw();list.querySelectorAll('details').forEach(e=>{if(open.includes(e.dataset.persist))e.open=true;});
+          list.scrollTop=y;
+        },'ow-soft'));
       }
       draw();
     }
@@ -1198,13 +1297,18 @@
       }).filter(Boolean);
       const savedKey=parent.dataset.key,context=key===savedKey;
       const els=[...parent.querySelectorAll('details')];
-      const opened=context?els.map((e,i)=>e.open?i:-1).filter(i=>i>=0):[];
+      const remembered=(e,i)=>e.dataset.persist||('section-'+i);
+      const opened=new Set(context?els.flatMap((e,i)=>e.open?[remembered(e,i)]:[]):[]);
+      const before=parent.querySelector('.ow-history');
+      const baseline=before?.getBoundingClientRect().top;
+      const anchor=context && before?.scrollTop>25 && [...before.querySelectorAll('.ow-event')].find(e=>e.getBoundingClientRect().bottom>=baseline);
+      const top=anchor?anchor.getBoundingClientRect().top:0;
       const prior=document.activeElement;
       const focus=context&&parent.contains(prior)?prior.getAttribute('aria-label'):null;
       const pos=focus&&prior.selectionStart!=null?[prior.selectionStart,prior.selectionEnd]:null;
       paint();parent.dataset.key=key;
       const after=parent.querySelectorAll('details');
-      for(const i of opened)if(after[i])after[i].open=true;
+      after.forEach((el,i)=>{if(opened.has(remembered(el,i)))el.open=true;});
       if(focus){
         const next=[...parent.querySelectorAll('[aria-label]')].find(x=>x.getAttribute('aria-label')===focus);
         if(next){next.focus({preventScroll:true});if(pos)next.setSelectionRange(...pos);}
@@ -1214,6 +1318,10 @@
       if(context)for(const {selector,x,y,end} of memory){
         const el=parent.querySelector(selector);if(!el)continue;
         el.scrollTop=end && el===log?el.scrollHeight:y;el.scrollLeft=x;
+        if(anchor && el.classList.contains('ow-history')){
+          const match=[...el.querySelectorAll('.ow-event')].find(e=>e.dataset.key===anchor.dataset.key);
+          if(match)el.scrollTop+=match.getBoundingClientRect().top-top;
+        }
       }
     }
     function render(){
@@ -1311,7 +1419,7 @@
       const nextRun=opts.run||s.run_id;
       if(!active||nextRun!==selected||job?.id!==s.id){
         stopPoll();cache={};info=null;node=null;events=[];journal=[];task=null;attempt=null;versionFocus=null;
-        graphFilter=logFilter='all';logSearch=search=focusFiles='';scale=1;
+        graphFilter=logFilter=logAttempt=logCategory='all';shownEvents=100;logSearch=search=focusFiles='';scale=1;
         top.replaceChildren(button('主理人',api.goHome,'ow-soft','back'),title('读取运行信息…'));
         stats.replaceChildren();row.replaceChildren();panel.replaceChildren();
         panel.hidden=true;stage.hidden=false;stage.replaceChildren(empty('正在读取编排…'));

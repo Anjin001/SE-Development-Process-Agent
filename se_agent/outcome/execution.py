@@ -179,6 +179,29 @@ def _unique(items):
     return list({digest(item): item for item in items}.values())
 
 
+def regression_checks(requested, inherited):
+    """Avoid a second inherited command only when the requested run covers every assertion."""
+
+    def operation(spec):
+        return digest({k: v for k, v in spec.items() if k not in ("expect", "produces")})
+
+    def covers(stronger, other):
+        if other.get("expect") and stronger.get("expect") != other["expect"]:
+            return False
+        return all(name in stronger.get("produces", []) for name in other.get("produces", []))
+
+    proposed = {}
+    for check in requested:
+        proposed.setdefault(operation(check), []).append(check)
+    remaining = [
+        spec
+        for spec in inherited
+        if not any(covers(item, spec) for item in proposed.get(operation(spec), []))
+    ]
+    # Don't combine differently ordered steps within an Agent's own sequence.
+    return _unique([*requested, *remaining])
+
+
 def handoff(previous):
     """Keep the full trace on disk. A fresh session only needs the last actionable evidence."""
     restored = previous.get("last_results") or []
@@ -638,7 +661,7 @@ class Attempt:
                     self.test_inputs.pop(name, None)
                 self.record(test_inputs=self.test_inputs, test_revisions=revisions)
             # A diagnostic request runs on its own and cannot complete the task.
-            all_checks = _unique(specs if exploring else [*specs, *required])
+            all_checks = _unique(specs) if exploring else regression_checks(specs, required)
             all_checks.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             key = digest(
                 "commands",

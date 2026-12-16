@@ -18,6 +18,24 @@ class Design(unittest.TestCase):
     wait = flow.RealFlow.wait
     begin = flow.RealFlow.begin
 
+    def test_only_covered_inherited_commands_are_deduplicated(self):
+        from se_agent.outcome.execution import regression_checks
+
+        base = dict(kind="test", argv=["python", "build.py"])
+        strict = dict(base, expect="构建成功", produces=["成品.zip", "说明.txt"])
+        subset = dict(base, produces=["成品.zip"])
+        others = [
+            dict(base, expect="核对目标"),
+            dict(base, produces=["另一个包.zip"]),
+            dict(base, cwd="second"),
+            dict(base, timeout_seconds=25),
+            dict(base, kind="entry"),
+            dict(base, kind="browser", steps=[dict(action="reload")]),
+        ]
+        self.assertEqual(regression_checks([strict], [base, subset, strict, *others]), [strict, *others])
+        self.assertEqual(regression_checks([base], [strict]), [base, strict])
+        self.assertEqual(regression_checks([strict, base], []), [strict, base])
+
     def test_natural_explanation_of_changed_check_keeps_the_original_command_and_shows_diff(self):
         seen = []
         note = "独立检出不含报告，先根据实际接口生成，再核实返回值，没有改变成功条件。"

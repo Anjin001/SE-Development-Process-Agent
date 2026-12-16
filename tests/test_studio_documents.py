@@ -128,6 +128,50 @@ class StudioFlow(unittest.TestCase):
         self.assertEqual(snapshot, old.read_bytes())
         self.assertEqual("completed", self.pipeline.public(job)["status"])
 
+    def test_long_document_switches_strategy_and_resumes_at_the_unfinished_topic(self):
+        from se_agent.agent_client import AgentError
+        from se_agent.codebuddy_runtime import CodeBuddyRecoveryRequired
+
+        wire = self.studio_wire()
+        original = wire._execute
+        requests = []
+
+        def segmented(workdir, prompt, on_event, **kwargs):
+            if prompt.startswith("你是主理人。之前整篇生成"):
+                requests.append("outline")
+                return "1. 场景与目标\n2. 提交与回退", None
+            if prompt.startswith(documents.OVERVIEW) and "正式立项企划书" in prompt:
+                if "分段续写" not in prompt:
+                    requests.append("original")
+                    raise CodeBuddyRecoveryRequired("调用超时")
+                current = json.loads(prompt.splitlines()[-1])
+                n = current["part"]
+                requests.append(n)
+                self.assertEqual(2, len(current["outline"]))
+                if n == 1:
+                    return "# 预约平台\n\n## 目标\n\n确保无冲突。", None
+                self.assertIn("确保无冲突", current["previous_end"])
+                if requests.count(2) == 1:
+                    raise AgentError("本机应用中断")
+                return "## 提交\n\n冲突时回滚。", None
+            return original(workdir, prompt, on_event, **kwargs)
+
+        wire._execute = segmented
+        key = self.start()
+        self.wait(key, "failed")
+        self.assertFalse(documents.listing(self.pipeline, key)["history"])
+        self.assertEqual(len(self.pipeline._read(key)["document_progress"]["sections"]), 1)
+        self.pipeline.chat(key, "从断点继续", "continue")
+        status = self.wait(key, "gate")
+        self.assertEqual(status["gate"], "spec")
+        self.assertEqual(requests, ["original", "outline", 1, 2, 2])
+        self.assertIsNone(self.pipeline._read(key).get("document_progress"))
+        saved = documents.listing(self.pipeline, key)
+        self.assertEqual(len(saved["history"]), 2)
+        content = saved["documents"]["product"]["content"]
+        self.assertEqual(content.count("确保无冲突"), 1)
+        self.assertIn("冲突时回滚", content)
+
     def test_resume_keeps_the_completed_document(self):
         wire = self.studio_wire(interrupt=True)
         job = self.start()

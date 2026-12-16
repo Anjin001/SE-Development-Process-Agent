@@ -350,7 +350,7 @@ function renderDocuments(keepScroll=false){
   if(keepScroll&&$('.outline',root))$('.outline',root).scrollTop=oldOutline;
 }
 V.proposal=()=>renderDocuments();
-A.draftPrompts=()=>S.prompts({node:'confirm:'+s.docKind,scope:'workflow'});
+A.draftPrompts=()=>S.prompts({node:s.docs?.drafting?.node||'confirm:'+s.docKind,scope:'workflow'});
 A.heading=el=>{document.getElementById(el.dataset.ref)?.scrollIntoView({block:'start'});$$('.toc').forEach(x=>x.classList.toggle('current',el===x));};
 A.group=el=>{s.currentGroup=el.dataset.id;renderDocuments();};
 F.group=async d=>{await jobRequest('discussion',{action:'group_chat',group_id:d.group,text:d.text,request_id:key()});await refresh();renderDocuments();};

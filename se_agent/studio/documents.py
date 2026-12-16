@@ -4,10 +4,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidReference, InvalidState, NotFound
-from ..outcome.dialog import invoke
-from ..outcome.protocol import digest, dump, redact
+from ..outcome.protocol import digest, redact
 
 TITLES = {"product": "产品企划书", "technology": "技术与实施规划"}
 OVERVIEW = """你是项目团队的主理人。依据本轮真实需求、讨论与决定写一份可以直接分发给团队的中文文档。
@@ -120,8 +118,11 @@ def create_pair(pipeline, row, cli):
             if pipeline._current_status(key) != "running":
                 return False
             pipeline._event(key, "主理人正在编写" + title)
-            with cli_node("workflow", key, "confirm:" + kind, project_id=pid):
-                content = invoke(cli, OVERVIEW + GUIDES[kind] + "\n" + dump(redact(materials)), mode="ask")
+            from .long_form import draft
+
+            content = draft(pipeline, row, cli, bound, kind, title, OVERVIEW + GUIDES[kind], materials)
+            if content is None:
+                return False
             with pipeline.review_lock, store.tx():
                 current = pipeline._read(key)
                 latest = pipeline.workspace.reviews.get(pid)["versions"][-1]
@@ -133,6 +134,7 @@ def create_pair(pipeline, row, cli):
                     return False
                 if kind not in select(store, key, bound):
                     insert(store, row, spec, kind, content, "主理人", "根据方案及讨论起草")
+                    pipeline._update(key, document_progress=None)
                     pipeline._event(key, title + "已保存")
                 documents = select(store, key, bound)
         materials[kind] = documents[kind]["content"]

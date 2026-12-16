@@ -185,7 +185,19 @@ def drafting(index, row, data):
     path = index.paths.get(row.get("outcome_provider"))
     if not kind or not path or not path.is_file():
         return None
-    key = (row["id"], "confirm:" + kind)
+    node = "confirm:" + kind
+    progress = row.get("document_progress") or {}
+    prefix = ""
+    if (
+        progress.get("kind") == kind
+        and data.get("specification")
+        and documents.binding(row, data["specification"]) == progress.get("binding")
+    ):
+        if not progress["topics"]:
+            return None
+        node += f":part:{len(progress['sections']) + 1}"
+        prefix = "\n\n".join(progress["sections"])
+    key = (row["id"], node)
     con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
     try:
         prompt = con.execute(
@@ -194,7 +206,9 @@ def drafting(index, row, data):
             key,
         ).fetchone()
         if not prompt or (prompt[1] or 0) + 2 < int(row.get("activity_at") or 0):
-            return None
+            return (
+                dict(kind=kind, node=node, started=row.get("activity_at"), content=prefix) if prefix else None
+            )
         parts = con.execute(
             "SELECT json_extract(body,'$.message.content[0].text') FROM node_events "
             "WHERE scope='workflow' AND owner=? AND node=? AND seq>? AND kind='cli' "
@@ -203,7 +217,9 @@ def drafting(index, row, data):
             (*key, prompt[0]),
         )
         text = redact("".join(row[0] for row in parts if isinstance(row[0], str)))
-        return dict(kind=kind, started=prompt[1], content=text)
+        return dict(
+            kind=kind, node=node, started=prompt[1], content="\n\n".join(x for x in (prefix, text) if x)
+        )
     finally:
         con.close()
 

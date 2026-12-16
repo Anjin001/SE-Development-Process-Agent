@@ -39,7 +39,10 @@ def project_model(stage, context):
                               "reason":"按已明确的要求交付。"} for item in context["issues"]]}
     if stage == "steward_plan":
         return {"modules": [
-            {"slug": f"feature_{number}", "title": item["title"], "scope": item["text"],
+            {"slug": f"feature_{number}", "title": item["title"],
+             "scope": item["text"] + (" 验证两个操作数满足选定的默认位数。" if number == 1
+                                     else " 验证题号从 1 开始，等号后给出正确的和。"),
+             "file_paths": [f"app/features/feature_{number}.py", f"tests/test_feature_feature_{number}.py"],
              "requirement_ids": [item["id"]], "kind": "service"}
             for number, item in enumerate(context["requirements"], 1)
         ]}

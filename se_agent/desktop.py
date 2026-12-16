@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 import sys
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from hmac import compare_digest
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from .cli_registry import Registry, discover
 from .workbench import Handler, make_server, source_database_lock
@@ -79,21 +82,58 @@ def initial_executor(db):
     return "codebuddy" if discover("codebuddy", registry.state.get("codebuddy", "")) else None
 
 
+def protect_library(database, profile):
+    """Take consistent DB backups before schema migration or recovery on a user-picked library."""
+    if not database.is_file() or database.drive.startswith("\\\\"):
+        raise ValueError("请选择本机已有的工作台数据库。")
+    folder = (
+        profile / "Backups" / (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8])
+    )
+    try:
+        sources = [database]
+        for suffix in ("-node-cli.sqlite3", "-codex-cli.sqlite3"):
+            companion = database.with_name(database.stem + suffix)
+            if companion.is_file() and not companion.is_symlink() and companion.resolve() == companion:
+                sources.append(companion)
+        for source in sources:
+            with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=5)) as original:
+                if source == database:
+                    structure = {col[1] for col in original.execute("PRAGMA table_info(steward_jobs)")}
+                    if not {"id", "payload"}.issubset(structure):
+                        raise ValueError(
+                            "没有找到项目记录。请选择原工作台的主数据库，通常为 workbench.sqlite3。"
+                        )
+                folder.mkdir(parents=True, exist_ok=True)
+                with closing(sqlite3.connect(folder / source.name)) as snapshot:
+                    original.backup(snapshot)
+                    if snapshot.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                        raise ValueError("备份核对未通过，未打开历史库。")
+        return folder
+    except (sqlite3.Error, OSError) as exc:
+        raise ValueError("历史库备份失败，未启动项目。请检查所选文件和可用磁盘空间。") from exc
+
+
 @contextmanager
-def desktop_server(profile, ticket, *, db=None, worker=None):
+def desktop_server(profile, ticket, *, db=None, worker=None, protect=False):
     if not re.fullmatch(r"[0-9a-f]{64}", ticket):
         raise ValueError("应用启动凭据无效，请重新打开工作台。")
     profile = Path(profile).resolve()
     profile.mkdir(parents=True, exist_ok=True)
+    external = bool(db)
     db = Path(db).resolve() if db else profile / "workbench.sqlite3"
+    if protect and not external:
+        raise ValueError("请指定要打开的历史数据库。")
     if db.parent != profile and not db.is_file():
         raise ValueError("选定的历史数据库不存在。")
     with source_database_lock(str(db)):
+        backup = protect_library(db, profile) if protect else None
         provider = None if worker else initial_executor(db)
         server = make_server(0, str(db), worker=worker, codebuddy=provider == "codebuddy")
         try:
             server.desktop = True
             server.desktop_key = ticket
+            server.database_title = db.name if external else ""
+            server.backup_path = str(backup) if backup else ""
             server.RequestHandlerClass = DesktopHandler
             server.steward.output_root = profile / "Projects"
             yield server
@@ -129,13 +169,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", required=True)
     parser.add_argument("--db")
+    parser.add_argument("--protect", action="store_true")
     args = parser.parse_args()
     os.environ.setdefault("SE_AGENT_BROWSER", "msedge")
     os.environ.setdefault("SE_AGENT_CODEX_MODEL", "gpt-6.2-sol")
     os.environ.setdefault("SE_AGENT_CODEX_REASONING_EFFORT", "low")
     control = take_control_pipe()
     ticket = control.readline().decode("ascii").strip()
-    with desktop_server(args.profile, ticket, db=args.db) as server:
+    with desktop_server(args.profile, ticket, db=args.db, protect=args.protect) as server:
 
         def watch():
             # A normal exit sends a single stop line. Losing the parent pipe

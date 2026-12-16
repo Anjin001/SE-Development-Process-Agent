@@ -167,7 +167,8 @@ V.projects=()=>{
   const filters=[['all','全部'],['pinned','已置顶'],['running','执行中'],['gate','待处理'],['completed','已交付'],['archived','已归档']];
   $('#content').innerHTML=`<div class="page library"><div class="pagetitle"><div><h1>我的项目</h1>
     <p>${total?`共 ${total} 个项目<span class="middot">·</span>${running} 个执行中<span class="middot">·</span>${decisions} 个待处理`:'从一个需求开始，跟进从讨论到交付的每一步。'}</p></div>
-    ${has?b('new','add','新建项目','primary large'):''}</div>
+    <div class="row wrap">${window.chrome?.webview?b('library','history','打开历史库'):''}${has?b('new','add','新建项目','primary large'):''}</div></div>
+    ${s.library?.selected_library?`<div class="tip row wrap"><strong>${e(s.library.selected_library)}</strong><span class="grow">工作台将更改保存在所选库中。${s.library.library_backup?'打开前已自动备份。':''}</span>${s.library.library_backup?b('dataFolder','folder','查看备份位置','small'):''}</div>`:''}
     ${!total?`<div class="welcome">
     <div><small>SE-AGENT  /  WORKSPACE</small><h2>从这里开始第一个项目</h2><p>把目标告诉主理人。小组会讨论方案、提出关键问题，等你确认后自动开发、联调和验收。</p>
     <div class="row">${b('new','add','创建项目','primary large')}${b('environment','terminal','检查执行器','large')}</div></div>
@@ -334,6 +335,12 @@ Object.assign(A,{
   filter:el=>{s.filters.scope=el.dataset.scope;renderCards();},
   view:el=>{localStorage.cardView=s.filters.view=el.dataset.view;renderCards();},
   clearFilters:()=>{s.filters.scope='all';s.filters.keyword='';V.projects();},
+  library:()=>panel('打开历史工作台',`<div class="diabody stack">
+    <p>选择旧版工作台的主数据库，通常叫 <b>workbench.sqlite3</b>。源码、项目文件和已交付的版本会保留在原来的位置。</p>
+    <div class="tip">新窗口会先在本机备份数据库与配套 CLI 记录，再继续读写原库。可以恢复的任务会自动接着运行，可能使用执行器额度。请先退出占用这个库的旧程序，只选可信的工作台文件。</div>
+    <p class="muted">如果你要继续开发已有代码，请在新建项目时选择已有 Git 仓库。</p>
+    </div><div class="diafoot">${b('chooseLibrary','folder','选择主数据库','primary')}</div>`,{symbol:'history'}),
+  chooseLibrary:()=>{close();window.chrome?.webview?.postMessage({action:'library'});},
   chooseFolder:el=>window.chrome?.webview?.postMessage({action:'folder',field:el.dataset.field}),
   legacy:el=>{location.href='/?project='+encodeURIComponent(el.dataset.project);},
   classic:()=>{location.href='/'+(s.jobId?'?discussion='+encodeURIComponent(s.jobId):'');},

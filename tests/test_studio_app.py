@@ -1,9 +1,11 @@
 """The desktop listener accepts only its host's requests and keeps data out of the package."""
 
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -48,6 +50,53 @@ class DesktopHost(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join(6)
+
+    def test_open_history_backups_are_consistent_and_keep_separate_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            original = root / "旧 工作台"
+            profile = root / "历史库窗口"
+            ticket = "a" * 64
+            with desktop_server(original, ticket, worker=Worker()) as server:
+                self.assertEqual("", server.backup_path)
+                with server.steward.db.tx() as db:
+                    db.execute("CREATE TABLE previous_marker(value TEXT)")
+                    db.execute("INSERT INTO previous_marker VALUES('原版')")
+            source = original / "workbench.sqlite3"
+            for label in ("-node-cli", "-codex-cli"):
+                with closing(sqlite3.connect(original / f"workbench{label}.sqlite3")) as db:
+                    db.execute("CREATE TABLE IF NOT EXISTS fixture_marker(v TEXT)")
+                    db.execute("INSERT INTO fixture_marker VALUES(?)", (label,))
+                    db.commit()
+            with desktop_server(profile, ticket, db=source, protect=True, worker=Worker()) as server:
+                self.assertEqual(server.database_title, source.name)
+                backup = Path(server.backup_path)
+                self.assertEqual(backup.parent, profile / "Backups")
+                self.assertEqual(server.steward.output_root, profile / "Projects")
+                with server.steward.db.tx() as db:
+                    db.execute("UPDATE previous_marker SET value='新版本'")
+            for label in ("-node-cli", "-codex-cli", ""):
+                with closing(sqlite3.connect(backup / f"workbench{label}.sqlite3")) as db:
+                    self.assertEqual("ok", db.execute("PRAGMA quick_check").fetchone()[0])
+                    table = "fixture_marker" if label else "previous_marker"
+                    self.assertEqual(db.execute("SELECT * FROM " + table).fetchone()[0], label or "原版")
+            with closing(sqlite3.connect(source)) as db:
+                self.assertEqual("新版本", db.execute("SELECT * FROM previous_marker").fetchone()[0])
+
+    def test_unrelated_database_is_not_initialized_or_migrated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            db = root / "unrelated.db"
+            with closing(sqlite3.connect(db)) as other:
+                other.execute("CREATE TABLE items(value TEXT)")
+            before = db.read_bytes()
+            with (
+                self.assertRaisesRegex(ValueError, "主数据库"),
+                desktop_server(root / "copy", "a" * 64, db=db, protect=True),
+            ):
+                self.fail("not a workbench")
+            self.assertEqual(before, db.read_bytes())
+            self.assertFalse((root / "copy" / "Backups").exists())
 
     def test_unknown_session_does_not_initialize_profile(self):
         with tempfile.TemporaryDirectory() as temp:

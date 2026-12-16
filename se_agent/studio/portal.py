@@ -311,6 +311,8 @@ def read(server, q):
             model=getattr(server.agent, "model_id", ""),
             capabilities=getattr(server.agent, "project_capabilities", None),
             desktop=getattr(server, "desktop", False),
+            selected_library=getattr(server, "database_title", ""),
+            library_backup=getattr(server, "backup_path", ""),
         )
     if view == "rates":
         return {p: usage.pref(store, "rates:" + p, usage.EMPTY_RATES) for p in ("codebuddy", "codex")}

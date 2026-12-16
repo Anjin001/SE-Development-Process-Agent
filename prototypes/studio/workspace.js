@@ -59,6 +59,13 @@ function usageText(){
   if(tokens&&!approximate)parts[0]=num(tokens)+' Token 已上报';
   return parts.join(' · ');
 }
+function railCost(){
+  const detail=usageText();
+  if(!detail)return '';
+  const summary=detail.split(' · ').at(-1).replace(' Token 已上报',' Token');
+  return link(projectRoute(s.jobId,'usage'),summary,'','railcost',
+    `title="${e(detail)} · 查看用量明细" aria-label="查看项目用量，${e(detail)}"`);
+}
 function updateMeter(){
   const u=s.job.resource_usage,meter=$('#liveCost'),timer=$('#liveTime');
   if(meter){meter.textContent=usageText();meter.hidden=!meter.textContent;}
@@ -70,11 +77,12 @@ function renderJobHeader(){
       j.status==='paused'?b('resume','play','继续','primary small'):''}${ib('jobMenu','more','更多项目操作')}`;
   const top=$('#topactions');if(top.dataset.status!==actions){top.innerHTML=actions;top.dataset.status=actions;}
   const rail=$('#railstatus');
-  if(rail)rail.innerHTML=`<div class="railprogress">
+  const markup=`<div class="railprogress">
     <div class="between"><span>第 ${e(j.phase)} 轮</span>${i(j.status==='running'?'pulse':'branch',15)}</div>
     <strong>${j.status==='completed'?'已交付':e(label(j.gate||j.stage))}</strong>
     ${usage?`<progress max="${usage.max_calls}" value="${usage.calls}"></progress><small>${num(usage.calls)} / ${num(usage.max_calls)} 次调用</small>`:''}
-    </div>`;
+    ${railCost()}</div>`;
+  if(rail&&rail.dataset.snapshot!==markup){rail.innerHTML=markup;rail.dataset.snapshot=markup;}
   if(window.chrome?.webview)window.chrome.webview.postMessage({action:'status',active:['running','pausing'].includes(j.status)});
 }
 function runSummary(){
@@ -303,6 +311,50 @@ function decisionsView(){
    ${spec?.decisions?.length?`<h2>产品决定 · v${spec.version}</h2>${spec.decisions.map(d=>`<div class="qa"><small>${e(d.id)}</small><b>${e(d.scope)}</b><p>${lines(d.choice)}</p><small>${e(d.reason)}</small></div>`).join('')}`:''}
    <details><summary>原始需求</summary><p>${lines(s.job.markdown)}</p></details></div>`;
 }
+// Remember each revision separately. Only explicit navigation restores a bookmark.
+const bookmarks=new Map();
+function rememberReading(root){
+  const key=$('.docs',root)?.dataset.bookmark;
+  if(!key)return;
+  bookmarks.delete(key);
+  bookmarks.set(key,[root.scrollTop,$('.outline',root)?.scrollTop||0]);
+  if(bookmarks.size>50)bookmarks.delete(bookmarks.keys().next().value);
+}
+function updateReading(){
+  const root=$('#content'),bar=$('.readmeter',root);
+  if(!bar)return;
+  const size=root.scrollHeight-root.clientHeight;
+  const percent=size>0?Math.min(100,Math.max(0,Math.round(root.scrollTop/size*100))):100;
+  bar.style.setProperty('--read',percent+'%');
+  bar.textContent='↑ '+percent+'%';
+  const heads=$$('.toc',root);
+  if(!heads.length)return;
+  const line=$('.docs .toolbar').getBoundingClientRect().bottom+30;
+  let active=heads[0];
+  for(const btn of heads){
+    const target=document.getElementById(btn.dataset.ref);
+    if(!target||target.getBoundingClientRect().top>line)break;
+    active=btn;
+  }
+  if(size>0&&root.scrollTop>=size-1)active=heads.at(-1);
+  if(active.matches('.current'))return;
+  for(const btn of heads){
+    btn.classList.toggle('current',active===btn);
+    if(active===btn)btn.setAttribute('aria-current','location');else btn.removeAttribute('aria-current');
+  }
+  const outline=$('.outline',root);
+  if(outline.matches(':focus-within')&&outline.contains(document.activeElement)&&document.activeElement.matches(':focus-visible'))return;
+  const a=active.getBoundingClientRect(),o=outline.getBoundingClientRect();
+  if(a.top<o.top||a.bottom>o.bottom)outline.scrollTop+=a.top-o.top-o.height/3;
+}
+let readFrame;
+function scheduleReading(){
+  if(s.page!=='proposal'||readFrame)return;
+  readFrame=requestAnimationFrame(()=>{readFrame=0;updateReading();});
+}
+$('#content').addEventListener('scroll',scheduleReading,{passive:true});
+window.addEventListener('resize',scheduleReading);
+A.docTop=()=>{$('#content').scrollTop=0;$('#content').focus({preventScroll:true});};
 function renderDocuments(keepScroll=false){
   const j=s.job,data=s.docs||{},docs=data.documents||{};
   const types={product:'产品企划书',technology:'技术规划',decisions:'反问与决定',groups:'小组讨论'};
@@ -311,6 +363,7 @@ function renderDocuments(keepScroll=false){
   const present=docs[kind];
   const doc=s.docOpen?.kind===kind?s.docOpen:present;
   const draft=!doc&&data.drafting?.kind===kind?data.drafting:null;
+  const bookmark=[s.jobId,kind,doc?.revision||draft?.node||s.currentGroup||''].join('/');
   const text=doc?.content||(draft?draft.content:kind==='product'?data.specification?.markdown:'');
   const history=(data.history||[]).filter(h=>h.kind===kind);
   const nav=Object.entries(types).map(([k,n])=>b('readDoc','',n,'tab '+(k===kind?'active':''),`data-kind="${k}"`)).join('');
@@ -327,7 +380,12 @@ function renderDocuments(keepScroll=false){
     inside=`<div class="docmeta"><span>${draft?'正在编写 · 草稿':doc?e(label(kind)):'讨论形成的产品方案'}</span>
        ${draft?`<span>已收到 ${num(text.length)} 字符 · 完成后保存修订</span>`:''}
        ${doc?`<span>${e(doc.author)} · ${date(doc.created)} · 修订 ${doc.revision}</span>`:''}</div>
-      <article class="markdown docbody">${parsed.html}</article>`;
+      <article class="markdown docbody">${parsed.html}</article>
+      ${draft?'':`<footer class="docend row wrap">
+        ${!isSpec(j)?b('docTop','','返回顶部','small flat'):''}
+        <span class="grow"></span>
+        ${kind==='product'&&docs.technology?b('nextPlan','graph','阅读技术规划','small'):''}
+        ${isSpec(j)?b('docTop','','返回方案确认区','small primary'):''}</footer>`}`;
     left=`<aside class="card outline"><h4>文档目录</h4>${parsed.toc.filter(t=>t.depth<5).map(t=>
       `<button class="toc d${t.depth}" data-action="heading" data-ref="${e(t.id)}">${e(t.name)}</button>`).join('')||'<p class="hint">暂无章节标题</p>'}
       ${history.length?`<hr><h4>修订记录</h4>${history.map(h=>`<button class="revision ${doc?.revision===h.revision?'selected':''}" data-action="revision" data-v="${h.revision}"><b>修订 ${h.revision}</b> · ${e(h.author)}<small>${e(h.reason)}</small></button>`).join('')}`:''}</aside>`;
@@ -339,19 +397,27 @@ function renderDocuments(keepScroll=false){
   const oldOutline=$('.outline',root)?.scrollTop||0,sel=window.getSelection();
   if(keepScroll&&draft&&sel&&!sel.isCollapsed&&root.contains(sel.anchorNode))return;
   if(keepScroll&&focused&&!isSpec(j))return;
-  root.innerHTML=`<div class="page docs"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
+  const oldBody=$('.docbody',root)?.getBoundingClientRect().top;
+  const oldToolbar=$('.docs .toolbar',root)?.getBoundingClientRect().bottom;
+  if(!keepScroll)rememberReading(root);
+  const saved=bookmarks.get(bookmark);
+  root.innerHTML=`<div class="page docs" data-bookmark="${e(bookmark)}"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
     <div class="row">${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
     ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
       ${jobLink('home','提修改意见','chat')}${!s.docOpen?b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
-    <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${tools}</div></div>
+    <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${text&&left?b('docTop','','↑ 0%','small readmeter','title="阅读进度 · 点击回到顶部" aria-label="回到文档顶部"'):''}${tools}</div></div>
     <div class="doclayout ${left?'hasoutline':''}">${left}<div class="card sheet">${inside}</div></div>
     </div>`;
-  root.scrollTop=keepScroll?old:0;
-  if(keepScroll&&$('.outline',root))$('.outline',root).scrollTop=oldOutline;
+  const newBody=$('.docbody',root)?.getBoundingClientRect().top;
+  const shift=old>0&&oldBody<oldToolbar&&newBody!=null?newBody+root.scrollTop-oldBody-old:0;
+  root.scrollTop=keepScroll?old+shift:saved?.[0]||0;
+  if($('.outline',root))$('.outline',root).scrollTop=keepScroll?oldOutline:saved?.[1]||0;
+  updateReading();
 }
 V.proposal=()=>renderDocuments();
 A.draftPrompts=()=>S.prompts({node:s.docs?.drafting?.node||'confirm:'+s.docKind,scope:'workflow'});
-A.heading=el=>{document.getElementById(el.dataset.ref)?.scrollIntoView({block:'start'});$$('.toc').forEach(x=>x.classList.toggle('current',el===x));};
+A.heading=el=>{document.getElementById(el.dataset.ref)?.scrollIntoView({block:'start'});updateReading();};
+A.nextPlan=()=>{s.docKind='technology';s.docOpen=null;renderDocuments();};
 A.group=el=>{s.currentGroup=el.dataset.id;renderDocuments();};
 F.group=async d=>{await jobRequest('discussion',{action:'group_chat',group_id:d.group,text:d.text,request_id:key()});await refresh();renderDocuments();};
 A.groupPrompts=()=>S.prompts({node:'race:'+s.currentGroup,scope:'workflow'});

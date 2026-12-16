@@ -117,3 +117,12 @@ textarea.doceditor{height:53vh;font-family:var(--mono);line-height:1.85}
 @media(max-height:675px) and (max-width:940px){.docs .outline{max-height:105px}}
 @media(max-height:570px){.railprogress strong,.railprogress .between{display:none}}
 .meterhint{border-radius:7px;background:#f1f6ff;color:#245daf;font-size:12px;line-height:1.5;padding:6px 9px;margin:8px 0 3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+
+.railcost{display:block;min-width:0;font-size:12px;color:#255baf;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.railcost:hover{text-decoration:underline}
+.railprogress{grid-template-columns:minmax(0,1fr)}
+.docend{border-top:1px solid var(--line);padding-top:18px;margin-top:26px}
+.docs .readmeter{padding-inline:5px;min-width:62px;font-size:12px;color:#235caf;font-variant-numeric:tabular-nums;border-color:#d5e4fb;background:linear-gradient(90deg,#deecff var(--read,0%),#fff 0)}
+.docs .readmeter:hover{border-color:#8cb4f0}
+@media(max-width:940px){.docs .readmeter{display:none}}
+@media(max-height:570px){.railcost{display:none}}

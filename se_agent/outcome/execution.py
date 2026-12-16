@@ -15,6 +15,7 @@ from .evidence import (
     rationale,
     test_inputs,
 )
+from .project_tools import collect_results
 from .protocol import (
     Blocked,
     agent_task,
@@ -27,6 +28,7 @@ from .protocol import (
     stable_problem,
     unclear_review,
 )
+from .replay import recover
 from .runner import run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
@@ -110,9 +112,11 @@ def confirm_unclear_review(invoke, verdict, *, sha, checks, paths, folder):
     return answer
 
 
-def normalize_checks(answer):
+def normalize_checks(answer, proofs=()):
     items = answer.get("checks") or answer.get("commands") or answer.get("tests") or []
-    if not items and (answer.get("argv") or answer.get("command")):
+    if isinstance(items, str):
+        items = [{"command": items}]
+    if not items and (answer.get("argv") or answer.get("command") or answer.get("replay")):
         items = [answer]
     if isinstance(items, dict) or isinstance(items, list) and items and isinstance(items[0], str):
         items = [items]
@@ -122,6 +126,7 @@ def normalize_checks(answer):
             check = {"argv": check}
         if not isinstance(check, dict):
             raise ValueError("命令请按 argv 数组提供")
+        check = recover(check, proofs)
         spec = {
             k: check[k]
             for k in (
@@ -136,7 +141,10 @@ def normalize_checks(answer):
             )
             if k in check
         }
-        spec.update(kind=check.get("kind", "test"), argv=check.get("argv") or check.get("command") or [])
+        spec.update(
+            kind=check.get("kind", "browser" if spec.get("steps") else "test"),
+            argv=check.get("argv") or check.get("command") or [],
+        )
         if not isinstance(spec["argv"], list) or any(not isinstance(x, str) for x in spec["argv"]):
             raise ValueError("命令请按 argv 数组提供")
         if any(k in spec and not isinstance(spec[k], list) for k in ("steps", "produces")):
@@ -594,11 +602,13 @@ class Attempt:
                 coordination=self.request.get("contract_amendments", []),
                 profile=self.request.get("profile"),
             )
+            proofs = []
             if adjusted and not self.board.pending(self.run, self.tid):
                 answer = adjusted
             else:
                 try:
-                    answer = self.ask(WORK, context, label="repair" if self.history else "implement")
+                    with collect_results() as proofs:
+                        answer = self.ask(WORK, context, label="repair" if self.history else "implement")
                 except RepeatedToolDenial as exc:
                     sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
                     self.save_candidate(sha, paths)
@@ -608,7 +618,7 @@ class Attempt:
             adjusted = None
             try:
                 response = object_reply(answer)
-                specs = normalize_checks(response)
+                specs = normalize_checks(response, proofs)
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")
                 continue

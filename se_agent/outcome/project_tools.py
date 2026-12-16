@@ -24,6 +24,7 @@ if __name__ == "__main__":
         sys.path.append(sys.argv[4])
 
 from se_agent.outcome.protocol import redact
+from se_agent.outcome.replay import remember
 from se_agent.outcome.runner import run_check
 
 _config = ContextVar("se_project_mcp", default=None)
@@ -33,7 +34,9 @@ HINT = """项目命令和浏览器可在本次对话直接使用，无需反复�
 调用 mcp__se_project__project_command，传 argv 数组。调用 mcp__se_project__project_browser，传 steps。
 如需查找工具，请使用 ToolSearch，再用 DeferExecuteTool 执行。目录固定在你的项目分支。
 仅处理当前项目。遇到工作台自身的异常，报告错误与已有实测，勿查找项目外的编排器、其他工作区或宿主数据。
-若工具不可用，直接把需要的命令或场景交给工作台。开发完成后仍要给工作台可重放的 checks，在独立副本复验。"""
+若工具不可用，直接把需要的命令或场景交给工作台。工作台会在独立副本复验。
+本次对话中工具成功返回 replay 时，可在 checks 中用 {"replay":"返回的编号"} 复用原命令或全部浏览器步骤，
+也可补充 kind、expect 或 produces。终端命令默认 test。此编号只在本次回答有效，不能用它代替实际复验。"""
 
 _ARGS = {
     "type": "array",
@@ -147,6 +150,7 @@ def call(root, parent, deadline, params):
     args = params.get("arguments") or {}
     spec = {k: args[k] for k in description["inputSchema"]["properties"] if k in args}
     spec["kind"] = "browser" if name == "project_browser" else "inspect"
+    request = spec.copy()
     if deadline:
         left = deadline - time.monotonic()
         if left <= 0:
@@ -155,7 +159,10 @@ def call(root, parent, deadline, params):
     out = parent / uuid4().hex
     result = run_check(root, spec, out)
     reply = {k: result[k] for k in ("status", "exit_code", "detail", "downloads", "browser") if k in result}
-    proof = {"name": name, "spec": result["spec"], **reply}
+    saved = remember(request, result)
+    if saved:
+        reply = {"replay": saved["replay"], **reply}
+    proof = {"name": name, "spec": result["spec"], **reply, **saved}
     out.with_suffix(".result").write_text(json.dumps(proof), encoding="utf8")
     return {
         "isError": result["status"] != "passed",

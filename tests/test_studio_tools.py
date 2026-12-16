@@ -186,8 +186,62 @@ print("completed", len(sys.argv))
             self.assertEqual(json.loads(answer["content"][0]["text"])["detail"], "63")
         self.assertEqual(len(proof), 1)
         self.assertEqual(proof[0]["exit_code"], 0)
+        token = json.loads(answer["content"][0]["text"])["replay"]
+        spec = normalize_checks({"checks": [dict(replay=token, expect="63")]}, proof)[0]
+        self.assertEqual(spec, dict(kind="test", argv=["python", "main.py"], expect="63"))
+        (self.project / "main.py").write_text("print(123)")
+        changed = run_check(self.project, spec, self.folder / "rerun")
+        self.assertEqual(changed["status"], "failed", changed)
+        with self.assertRaises(ValueError):
+            normalize_checks({"checks": [dict(replay=token)]})
         self.assertFalse(flags())
         self.assertFalse(any(self.project.glob("*.result")))
+
+    def test_replay_preserves_full_scenario_and_rejects_ambiguous_or_unrecorded_work(self):
+        from se_agent.outcome.replay import remember
+
+        steps = [
+            dict(action="visible", selector="#title"),
+            dict(action="contains", selector="#title", value="欢迎"),
+            dict(action="click", selector="#start"),
+            dict(action="hidden", selector="#title"),
+        ]
+
+        def receipt(**kwargs):
+            request = {
+                "kind": "browser",
+                "file": "index.html",
+                "expect_no_external": True,
+                "steps": steps,
+                **kwargs,
+            }
+            ok = {"status": "passed"}
+            return dict(ok, **remember(request, ok))
+
+        full, shorter = receipt(), receipt(steps=steps[:2])
+        text = "project_browser: file=index.html, expect_no_external=true, steps=[visible #title, click #start, hidden #title]"
+        checks = normalize_checks(dict(checks=[dict(command=text, result="passed")]), [shorter, full])
+        self.assertEqual(checks, [{**full["request"], "argv": []}])
+        brief = dict(command="project_browser: file=index.html")
+        with self.assertRaisesRegex(ValueError, "多个"):
+            normalize_checks(brief, [shorter, full])
+        with self.assertRaises(ValueError):
+            normalize_checks(
+                dict(command='project_browser: file=index.html, steps=[contains #title "别的"]'), [full]
+            )
+        with self.assertRaises(ValueError):
+            normalize_checks({"replay": full["replay"], "steps": steps[:2]}, [full])
+        with self.assertRaises(ValueError):
+            normalize_checks(dict(command="node something-else.js"), [full])
+        ok = dict(status="passed")
+        cmd = {"kind": "inspect", "argv": ["node", "test.js"]}
+        a = dict(ok, **remember(cmd, ok))
+        b = dict(ok, **remember({**cmd, "cwd": "."}, ok))
+        self.assertEqual(
+            normalize_checks({"command": "node test.js"}, [a, b])[0]["argv"], ["node", "test.js"]
+        )
+        self.assertFalse(remember({"argv": ["python", "auth", "api_key=example"]}, {"status": "passed"}))
+        self.assertFalse(remember({"argv": ["python", "a.py"]}, {"status": "failed"}))
 
     def test_error_is_real_and_path_stays_project_relative(self):
         self.assertTrue(self.ask("project_command", argv=["python", "../outside.py"])["isError"])

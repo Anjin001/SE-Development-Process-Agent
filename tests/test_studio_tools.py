@@ -6,8 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from se_agent.codebuddy_runtime import CodeBuddy
+from se_agent.outcome.branches import git
+from se_agent.outcome.evidence import missing_proof
 from se_agent.outcome.execution import normalize_checks
 from se_agent.outcome.project_tools import collect_results, flags, respond, session
+from se_agent.outcome.runner import run_check
 
 
 class ProjectTools(unittest.TestCase):
@@ -66,6 +69,71 @@ print("completed", len(sys.argv))
         self.assertFalse(result["isError"], result)
         time.sleep(1.4)
         self.assertFalse((self.project / "late").exists())
+
+    def test_diagnostic_reads_private_branch_without_mutating_it_or_counting_as_a_test(self):
+        git(self.project, "init", "-q")
+        name = "练习 卷.html"
+        file = self.project / name
+        file.write_text("before\n", encoding="utf8")
+        git(self.project, "add", "--", name)
+        git(self.project, "commit", "-qm", "initial")
+        base = git(self.project, "rev-parse", "HEAD")
+        file.write_text("after\n", encoding="utf8")
+        argv = ["git", "status", "--porcelain"]
+        for query, expected in [
+            (argv, name),
+            (["git", "diff", "--", name], "+after"),
+            (["git", "log", "--oneline"], "initial"),
+            (["git.exe", "-C", ".", "rev-parse", "HEAD"], base),
+            (["git", "ls-files"], name),
+        ]:
+            with self.subTest(query=query):
+                result = self.ask("project_command", argv=query)
+                self.assertFalse(result["isError"], result)
+                self.assertIn(expected, json.loads(result["content"][0]["text"])["detail"])
+        for tokens in [
+            ["add", name],
+            ["-C", "..", "status"],
+            ["diff", "--output=x"],
+            ["diff", "--", "../other"],
+            ["status", "--porcelain", "-c"],
+        ]:
+            with self.subTest(tokens=tokens):
+                self.assertTrue(self.ask("project_command", argv=["git", *tokens])["isError"])
+        self.assertFalse((self.project / "x").exists())
+        self.assertFalse(git(self.project, "diff", "--cached", "--name-only"))
+        git(self.project, "commit", "-am", "candidate")
+        sha = git(self.project, "rev-parse", "HEAD")
+        copy = self.folder / "export"
+        copy.mkdir()
+        specs = normalize_checks(dict(checks=[{"kind": "test", "argv": argv}]))
+        self.assertEqual(specs, [dict(kind="inspect", argv=argv)])
+        for i, query in enumerate([argv, ["git", "diff"]]):
+            record = run_check(copy, query, self.folder / f"proof-{i}", git_repo=self.project, baseline=base)
+            self.assertEqual(record["status"], "passed", record)
+            self.assertIn(name, record["detail"])
+            self.assertEqual(record["kind"], "inspect")
+            self.assertEqual(record["spec"]["kind"], "inspect")
+            self.assertIn(
+                "功能检查",
+                missing_proof(
+                    dict(phase="development"), {}, [dict(record, commit_sha=sha, tool="workbench")], sha
+                ),
+            )
+        denied = run_check(copy, ["git", "add", "."], self.folder / "denied", git_repo=self.project)
+        self.assertEqual(denied["status"], "failed")
+        self.assertIn("直接修改分支文件", denied["detail"])
+        no_repo = run_check(copy, argv, self.folder / "nonrepo")
+        self.assertEqual(no_repo["status"], "failed")
+        self.assertNotIn(name, no_repo["detail"])
+        self.assertEqual(git(self.project, "rev-parse", "HEAD"), sha)
+
+    def test_shell_wrapper_returns_a_correctable_diagnostic(self):
+        result = run_check(
+            self.project, dict(argv=["bash", "-c", "python -V"], kind="inspect"), self.folder / "error"
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("argv", result["detail"])
 
     def test_stdio_is_scoped_to_a_single_invocation(self):
         cli = CodeBuddy(self.folder / "cli.db", executable="buddycn.cmd")

@@ -41,6 +41,64 @@ def git(root, *args, check=True, raw=False):
     return p.stdout if raw else p.stdout.decode("utf8").rstrip("\n")
 
 
+def is_git_command(argv):
+    return bool(
+        isinstance(argv, list)
+        and argv
+        and isinstance(argv[0], str)
+        and argv[0].casefold() in ("git", "git.exe")
+    )
+
+
+def read_git(repo, argv, *, base=None):
+    """Serve diagnostics from the actual private attempt, never a parent repository."""
+    repo = Path(repo).resolve(strict=True)
+    meta = repo / ".git"
+    if not meta.is_dir() or meta.resolve() != meta:
+        raise ValueError("此处是导出的项目副本，版本库不在这个目录。请使用当前文件和工作台记录。")
+    if not is_git_command(argv) or not all(isinstance(a, str) and "\0" not in a for a in argv):
+        raise ValueError("Git 查询需要字符串参数数组。")
+    args = argv[1:]
+    if args[:2] == ["-C", "."]:
+        args = args[2:]
+    if not args or args[0] not in ("status", "log", "diff", "ls-files", "rev-parse"):
+        raise ValueError(
+            "工作台管理版本写入。请直接修改分支文件，可用 git status、diff、log、ls-files 或 rev-parse HEAD 查看。"
+        )
+    action, *rest = args
+    # Read-only flags, no path overrides, external diff drivers or write destinations.
+    flags = r"(?:-[sbu]+|-\d{1,3}|--(?:porcelain(?:=v[12])?|short|branch|show-current|untracked-files(?:=\w+)?|name-only|name-status|stat|cached|staged|oneline|no-color|no-patch|abbrev-ref|max-count=\d{1,3})|HEAD(?:~\d+)?|[0-9a-f]{7,64})"
+    for i, arg in enumerate(rest):
+        if arg == "--":
+            for path in rest[i + 1 :]:
+                project_path(repo, path)
+            break
+        if not re.fullmatch(flags, arg):
+            raise ValueError("查询请使用分支内的状态或差异，具体文件放在 -- 后。")
+    options = ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+    safe = ["--no-ext-diff", "--no-textconv"] if action in ("diff", "log") else []
+    if action == "log" and not any(x.startswith("--max-count=") for x in rest):
+        safe.append("--max-count=30")
+    if base and action == "diff" and not rest:
+        rest = [base, "HEAD"]
+    result = git(repo, *options, action, *safe, *rest, check=False)
+    output = (result.stdout + result.stderr).decode("utf8", "replace")
+    if base and action == "status" and not result.returncode:
+        diff = git(
+            repo,
+            *options,
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-status",
+            "--no-renames",
+            base,
+            "HEAD",
+        )
+        output += "\n已保存到当前候选、相对分支起点的变化\n" + (diff or "没有改动")
+    return result.returncode, output
+
+
 def names(root, *args):
     return set(git(root, *args, "-z").split("\0")) - {""}
 
@@ -103,6 +161,10 @@ class Branch:
 
     def init(self):
         git(self.path, "init", "-q")
+        info = self.path / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        with (info / "exclude").open("a", encoding="utf8") as stream:
+            stream.write("\n/.se-local/\n")
         # Older releases and a previously merged checkout may be ancestors,
         # not advertised tips. Fetch their containing local refs and use only
         # the immutable IDs captured for this attempt.

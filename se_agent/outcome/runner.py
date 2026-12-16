@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 from uuid import uuid4
 
+from .branches import is_git_command, read_git
 from .protocol import Blocked, file_sha256, project_path, redact
 
 
@@ -92,13 +93,19 @@ def command(root, argv):
     elif "/" in name or "\\" in name:
         exe = str(project_path(root, name.replace("\\", "/").removeprefix("./"), allow_cache=True))
     else:
-        if not re.fullmatch(r"[\w.+-]+", name) or Path(name).stem.lower() in {
+        if Path(name).stem.lower() in {
             "cmd",
             "powershell",
             "pwsh",
             "bash",
             "sh",
             "zsh",
+        }:
+            raise ValueError(
+                "项目命令按参数数组直接运行，无需外层 Shell。请将可执行文件和参数分开放入 argv，"
+                "多步可拆开执行或写成项目内脚本。"
+            )
+        if not re.fullmatch(r"[\w.+-]+", name) or Path(name).stem.lower() in {
             "wscript",
             "cscript",
             "sudo",
@@ -338,7 +345,7 @@ def browser_check(root, spec, env, folder, output, progress, trace):
         return result
 
 
-def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
+def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_repo=None, baseline=None):
     """Run only a supplied action. Keep full redacted output outside the source tree."""
     root = Path(root).resolve()
     folder = Path(folder).resolve()
@@ -350,6 +357,9 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
     if kind not in ("setup", "inspect", "test", "entry", "browser"):
         raise ValueError("未知检查种类 " + str(kind))
     argv = spec.get("argv") or []
+    if is_git_command(argv) and kind != "browser":
+        spec = {**spec, "kind": "inspect"}
+        kind = "inspect"
     subdir = spec.get("cwd") or "."
     cwd = root if subdir == "." else project_path(root, subdir)
     if not cwd.is_dir():
@@ -383,7 +393,13 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120):
     log = folder / "output.log"
     try:
         with log.open("wb") as output:
-            if kind == "browser":
+            if kind == "inspect" and is_git_command(argv):
+                result["execution"] = "branch"
+                if subdir != "." or outputs:
+                    raise ValueError("版本查询从项目根目录执行，不会生成交付物。")
+                result["exit_code"], text = read_git(git_repo or root, argv, base=baseline)
+                output.write(text.encode("utf8"))
+            elif kind == "browser":
                 result["browser"] = {}
                 detail, names = browser_check(cwd, spec, env, folder, output, progress, result["browser"])
                 result.update(exit_code=0, downloads=names)

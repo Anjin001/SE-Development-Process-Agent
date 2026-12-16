@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
-from .branches import Branch, git
+from .branches import Branch, git, is_git_command
 from .consultation import confer
 from .evidence import changed_inputs, missing_proof, rationale, test_inputs
 from .protocol import (
@@ -37,6 +37,7 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 不要为满足协议而临时改时间戳、复制旧产物或弱化检查。CLI 内部命令受限时直接交给工作台实跑。
 可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
 同批命令按顺序共享目录。可以单独请求 inspect 或 setup，查看真实结果后再决定怎样处理。
+可用 git status 或 git diff 对照分支状态，版本写入由工作台负责。这类查询属于诊断。
 单独诊断只执行请求的命令，不触发回归。新副本会重放成功的依赖配置。不能把环境探测当作验证通过。
 浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
 "selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口通过 PORT 或 {port} 传入。
@@ -131,6 +132,8 @@ def normalize_checks(answer):
             raise ValueError("命令请按 argv 数组提供")
         if any(k in spec and not isinstance(spec[k], list) for k in ("steps", "produces")):
             raise ValueError("steps 和 produces 需要数组")
+        if is_git_command(spec["argv"]) and spec["kind"] != "browser":
+            spec["kind"] = "inspect"
         specs.append(spec)
     return specs
 
@@ -427,7 +430,14 @@ class Attempt:
             started = time.monotonic()
             try:
                 observed = test_inputs(tree, spec)
-                item = run_check(tree, spec, folder, self.progress)
+                item = run_check(
+                    tree,
+                    spec,
+                    folder,
+                    self.progress,
+                    git_repo=self.branch.path,
+                    baseline=self.branch.checkout,
+                )
                 if observed != tracked:
                     item["runtime_inputs"] = observed
                 if tracked:

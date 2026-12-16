@@ -229,3 +229,90 @@ class RunDesk(unittest.TestCase):
         self.assertTrue(current["delivery"]["release_id"])
         self.assertEqual(len(wire.prompts), current["resource_usage"]["calls"])
         self.assertEqual([], self.errors)
+
+    def test_cli_log_opens_the_same_node_and_only_its_owner_can_interrupt(self):
+        from se_agent.codebuddy_runtime import CodeBuddyRecoveryRequired
+
+        wire = self.fixture.wire()
+        wire.disputed = False
+        entered, stop = threading.Event(), threading.Event()
+        self.addCleanup(stop.set)
+
+        def block(tid, root, payload):
+            if tid != "T3" or payload["action"] != "implement" or entered.is_set():
+                return
+            (root / "already.py").write_text("saved=True")
+            with wire.condition:
+                target = next(t for t in wire.active if t[0] == "task" and t[2] == "T3")
+                state = wire.active[target]
+                state.update(stop_process=stop.set, call_token="first-local-call")
+            entered.set()
+            stop.wait(38)
+            if state["interrupted"].is_set():
+                raise CodeBuddyRecoveryRequired("模拟已停稳")
+
+        self.team.fail = block
+        key = self.fixture.begin()
+        self.fixture.wait_entered(key, entered)
+        job = self.pipeline.public(key)
+        rid, pid = job["run_id"], job["project_id"]
+        p = self.page
+        self.visit(key, "&ow=graph&node=T3")
+        panel = p.locator(".ow-panel")
+        self.button("实时日志", panel).click()
+        logs = p.locator(".wb-node-page")
+        self.button("打开节点对话与接管", logs).wait_for()
+        self.assertFalse(self.button("申请接管", logs).count())
+        target = dict(scope="task", owner=rid, node="T3", project_id=pid)
+        api = p.request
+        response = api.post(
+            self.url + "/workspace/node-cli",
+            data=dict(target, action="takeover"),
+            headers={"Origin": self.url},
+        )
+        self.assertFalse(response.ok)
+        self.assertFalse(
+            api.get(self.url + "/workspace/node-cli", params=dict(target, project_id="b" * 32)).ok
+        )
+        self.button("打开节点对话与接管", logs).click()
+        self.button("接管节点", panel).click()
+        self.button("停止本次调用", panel).wait_for()
+        hold = self.fixture.store.board.hold(rid, "T3")
+        self.assertEqual("requested", hold["state"])
+        other = self.window()
+        other.goto(p.url, wait_until="domcontentloaded")
+        other.locator(".ow-panel").get_by_text("等待当前调用停稳").first.wait_for()
+        self.assertFalse(self.button("停止本次调用", other.locator(".ow-panel")).count())
+        aid = self.fixture.store.snapshot(rid)["tasks"]["T3"]["attempts"][-1]["id"]
+        for owner, token in (("other", "first-local-call"), (hold["owner"], "outdated")):
+            result = api.post(
+                self.url + "/workspace/outcome",
+                data=dict(
+                    project=pid,
+                    run=rid,
+                    task="T3",
+                    owner=owner,
+                    intent="interrupt",
+                    request_id="bad",
+                    attempt_id=aid,
+                    hold_id=hold["request_id"],
+                    call_token=token,
+                ),
+                headers={"Origin": self.url, "X-Window-Id": owner},
+            )
+            self.assertFalse(result.ok)
+            self.assertFalse(stop.is_set())
+        other.close()
+        p.once("dialog", lambda d: d.accept())
+        self.button("停止本次调用", panel).click()
+        self.fixture.wait_held(rid, "T3")
+        self.assertTrue(stop.is_set())
+        self.assertEqual("operator", self.fixture.store.board.get(aid)["category"])
+        self.assertEqual("saved=True", (self.team.roots["T3"] / "already.py").read_text())
+        self.assertEqual(1, self.team.events.count(("T3", "implement")))
+        self.button("交还并复验", panel).click()
+        self.button("交还并复验", p.locator("dialog.ow-modal")).click()
+        result = self.fixture.wait(key, "completed")
+        self.assertEqual(rid, result["run_id"])
+        self.assertEqual("saved=True", (self.team.roots["T4"] / "already.py").read_text())
+        self.assertEqual([], self.errors)

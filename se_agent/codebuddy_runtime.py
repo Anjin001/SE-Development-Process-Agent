@@ -139,9 +139,10 @@ class CodeBuddy:
             "AND seq>? AND (kind IN ('prompt','human') OR "
             "(kind='cli' AND json_extract(body,'$.type')='result')) ORDER BY seq LIMIT 51",
             (*target, after))
+        from .outcome.protocol import redact
         events = []
         for seq, kind, body, stamp in rows[:50]:
-            item = json.loads(body)
+            item = redact(json.loads(body))
             if kind == "cli":
                 kind = "error" if item.get("is_error") else "reply"
                 item = item.get("result") or "CLI 没有返回正文。"
@@ -150,7 +151,18 @@ class CodeBuddy:
             events.append(dict(seq=seq, kind=kind, body=item, time=stamp))
         return dict(events=events, more=len(rows)>50)
 
+    def interruptible(self, target, project_id):
+        self._validate(target)
+        with self.condition:
+            state = self.active.get(target)
+            if not state or target[0] != "task" or not project_id or state.get("project_id") != project_id:
+                return {}
+            if state["interrupted"].is_set():
+                return {"stop_pending": True}
+            return {"stop_token":state["call_token"]} if state.get("stop_process") else {}
+
     def events(self, target, after=0, parent=None, *, project_id=None):
+        from .outcome.protocol import redact
         self._validate(target)
         events = self._query(
             "SELECT seq,node,kind,body,stamp FROM node_events WHERE scope=? AND owner=? AND node=? "
@@ -171,7 +183,7 @@ class CodeBuddy:
                     "quiet_seconds": quiet,
                     "quiet_warning": bool(state and not state.get("waiting") and quiet >= CLI_QUIET_SECONDS),
                     "recovery_pending": recovery and not state,
-                    "children": [entry[0] for entry in rows], "events": [{"seq": seq, "node": node, "kind": kind, "body": json.loads(body), "time": stamp}
+                    "children": [entry[0] for entry in rows], "events": [{"seq": seq, "node": node, "kind": kind, "body": redact(json.loads(body)), "time": stamp}
                                for seq, node, kind, body, stamp in events],
                     "active": bool(state), "waiting": bool(state and state["waiting"]),
                     "pending_takeover": bool(state and state["pause"] and not state["waiting"]),

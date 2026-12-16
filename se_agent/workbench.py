@@ -287,30 +287,41 @@ class Handler(WorkbenchHandler):
         self.wfile.write(data)
 
     def node_cli_route(self):
+        from .outcome.control import channel
         try:
             runtime = self.server.codebuddy
-            if runtime is None:
-                self.respond(404, {"message": "当前工作台未启用 CodeBuddy CLI。"})
-                return
             port = self.server.server_port
             if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
                 self.respond(403, {"message": "请从本机工作台访问。"})
                 return
-            if self.command == "GET":
+            if self.command == "POST":
+                data = self.body()
+                self.require_local_json()
+            elif self.command == "GET":
                 data = {key: values[0] for key, values in parse_qs(urlsplit(self.path).query).items()}
-                target = tuple(data.get(key) for key in ("scope", "owner", "node"))
+            else:
+                self.respond(405, {"message": "不支持此操作。"})
+                return
+            target = tuple(data.get(key) for key in ("scope", "owner", "node"))
+            runtime, native = channel(self.server.steward, runtime, target, data.get("project_id"))
+            if runtime is None:
+                self.respond(404, {"message": "当前工作台未启用 CLI。"})
+                return
+            if self.command == "GET":
                 after = int(data.get("after", 0))
                 if data.get("view") == "conversation":
                     self.respond(200, runtime.conversation(target, after))
                 else:
-                    self.respond(200, runtime.events(target, after, data.get("parent"), project_id=data.get("project_id")))
-            elif self.command == "POST":
-                self.require_local_json()
-                data = self.body()
-                target = tuple(data.get(key) for key in ("scope", "owner", "node"))
-                self.respond(200, runtime.control(target, data.get("action"), data.get("message"), project_id=data.get("project_id"), call_token=data.get("call_token")))
+                    page = runtime.events(target, after, data.get("parent"), project_id=data.get("project_id"))
+                    if native:
+                        # Keep a single durable stop/continue authority. The old
+                        # CLI pause waits inside a call, which blocks handback.
+                        page.update(outcome=native,stop_token=None)
+                    self.respond(200, page)
+            elif native:
+                raise InvalidState("请在节点对话中跟进和接管，实时日志保留原始调用记录。")
             else:
-                self.respond(405, {"message": "不支持此操作。"})
+                self.respond(200, runtime.control(target, data.get("action"), data.get("message"), project_id=data.get("project_id"), call_token=data.get("call_token")))
         except (ValueError, OSError, AgentError) as error:
             self.respond(400, {"message": str(error)})
 

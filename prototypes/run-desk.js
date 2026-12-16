@@ -30,7 +30,7 @@
     pen:'M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4',
     path:'M3 7h18M3 12h18M3 17h12', close:'M6 6l12 12M6 18L18 6',
     cpu:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
-    pulse:'M2 12h5l3-8 4 16 3-8h5',retry:'M4 12a8 8 0 1 1 2 6M4 5v7h7',
+    pause:'M6 5h12v14H6z',pulse:'M2 12h5l3-8 4 16 3-8h5',retry:'M4 12a8 8 0 1 1 2 6M4 5v7h7',
     grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     search:'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6',
     config:'M3 6h7m4 0h7M3 12h2m4 0h12M3 18h12m4 0h2M10 4v4m-5 2v4m10 2v4'
@@ -599,7 +599,7 @@
 
 
     const panelLabels={overview:'详情',chat:'对话',files:'文件',checks:'实测',adjust:'协作'};
-    const actionNames={merge:'合并冲突',implement:'开发任务',repair:'修复与复验',review:'审查结果',question:'你的问题',diagnose:'分析失败',fix:'修复任务',correction:'纠正回复'};
+    const actionNames={steward_chat:'主理人对话',merge:'合并冲突',implement:'开发任务',repair:'修复与复验',review:'审查结果',question:'你的问题',diagnose:'分析失败',fix:'修复任务',correction:'纠正回复'};
     const talkName=n=>roleNames[n.role]||n.role||'节点 Agent';
     const prettySize=n=>n<1024?n+' B':n<1024*1024?Math.ceil(n/1024)+' KB':(n/1024/1024).toFixed(2)+' MB';
     const switchPanel=(key,full=expanded)=>{
@@ -634,7 +634,14 @@
           if(hold && !confirm('此操作将让另一个窗口失去接管权。确定由当前窗口接管？'))return;
           await runAction('takeover',{replace:hold?.request_id});
         }),'ow-soft','pen'));
-      }else actions.append(pill('requested','等待当前调用停稳'));
+      }else{
+        actions.append(pill('requested',hold.stop_pending?'正在停止本次调用':'等待当前调用停稳'));
+        if(hold.mine && hold.stop_token)actions.append(button('停止本次调用',safe(async()=>{
+          if(!confirm('只停止当前节点的这一次 CLI 调用。保留已写入的文件，确认停稳后再编辑或交还。'))return;
+          await runAction('interrupt',{hold_id:hold.request_id,call_token:hold.stop_token},{quiet:true});
+          showAlert('正在等待当前调用结束，已保留接管申请。');
+        }),'ow-soft ow-stop','pause'));
+      }
       return actions;
     }
     function dialogAction(m,fn){
@@ -730,9 +737,9 @@
             p(b.question||first),raw);
         }else if(r.kind==='reply'){
           const obj=pick(text,null);
-          const result=obj?.summary || obj?.reason || obj?.answer || (text==='OK'?'审查通过':text);
+          const result=obj?.summary || obj?.reason || obj?.answer || obj?.reply || obj?.instruction || (text==='OK'?'审查通过':text);
           const large=result?.length>600;
-          bubble=box('ow-bubble',title(talkName(chosen())+' · '+name),
+          bubble=box('ow-bubble',title((b.role==='steward'?'项目主理人':talkName(chosen()))+' · '+name),
             p(large?result.slice(0,520)+'…':result,'ow-text'),
             obj||result!==text?details('原始回复',copyButton(text),pre(text)):null);
         }else if(r.kind==='manual'){
@@ -995,7 +1002,7 @@
       const actions=takeControl();
       if(entry)actions.prepend(entry);
       if(['codex','codebuddy'].includes(job.execution_backend) && selected===job.run_id){
-        actions.append(button('实时日志',()=>api.openNodeActivity(task,true),'ow-link','pulse'));
+        actions.append(button('实时日志',()=>api.openNodeActivity(task,true,selected,info.nodes),'ow-link','pulse'));
       }
       if(actions.children.length)header.append(actions);
       if(node.hold)header.append(p(node.hold.mine?'本窗口正在跟进。'+(held()?'完成后请交还复验。':'当前调用正在停稳。'):'已由其他窗口接管。','ow-warn'));
@@ -1238,7 +1245,7 @@
       if(active && current?.visible && current.mode==='run')nextRefresh=setTimeout(()=>reload(),ms);
     }
     function stopPoll(){
-      clearTimeout(nextRefresh);pending?.abort();pending=null;revision++;synchronizing=false;
+      clearTimeout(nextRefresh);nextRefresh=null;pending?.abort();pending=null;revision++;synchronizing=false;
     }
     async function reload(force=false){
       if(!active||!job?.project_id||!selected)return;
@@ -1316,7 +1323,8 @@
       const nextTask=opts.task||task;
       if(task!==nextTask||attempt){node=null;journal=[];}
       task=nextTask;attempt=deep?originalRoute.get('attempt'):null;
-      expanded=deep&&panelTab==='chat';smallDetail=!!opts.task;
+      if(Object.hasOwn(panelLabels,opts.panel))panelTab=opts.panel;
+      expanded=panelTab==='chat';smallDetail=!!opts.task;
       initial=false;current={...current,mode:'run',visible:true};desk.hidden=false;urlState();render();reload(true);
     }
     function update(s,ctx){

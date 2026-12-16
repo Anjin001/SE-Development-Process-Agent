@@ -903,17 +903,23 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
     switchView('rooms','releases',!receipt);
     if (receipt) rooms?.showRelease(receipt);
   }
-  function openNodeActivity(node,task) {
+  function openNodeActivity(node,task,runId,nodes) {
     const job=selected;
     if(!job?.id || !['codex','codebuddy'].includes((job.execution_backend || executionBackend?.()))) return;
     const flow=phases.map(([id,label])=>({target:{scope:'workflow',owner:job.id,node:id},label}));
-    const tasks=job.run_id?(job.execution?.nodes || []).map(n=>({
-      target:{scope:'task',owner:job.run_id,node:n.id,project_id:job.project_id},label:n.id+' · '+n.title
+    const tasks=job.run_id?(nodes || job.execution?.nodes || []).map(n=>({
+      target:{scope:'task',owner:runId || job.run_id,node:n.id,project_id:job.project_id},label:n.id+' · '+n.title
     })):[];
     const entries=[...flow,...tasks];
     const chosen=task ? tasks.find(x=>x.target.node===node) : flow.find(x=>x.target.node===(node || job.stage));
     const item=chosen || flow[0];
-    window.openWorkflowCliNode?.(item.target,item.label,{entries,sessionKey:job.id,explicitNode:!!node,subject:job.title || (job.markdown || '').split('\n')[0].replace(/^#+\s*/, '').slice(0,100) || '当前项目'});
+    function openDesk(route){
+      if(!runDesk || route.job!==selected?.id || route.project!==selected?.project_id)return false;
+      document.dispatchEvent(new Event('se-node-close'));
+      openRun('graph',route.task,route.run,'chat');
+      return true;
+    }
+    window.openWorkflowCliNode?.(item.target,item.label,{entries,openDesk,sessionKey:job.id,explicitNode:!!node,subject:job.title || (job.markdown || '').split('\n')[0].replace(/^#+\s*/, '').slice(0,100) || '当前项目'});
   }
   const home = window.workbenchContent?.createHome({
     conversation, msgs, compose, input, sendBtn, toolbar:{modeNav,projectBar,progress,overview},
@@ -987,10 +993,10 @@ window.createStewardLink = function ({q,el,action,get,post,open,modelMode,execut
   const runButton=el('button','运行工作台','ow-launch');
   runButton.type='button';runButton.hidden=true;runButton.onclick=()=>openRun();
   modeNav.append(runButton,boardButton,productButton,roomButton);
-  function openRun(tab='graph',task=null,run=null){
+  function openRun(tab='graph',task=null,run=null,panel=null){
     if(!runDesk || !selected?.run_id)return;
     if(viewMode!=='run')switchView('run');
-    runDesk.show(selected,{tab,task,run});
+    runDesk.show(selected,{tab,task,run,panel});
   }
   if (rooms) projectBar.append(modeNav);
   const planStatusButton=action('查看本轮核对状态',openPlanStatus);

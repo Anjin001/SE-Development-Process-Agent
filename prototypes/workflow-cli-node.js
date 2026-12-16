@@ -77,6 +77,11 @@
     }
     return row;
   }
+  const stageLabel=node=>{
+    const parts=node.split(':');
+    const labels={steward:'项目主理人',questions:'小组提问',review:'方案评估',plan:'任务编排',boundaries:'产品边界'};
+    return parts.slice(1).map(v=>labels[v]||(/^[A-Z]$/.test(v)?v+' 组':v)).join(' · ');
+  };
   function create(subject, entries) {
     const root=el('section',null,'wb-node-page');
     root.setAttribute('aria-label','节点会话工作区');
@@ -136,7 +141,14 @@
     const stopNo=button('不停止',()=>{stopConfirm.hidden=true;stop.focus();});
     stopConfirm.append(el('span','只结束这次 CLI 调用，保留已写文件。不会自动重试。'),stopYes,stopNo);
     actions.append(send,take,resume,stop);
-    form.append(hint,input,actions,stopConfirm,outcome);
+    const visit=button('打开节点对话与接管',()=>{
+      const route=latest?.outcome;
+      if(!route)return;
+      if(active?.openDesk?.(route))return;
+      const query=new URLSearchParams({discussion:route.job,ow:'graph',rid:route.run,node:route.task,panel:'chat'});
+      location.assign('/?'+query);
+    },'wb-node-button wb-node-primary');
+    form.append(hint,input,actions,stopConfirm,outcome,visit);
     detail.append(bar,logs,form);
     grid.append(rail,detail);
     root.append(header,grid);
@@ -151,6 +163,14 @@
       }
     }
     function updateActions(){
+      const routed=latest?.outcome;
+      visit.hidden=!routed;input.hidden=actions.hidden=!!routed;
+      if(routed){
+        visit.textContent=routed.active?'打开节点对话与接管':'查看节点对话与产物';
+        hint.textContent=routed.active?'本页展示原始调用。打开节点对话可提问、追加要求或接管当前工作。':'这是历史记录，可查看该节点的对话、文件和实测结果。';
+        stopConfirm.hidden=true;
+        return;
+      }
       const mayNote=(latest?.active===true || latest?.recovery_pending===true) && !latest?.stop_pending;
       stop.hidden=!latest?.stop_token;
       stop.disabled=busy;
@@ -176,7 +196,7 @@
       latest=null;
       after=0;
       reply=null;
-      title.textContent=entry.label+(child && child!==entry.target.node?' · '+child.split(':').at(-1)+' 组':'');
+      title.textContent=entry.label+(child && child!==entry.target.node?' · '+stageLabel(child):'');
       state.textContent='正在读取节点记录…';
       outcome.textContent='';
       stopConfirm.hidden=true;
@@ -191,7 +211,7 @@
     function renderGroups(data){
       const options=[parent.target.node,...(data.children || [])];
       if(options.join()!==Array.from(groups.options,o=>o.value).join()){
-        groups.replaceChildren(...options.map(v=>new Option(v===parent.target.node?'阶段总览':v.split(':').at(-1)+' 组',v)));
+        groups.replaceChildren(...options.map(v=>new Option(v===parent.target.node?'阶段总览':stageLabel(v),v)));
       }
       groups.value=chosen.node;
       groupLabel.hidden=options.length<2;
@@ -243,7 +263,7 @@
       }
     }
     async function act(action,message){
-      if(busy || !chosen || (action==='note' && !latest?.active && !latest?.recovery_pending) ||
+      if(busy || !chosen || latest?.outcome || (action==='note' && !latest?.active && !latest?.recovery_pending) ||
         (action==='stop_call' && !latest?.stop_token)) return;
       const target=chosen, call_token=latest?.stop_token;
       stopConfirm.hidden=true;
@@ -283,6 +303,7 @@
       active.identity=identity;
       active.choose(item);
     } else if(options.explicitNode) active.choose(item);
+    active.openDesk=options.openDesk;
     document.dispatchEvent(new Event('se-node-open'));
     active.heading.focus({preventScroll:true});
   };

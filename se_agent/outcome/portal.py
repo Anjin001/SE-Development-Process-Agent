@@ -160,6 +160,17 @@ def detail(pipeline, pid, rid, task, attempt, owner, after):
             more=len(journal) > 120,
             actions=[_visible(row, owner) for row in board.entries(rid, task)],
         )
+    hold = result["hold"]
+    if (
+        hold
+        and hold["mine"]
+        and hold["state"] == "requested"
+        and item
+        and item["id"] == node["attempts"][-1]["id"]
+    ):
+        from .control import interruptible
+
+        hold.update(interruptible(pipeline, pid, rid, task))
     result["paths"] = list(data.get("paths", []))
     if folder:
         try:
@@ -311,6 +322,12 @@ def handle(handler):
             pid, rid, task, intent = (body.get(k) for k in ("project", "run", "task", "intent"))
             if intent in ("delete", "write", "command", "question") and task:
                 result = manual(steward, pid, rid, task, body)
+            elif intent == "interrupt" and task:
+                from .control import interrupt
+
+                if handler.headers.get("X-Window-Id") != body.get("owner"):
+                    raise InvalidState("请在原接管窗口停止本次调用。")
+                result = interrupt(steward, pid, rid, task, body)
             elif intent == "fallback":
                 from .executors import authorize
 

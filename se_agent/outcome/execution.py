@@ -4,7 +4,7 @@ import time
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
-from ..codebuddy_runtime import cli_node
+from ..codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
 from .branches import Branch, git
 from .evidence import missing_proof
 from .protocol import (
@@ -397,6 +397,12 @@ def execute(worker, req, session, progress, started_at):
         return worker._result(req, "succeeded", started_at, state=state, artifacts=artifacts)
     except Exception as exc:
         kind = category(exc)
+        if (
+            isinstance(exc, CodeBuddyRecoveryRequired)
+            and attempt
+            and attempt.board.hold(attempt.run, attempt.tid)
+        ):
+            kind = "operator"
         message = redact(str(exc)) or type(exc).__name__
         if attempt:
             state.update(checkout_commit=attempt.branch.checkout, validation_checks=attempt.attempt_checks)

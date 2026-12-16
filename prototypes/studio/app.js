@@ -1,0 +1,352 @@
+'use strict';
+((S)=>{
+const {$,$$,esc:e,icon:i,button:b,ib,badge,label,date,num,key,empty,state:s,actions:A,forms:F,views:V}=S;
+const owner=sessionStorage.seOwner||(sessionStorage.seOwner=key());
+const $panel=$('#panel'), $pop=$('#popover');
+let timer=0, controller, tickBusy=false, toastTimer=0;
+Object.assign(s,{owner,projects:[],filters:{scope:'all',keyword:'',view:localStorage.cardView||'grid'},generation:0});
+const statusLabel=j=>j.status==='gate'?({boundary:'等你回答',spec:'等你确认',plan:'待确认编排'}[j.gate]||'等你确认'):label(j.status);
+const toast=(t,error=false)=>{
+  const bar=$('#notice');if($panel.open)$panel.append(bar);else document.body.append(bar);
+  bar.className=error?'show error':'show';
+  bar.innerHTML=i(error?'alert':'ok',17)+'<span>'+e(t)+'</span>';
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>bar.className='',error?6800:3200);
+};
+const params=o=>new URLSearchParams(Object.entries(o).filter(([,v])=>v!=null)).toString();
+async function request(url,body,signal){
+  const headers={'X-Window-Id':owner};
+  if(body)headers['Content-Type']='application/json';
+  const res=await fetch(url,{signal,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,headers,cache:'no-store'});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok||data.error?.code&&data.error?.message&&!data.id){
+    const err=new Error(data.error?.message||data.message||'工作台暂时无法处理这次操作。');
+    err.status=res.status;err.details=data.error?.details;throw err;
+  }
+  return data;
+}
+const get=(view,extra={},signal)=>request('/workspace/studio?'+params({view,job:s.jobId,...extra}),null,signal);
+const post=(action,data={})=>request('/workspace/studio',{action,job:s.jobId,...data});
+const jobRequest=(suffix,body)=>request('/workspace/steward/'+s.jobId+(suffix?'/'+suffix:''),body);
+const outcome=(view,data={},signal)=>request('/workspace/outcome?'+params({view,project:s.job.project_id,run:s.runId||s.job.run_id,...data}),null,signal);
+const operate=(intent,data={})=>request('/workspace/outcome',{project:s.job.project_id,run:s.runId||s.job.run_id,
+  intent,owner,request_id:key(),...data});
+const go=route=>{if(route===location.hash.slice(1))routeNow();else location.hash=route;};
+const projectRoute=(id,part='home')=>'w/'+id+'/'+part;
+const link=(route,name,symbol='',cls='',attrs='')=>`<a class="${cls}" href="#${e(route)}" ${attrs}>${i(symbol)}<span>${e(name)}</span></a>`;
+const jump=(part,from=s.jobId)=>go(projectRoute(from,part));
+const download=(name,text,mime='text/plain;charset=utf-8')=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),20000);
+};
+function popup(el,html){
+  $pop.hidden=false;$pop.innerHTML=html;const r=el.getBoundingClientRect();
+  $pop.style.left=Math.max(8,Math.min(innerWidth-$pop.offsetWidth-12,r.right-$pop.offsetWidth))+'px';
+  $pop.style.top=Math.max(8,r.bottom+$pop.offsetHeight+12<innerHeight?r.bottom+6:r.top-$pop.offsetHeight-6)+'px';
+  $('button, a',$pop)?.focus();
+}
+function panel(title,html,{kind='',symbol='',focus='',sub=''}={}){
+  s.modalId=null;
+  if($panel.contains($('#notice')))document.body.append($('#notice'));
+  $panel.className=kind;
+  $panel.innerHTML=`<div class="diahead"><div class="row gap12">${symbol?`<div class="symbol">${i(symbol,20)}</div>`:''}<div><h2 id="diatitle">${e(title)}</h2>${sub?`<small>${e(sub)}</small>`:''}</div></div>${ib('close','close','关闭')}</div>${html}`;
+  if(!$panel.open)$panel.showModal();
+  $('#notice').className='';
+  if(focus)$(focus,$panel)?.focus();
+}
+const close=()=>{if($panel.contains($('#notice')))document.body.append($('#notice'));if($panel.open)$panel.close();$panel.className='';$panel.replaceChildren();s.modalId=null;};
+const foot=(submit='保存',extra='',ico='')=>`<div class="diafoot">${extra}${b('close','','取消','quiet')}<button class="btn primary" type="submit">${i(ico,17)}${e(submit)}</button></div>`;
+const messageError=err=>{
+  if(err?.name==='AbortError')return;
+  const text=err?.message||String(err);
+  if($panel.open){
+    let note=$('.validation',$panel);
+    if(!note){note=document.createElement('div');note.className='validation';$('.diahead',$panel)?.after(note);}
+    note.textContent=text;
+  }else toast(text,true);
+};
+function activate(target,operation){
+  if(target?.dataset.working==='1')return;
+  if(target){target.dataset.working='1';target.setAttribute('aria-busy','true');target.disabled=true;}
+  return Promise.resolve().then(operation).catch(messageError).finally(()=>{
+    if(target){target.disabled=false;delete target.dataset.working;target.removeAttribute('aria-busy');}
+  });
+}
+document.addEventListener('click',event=>{
+  const el=event.target.closest('[data-action]');
+  if(!event.target.closest('#popover')||el)$pop.hidden=true;
+  if(!el||el.disabled)return;
+  const fn=A[el.dataset.action];
+  if(!fn)return;
+  event.preventDefault();
+  activate(el,()=>fn(el,event));
+});
+document.addEventListener('submit',event=>{
+  const form=event.target,fn=F[form.dataset.form];event.preventDefault();
+  if(!fn||form.dataset.working==='1')return;
+  form.dataset.working='1';const data=Object.fromEntries(new FormData(form));
+  activate(event.submitter||$('[type=submit]',form),()=>fn(data,form)).finally(()=>delete form.dataset.working);
+});
+$panel.addEventListener('cancel',ev=>{ev.preventDefault();close();});
+$panel.addEventListener('click',ev=>{if(ev.target===$panel&&!$panel.classList.contains('editing')){
+  const r=$panel.getBoundingClientRect();if(ev.clientX<r.left||ev.clientY<r.top||ev.clientX>r.right||ev.clientY>r.bottom)close();
+}});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){$pop.hidden=true;}
+  const ctr=event.ctrlKey||event.metaKey;
+  if(ctr&&event.key.toLowerCase()==='k'&&!$panel.open){event.preventDefault();searchAll();}
+  if(ctr&&event.key==='Enter'&&event.target.form){event.preventDefault();event.target.form.requestSubmit();}
+  if(event.key==='Enter'&&event.target.matches('textarea[data-send]')&&!event.shiftKey&&!event.isComposing&&!ctr){
+    event.preventDefault();event.target.form.requestSubmit();
+  }
+});
+function branding(){
+  return `<a class="brand" href="#projects" title="项目列表"><img src="/desktop/mark.svg" alt="" width="35" height="35"><div>SE-Agent<small>研发工作台</small></div></a>`;
+}
+const topNav=[['projects','项目列表','grid'],['activity','最近动态','history'],['cost','用量与费用','chart']];
+const subNav=[['home','项目概览','home'],['proposal','企划与规划','document'],['graph','执行画布','graph'],['artifacts','产物与测试','folder'],['versions','版本与迭代','branch'],['usage','项目用量','chart']];
+function shell(){
+  const sub=!!s.jobId, entries=sub?subNav:topNav;
+  const recent=s.projects.filter(c=>c.id&&!c.archived).slice(0,5);
+  const cli=s.library?.provider;
+  const route=p=>sub?projectRoute(s.jobId,p):p;
+  const title=entries.find(x=>x[0]===s.page)?.[1]||'执行器设置';
+  $('#rail').innerHTML=branding()+`<div class="navbody">${sub?
+    `${link('projects','全部项目','back','backlink')}<div class="navlabel">工作空间</div>`:
+    `<div class="railcreate">${b('new','add','新建项目','primary')}</div>`}
+    <div class="navstack">${entries.map(([id,name,ic])=>link(route(id),name,ic,'navitem'+(s.page===id?' chosen':''),s.page===id?'aria-current="page"':'')).join('')}</div>
+    ${sub?`<div id="railstatus"></div>`:recent.length?`<div class="navlabel split">最近项目</div><div class="recent">${recent.map(c=>link(projectRoute(c.id),c.title,c.pinned?'star':'folder','navitem',`title="${e(c.title)}"`)).join('')}</div>`:''}
+    </div>
+    <div class="railbottom">${link('settings','执行器设置','settings','navitem '+(s.page==='settings'?'chosen':''))}
+    <button class="profile" type="button" data-action="environment" title="查看能力自检及本机配置"><div class="cli-icon">${i('terminal',19)}</div><div><strong>${e(cli?label(cli)+' CLI':'尚未接入 CLI')}</strong>
+    <small><i class="dot ${s.library?.capabilities?.ready?'green':''}"></i>${s.library?.capabilities?.ready?'已通过自检':cli?'本机执行器':'查看设置'}</small></div>${i('next',14)}</button></div>`;
+  $('#top').innerHTML=`<div class="row crumb">${ib('rail','panels','展开或收起导航')}<span class="vline"></span>${sub?
+    `${link('projects','项目')}${i('next',14)}<b title="${e(s.title)}">${e(s.title)}</b>${i('next',14)}<span>${e(title)}</span>`:
+    `<span>本地工作台</span>${i('next',14)}<b>${e(title)}</b>`}</div>
+    <div class="row gap12"><button class="quick" data-action="search">${i('search',15)}<span>搜索项目</span><kbd>Ctrl K</kbd></button>
+    <div id="topactions"></div>${ib('refresh','repeat','刷新数据')}</div>`;
+  document.title=(sub?s.title+' · ':'')+title+' · SE-Agent';
+}
+function card(c,idx,view=s.filters.view){
+  const d=`data-job="${e(c.id)}"`;
+  const p=c.progress||{},total=Object.values(p).reduce((a,v)=>a+v,0),done=p.done||0;
+  const desc=c.description?.replace(/^(#+\s*|-\s+)/gm,'').replace(/\s+/g,' ').trim();
+  const route=c.id?projectRoute(c.id):'';
+  const dest=c.id?`href="#${route}"`:`data-action="legacy" data-project="${e(c.project)}" href="#"`;
+  const hue=['blue','azure','indigo','teal'][idx%4];
+  const phase=c.status==='completed'?'交付完成':c.gate==='boundary'?'等待回答':label(c.stage);
+  return `<article class="card projectcard ${view} ${hue}">
+    <div class="uniticon">${i(c.status==='completed'?'box':'folder',23)}</div>
+    <div class="cardname"><h3><a ${dest} title="${e(c.title)}">${e(c.title)}</a></h3><small>${c.phase?'第 '+c.phase+' 轮':'历史库'}${c.provider?' · '+e(label(c.provider)):''}</small></div>
+    <div class="badgerow">${badge(c.status,statusLabel(c))}</div>
+    ${view==='grid'?`<p class="excerpt">${e(desc||'用户需求')}</p>`:''}
+    <div class="cardprogress"><div class="between"><span class="phase">${e(phase||'查看历史')}</span><span>${total?done+' / '+total+' 项':''}</span></div>${total?`<progress max="${total}" value="${done}"></progress>`:''}</div>
+    <div class="cardbottom"><span>${i('clock',14)}${e(date(c.updated))}</span>${c.pinned?i('star',14):''}</div>
+    <div class="cardoptions">${c.id?ib('projectMenu','more','项目操作',d):''}</div></article>`;
+}
+function renderCards(){
+  const {scope,keyword,view}=s.filters;
+  const cards=s.projects.filter(c=>{
+    if(scope==='archived'?!c.archived:c.archived)return false;
+    if(scope==='pinned'&&!c.pinned)return false;
+    if(scope==='running'&&!['running','pausing'].includes(c.status))return false;
+    if(scope==='gate'&&!['gate','paused','failed'].includes(c.status))return false;
+    if(scope==='completed'&&c.status!=='completed')return false;
+    return (c.title+' '+c.description).toLowerCase().includes(keyword.trim().toLowerCase());
+  });
+  const main=$('#cards');if(!main)return;
+  main.className='cards '+view;
+  main.innerHTML=cards.length?cards.map((c,n)=>card(c,n)).join(''):empty('search','没有符合条件的项目','换个关键词或查看其他分组。',b('clearFilters','repeat','清除筛选'));
+  $$('#filters button').forEach(el=>el.classList.toggle('active',el.dataset.scope===scope));
+  $$('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
+}
+V.projects=()=>{
+  const total=s.projects.filter(c=>!c.archived).length;
+  const running=s.projects.filter(c=>!c.archived&&c.status==='running').length;
+  const decisions=s.projects.filter(c=>!c.archived&&['gate','paused','failed'].includes(c.status)).length;
+  const has=s.projects.length>0;
+  const filters=[['all','全部'],['pinned','已置顶'],['running','执行中'],['gate','待处理'],['completed','已交付'],['archived','已归档']];
+  $('#content').innerHTML=`<div class="page library"><div class="pagetitle"><div><h1>我的项目</h1>
+    <p>${total?`共 ${total} 个项目<span class="middot">·</span>${running} 个执行中<span class="middot">·</span>${decisions} 个待处理`:'从一个需求开始，跟进从讨论到交付的每一步。'}</p></div>
+    ${has?b('new','add','新建项目','primary large'):''}</div>
+    ${!total?`<div class="welcome">
+    <div><small>SE-AGENT  /  WORKSPACE</small><h2>从这里开始第一个项目</h2><p>把目标告诉主理人。小组会讨论方案、提出关键问题，等你确认后自动开发、联调和验收。</p>
+    <div class="row">${b('new','add','创建项目','primary large')}${b('environment','terminal','检查执行器','large')}</div></div>
+    <img src="/desktop/diagram.svg" alt=""></div>
+    <div class="intro">${[['chat','讨论产品','在项目对话中提出目标，回答影响范围与体验的问题。'],['document','确认两份文档','先看产品企划与技术规划，可暂时保留开放问题。'],['graph','跟进与迭代','沿画布查看分支、运行结果和交付版本，随时介入。']].map(([ic,title,detail])=>`<article class="card"><span class="symbol">${i(ic,21)}</span><h3>${title}</h3><p>${detail}</p></article>`).join('')}</div>`:''}
+    ${has?`<div class="toolbar"><div class="tabs" id="filters">${filters.map(([k,n])=>b('filter','',n,'tab',`data-scope="${k}"`)).join('')}</div>
+      <div class="row"><label class="inputsearch">${i('search',16)}<input id="localfilter" value="${e(s.filters.keyword)}" placeholder="筛选项目" aria-label="筛选项目"></label>
+      <div class="seg">${ib('view','grid','卡片视图','data-view="grid"')}${ib('view','list','列表视图','data-view="list"')}</div></div></div><div id="cards"></div>`:''}
+  </div>`;
+  if(has){$('#localfilter').oninput=ev=>{s.filters.keyword=ev.target.value;renderCards();};renderCards();}
+};
+V.activity=()=>{
+  const jobs=s.projects.filter(c=>c.id).sort((a,b)=>b.updated-a.updated);
+  $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>最近动态</h1><p>每个项目最近一次状态变化</p></div></div><div class="card activity">${jobs.length?jobs.map(c=>`<a class="feedrow" href="#${projectRoute(c.id)}"><span class="symbol">${i('pulse')}</span><div><b>${e(c.title)}</b><p>${e(c.activity)}</p></div>${badge(c.status,statusLabel(c))}<small>${e(date(c.updated))}</small>${i('next')}</a>`).join(''):empty('clock','暂无项目活动','开始项目后，主理人会在这里同步最近进展。')}</div></div>`;
+};
+function searchAll(){
+  panel('搜索项目',`<div class="diabody"><label class="inputsearch wide">${i('search')}<input id="searchbox" placeholder="项目名或需求关键词" autocomplete="off" aria-label="搜索项目"></label><div id="matches"></div></div>`,{kind:'searchpanel',focus:'#searchbox'});
+  const update=()=>{$('#matches').innerHTML=s.projects.filter(c=>c.id&&(c.title+' '+c.description).toLowerCase().includes($('#searchbox').value.toLowerCase())).map(c=>`<a class="feedrow" href="#${projectRoute(c.id)}" data-action="follow"><span class="symbol">${i('folder')}</span><div><b>${e(c.title)}</b><p>${e(c.description)}</p></div>${badge(c.status,statusLabel(c))}</a>`).join('')||empty('search','没有匹配项目');};
+  $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a')?.click();};update();
+}
+function newProject(){
+  const provider=s.library?.provider;
+  panel('新建项目',`<form data-form="new" class="dialogform">
+    <div class="diabody formgrid">
+    <label>项目名称 <small>可选</small><input name="title" maxlength="180" placeholder="例如，实验室设备预约系统"></label>
+    <label>你想做什么<textarea name="goal" required rows="6" placeholder="描述要解决的问题、使用者和你期望看到的结果。可以暂时保留不确定的问题。"></textarea></label>
+    <div class="row gap12 tip">${i('graph',19)}<span>小组讨论并反问，生成企划书和技术规划。你确认产品方案后，团队自动开发和验收。</span></div>
+    <details><summary>协作、预算与项目位置</summary><div class="formgrid detailsbody">
+    <div class="two"><label>讨论小组<select name="groups"><option value="0">由主理人决定</option>${[2,3,4,5].map(n=>`<option value="${n}">${n} 组</option>`).join('')}</select></label>
+    <label>同时开发的任务<select name="parallel"><option value="0">自动</option>${[1,2,3,4,5,6].map(n=>`<option value="${n}">${n} 项</option>`).join('')}</select></label></div>
+    ${budgetFields({max_calls:160,max_seconds:14400})}
+    ${fallbackFields()}
+    <label>对技术或产品的偏好 <small>可选</small><textarea name="guidance" maxlength="3000" rows="2" placeholder="仅写你已有的偏好，其他交给主理人决定"></textarea></label>
+    <label>项目来源<select name="intent"><option value="new">从空目录开始</option><option value="existing">在已有的本地 Git 仓库上迭代</option></select></label>
+    <label>代码目录 <small>新建项目可留空，已有仓库请填写绝对路径</small><div class="row"><input name="directory" autocomplete="off" placeholder="默认使用独立的项目目录">${nativeButton('directory')}</div></label>
+    <label>交付目录 <small>可选</small><div class="row"><input name="delivery" autocomplete="off" placeholder="项目以外的交付目录">${nativeButton('delivery')}</div></label>
+    </div></details>
+    <div class="hint">工作台会在本机调用 CLI、创建独立分支并运行程序。只使用你信任的代码和依赖。</div></div>
+    ${provider?foot('开始讨论',`<span class="grow muted row">${i('terminal',16)} ${e(label(provider))} CLI</span>`,'arrow'):
+    `<div class="diafoot"><small class="grow">需要先接入可运行的 CLI。</small>${b('environment','settings','配置执行器','primary')}</div>`}
+    </form>`,{symbol:'folder',kind:'newproject editing',focus:'[name=goal]'});
+  $('select[name=intent]',$panel).onchange=ev=>{$('[name=directory]',$panel).required=ev.target.value==='existing';};
+}
+function fallbackFields(){
+  return s.library?.provider==='codebuddy'?`<div class="switchbox">
+    <label><input name="use_backup" type="checkbox"> 本轮 CodeBuddy 积分用完后，允许 Codex 接续项目</label>
+    <div class="backupoptions"><label>备用模型<input name="backup_model" value="gpt-6.2-sol" spellcheck="false"></label>
+    <small>仅在额度耗尽后调用。届时会向本机 Codex CLI 提供项目内容、执行真实自检并使用该账户用量。沿用本轮总预算。</small></div></div>`:'';
+}
+function fallbackPolicy(data){
+  if(!data.use_backup)return null;
+  const model=data.backup_model?.trim();
+  if(!model)throw new Error('请指定备用模型。');
+  return {provider:'codex',model,authorized:true};
+}
+function nativeButton(field){
+  return window.chrome?.webview?ib('chooseFolder','folder','选择文件夹',`data-field="${field}"`):'';
+}
+function budgetFields(limits){
+  return `<div class="two"><label>调用上限（次）<input required type="number" min="1" max="2147483647" name="max_calls" value="${e(limits.max_calls)}"></label>
+    <label>累计时间上限（分钟）<input required type="number" min="1" max="35791394" name="minutes" value="${Math.ceil(limits.max_seconds/60)}"></label></div>
+    <small class="hint">并行任务的时间分别计入预算，达到上限后保留现场。</small>`;
+}
+F.new=async(data,form)=>{
+  if(!data.goal.trim())throw new Error('请描述你想完成的项目。');
+  if(data.intent==='existing'&&!data.directory.trim())throw new Error('请指定已有 Git 仓库的绝对路径。');
+  const settings={studio:true,mode:'real',engine:'outcome',gates:['spec'],discussion_mode:'poker',
+    max_calls:Number(data.max_calls),max_seconds:Number(data.minutes)*60,parallel:Number(data.parallel),
+    quota_fallback:fallbackPolicy(data),group_count:Number(data.groups),guidance:data.guidance.trim(),directory:data.directory.trim(),
+    repository_intent:data.intent,delivery_directory:data.delivery.trim()};
+  const job=await request('/workspace/steward',{markdown:data.goal.trim(),settings});
+  try{if(data.title.trim())await post('project',{title:data.title,job:job.id});}
+  catch(err){toast('项目已创建，名称可在列表中修改。',true);}
+  close();s.filters.scope='all';s.filters.keyword='';go(projectRoute(job.id));
+};
+A.projectMenu=el=>{
+  const c=s.projects.find(c=>c.id===el.dataset.job);
+  if(!c)return;
+  const item=(op,sym,text)=>b('projectAction',sym,text,'menuitem',`data-job="${e(c.id)}" data-op="${op}"`);
+  popup(el,item('title','edit','重命名')+item('pinned','star',c.pinned?'取消置顶':'置顶项目')+
+    item('archived','archive',c.archived?'移回项目列表':'归档项目'));
+};
+A.projectAction=async el=>{
+  const {job,op}=el.dataset;const c=s.projects.find(c=>c.id===job);
+  if(op==='title'){
+    panel('项目名称',`<form data-form="rename"><div class="diabody"><input name="job" type="hidden" value="${e(job)}"><input name="title" required maxlength="180" value="${e(c.title)}" aria-label="项目名称"></div>${foot()}</form>`,{kind:'compact editing',focus:'[name=title]'});return;
+  }
+  await post('project',{job,[op]:!c[op]});await refresh();
+  if(op==='archived')toast(c.archived?'项目已移回列表':'项目已归档，运行状态和历史记录保持不变。');
+};
+F.rename=async data=>{await post('project',data);close();await refresh();};
+function setNav(){
+  const route=location.hash.slice(1).split('/');
+  const work=route[0]==='w'&&/^[a-f0-9]{32}$/.test(route[1]);
+  s.jobId=work?route[1]:null;
+  s.page=work?(subNav.some(([k])=>k===route[2])?route[2]:'home'):(V[route[0]]&&['settings','projects','activity','cost'].includes(route[0])?route[0]:'projects');
+  const card=s.projects.find(c=>c.id===s.jobId||c.versions?.some(v=>v.id===s.jobId));
+  s.card=card;s.title=card?.title||'项目工作空间';
+}
+function showError(error){
+  $('#content').innerHTML=empty('alert','暂时无法读取工作台',error.message,b('refresh','repeat','重新载入'));
+}
+async function loadProjects(signal){
+  const data=await get('projects',{},signal);
+  if(signal?.aborted)return;
+  s.library=data;s.projects=data.projects;
+}
+async function routeNow(){
+  const old=s.jobId;
+  const generation=++s.generation;
+  clearTimeout(timer);controller?.abort();controller=new AbortController();const signal=controller.signal;
+  close();$pop.hidden=true;S.disposeView?.();S.disposeView=null;
+  try{
+    await loadProjects(signal);if(signal.aborted)return;
+    setNav();
+    if(old!==s.jobId){s.runId=null;s.job=null;s.run=null;s.docs=null;s.graphState=null;s.docKind=null;s.files=null;s.docOpen=null;}
+    shell();
+    $('#content').className='view-'+s.page;$('#content').scrollTop=0;
+    $('#content').innerHTML='<div class="boot"><span class="spin"></span> 读取中…</div>';
+    if(s.jobId)await S.loadWorkspace(signal);
+    if(signal.aborted)return;
+    await V[s.page](signal);
+  }catch(err){
+    if(!signal.aborted)showError(err);
+  }finally{
+    if(generation===s.generation)schedule();
+  }
+}
+function schedule(){
+  clearTimeout(timer);
+  const active=s.job&&['running','pausing'].includes(s.job.status);
+  timer=setTimeout(()=>tick(false),document.hidden?15000:active?3200:8400);
+}
+async function tick(force){
+  const current=s.generation;
+  if(tickBusy&&!force){schedule();return;}
+  tickBusy=true;
+  try{
+    if(s.jobId){
+      await S.updateWorkspace(controller.signal,force);
+    }else if(['projects','activity'].includes(s.page)){
+      const old=s.projects;await loadProjects(controller.signal);if(current!==s.generation)return;
+      if(force||JSON.stringify(old)!==JSON.stringify(s.projects)){
+        if(s.page==='projects'&&$('#cards')&&!force&&s.projects.length&&old.filter(c=>!c.archived).length===s.projects.filter(c=>!c.archived).length){
+          if($pop.hidden&&!$panel.open)renderCards();
+        }else if(!$panel.open&&document.activeElement?.id!=='localfilter'){
+          shell();V[s.page]();
+        }
+      }
+    }else if(force)await routeNow();
+    document.body.classList.remove('disconnected');
+  }catch(err){
+    if(err.name!=='AbortError'){
+      if(force||!document.body.classList.contains('disconnected'))messageError(err);
+      document.body.classList.add('disconnected');
+    }
+  }finally{tickBusy=false;if(current===s.generation)schedule();}
+}
+const refresh=()=>tick(true);
+Object.assign(A,{
+  new:newProject, search:searchAll, close, follow:el=>{close();go(el.hash.slice(1));},
+  rail:()=>{document.body.classList.toggle('mini');localStorage.mini=document.body.classList.contains('mini')?'1':'0';},
+  environment:()=>{close();go('settings');},refresh:()=>$('.boot')||(!s.job&&s.jobId)?routeNow():refresh(),
+  filter:el=>{s.filters.scope=el.dataset.scope;renderCards();},
+  view:el=>{localStorage.cardView=s.filters.view=el.dataset.view;renderCards();},
+  clearFilters:()=>{s.filters.scope='all';s.filters.keyword='';V.projects();},
+  chooseFolder:el=>window.chrome?.webview?.postMessage({action:'folder',field:el.dataset.field}),
+  legacy:el=>{location.href='/?project='+encodeURIComponent(el.dataset.project);},
+  classic:()=>{location.href='/'+(s.jobId?'?discussion='+encodeURIComponent(s.jobId):'');},
+  copy:async el=>{const node=document.getElementById(el.dataset.for);await navigator.clipboard.writeText(node.value??node.textContent);toast('已复制');},
+});
+window.chrome?.webview?.addEventListener('message',({data})=>{
+  if(data?.action==='folder'){
+    const el=$panel.querySelector('input[name="'+CSS.escape(data.field)+'"]');
+    if(el&&data.path)el.value=data.path;
+  }
+});
+document.body.classList.toggle('mini',localStorage.mini==='1');
+window.addEventListener('hashchange',routeNow);
+Object.assign(S,{get,post,link,go,projectRoute,jump,request,operate,outcome,params,jobRequest,popup,panel,close,foot,toast,refresh,
+  messageError,activate,statusLabel,download,budgetFields,routeNow,nativeButton,fallbackFields,fallbackPolicy});
+})(Studio);

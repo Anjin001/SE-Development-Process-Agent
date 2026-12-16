@@ -1,0 +1,53 @@
+/* Branch canvas */
+.graphwrap{display:flex;flex-direction:column;height:100%;min-height:454px;padding:24px 28px 14px;gap:16px}
+.graphheader{flex-wrap:wrap;gap:12px}
+.graphheader h1{white-space:nowrap;font-size:22px}
+.graphheader select{width:auto;padding:6px 10px;font-size:13px}
+#graphprogress{font-size:13px}
+#canvas{position:relative;flex:1;min-height:290px;overflow:hidden;background:#fafcff}
+#viewport{position:absolute;inset:0;overflow:auto;touch-action:none;cursor:grab;user-select:none;border-radius:inherit;overscroll-behavior:contain;background:radial-gradient(circle,#d0deef 1px,transparent 1px) 0 0/18px 18px local}
+#viewport:active{cursor:grabbing}
+#space{position:relative;overflow:hidden;min-width:100%;min-height:100%}
+#world{position:absolute;transform-origin:0 0}
+#wires{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+#wires .waiting{--c:#afc1d9}#wires .done{--c:#74c7b5}#wires .running{--c:#6ea4ff}#wires .blocked{--c:#df907f}#wires .marked{--c:var(--blue)}
+.wire{fill:none;stroke-width:1.8;stroke:var(--c)}.wire.marked{stroke-width:2.3}
+.wire.running,#draftwire{stroke-dasharray:7 5;animation:route 1s linear infinite}
+@keyframes route{to{stroke-dashoffset:-24}}
+#wires marker path{fill:var(--c)}
+.tile{position:absolute;display:flex;flex-direction:column;width:222px;height:129px;padding:12px 15px 9px;border-radius:13px;background:white;box-shadow:0 3px 10px #2e59900c,0 1px 3px #39547808;border:1px solid #d3deed;cursor:grab;transition:border-color .16s,box-shadow .16s}
+.tile.running{border-color:#77a9fd;box-shadow:0 3px 18px #155eee14,0 0 0 3px #e0edff;background:linear-gradient(170deg,#f2f7ff,white 62%)}
+.tile.failed{border-color:#edaa9f;background:linear-gradient(160deg,#fff3ef,white 59%)}
+.tile.done{border-color:#a4dace}
+.tile:hover,.tile.focused,.tile.source,.tile:focus-within{border-color:#528ef7;box-shadow:0 6px 20px #3870c51a,0 0 0 3px #1d6af416;z-index:2}
+.tile.moving{cursor:grabbing;z-index:5;box-shadow:0 10px 28px #054db329}
+.tiletop,.tiletop>span,.tilebottom{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.tiletop>span:first-child{font-size:12px;color:#537499;font-weight:600}
+.tile.integration .tiletop>span:first-child{color:#7765ce}
+.tile.verification .tiletop>span:first-child{color:#168071}
+.tiletop .badge{font-size:11px;line-height:17px;padding:2px 7px}
+.nodetitle{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-align:left;max-height:43px;margin:9px 0 3px;font-size:15px;line-height:1.43;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.nodetitle:hover{color:var(--blue)}
+.tilebottom{margin-top:auto;min-height:26px;border-top:1px solid #eef2f8;padding-top:4px;font-size:12px;color:var(--muted)}
+.tilebottom .editnode{height:24px;width:24px;flex-shrink:0}
+.tilebottom .editnode svg{height:15px}
+.outlet{display:grid;place-items:center;position:absolute;right:-9px;top:55px;background:white;border:1px solid #9dbdf0;color:var(--blue);border-radius:50%;width:17px;height:17px}
+.outlet:hover,.tile.source .outlet{color:#fff;background:var(--blue);border-color:var(--blue);transform:scale(1.25)}
+.connecting .tile.development:not(.source),.connecting .nodetitle{cursor:crosshair}
+.canvasupper,.canvaslower{display:flex;align-items:center;gap:6px;position:absolute;z-index:8;pointer-events:none}
+.canvasupper>* ,.canvaslower>*{pointer-events:auto}
+.canvasupper{top:15px;left:16px}
+.canvasupper .btn,.canvaslower{box-shadow:0 2px 8px #2d4a7510;background:#fffffffa}
+.canvaslower{bottom:18px;right:18px;gap:2px;border:1px solid var(--line);border-radius:10px;padding:4px}
+#zoomlabel{font-size:13px;color:var(--text);min-width:46px}
+.canvasfoot{font-size:12px;color:var(--muted);flex-wrap:wrap}
+.canvasfoot span{display:flex;align-items:center;gap:6px}
+.canvasfoot>span+span{font:11px var(--mono);color:#8394aa}
+.pregraph{padding:20px 28px 34px}.paths{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:14px}
+.paths button{display:grid;text-align:left;gap:10px;background:var(--pale);padding:17px;border:1px solid #dceaff;border-radius:10px;align-items:start;justify-items:start}
+.paths button:hover{background:var(--wash)}
+#changeform .choice{display:flex;align-items:center;gap:8px;padding:7px 0;font-size:13px}
+#changeform .choice span:first-of-type{flex:1}
+@media(max-width:1160px){.graphwrap{padding:16px;gap:12px}#graphprogress{display:none}}
+@media(max-width:1020px){.canvasfoot span+span{display:none}.graphheader{gap:8px}}
+@media(prefers-reduced-motion:reduce){.wire{animation:none!important}}

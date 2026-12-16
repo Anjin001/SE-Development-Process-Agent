@@ -1,0 +1,318 @@
+'use strict';
+((S)=>{
+const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,forms:F,views:V,link,projectRoute,jump,markdown,fmt,pretty,key}=S;
+const {jobRequest,panel,close,foot,toast,get,post,refresh,operate,outcome,statusLabel,pct,num,duration}=S;
+const jobLink=(p,name,icon='',cls='btn')=>link(projectRoute(s.jobId,p),name,icon,cls);
+const isSpec=j=>j.gate==='spec'&&!j.clarification&&!j.spec_return?.question;
+const lines=x=>e(x).replace(/\n/g,'<br>');
+const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.summary?.version,j.confirmation?.version,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time].join('-');
+async function loadWorkspace(signal){
+  const j=await S.request('/workspace/steward/'+s.jobId,null,signal);
+  if(signal.aborted)return;
+  if(s.job?.run_id!==j.run_id){s.runId=null;s.run=null;s.graphState=null;}
+  s.job=j;
+  if(!s.card){s.title=j.markdown?.split('\n')[0].slice(0,50)||'项目工作空间';}
+  const run=s.runId||j.run_id;
+  if(!run||j.execution_policy!=='outcome-v1'){s.run=null;s.flow=null;}
+  const data=await Promise.all([
+    run&&j.execution_policy==='outcome-v1'?outcome('overview',{},signal):null,
+    (s.page==='proposal'||j.gate==='spec'||s.page==='versions')?get('documents',{},signal):null,
+    (run&&s.page==='graph'&&j.execution_policy==='outcome-v1')?get('workflow',{},signal):null
+  ]);
+  if(signal.aborted)return;
+  [s.run,s.docs,s.flow]=data;renderJobHeader();
+}
+async function updateWorkspace(signal,force){
+  const j0=s.job, r0=s.run, d0=s.docs, f0=s.flow;
+  if(!j0){await S.routeNow();return;}
+  await loadWorkspace(signal);if(signal.aborted)return;
+  const changed=force||stKey(j0)!==stKey(s.job)||JSON.stringify(j0.confirmation)!==JSON.stringify(s.job.confirmation)||
+    r0?.revision!==s.run?.revision||r0?.latest_journal!==s.run?.latest_journal||
+    JSON.stringify(f0?.reviews)!==JSON.stringify(s.flow?.reviews);
+  if(s.page==='home'){if(changed)renderChat(false);await loadLive(signal);}
+  if(s.page==='proposal'&&(changed||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
+  if(s.page==='graph')S.refreshGraph?.(changed);
+  if(s.page==='usage'&&changed)await S.renderUsage(signal,true);
+  if(s.page==='artifacts'&&changed)S.refreshArtifacts?.();
+  if(s.page==='versions'&&changed)V.versions(signal);
+  if($('#panel').open&&s.modalId)await S.refreshDrawer?.(signal,force);
+}
+function renderJobHeader(){
+  const j=s.job,usage=j.resource_usage;
+  const actions=`${badge(j.status,statusLabel(j))}${j.status==='running'?b('pause','pause','暂停','small'):
+      j.status==='paused'?b('resume','play','继续','primary small'):''}${ib('jobMenu','more','更多项目操作')}`;
+  const top=$('#topactions');if(top.dataset.status!==actions){top.innerHTML=actions;top.dataset.status=actions;}
+  const rail=$('#railstatus');
+  if(rail)rail.innerHTML=`<div class="railprogress">
+    <div class="between"><span>第 ${e(j.phase)} 轮</span>${i(j.status==='running'?'pulse':'branch',15)}</div>
+    <strong>${j.status==='completed'?'已交付':e(label(j.gate||j.stage))}</strong>
+    ${usage?`<progress max="${usage.max_calls}" value="${usage.calls}"></progress><small>${num(usage.calls)} / ${num(usage.max_calls)} 次调用</small>`:''}
+    </div>`;
+  if(window.chrome?.webview)window.chrome.webview.postMessage({action:'status',active:['running','pausing'].includes(j.status)});
+}
+function runSummary(){
+  const nodes=s.run?.nodes||[],done=nodes.filter(n=>n.state==='done').length, active=nodes.filter(n=>n.state==='running');
+  return {nodes,done,active};
+}
+function leadText(){
+  const j=s.job;
+  if(j.status==='completed')return '已交付第 '+j.phase+' 轮成果';
+  if(j.gate==='boundary')return '小组发现一项需要你决定的产品行为';
+  if(isSpec(j))return s.docs?.documents?.product?'两份文档已整理好，请确认产品方案':'产品方案已整理好，请核对后继续';
+  if(j.status==='paused')return '进度已保存，可以继续执行';
+  if(j.status==='failed')return j.failure?.title||'执行遇到问题，已保留现场';
+  const active=runSummary().active;
+  return active.length?active.length>1?active.length+' 个任务正在并行处理':active[0].title:j.activity;
+}
+function statusPanel(){
+  const j=s.job,{nodes,done,active}=runSummary(),u=j.resource_usage;
+  const phases=[['讨论方案',['goal','groups','intake','race','evaluate','merge','discussion','decisions']],
+    ['确认企划',['confirm']],['编排任务',['plan','start']],['开发与验收',['develop']],['发布交付',['delivery']]];
+  const at=phases.findIndex(p=>p[1].includes(j.stage)),complete=j.status==='completed';
+  return `<div class="card pad statuspanel"><div class="between"><h3>项目进度</h3><span class="muted">第 ${e(j.phase)} 轮</span></div>
+    <ol class="phases">${phases.map(([name],n)=>`<li class="${complete||n<at?'past':n===at?'now':''}"><span>${complete||n<at?i('check',13):n+1}</span>${name}${!complete&&n===at?`<small>${e(statusLabel(j))}</small>`:''}</li>`).join('')}</ol>
+    ${nodes.length?`<div class="between"><b>${done} / ${nodes.length} 项完成</b>${jobLink('graph','查看画布','','btn small flat')}</div><progress max="${nodes.length}" value="${done}"></progress>
+    ${active.map(n=>b('node','pulse',n.id+' · '+n.title,'active-task',`data-task="${e(n.id)}" title="${e(n.title)}"`)).join('')}`:''}
+    ${u?`<hr><div class="between"><b>资源预算</b>${b('budget','sliders','调整','small flat')}</div>
+       <div class="metricpair"><span>CLI 调用</span><span>${num(u.calls)} / ${num(u.max_calls)}</span></div>
+       <div class="metricpair"><span>累计耗时</span><span>${e(duration(u.seconds))}</span></div>
+       ${jobLink('usage','用量与费用','chart','btn small flat costlink')}`:''}</div>
+    <div class="card pad"><div class="between"><h3>工作记录</h3>${b('timeline','','全部','flat small')}</div>
+    <ul class="updates">${(j.events||[]).slice(-5).reverse().map(x=>`<li><small>${date(x.time,'time')}</small><span>${e(x.title)}</span></li>`).join('')||'<li>收到需求后显示活动记录。</li>'}</ul></div>
+    <div class="card pad locations"><h3>项目位置</h3>${[['代码',j.target?.repo],['交付',j.delivery?.release_directory||j.target?.path]].map(([name,path])=>path?`<small>${name}</small><code>${e(path)}</code>`:'').join('')||'<p class="hint">开始编排后会显示代码与交付位置。</p>'}</div>`;
+}
+function choiceCard(){
+  const j=s.job,q=j.boundary;
+  if(j.gate==='boundary'&&q){
+    return `<section class="decision"><div class="between"><div class="row blue">${i('people')}<b>小组反问</b></div><small>${e(q.groups?.join('、')||'')} 组</small></div>
+      <h3>${e(q.question)}</h3>
+      ${q.options?.length?`<div class="answers">${q.options.map((v,n)=>`<button type="button" data-action="pick" data-n="${n}"><span>${n+1}</span>${e(v)}</button>`).join('')}</div>`:''}
+      ${q.recommendation?`<p><b>主理人建议　</b>${e(q.recommendation)}</p>`:''}
+      <div class="row wrap">${q.recommendation?b('pick','','按建议填写','small','data-n="recommend"'):''}${b('pick','clock','留到实施时验证','small','data-n="later"')}<small>可直接输入自己的决定。</small></div>
+    </section>`;
+  }
+  if(j.clarification||j.spec_return?.question){
+    const q=j.spec_return?.question||j.clarification?.pending?.[0]?.question||'请在下方继续回答。';
+    return `<div class="decision"><b>补充产品信息</b><p>${e(q)}</p></div>`;
+  }
+  if(isSpec(j)){
+    return `<div class="decision"><h3>${e(leadText())}</h3><p>确认后会自动拆分任务、开发、自测、合并并从用户入口验收。实施中的技术选择仍可复议。</p>
+    <div class="docshortcuts">${docButtons()}</div><div class="row wrap">${jobLink('proposal','阅读并确认','document','btn primary')}${b('focusInput','edit','提出修改')}</div></div>`;
+  }
+  if(j.status==='completed')return `<div class="decision success"><h3>${i('ok')} 已完成本轮交付</h3><p>保留交付版本与实测结果，下一轮可从这个版本继续。</p><div class="row wrap">${jobLink('versions','查看交付','box','btn primary')}${b('iterate','branch','开始下一轮')}</div></div>`;
+  if(j.status==='failed')return `<div class="decision fault"><h3>${e(j.failure?.title||'已暂停本轮执行')}</h3><p>${e(j.failure?.guidance||j.error)}</p>
+    ${j.error&&j.failure?.guidance?`<details><summary>原始错误</summary><pre>${e(j.error)}</pre></details>`:''}
+    <div class="row wrap">${s.run?jobLink('graph','查看受阻节点','graph'):''}${b('resume','repeat','从检查点继续','primary')}${b('budget','sliders','调整预算')}</div></div>`;
+  if(j.status==='paused')return `<div class="decision"><b>已暂停</b><p>已完成的节点保留。可以修改依赖或在节点中接管、排查后继续。</p>${b('resume','play','继续执行','primary')}</div>`;
+  if(j.status==='gate')return `<div class="decision"><p>当前等待确认　${e(label(j.gate))}</p>${b('resume','check','确认并继续','primary')}</div>`;
+  return '';
+}
+const chatMessage=(m,idx)=>{
+  const own=m.role==='user',text=m.text||'';
+  const long=text.length>960&&idx<s.job.messages.length-1;
+  const inner=`<div class="markdown compact">${markdown(text,'msg-'+idx).html}</div>`;
+  return `<div class="message ${own?'my':''}"><div class="avatar">${own?i('user',17):'<img src="/desktop/mark.svg" width="32" height="32" alt="">'}</div>
+    <div><div class="who"><b>${own?'我':m.role==='steward'?'项目主理人':e(label(m.role))}</b> <time>${date(m.time,'time')}</time></div>
+    <div class="bubble">${long?`<details><summary>${e(text.slice(0,66))}…</summary>${inner}</details>`:inner}</div></div></div>`;
+};
+function placeholder(j){
+  if(j.gate==='boundary')return '回答小组反问，或说明你愿意留到实施时决定的部分…';
+  if(j.clarification||j.spec_return?.question)return '请补充你的决定…';
+  if(isSpec(j))return '希望方案如何调整？发送后主理人会起草修订版。';
+  if(j.status==='completed')return '描述下一轮要增加、调整或移除的功能…';
+  if(s.run?.active)return '询问进度，或给指定节点发指令，例如“让 T2 补充边界测试”…';
+  return '向主理人提问或补充要求…';
+}
+function renderChat(initial){
+  const j=s.job,body=$('#thread');if(!body)return;
+  const sticky=initial||body.scrollHeight-body.scrollTop-body.clientHeight<64;
+  const autoKey=[j.status,j.gate,j.messages.at(-1)?.time,j.confirmation?.version,j.failure?.title,j.boundary?.id,s.docs?.history?.length].join('|');
+  if(body.dataset.key!==autoKey){
+    const old=body.scrollTop;
+    body.innerHTML=j.messages.map(chatMessage).join('')+choiceCard();body.dataset.key=autoKey;
+    body.scrollTop=sticky?body.scrollHeight:old;
+    if(j.gate&&!initial&&!sticky)$('#toLatest').hidden=false;
+  }
+  const input=$('#compose');input.placeholder=placeholder(j);
+  $('#submitText').textContent=j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
+  $('#statuspanel').innerHTML=statusPanel();
+  $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
+    <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.activity)}</div></div>${s.run?jobLink('graph','画布','graph','btn small'):jobLink('proposal','查看讨论','people','btn small')}`;
+}
+async function loadLive(signal){
+  const target=$('#live');if(!target||s.job.status!=='running')return;
+  const active=runSummary().active;
+  if(active.length){
+    const text=active.map(n=>typeof n.activity==='string'?n.activity:n.activity?.text||n.activity?.message||'').filter(Boolean);
+    if(text.length)target.textContent=text.join(' · ');
+  }
+}
+V.home=()=>{
+  const j=s.job;
+  $('#content').innerHTML=`<div class="deskgrid">
+   <div class="card conversation"><div class="cardhead"><div class="row"><span class="symbol">${i('chat',19)}</span><div><h2>主理人对话</h2><small>${e(label(j.bound_provider||j.execution_backend))} · 第 ${j.phase} 轮</small></div></div>
+   <div class="row">${b('prompts','terminal','提示词与日志','small')}${ib('timeline','history','工作记录')}</div></div>
+   <div class="now" id="now"></div>
+   <div id="thread" tabindex="0" role="log" aria-label="主理人消息"></div>
+   <button class="btn small" id="toLatest" data-action="latest" hidden>${i('down',13)} 查看新消息</button>
+   <form class="composer" id="chatbox" data-form="chat"><textarea id="compose" name="text" rows="2" maxlength="20000" aria-label="给主理人发消息" data-send required></textarea>
+    <div class="between"><small>Enter 发送　Shift + Enter 换行</small><button type="submit" class="btn primary"><span id="submitText">发送</span>${i('send',16)}</button></div>
+   </form></div>
+   <aside id="statuspanel" class="stack"></aside>
+  </div>`;
+  const input=$('#compose');input.value=sessionStorage['draft-'+s.jobId]||'';
+  input.oninput=()=>{sessionStorage['draft-'+s.jobId]=input.value;};
+  renderChat(true);
+};
+A.latest=()=>{$('#thread').scrollTop=$('#thread').scrollHeight;$('#toLatest').hidden=true;};
+A.focusInput=()=>$('#compose').focus();
+A.pick=el=>{
+  const q=s.job.boundary,m=el.dataset.n;
+  const t=m==='later'?'这项先作为开放问题保留。实施时请根据实际情况选择可逆方案，记录依据并验证，不得降低已确定的要求。':
+    m==='recommend'?'同意这条建议。'+q.recommendation:q.options[Number(m)];
+  const input=$('#compose');input.value=t;input.oninput();input.focus();
+};
+async function chat(message,command,settings={},ref=s.job.confirmation){
+  const id=s.jobId;
+  const result=await jobRequest('chat',{message,command,settings:{request_id:key(),...settings},confirmation:ref});
+  if(s.jobId!==id)return;
+  if(result.id&&result.id!==id){S.go(projectRoute(result.id));return;}
+  await refresh();
+}
+F.chat=async({text},form)=>{
+  const j=s.job,t=text.trim();
+  if(!t)throw new Error('请先写下你的问题或决定。');
+  if(j.status==='completed'){await S.startIteration(t);}
+  else if(j.gate==='boundary')await chat(t,'answer_boundary');
+  else if(j.spec_return?.question)await chat(t,'answer_spec_return',{handoff_id:j.spec_return.handoff_id,question:j.spec_return.question});
+  else if(isSpec(j))await chat(t,'revise');
+  else await chat(t,undefined);
+  delete sessionStorage['draft-'+j.id];
+  if(form.isConnected){$('#compose').value='';A.latest();}
+};
+A.pause=()=>chat('请暂停派发，保留当前工作。','pause');
+A.resume=()=>chat('从当前检查点继续。','continue');
+A.confirm=async()=>{
+  if(!isSpec(s.job))throw new Error('方案已经改变，请核对当前状态。');
+  if(s.docOpen)throw new Error('正在查看历史文档，请先返回当前版本。');
+  await chat('确认当前产品方案，开始自动开发与验收。','continue');
+  toast('已确认，主理人开始编排。可以留在这里阅读或切换到画布。');
+};
+A.jobMenu=el=>S.popup(el,b('budget','sliders','调整资源预算','menuitem')+b('timeline','history','工作记录','menuitem')+
+  b('prompts','terminal','完整提示词与回复','menuitem')+b('classic','panels','原版工作台','menuitem'));
+A.budget=()=>{
+  const u=s.job.resource_usage||s.job.settings;
+  s.budgetAtOpen={phase:s.job.phase,run_id:s.job.run_id,previous:{max_calls:u.max_calls,max_seconds:u.max_seconds}};
+  panel('资源预算',`<form data-form="budget"><div class="diabody formgrid">
+    <p>已调用 ${num(u.calls||0)} 次，累计执行 ${duration(u.seconds||0)}。</p>${S.budgetFields(u)}
+    </div>${foot('保存预算')}</form>`,{symbol:'sliders',kind:'compact'});
+};
+F.budget=async d=>{
+  const limits={max_calls:+d.max_calls,max_seconds:+d.minutes*60};
+  await jobRequest('budget',{...s.budgetAtOpen,...limits});
+  close();await refresh();toast('预算已更新。');
+};
+A.timeline=()=>{
+  const items=s.job.events.slice().reverse();
+  panel('工作记录',`<div class="diabody"><ol class="eventlist">${items.map(ev=>`<li><small>${date(ev.time,'full')}　${e(label(ev.stage))}</small><b>${e(ev.title)}</b>${ev.detail?`<pre>${e(pretty(ev.detail))}</pre>`:''}</li>`).join('')}</ol></div>`,
+   {kind:'wide',symbol:'history',sub:'最近 '+items.length+' 条主理人事件 · 节点完整过程保存在提示词与日志中'});
+};
+
+function docButtons(){
+  const docs=s.docs?.documents||{};
+  return Object.entries(docs).map(([k,d])=>`<button type="button" class="docbutton" data-action="readDoc" data-kind="${k}">${i(k==='product'?'document':'graph',21)}<div><strong>${e(d.title)}</strong><small>修订 ${d.revision} · ${num(d.content.length)} 字符</small></div>${i('next',14)}</button>`).join('');
+}
+A.readDoc=el=>{s.docKind=el.dataset.kind;s.docOpen=null;if(s.page==='proposal')renderDocuments();else jump('proposal');};
+function groupsView(){
+  const groups=s.job.groups||[],room=s.job.proposal_room||{},docs=s.docs||{};
+  if(!groups.length)return empty('people','正在规划讨论路线','建立小组后，可以查看每个角色的提示词、方案与评审意见。',b('prompts','terminal','查看主理人提示词'));
+  const g=groups.find(g=>s.currentGroup===g.id)||groups[0];s.currentGroup=g.id;
+  const draft=(room.drafts||docs.drafts||[]).find(d=>d.id===g.id);
+  const evals=(room.evaluations||docs.evaluations||[]);const review=(Array.isArray(evals)?evals:Object.values(evals)).find(x=>x.draft_id===g.id);
+  const messages=(room.turns||[]).filter(x=>x.group_id===g.id);
+  return `<div class="groupview"><nav class="stack">${groups.map(p=>`<button class="groupoption ${g.id===p.id?'active':''}" data-action="group" data-id="${e(p.id)}"><span>${e(p.id)}</span><div><b>${e(p.focus)}</b><small>${e(p.finished?'已交案':p.step||'讨论中')}</small></div></button>`).join('')}</nav>
+  <div class="stack groupdetails"><div class="between"><h2>${e(g.id)} 组 · ${e(g.focus)}</h2>${b('groupPrompts','terminal','调用详情','small')}</div>
+    <details class="promptcard"><summary>主理人分配的完整提示词</summary><pre>${e(g.prompt)}</pre></details>
+    ${draft?`<section class="markdown"><h3>${e(draft.title)}</h3>${markdown(draft.summary,'draft').html}
+    ${draft.claims?.length>1?`<ul>${draft.claims.map(d=>`<li>${fmt(d.text)}</li>`).join('')}</ul>`:''}</section>`:`<p class="muted">${e(g.step||'还没有收到提案。')}</p>`}
+    ${review?`<section><h3>独立评审</h3><div class="markdown compact">${markdown(review.assessment||review.summary||pretty(review),'evaluation').html}</div></section>`:''}
+    ${messages.length?`<section><h3>小组对话</h3>${messages.map(m=>`<div class="qa"><b>${e(m.text)}</b><p>${e(m.answer||'等待回复')}</p></div>`).join('')}</section>`:''}
+    ${!['plan','start','develop','delivery'].includes(s.job.stage)&&!['completed','cancelled'].includes(s.job.status)?
+      `<form class="row askgroup" data-form="group"><input name="group" type="hidden" value="${e(g.id)}"><input name="text" placeholder="对本组的方案进行追问…" aria-label="向小组提问" required><button class="btn primary" type="submit">提问</button></form>`:''}
+  </div></div>`;
+}
+function decisionsView(){
+  const d=s.docs||{},spec=d.specification,answers=d.answers||[];
+  if(!answers.length&&!spec)return empty('chat','反问与决定会显示在这里','小组会检查边界、冲突、权限和失败时的处理方式。',jobLink('home','回到对话','chat'));
+  return `<div class="decisionlist">
+   ${answers.length?`<h2>小组反问</h2>${answers.map(a=>`<div class="qa"><b>${e(a.question)}</b><p>${lines(a.answer)}</p></div>`).join('')}`:''}
+   ${spec?.open_items?.length?`<h2>开放问题</h2>${spec.open_items.map(a=>`<div class="qa">${badge(a.resolution?'done':a.blocking?'gate':'ready',a.resolution?'已解决':a.blocking?'待决定':'实施中验证')} <b>${e(a.question)}</b><p>${e(a.resolution||'保留在当前规划中，后续可发起技术复议。')}</p></div>`).join('')}`:''}
+   ${spec?.decisions?.length?`<h2>产品决定 · v${spec.version}</h2>${spec.decisions.map(d=>`<div class="qa"><small>${e(d.id)}</small><b>${e(d.scope)}</b><p>${lines(d.choice)}</p><small>${e(d.reason)}</small></div>`).join('')}`:''}
+   <details><summary>原始需求</summary><p>${lines(s.job.markdown)}</p></details></div>`;
+}
+function renderDocuments(keepScroll=false){
+  const j=s.job,data=s.docs||{},docs=data.documents||{};
+  const types={product:'产品企划书',technology:'技术规划',decisions:'反问与决定',groups:'小组讨论'};
+  if(!s.docKind||!Object.hasOwn(types,s.docKind))s.docKind=docs.product||data.specification?'product':'groups';
+  const kind=s.docKind;
+  const present=docs[kind];
+  const doc=s.docOpen?.kind===kind?s.docOpen:present;
+  const text=doc?.content||(kind==='product'?data.specification?.markdown:'');
+  const history=(data.history||[]).filter(h=>h.kind===kind);
+  const nav=Object.entries(types).map(([k,n])=>b('readDoc','',n,'tab '+(k===kind?'active':''),`data-kind="${k}"`)).join('');
+  const canEdit=!!present&&isSpec(j)&&!s.docOpen;
+  let inside,tools='',left='';
+  if(kind==='groups')inside=groupsView();
+  else if(kind==='decisions')inside=decisionsView();
+  else if(!text)inside=empty(kind==='product'?'document':'graph',
+    ['completed','cancelled'].includes(j.status)?'这个历史版本没有独立文档':'正在等待'+types[kind],
+    '工作台会保留已经完成的部分。可以先查看小组讨论及产品决定。',b('readDoc','people','查看小组讨论','','data-kind="groups"'));
+  else{
+    const parsed=markdown(text);
+    inside=`<div class="docmeta"><span>${doc?e(label(kind)):'历史产品方案'}</span>
+       ${doc?`<span>${e(doc.author)} · ${date(doc.created)} · 修订 ${doc.revision}</span>`:''}</div>
+      <article class="markdown docbody">${parsed.html}</article>`;
+    left=`<aside class="card outline"><h4>文档目录</h4>${parsed.toc.filter(t=>t.depth<5).map(t=>
+      `<button class="toc d${t.depth}" data-action="heading" data-ref="${e(t.id)}">${e(t.name)}</button>`).join('')||'<p class="hint">暂无章节标题</p>'}
+      ${history.length?`<hr><h4>修订记录</h4>${history.map(h=>`<button class="revision ${doc?.revision===h.revision?'selected':''}" data-action="revision" data-v="${h.revision}"><b>修订 ${h.revision}</b> · ${e(h.author)}<small>${e(h.reason)}</small></button>`).join('')}`:''}</aside>`;
+    tools=`${s.docOpen?b('latestDoc','repeat','回到当前版本','small'):''}${canEdit?b('editDoc','edit','编辑','small'):''}
+      ${kind==='technology'&&s.run?.active?b('rethink','people','发起技术复议','small'):''}
+      ${b('exportDoc','download','导出','small')}`;
+  }
+  const root=$('#content'),old=root.scrollTop,focused=$('.askgroup input[name=text]')?.value;
+  if(keepScroll&&focused&&!isSpec(j))return;
+  root.innerHTML=`<div class="page docs"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
+    <div class="row">${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
+    ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
+      ${jobLink('home','提修改意见','chat')}${!s.docOpen?b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
+    <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${tools}</div></div>
+    <div class="doclayout ${left?'hasoutline':''}">${left}<div class="card sheet">${inside}</div></div>
+    </div>`;
+  root.scrollTop=keepScroll?old:0;
+}
+V.proposal=()=>renderDocuments();
+A.heading=el=>{document.getElementById(el.dataset.ref)?.scrollIntoView({block:'start'});$$('.toc').forEach(x=>x.classList.toggle('current',el===x));};
+A.group=el=>{s.currentGroup=el.dataset.id;renderDocuments();};
+F.group=async d=>{await jobRequest('discussion',{action:'group_chat',group_id:d.group,text:d.text,request_id:key()});await refresh();renderDocuments();};
+A.groupPrompts=()=>S.prompts({node:'race:'+s.currentGroup,scope:'workflow'});
+A.revision=async el=>{
+  const rev=Number(el.dataset.v);
+  s.docOpen=s.docs.documents[s.docKind]?.revision===rev?null:await get('documents',{revision:rev});
+  renderDocuments();
+};
+A.latestDoc=()=>{s.docOpen=null;renderDocuments();};
+A.editDoc=()=>{
+  const d=s.docs.documents[s.docKind];s.edited={kind:s.docKind,confirmation:s.job.confirmation};
+  panel('编辑'+label(s.docKind),`<form data-form="editDoc"><div class="diabody formgrid">
+      <div class="tip">保存会创建新修订。变更用户可见的需求时，请在主理人对话中提出，确保同步更新产品决定。</div>
+      <textarea name="content" class="doceditor" required aria-label="Markdown 正文">${e(d.content)}</textarea>
+      <input name="reason" placeholder="这次修改了什么（可选）" aria-label="修改说明"></div>${foot('保存新修订','','save')}</form>`,
+      {kind:'wide editing',symbol:'edit',sub:'当前修订 '+d.revision+' · Markdown'});
+};
+F.editDoc=async d=>{await post('edit',{...s.edited,...d});s.docOpen=null;close();await refresh();toast('新修订已保存。');};
+A.exportDoc=()=>{
+  const d=s.docOpen||s.docs?.documents?.[s.docKind]||s.docs?.specification;
+  S.download(s.title+'-'+label(s.docKind)+'-v'+(d.revision||d.version)+'.md',d.content||d.markdown);
+};
+Object.assign(S,{jobLink,runSummary,loadWorkspace,updateWorkspace,renderDocuments,chat});
+})(Studio);

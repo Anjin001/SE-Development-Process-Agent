@@ -1,0 +1,394 @@
+/* Node inspector, event journal and worktree viewer. Only the selected node can be handed over. */
+'use strict';
+((S)=>{
+const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,forms:F,views:V,key,pretty,num}=S;
+const {panel,close,toast,get,refresh,operate,outcome,params,jobLink,messageError}=S;
+const bytes=n=>!Number.isFinite(n)?'':n>1048575?(n/1048576).toFixed(2)+' MB':n>1023?(n/1024).toFixed(1)+' KB':n+' B';
+const node=id=>s.run.nodes.find(n=>n.id===id);
+const active=t=>s.modalId===t.uid&&s.jobId===t.job&&s.run?.id===t.run;
+const isLatest=t=>t.detail?.attempt?.id===node(t.id)?.attempt||(!t.detail?.attempt&&!node(t.id)?.attempt);
+const editable=t=>s.run.active&&isLatest(t);
+const held=t=>editable(t)&&t.detail.hold?.mine&&t.detail.hold.state==='held';
+const ref=t=>({task:t.id,attempt:t.detail?.attempt?.id});
+const subject=t=>({task:t.id,attempt_id:t.detail?.attempt?.id,version:s.run.plan_ref.version});
+const short=x=>e(String(x||'').slice(0,9));
+const smallText=x=>String(x??'').replace(/\s+/g,' ').slice(0,120);
+const kinds={checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
+function block(title,text,id,open=false,extra=''){
+  return `<details class="traceblock" ${open?'open':''}><summary>${e(title)}</summary>
+  <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;
+}
+function eventBlock(row,prefix='trace'){
+  const {body:x,kind,seq}=row,author=label(kind),tag=kind==='prompt'?'robot':kind==='reply'?'response':'';
+  let text=typeof x==='object'&&x?.text?x.text:pretty(x);
+  if(kind==='reply'&&typeof text==='string')try{text=pretty(JSON.parse(text));}catch{}
+  return `<article class="transcript ${tag}"><div class="between"><span class="row">${i(kind==='prompt'?'send':kind==='human'?'user':kind==='tool'?'terminal':'chip',16)}
+    <b>${e(author)}</b><small>${e(row.node?label(row.node):label(x?.action))}${row.attempt?' · '+e(row.attempt):''}</small></span><small>${date(row.created||row.stamp,'full')}</small></div>
+    ${x?.question?`<p>${e(x.question)}</p>`:''}
+    ${text.length>560?`<p class="summaryline">${e(smallText(text))}…</p>`:''}
+    ${block((text.length>560?'展开全文':'查看原文')+' · '+num(text.length)+' 字',text,prefix+seq,text.length<=560)}
+    </article>`;
+}
+async function loadEvents(t,signal){
+  if(t.fetching||!activeStream(t))return;
+  t.fetching=true;
+  try{
+    const result=await get('transcript',{scope:t.scope,provider:t.provider,node:t.node||null,stream:t.stream,after:t.last},signal);
+    if(!activeStream(t))return;
+    const box=$('#streambody'),near=box.scrollHeight-box.scrollTop-box.clientHeight<35;
+    if(result.events.length){
+      t.last=result.events.at(-1).seq;
+      $('.blank',box)?.remove();box.insertAdjacentHTML('beforeend',result.events.map(row=>eventBlock(row)).join(''));
+      if(t.reading&&near)box.scrollTop=box.scrollHeight;
+    }else if(!t.last)box.innerHTML=empty('chat','这里还没有记录','收到新调用后会自动更新。也可以切换执行器或阶段。');
+    t.reading=true;t.more=result.more;
+    $('#nextstream').hidden=!result.more;
+  }finally{t.fetching=false;}
+}
+const activeStream=t=>s.modalId===t.uid&&s.jobId===t.job&&!!$('#streambody');
+const providers=['codebuddy','codex'];
+function defaultProvider(){
+  const candidate=s.job?.outcome_provider||s.provider;
+  return providers.includes(candidate)?candidate:'codebuddy';
+}
+async function prompts({scope='workflow',node='',provider=defaultProvider(),stream='full'}={}){
+  const t=s.stream={uid:key(),scope,node,provider,stream,last:0,job:s.jobId};
+  const field=(k,items)=>`<select name="${k}" aria-label="${k==='scope'?'阶段':k==='stream'?'内容类别':'执行器'}">${items.map(([v,name])=>`<option value="${v}" ${t[k]===v?'selected':''}>${e(name)}</option>`).join('')}</select>`;
+  panel('提示词与执行日志',`<form data-form="stream" id="streamfilter">
+   ${field('scope',[['workflow','讨论与规划'],...(s.run?[['task','开发与验收']]:[])])}
+   ${field('provider',providers.map(k=>[k,label(k)]))}
+   ${field('stream',[['full','提示词与回复'],['tools','工具调用']])}
+   <input aria-label="节点标识" name="node" value="${e(node)}" placeholder="全部节点"><button class="btn small" type="submit">筛选</button>
+   </form><div class="diabody" id="streambody"></div><div class="diafoot"><span class="grow muted">仅展示本地执行器留存的记录，敏感字段已遮盖。</span>
+   ${b('moreEvents','down','加载更多','small','id="nextstream" hidden')}${b('refreshEvents','repeat','刷新','small')}</div>`,
+    {kind:'wide transcriptview',symbol:'terminal',sub:'按发生时间排列 · 支持展开与复制原文'});
+  s.modalId=t.uid;
+  $('#streamfilter').onchange=ev=>{if(ev.target.tagName==='SELECT'){
+    if(ev.target.name==='scope')$('#streamfilter [name=node]').value='';
+    $('#streamfilter').requestSubmit();
+  }};
+  await loadEvents(t);
+}
+F.stream=data=>prompts(data);
+A.prompts=()=>prompts();S.prompts=prompts;
+A.refreshEvents=A.moreEvents=()=>loadEvents(s.stream);
+const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};
+const tabButtons=t=>Object.entries(tabLabels).map(([tab,name])=>b('taskTab','',name,'tab '+(tab===t.tab?'active':''),`data-tab="${tab}" aria-pressed="${tab===t.tab}"`)).join('');
+async function showTask(id,tab='detail',attempt=null,openPath=null){
+  const n=node(id);if(!n)throw new Error('这个任务已变更，请刷新编排。');
+  const t=s.inspector={uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,logs:[],after:0,path:openPath,folder:'',limit:120};
+  panel(id+' · '+n.title,`<div class="between nodebar"><nav class="tabs" id="nodeTabs">${tabButtons(t)}</nav><div id="tryMenu" class="row"></div></div>
+   <div id="nodebody"><div class="boot"><span class="spin"></span> 正在读取任务…</div></div><div id="nodefoot"></div>`,
+   {kind:'inspector editing',sub:label(n.phase)+' · '+label(n.role)+' · 编排 v'+s.run.plan_ref.version,symbol:n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code'});
+  s.modalId=t.uid;await readTask(t,null,true);
+}
+S.showTask=showTask;
+A.node=el=>showTask(el.dataset.task,el.dataset.tab);
+A.taskTab=async el=>{
+  const t=s.inspector;
+  if(!t?.detail||!active(t))return;
+  t.tab=el.dataset.tab;$('#nodeTabs').innerHTML=tabButtons(t);t.fileTicket=null;
+  $('#nodebody').scrollTop=0;$('.validation',$('#panel'))?.remove();
+  await renderTab(t,true);
+};
+async function readTask(t,signal,force){
+  if(t.loading||!active(t))return;
+  t.loading=true;
+  try{
+    const d=await outcome('task',{task:t.id,attempt:t.attempt,after:t.after},signal);
+    if(!active(t))return;
+    const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||
+      d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.actions,prev.busy])!==JSON.stringify([d.hold,d.task.state,d.paths,d.actions,d.busy]);
+    if(!changed)return;
+    t.detail=d;t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
+    const choices=d.task.attempts?.slice().reverse()||[];
+    const opts=choices.map((a,n)=>`<option value="${e(a.id)}" ${t.attempt===a.id?'selected':''}>第 ${a.number} 次 · ${e(label(a.state))}</option>`).join('');
+    $('#tryMenu').innerHTML=`${choices.length?`<select id="tryPicker" aria-label="执行尝试"><option value="" ${!t.attempt?'selected':''}>跟随最新</option>${opts}</select>`:''}${ib('reloadNode','repeat','刷新节点')}`;
+    if($('#tryPicker'))$('#tryPicker').onchange=ev=>showTask(t.id,t.tab,ev.target.value||null);
+    await renderTab(t,!prev,force);
+  }finally{t.loading=false;}
+}
+A.reloadNode=()=>readTask(s.inspector,null,true);
+S.refreshDrawer=async(signal,force)=>{
+  const t=s.inspector;
+  if(t&&active(t)&&(!t.detail?.more||force))await readTask(t,signal,force);
+  const v=s.stream;
+  if(v&&activeStream(v)&&!v.more)await loadEvents(v,signal);
+};
+function neighbor(ids){
+  return ids.map(id=>b('node','',id+' · '+(node(id)?.title||''),'small adjacent',`data-task="${e(id)}"`)).join('')||'<span class="muted">无</span>';
+}
+function summary(t){
+  const d=t.detail,n=node(t.id),a=d.attempt,c=d.checkpoint;
+  const error=a?.error&&a.error!=='{}'?a.error:null;
+  const text=c.summary||n.summary||n.activity?.text||n.activity?.message;
+  const downstream=s.run.nodes.filter(x=>x.depends_on.includes(n.id)).map(x=>x.id);
+  const history=t.attempt&&!isLatest(t);
+  const tasks=`<div class="relations"><div><small>先完成</small>${neighbor(n.depends_on)}</div><div>${i('next',16)}</div><div><small>继续到</small>${neighbor(downstream)}</div></div>`;
+  return `<div class="inspection-summary">
+    <div class="stack"><div class="between"><h3>要完成的工作</h3>${badge(history?a?.state:d.hold?.state||d.task.state)}</div>
+    <p class="prewrap">${e(n.completion_condition)}</p>
+    ${text?`<div class="resultsummary"><h4>${c.verified?'已核对的成果':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''}
+    ${error?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
+    <h4>前后依赖</h4>${tasks}
+    ${d.paths?.length?`<div><h4>本次变化 · ${num(d.paths.length)} 个文件</h4><div class="changedlist">${d.paths.slice(0,10).map(x=>fileButton(x)).join('')}</div></div>`:''}
+    </div>
+    <aside class="taskfacts"><div class="factgroup"><h4>执行信息</h4>
+    ${[['本次尝试',a?.id||'等待调度'],['执行器',label(a?.provider||s.job.outcome_provider)],['执行模型',a?.model],['开始',a&&date(a.started_at,'full')],['结束',a?.ended_at&&date(a.ended_at,'full')],['分支',c.ref||t.logs.find(r=>r.kind==='checkout'&&r.attempt===a?.id)?.body.branch],['提交',c.candidate||n.commit],['工作区',d.workspace]].filter(x=>x[1]).map(([k,v])=>`<div><small>${e(k)}</small><p>${e(v)}</p></div>`).join('')}
+    </div><div class="factgroup"><div class="between"><h4>实测记录</h4>${ib('taskTab','next','查看测试','data-tab="tests"')}</div>
+      <p>${n.checks?`最近一次　${n.passed} / ${n.checks} 项通过`:'尚无实测结果'}</p></div>
+    ${block('原始任务定义',d.spec,'rawTask')}</aside></div>`;
+}
+function checkCard(r){
+  const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
+  return `<article class="checkcard">
+    <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(r.attempt)} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
+    <pre>${e(cmd)}</pre><p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
+    ${c.detail?`<pre class="output">${e(c.detail)}</pre>`:''}
+    ${(c.files||[]).map(f=>fileButton(f.name,r.seq,r.attempt,f.size)).join('')}
+    ${block('查看实测记录原文',c,'check'+r.seq)}</article>`;
+}
+function fileButton(path,seq='',attempt='',size=null){
+  return `<button class="filelink" data-action="nodeFile" data-path="${e(path)}" data-seq="${e(seq)}" data-attempt="${e(attempt)}">${i('document',15)}<span>${e(path)}</span><small>${bytes(size)}</small>${i('next',14)}</button>`;
+}
+function logRow(r){
+  const c=r.body;
+  if(['prompt','reply','human'].includes(r.kind))return eventBlock(r,'journal');
+  if(r.kind==='check'||r.kind==='manual'&&c.action==='command')return checkCard(r);
+  const title=kinds[r.kind]||label(r.kind);
+  return `<article class="logrow"><div class="between"><strong>${e(title)}${c.action?' · '+e(label(c.action)):''}</strong>
+    <small>${e(r.attempt)} · ${date(r.created,'full')}</small></div>${c.summary||c.text?`<p>${e(c.summary||c.text)}</p>`:''}${block('详细记录',c,'log'+r.seq)}</article>`;
+}
+function controlBox(t){
+  const d=t.detail,h=d.hold;
+  if(!editable(t))return empty('history','这是历史记录','可切换到最新一次尝试或从交付版本发起迭代。',jobLink('versions','版本与迭代','branch'));
+  const status=held(t)?'已由本窗口接管':h?.mine?'正在等待当前调用停稳':h?'其他窗口正在接管该任务':'将这个节点交给你处理';
+  const detail=held(t)?'可以直接编辑项目文件、执行命令，交还时附上说明，Agent 会继续检查改动。':
+   h?.mine?'无需关闭工作台。当前调用结束后将保留已有改动，你也可以只停止本次调用。':
+   h?'若原接管窗口已经关闭，可在停稳后将任务转到这里。':
+   '接管后停止为这个节点派发新工作，其他独立分支仍可推进。已完成的下游节点会保留记录，之后重新验证。';
+  let action='';
+  if(!h||!h.mine&&h.state==='held')action=b('takeover','user',h?'转到本窗口':'接管此节点','primary');
+  if(h?.mine&&h.stop_token)action=b('stopCall','pause','停止本次调用');
+  if(held(t)&&d.workspace)action=b('taskTab','folder','打开文件','primary','data-tab="files"');
+  return `<div class="stack"><div class="takeintro"><div class="symbol">${i('user')}</div><div><h3>${status}</h3><p>${detail}</p></div>${action}</div>
+    ${held(t)&&d.workspace?`<form data-form="terminal" class="operator"><div class="between"><b>项目终端</b><small>在当前任务分支执行，支持参数数组</small></div>
+      <span class="smallmeta">${e(d.workspace)}</span>
+      <div class="row"><input name="command" required spellcheck="false" autocomplete="off" placeholder='例如　python -m unittest　或　["node","app.js"]'>
+        <button type="submit" class="btn">${i('play',15)} 执行</button></div>
+      <div id="termresult"></div></form>`:''}
+    ${held(t)?`<form data-form="handBack" class="operator">
+        <label><b>给 Agent 的交接说明</b><textarea name="text" rows="3" placeholder="修复了什么，接下来优先复验哪些功能…"></textarea></label>
+        <div class="between"><small>保留当前分支，对受影响的结果重新验收。</small><button class="btn primary" type="submit">${i('send',16)} 交还并复验</button></div></form>`:''}
+    <div><h4>操作历史</h4>${actionRows(d.actions)||'<p class="hint">当前没有人工操作。</p>'}</div></div>`;
+}
+function actionRows(rows){
+  return rows.slice().reverse().map(a=>`<div class="qa"><div class="between"><b>${e(a.actor)} · ${e(label(a.intent))}</b><small>${e(label(a.state))} · ${date(a.created,'full')}</small></div><p>${e(a.payload.text)}</p></div>`).join('');
+}
+function chatFoot(t){
+  if(!editable(t))return `<div class="diafoot"><span class="grow muted">已留存本次对话，可在项目的下一轮继续。</span>${jobLink('versions','版本与迭代','branch')}</div>`;
+  const done=t.detail.task.state==='done';
+  return `<form data-form="nodeChat" id="agentform">
+    <textarea name="text" rows="2" required placeholder="向当前 Agent 提问，或者说明希望它如何继续…" aria-label="给任务 Agent 的消息"></textarea>
+    <div class="between"><div class="row"><select name="intent" aria-label="消息用途">${t.detail.workspace?'<option value="question">只读提问</option>':''}
+      ${done?'':'<option value="note">补充要求</option>'}<option value="repair">定向修复</option></select><small id="chathint"></small></div>
+      <button class="btn primary" type="submit">${i('send',16)} 发送</button></div></form>`;
+}
+function drawFoot(t,reset){
+  const foot=$('#nodefoot'),active=editable(t);
+  const sign=[active,t.tab,t.detail.task.state,t.detail.hold?.state,!!t.detail.workspace].join(',');
+  if(!reset&&foot.dataset.sign===sign)return;
+  const old=$('textarea',foot)?.value;
+  foot.dataset.sign=sign;
+  foot.innerHTML=t.tab==='chat'?chatFoot(t):t.tab==='detail'?`<div class="diafoot">
+   ${active?b('editTask','edit','调整任务','small',`data-task="${t.id}"`)+b('rethink','people','技术复议','small',`data-task="${t.id}"`):''}
+   <span class="grow"></span>${active?b('taskTab','user','人工接管','','data-tab="control"'):''}
+   ${b('taskTab','chat','进入 Agent 对话','primary','data-tab="chat"')}</div>`:'';
+  const list=$('select',foot);
+  if(list){
+    if(old&&!reset)$('textarea',foot).value=old;
+    list.onchange=()=>$('#chathint').textContent=({question:'读取当前项目副本后回答，会消耗一次调用',note:'送入下一次调用，保留当前执行',repair:'重开受影响节点并复验下游'})[list.value];
+    list.onchange();
+  }
+}
+async function renderTab(t,reset,force=false){
+  const body=$('#nodebody');
+  const previous=body.scrollTop,near=body.scrollHeight-body.clientHeight-previous<=50;
+  const opened=$$('details[open] pre[id]',body).map(a=>a.id),closed=$$('details:not([open]) pre[id]',body).map(a=>a.id);
+  const tab=t.tab;
+  body.dataset.tab=tab;
+  drawFoot(t,reset);
+  if(tab==='files'){
+    if(reset){
+      body.innerHTML='<div class="nodefiles"><div id="filetree"></div><div id="fileview"></div></div>';
+      await Promise.all([loadTree(t),t.path?openFile(t,t.path,t.seq,t.fileAttempt):fileWelcome(t)]);
+    }else if(!$('#editor'))await loadTree(t);
+    return;
+  }
+  if(tab==='control'){
+    const sign=[editable(t),t.detail.hold?.state,t.detail.hold?.mine,!!t.detail.hold?.stop_token,t.detail.workspace].join('|');
+    if(!reset&&body.dataset.sign===sign)return;
+    body.dataset.sign=sign;body.innerHTML=controlBox(t);
+  }else if(tab==='detail')body.innerHTML=summary(t);
+  else{
+    const rows=t.logs.filter(r=>tab==='chat'?['reply','prompt','human'].includes(r.kind):tab==='tests'?r.kind==='check'||r.kind==='manual'&&r.body.action==='command':true);
+    const chat=tab==='chat';
+    const lead=chat?`<div class="between chatheader"><small>本节点收到的原始提示词及回复 · ${rows.length} 条</small>
+      ${b('nodeTools','terminal','工具调用','small')}</div>
+      ${t.detail.actions?.length?`<details class="qa"><summary>给节点的要求与处理状态</summary>${actionRows(t.detail.actions)}</details>`:''}`:'';
+    body.innerHTML=lead+`<div class="journalitems">${rows.map(logRow).join('')||empty(chat?'chat':tab==='tests'?'shield':'history',chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。')}</div>`+
+      (t.detail.more?b('reloadNode','down','加载更多','small'):'');
+  }
+  if(!reset){
+    for(const id of opened.concat(closed)){
+      const item=document.getElementById(id)?.closest('details');if(item)item.open=opened.includes(id);
+    }
+    body.scrollTop=near&&['chat','log'].includes(tab)?body.scrollHeight:previous;
+  }else if(tab==='chat')body.scrollTop=body.scrollHeight;
+}
+A.nodeTools=()=>prompts({node:s.inspector.id,scope:'task',stream:'tools'});
+async function intervene(intent,data={},notify){
+  const t=s.inspector;
+  if(!t||!active(t)||!editable(t))throw new Error('当前任务状态已改变。请刷新后重试。');
+  const result=await operate(intent,{...subject(t),...data});
+  if(active(t)){
+    $('.validation',$('#panel'))?.remove();
+    if(notify)toast(notify);
+    await refresh();
+  }
+  return result;
+}
+A.takeover=()=>intervene('takeover',{replace:s.inspector.detail.hold?.request_id},'已登记接管，请查看当前状态。');
+A.stopCall=()=>{const h=s.inspector.detail.hold;return intervene('interrupt',{hold_id:h.request_id,call_token:h.stop_token},'正在停止选中的调用。');};
+F.handBack=data=>intervene('return',data,'已交还，后续会重新验证。');
+F.nodeChat=async(data,form)=>{
+  const value=data.text.trim();if(!value)throw new Error('请输入消息内容。');
+  await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
+  if(form.isConnected&&form.elements.text.value===data.text)form.elements.text.value='';
+  const box=$('#nodebody');if(form.isConnected&&box)box.scrollTop=box.scrollHeight;
+};
+function splitCommand(raw){
+  const text=raw.trim();
+  if(text.startsWith('[')){
+    const args=JSON.parse(text);
+    if(!Array.isArray(args)||!args.length||args.some(x=>typeof x!=='string'))throw new Error('命令参数应为字符串数组。');
+    return args;
+  }
+  const result=[];let part='',quote='',pending=false;
+  for(const ch of text){
+    if(ch===quote)quote='';
+    else if(!quote&&['"',"'"].includes(ch)){quote=ch;pending=true;}
+    else if(!quote&&/\s/.test(ch)){if(pending)result.push(part);part='';pending=false;}
+    else{part+=ch;pending=true;}
+  }
+  if(quote)throw new Error('引号未闭合。复杂参数可使用 JSON 数组。');
+  if(pending)result.push(part);if(!result.length)throw new Error('请先输入命令。');
+  return result;
+}
+F.terminal=async({command},form)=>{
+  const result=await intervene('command',{argv:splitCommand(command)});
+  if(form.isConnected)$('#termresult').innerHTML=`<div class="between">${badge(result.status)}<small>退出码 ${e(result.exit_code??'—')}</small></div><pre class="output">${e(result.detail)}</pre>`;
+};
+function fileWelcome(t){
+  const pane=$('#fileview');
+  pane.innerHTML=empty('folder','选择要查看的文件','这里会显示源码、图片或改动差异。')+
+    (t.detail.paths.length?`<div class="recentfiles"><h4>本次改动</h4>${t.detail.paths.map(p=>fileButton(p)).join('')}</div>`:'');
+}
+async function loadTree(t){
+  const dest=$('#filetree');
+  if(!dest)return;
+  if(!t.detail.workspace){dest.innerHTML='<div class="hint">尚未创建独立分支。</div>';return;}
+  const path=t.folder;
+  const data=await outcome('tree',{...ref(t),path});
+  if(!active(t)||!dest.isConnected||path!==t.folder)return;
+  const top=path.split('/').slice(0,-1).join('/');
+  const before=dest.scrollTop;
+  const html=`<div class="treehead"><div class="between"><b class="truncate" title="${e(path)}">${e(path||'项目根目录')}</b>
+    ${held(t)?ib('newFile','add','新建文件'):''}</div>
+    ${path?b('openDir','back','上级目录','small quiet',`data-path="${e(top)}"`):''}</div>
+    ${data.entries.map(f=>`<button class="treerow ${f.path===t.path&&!t.seq?'selected':''}" data-action="${f.directory?'openDir':'nodeFile'}" title="${e(f.path)}" data-path="${e(f.path)}">
+    ${i(f.directory?'folder':'document',16)}<span class="truncate">${e(f.path.split('/').at(-1))}</span><small>${bytes(f.size)}</small></button>`).join('')||'<div class="hint">目录为空</div>'}`;
+  if(dest.innerHTML!==html){dest.innerHTML=html;dest.scrollTop=before;}
+}
+A.openDir=el=>{const t=s.inspector;t.folder=el.dataset.path;return loadTree(t);};
+A.nodeFile=async el=>{
+  const {path,seq,attempt}=el.dataset,t=s.inspector;
+  t.path=path;t.seq=seq;t.fileAttempt=attempt;
+  if(!seq)t.folder=path.split('/').slice(0,-1).join('/');
+  if(t.tab!=='files')await A.taskTab({dataset:{tab:'files'}});
+  else await Promise.all([loadTree(t),openFile(t,path,seq,attempt)]);
+};
+async function openFile(t,path,seq='',attempt=''){
+  const pane=$('#fileview'),ticket=t.fileTicket=key();
+  pane.innerHTML='<div class="boot"><span class="spin"></span> 读取中…</div>';
+  const dest={...ref(t),path,seq:seq||undefined,attempt:attempt||t.detail.attempt?.id};
+  let f;
+  try{f=await outcome('file',dest);}
+  catch(err){if(pane.isConnected&&ticket===t.fileTicket)pane.innerHTML=empty('document','无法预览',err.message);return;}
+  if(!active(t)||!pane.isConnected||ticket!==t.fileTicket)return;
+  t.file=f;t.fileRef=dest;
+  const same=held(t)&&dest.attempt===t.detail.attempt?.id&&!seq;
+  const download=seq?`<a class="btn small" href="/workspace/outcome?${e(params({project:s.job.project_id,run:s.run.id,...dest,view:'download'}))}" download>${i('download',15)}下载</a>`:'';
+  let preview=f.image?`<div class="picture"><img src="${e(f.image)}" alt="${e(path)}"></div>`:f.content!=null?`<pre class="filecontent" id="filecontent">${e(f.content)}</pre>`:empty('box','二进制文件','可从对应的实测记录或交付归档下载。');
+  if(!f.exists)preview=empty('document','文件已移除','可以通过改动记录查看原有内容。');
+  pane.innerHTML=`<div class="filehead"><div class="between"><h4>${e(path)}</h4><div class="row">
+    ${download}${f.content!=null&&f.exists?ib('copy','copy','复制所示文本','data-for="filecontent"'):''}
+    ${ib('readAgain','repeat','重新读取')}
+    ${same&&f.editable?b('editFile','edit','编辑','small'):''}</div></div>
+    <small>${seq?'实测附件 · ':''}${bytes(f.size)}${f.sha256?'　SHA-256　'+short(f.sha256):''}${f.truncated?'　内容过长，仅显示开头部分':''}</small></div>
+    ${f.diff?block('与上游的差异',f.diff,'diff'):''}${preview}`;
+}
+A.readAgain=()=>{const t=s.inspector;return openFile(t,t.path,t.seq,t.fileAttempt);};
+function fileEditor(t,f){
+  if(!held(t))throw new Error('请先在本窗口接管。');
+  const path=f?f.name:t.folder?t.folder+'/':'';
+  $('#fileview').innerHTML=`<form data-form="saveFile" id="editor">
+    <input aria-label="项目相对路径" name="path" value="${e(path)}" placeholder="目录/文件名" required ${f?'readonly':''}>
+    <textarea name="content" aria-label="文件内容" spellcheck="false">${e(f?.content||'')}</textarea>
+    <div class="row">${f?.exists?b('askRemove','minus','移除文件','quiet danger'):''}<span class="grow"></span>${b('cancelEdit','','取消')}<button class="btn primary" type="submit">${i('save',16)} 保存</button></div>
+    <div id="confirmRemove" class="warningbox" hidden>将保留备份并移除当前文件。 ${b('removeFile','','确认移除','small danger')}</div>
+    </form>`;
+  t.edit={expected:f?.sha256||'',attempt:t.detail.attempt.id,original:f};
+  $(f?'#editor textarea':'#editor input').focus();
+}
+A.newFile=()=>fileEditor(s.inspector);
+A.editFile=()=>fileEditor(s.inspector,s.inspector.file);
+A.cancelEdit=()=>s.inspector.path?A.readAgain():fileWelcome(s.inspector);
+A.askRemove=()=>{$('#confirmRemove').hidden=false;};
+A.removeFile=()=>writeFile('delete',{path:s.inspector.edit.original.name});
+F.saveFile=data=>writeFile('write',data);
+async function writeFile(intent,data){
+  const t=s.inspector,edit=t.edit;
+  if(!held(t)||t.detail.attempt.id!==edit.attempt)throw new Error('接管状态或尝试已变更，请核对。');
+  await intervene(intent,{...data,expected:edit.expected},intent==='write'?'文件已保存':'文件已移除，已保留备份');
+  if(!active(t)||t.tab!=='files')return;
+  t.path=data.path;t.seq='';t.fileAttempt='';t.folder=t.path.split('/').slice(0,-1).join('/');
+  await Promise.all([loadTree(t),intent==='write'?A.readAgain():fileWelcome(t)]);
+}
+function renderArtifacts(){
+  const target=$('#artifactsList'),r=s.run;
+  if(!target)return;
+  if(!r){target.innerHTML=empty('folder','产物将随开发进度出现','项目确认后，即可打开节点查看分支文件与实测证据。',jobLink('proposal','查看企划与规划','document'));return;}
+  const rows=r.nodes.filter(n=>!s.artFilter||s.artFilter==='tests'&&n.checks||s.artFilter==='files'&&n.paths.length);
+  target.innerHTML=rows.map(n=>`<article class="assetrow">
+    <header class="between"><button class="assetname" data-action="node" data-task="${n.id}"><span class="symbol">${e(n.id)}</span><b>${e(n.title)}</b></button>${badge(n.hold?.state||n.state)}</header>
+    <div class="assetmeta"><span>${e(label(n.phase))} · ${n.count?'第 '+n.count+' 次尝试':'等待开始'}</span>${n.commit?`<code>${short(n.commit)}</code>`:''}</div>
+    <p>${e(smallText(n.summary||n.activity?.text||n.completion_condition))}</p>
+    <div class="assettags">${n.paths.slice(0,5).map(p=>`<button data-action="assetFile" title="${e(p)}" data-task="${n.id}" data-path="${e(p)}">${i('document',13)}<span class="truncate">${e(p.split('/').at(-1))}</span></button>`).join('')}
+      ${n.paths.length>5?`<small>+${num(n.paths.length-5)}</small>`:''}</div>
+    <footer class="row">${b('node','folder','分支文件','small',`data-task="${n.id}" data-tab="files"`)}
+    ${b('node','shield',n.checks?'最近实测 '+n.passed+' / '+n.checks:'实测记录','small',`data-task="${n.id}" data-tab="tests"`)}
+    ${ib('node','chat','进入对话',`data-task="${n.id}" data-tab="chat"`)}</footer></article>`).join('')||empty('search','暂无匹配的产物');
+}
+A.assetFile=el=>showTask(el.dataset.task,'files',null,el.dataset.path);
+A.assetFilter=el=>{s.artFilter=el.dataset.filter;$$('[data-action=assetFilter]').forEach(x=>x.classList.toggle('active',el===x));renderArtifacts();};
+V.artifacts=()=>{
+  s.artFilter='';
+  $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>产物与测试</h1><p>按任务查看已写入的文件、检查命令和实测附件。</p></div>
+   ${s.run?.releases?.length?jobLink('versions','下载交付','download','btn primary'):jobLink('graph','查看画布','graph')}</div>
+   <nav class="seg assetnav">${[['','全部节点'],['files','有文件改动'],['tests','有实测记录']].map(([v,title])=>b('assetFilter','',title,'small '+(!v?'active':''),`data-filter="${v}"`)).join('')}</nav>
+   <div id="artifactsList"></div></div>`;renderArtifacts();
+};
+S.refreshArtifacts=renderArtifacts;
+Object.assign(S,{bytes,block});
+})(Studio);

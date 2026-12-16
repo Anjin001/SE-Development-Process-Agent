@@ -100,6 +100,38 @@ class StudioUI(unittest.TestCase):
         p.get_by_text("我的预约平台", exact=True).first.wait_for()
         self.assertFalse(self.errors)
 
+    def test_compact_graph_can_retract_a_temporary_task_and_view_the_record(self):
+        from se_agent.outcome.changes import amend
+
+        job = self.fixture.wait(self.fixture.begin(max_calls=3), "failed")
+        rid = job["run_id"]
+        for note in ("甲", "乙", "丙"):
+            amend(self.fixture.store, rid, "T1", reason="检查" + note, repair="修复" + note)
+        p = self.page
+        p.set_viewport_size({"width": 986, "height": 616})
+        self.visit("w/" + job["id"] + "/graph")
+        p.wait_for_selector(".tile[data-taskid=T7]")
+        self.assertTrue(
+            p.eval_on_selector(
+                "#viewport", "v=>v.scrollWidth<=v.clientWidth+1&&v.scrollHeight<=v.clientHeight+1"
+            )
+        )
+        first = p.locator("#zoomlabel").text_content()
+        self.tap("zoomIn")
+        self.assertNotEqual(first, p.locator("#zoomlabel").text_content())
+        self.tap("fit")
+        p.locator(".tile[data-taskid=T7] .editnode").click()
+        self.tap("withdrawTask")
+        p.fill("#panel [data-form=withdraw] textarea", "丙的检查由上游甲合并处理")
+        p.locator("#panel button[type=submit]").click()
+        p.wait_for_selector(".tile[data-taskid=T7]", state="detached")
+        self.assertEqual(6, p.locator(".tile").count())
+        self.tap("reviewHistory")
+        p.locator("#panel .qa").filter(has_text="撤回 T7").wait_for()
+        self.tap("viewPastTask")
+        self.assertEqual("T7", p.locator("#streamfilter input[name=node]").input_value())
+        self.assertFalse(self.errors)
+
     def test_pausing_preserves_takeover_and_stop_for_the_current_call(self):
         entered = threading.Event()
         release = threading.Event()

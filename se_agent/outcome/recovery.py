@@ -5,7 +5,7 @@ from time import monotonic, sleep
 
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState
-from .changes import amend
+from .changes import amend, next_task_number
 from .protocol import (
     Blocked,
     category,
@@ -21,6 +21,8 @@ DIAGNOSE = """当前节点受阻。对照输入、失败输出和已尝试策略
 可以自己接手、交给其他角色、派回责任节点、插入临时修复任务、修改依赖或内部约定。
 请返回 {"strategy":"诊断依据与具体操作","target":"节点编号"}，可选 role、repair（新增任务标题）、
 depends_on（目标节点的前置任务数组，或同时调整多处连接的节点到依赖数组映射）、agreement（内部约定）。
+临时任务（temporary）已无用时，withdraw 写要撤回的一个临时任务编号，target 写继续承接工作的原节点。
+撤回会保留记录、恢复上游连线。集成始终自动汇合所有有效开发分支。仅修改下游依赖不能撤销多余的任务。
 修复任务默认接收失败分支的候选快照并插入目标之前，可直接省略 depends_on。生成物只指命令新生成的文件。
 不要重新生成已有源代码来满足交付声明，源码由版本库自动归档。无安全可行途径时请写 {"blocked":"原因和恢复条件"}。
 不得降低用户确认的要求。技术问题无需用户重做方案。
@@ -179,13 +181,14 @@ def _diagnose(pipeline, cli, run, task, error):
                     raise ValueError(
                         "目标不是当前运行中的节点，将新增任务的标题放在 repair，target 写已存在的节点。"
                     )
-                if decision.get("repair") or "depends_on" in decision:
+                if decision.get("repair") or "depends_on" in decision or decision.get("withdraw"):
                     amend(
                         store,
                         rid,
                         target,
                         reason=str(decision.get("strategy") or "修订编排"),
                         repair=decision.get("repair"),
+                        withdraw=decision.get("withdraw"),
                         depends_on=decision.get("depends_on"),
                         preview=True,
                     )
@@ -205,7 +208,7 @@ def _diagnose(pipeline, cli, run, task, error):
                             correction=str(exc),
                             previous=str(reply)[-3200:],
                             existing=list(run["tasks"]),
-                            next_id=f"T{len(run['tasks']) + 1}",
+                            next_id=f"T{next_task_number(store, rid)}",
                         )
                     )
                 )
@@ -240,7 +243,7 @@ def _diagnose(pipeline, cli, run, task, error):
     with store.tx():
         if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
             return None
-        if decision.get("repair") or "depends_on" in decision:
+        if decision.get("repair") or "depends_on" in decision or decision.get("withdraw"):
             amend(
                 store,
                 rid,
@@ -248,6 +251,7 @@ def _diagnose(pipeline, cli, run, task, error):
                 reason=strategy,
                 depends_on=decision.get("depends_on"),
                 repair=decision.get("repair"),
+                withdraw=decision.get("withdraw"),
             )
         agreement = decision.get("agreement")
         if agreement and board.info(rid).get("documents"):
@@ -272,7 +276,7 @@ def _diagnose(pipeline, cli, run, task, error):
             role=decision.get("role") or "steward",
         )
         board.operate(run["project_id"], rid, target, receipt)
-        if target != tid and store.snapshot(rid)["tasks"][tid]["state"] == "failed":
+        if target != tid and store.snapshot(rid)["tasks"].get(tid, {}).get("state") == "failed":
             store.retry(rid, tid, note=strategy)
     return None
 

@@ -51,3 +51,11 @@
 @media(max-width:1160px){.graphwrap{padding:16px;gap:12px}#graphprogress{display:none}}
 @media(max-width:1020px){.canvasfoot span+span{display:none}.graphheader{gap:8px}}
 @media(prefers-reduced-motion:reduce){.wire{animation:none!important}}
+
+#world.distant .tile{padding:10px 12px 8px}
+#world.distant .nodetitle{font-size:16.5px;line-height:1.35;max-height:45px;margin-top:8px}
+#world.distant .tilebottom{font-size:13.5px}
+#world.distant .tiletop>span:first-child{font-size:13px}
+#world.distant .tiletop .badge{font-size:12px}
+#world.distant .outlet{height:20px;width:20px;right:-10px;top:54px}
+.tile .nodetitle{min-height:24px}

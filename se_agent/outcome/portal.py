@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState, NotFound
 from .branches import changed, git
-from .changes import impact
+from .changes import impact, temporary_tasks
 from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
 from .protocol import Blocked, project_path, redact
 from .recovery import guidance
@@ -52,6 +52,7 @@ def overview(pipeline, pid, rid, owner, after=0):
         ref = state["plan_ref"]
         tasks = store.plan_tasks(pid, ref["id"], ref["version"])
         nodes = []
+        temporary = temporary_tasks(store, rid)
         for spec in tasks:
             tid = spec["id"]
             task = state["tasks"][tid]
@@ -63,6 +64,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                 dict(
                     id=tid,
                     title=spec["title"],
+                    temporary=tid in temporary,
                     phase=spec["phase"],
                     role=spec["role"],
                     completion_condition=spec["completion_condition"],

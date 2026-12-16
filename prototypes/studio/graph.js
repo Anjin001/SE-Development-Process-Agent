@@ -3,7 +3,8 @@
 ((S)=>{
 const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,forms:F,views:V,key,pretty}=S;
 const {panel,close,foot,toast,get,post,refresh,operate,jobLink,runSummary,jump}=S;
-const W=222,H=129,X=302,Y=173,margin=56;
+const W=222,H=129,GAP=52,Y=171,margin=32;
+const span=n=>!n||n.phase==='development'||n.title.length>15?W:180;
 const versions=()=>s.flow?.versions||[];
 const live=()=>s.run?.active&&!s.runId&&!s.graphState?.snapshot;
 const nodeBy=id=>s.run?.nodes?.find(n=>n.id===id);
@@ -22,13 +23,16 @@ function position(nodes){
   }
   const lanes={};for(const [key,level] of levels)(lanes[level]??=[]).push(key);
   const max=Math.max(1,...Object.values(lanes).map(v=>v.length)),result={};
-  for(const [level,ids] of Object.entries(lanes)){
-    ids.forEach((id,n)=>result[id]=[margin+Number(level)*X,margin+((max-ids.length)/2+n)*Y]);
+  let offset=margin;
+  const widths=new Map(nodes.map(n=>[n.id,span(n)]));
+  for(const ids of Object.values(lanes)){
+    ids.forEach((id,n)=>result[id]=[offset,margin+((max-ids.length)/2+n)*Y]);
+    offset+=Math.max(...ids.map(id=>widths.get(id)))+GAP;
   }
   return result;
 }
-function curve(a,b){
-  const x=a[0]+W,y=a[1]+H/2,x1=b[0],y1=b[1]+H/2;
+function curve(a,b,width=W){
+  const x=a[0]+width,y=a[1]+H/2,x1=b[0],y1=b[1]+H/2;
   if(x1-x>21){
     const gap=Math.max(32,(x1-x)*.48);
     return `M${x} ${y} C${x+gap} ${y} ${x1-gap} ${y1} ${x1} ${y1}`;
@@ -45,18 +49,19 @@ function drawWires(){
     const source=g.nodes.find(t=>t.id===src);
     const style=[n.id,src].includes(g.focused)?'marked':source.state==='done'?'done':
       source.state==='running'?'running':['failed','blocked'].includes(source.state)?'blocked':'waiting';
-    edges.push(`<path class="wire ${style}" marker-end="url(#m-${style})" d="${curve(g.coords[src],g.coords[n.id])}"/>`);
+    edges.push(`<path class="wire ${style}" marker-end="url(#m-${style})" d="${curve(g.coords[src],g.coords[n.id],span(source))}"/>`);
   }));
   svg.innerHTML=`<defs>${defs}</defs>${edges.join('')}<path id="draftwire" class="wire marked" d=""/>`;
 }
 function dimensions(){
   const g=paint();
-  const points=Object.values(g.coords);g.w=Math.max(400,...points.map(a=>a[0]+W+margin));
+  const points=Object.values(g.coords);g.w=Math.max(340,...g.nodes.map(n=>g.coords[n.id][0]+span(n)+margin));
   g.h=Math.max(220,...points.map(a=>a[1]+H+margin));
 }
 function transform(){
   const g=paint(),view=$('#viewport'),canvas=$('#world'),space=$('#space');if(!canvas||!view)return;
   dimensions();
+  canvas.classList.toggle('distant',g.scale<.8);
   const width=Math.max(view.clientWidth,g.w*g.scale),height=Math.max(view.clientHeight,g.h*g.scale);
   space.style.width=width+'px';space.style.height=height+'px';
   canvas.style.width=g.w+'px';canvas.style.height=g.h+'px';
@@ -67,16 +72,21 @@ function transform(){
 }
 function zoom(factor,x,y){
   const v=$('#viewport'),g=paint(),world=$('#world');if(!world)return;
+  g.autoFit=false;
   const old=world.getBoundingClientRect();
   const cx=x??v.getBoundingClientRect().left+v.clientWidth/2,cy=y??v.getBoundingClientRect().top+v.clientHeight/2;
   const fx=(cx-old.left)/g.scale,fy=(cy-old.top)/g.scale;
-  g.scale=Math.min(1.9,Math.max(.28,factor));transform();
+  g.scale=Math.min(1.9,Math.max(.16,factor));transform();
   const current=world.getBoundingClientRect();
   v.scrollLeft+=current.left+fx*g.scale-cx;v.scrollTop+=current.top+fy*g.scale-cy;
 }
-function fit(min=.28){
+function fit(min=.16){
   const v=$('#viewport'),g=paint();if(!v)return;
-  dimensions();g.scale=Math.max(min,Math.min(1.06,v.clientWidth/g.w,v.clientHeight/g.h));
+  g.autoFit=true;dimensions();
+  // Leave room for the floating actions when parallel tasks fill the edge lanes.
+  const edge=Object.values(g.coords).some(([x,y])=>x<160&&y<60||x>g.w-300&&y>g.h-195);
+  const allowance=edge?87:8;
+  g.scale=Math.max(min,Math.min(1.06,(v.clientWidth-2)/g.w,(v.clientHeight-allowance)/g.h));
   transform();v.scrollTop=0;v.scrollLeft=0;
 }
 function tile(n){
@@ -86,7 +96,7 @@ function tile(n){
      n.state==='failed'?'查看问题与实测记录':n.hold?'人工接管中':
      n.state==='done'?n.passed+' / '+n.checks+' 项实测通过':n.depends_on.length?'依赖 '+n.depends_on.join('、'):'可独立开始';
   const connector=live()&&n.phase==='development'?`<button type="button" class="outlet" data-link="${n.id}" aria-label="将 ${n.id} 设为前置任务" title="点击后选择下游节点，也可拖到下游节点">${i('add',12)}</button>`:'';
-  return `<article class="tile ${e(n.state||'')} ${e(n.phase)} ${g.from===n.id?'source':''}" style="left:${x}px;top:${y}px" data-taskid="${n.id}">
+  return `<article class="tile ${e(n.state||'')} ${e(n.phase)} ${g.from===n.id?'source':''}" style="left:${x}px;top:${y}px;width:${span(n)}px" data-taskid="${n.id}">
      <div class="tiletop"><span>${i(n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code',15)} ${n.id} · ${e(label(n.phase))}</span>${!fixed?badge(n.hold?.state||n.state):''}</div>
      <button type="button" class="nodetitle" data-task="${n.id}" data-action="viewTask" title="${title}">${title}</button>
      <div class="tilebottom"><span class="truncate" title="${e(summary)}">${e(summary)}</span>${ctl}</div>
@@ -100,7 +110,9 @@ function draw(initial=false){
   let base=position(g.nodes);for(const k of Object.keys(base))if(g.custom[k])base[k]=g.custom[k];
   g.coords=base;
   $('#tiles').innerHTML=g.nodes.map(tile).join('');
-  drawWires();if(initial)fit(.71);else transform();
+  const geometry=JSON.stringify(g.coords);
+  drawWires();if(initial||(g.autoFit&&g.geometry!==geometry))fit();else transform();
+  g.geometry=geometry;
   const done=g.nodes.filter(n=>n.state==='done').length;
   $('#graphprogress').innerHTML=g.snapshot?'历史编排 · v'+g.snapshot.version:
     `<strong>${done} / ${g.nodes.length}</strong> 项完成 · 并行中 ${g.nodes.filter(n=>n.state==='running').length} 项`;
@@ -136,6 +148,7 @@ function dragStart(ev){
     const dx=ev.clientX-begin.x,dy=ev.clientY-begin.y;
     if(!moved&&Math.abs(dx)+Math.abs(dy)<5)return;
     moved=true;
+    if(!port)g.autoFit=false;
     if(port){
       const r=$('#world').getBoundingClientRect(),to=[(ev.clientX-r.left)/g.scale,(ev.clientY-r.top)/g.scale-H/2];
       $('#draftwire')?.setAttribute('d',curve(begin.origin,to));return;
@@ -211,8 +224,8 @@ V.graph=()=>{
     catch(err){S.messageError(err);}
   };
   draw(true);
-  if(keep){paint().scale=keep.scale;transform();}
-  const resize=new ResizeObserver(()=>{if($('#viewport')&&!paint().dragging)transform();});resize.observe(view);
+  if(keep&&!keep.autoFit){paint().autoFit=false;paint().scale=keep.scale;transform();}
+  const resize=new ResizeObserver(()=>{if(view.isConnected&&paint()&&!paint().dragging)paint().autoFit?fit():transform();});resize.observe(view);
   S.disposeView=()=>resize.disconnect();
 };
 S.refreshGraph=changed=>{
@@ -252,6 +265,7 @@ function editTask(id,adding=false,defaults={}){
     ${allowDeps?`<fieldset><legend>前置任务</legend>${inputs||'<p class="hint">暂无其他开发任务。</p>'}<p class="hint">不勾选即可独立开始。集成节点会自动收集开发分支。</p></fieldset>`:
        '<div class="tip">合并与验收的依赖由开发分支自动计算。此处可以调整职责和验证要求。</div>'}
     <label>调整原因<input name="text" required value="${e(defaults.text||'')}" placeholder="例如，先复用已经完成的登录模块"></label>
+    ${!adding&&node.temporary&&node.state!=='done'?`<div class="between"><small>临时任务可撤回，保留原分支和执行记录。</small>${b('withdrawTask','minus','撤回临时任务','small quiet danger',`data-task="${e(id)}"`)}</div>`:''}
     <div id="preview" class="tip" hidden></div>
     </div><div class="diafoot">${b('close','','取消')}${b('planPreview','graph','预览影响')}<button type="submit" class="btn primary">应用变更</button></div></form>`,
     {symbol:'graph',kind:'editing',focus:adding?'[name=title]':'[name=text]',sub:'基于编排 v'+version+' · 不更改已确认的产品要求'});
@@ -276,6 +290,32 @@ function editBody(){
   return body;
 }
 A.editTask=el=>editTask(el.dataset.task);
+A.viewPastTask=el=>S.prompts({scope:'task',node:el.dataset.task});
+A.withdrawTask=async el=>{
+  const id=el.dataset.task,from=nodeBy(id),dialog=s.editPlan;
+  const to=s.run.nodes.find(n=>n.depends_on.includes(id))||s.run.nodes.find(n=>n.phase==='integration');
+  if(!from?.temporary||!to||!live())throw new Error('编排已变更，请重新查看。');
+  const body={task:to.id,withdraw:id,version:dialog.version,run:s.run.id,request_id:key()};
+  const scope=await post('preview',body);
+  if(dialog!==s.editPlan||!el.isConnected)return;
+  s.withdrawal=body;
+  const active=scope.busy.length>0,restore=scope.tasks.filter(n=>scope.affected.includes(n.id));
+  panel('撤回 '+id+' · '+from.title,`<form data-form="withdraw" class="editing"><div class="diabody formgrid">
+   <p>工作台将保留本次尝试、代码与对话。撤回后，分支不会合入交付版本。${e(to.id)} 会接到你的说明。</p>
+   <div class="tip"><b>重新核对</b>${restore.map(n=>`<p>${e(n.id)}　${e(n.title)} · ${n.depends_on.length?'依赖 '+e(n.depends_on.join('、')):'独立开始'}</p>`).join('')}
+   <p>保留成果　${e(scope.retained.join('、')||'无其他节点')}</p></div>
+   ${active?`<div class="warningbox">${e(scope.busy.join('、'))} 正在写入。请等待完成，或进入节点接管并停止本次调用。</div>`:
+   `<label>撤回依据与后续安排<textarea name="text" rows="3" required placeholder="说明为何不再需要该任务，后续怎样验证。"></textarea></label>`}
+   </div>${active?`<div class="diafoot">${b('close','','返回画布')}</div>`:foot('撤回并更新编排','','minus')}</form>`,
+   {symbol:'graph',kind:'editing',sub:'编排 v'+body.version+' · 撤回影响预览'});
+};
+F.withdraw=async data=>{
+  const body=s.withdrawal;
+  if(!body||s.run?.id!==body.run||!data.text?.trim())throw new Error('请核对编排和调整依据。');
+  await operate('amend',{...body,text:data.text.trim()});
+  close();await refresh();
+  toast('已撤回 '+body.withdraw+'，原记录可在变更记录查看。');
+};
 A.addTask=()=>editTask(s.run.nodes.find(n=>n.phase==='integration')?.id,true);
 A.planPreview=async()=>{
   const scope=await post('preview',editBody());
@@ -323,7 +363,8 @@ A.reviewHistory=async()=>{
     <hr><h3>调整时间线</h3>
     ${changes.map(row=>`<div class="qa"><b>${row.kind==='plan.adjusted'?'编排 v'+row.payload.before+' → v'+row.payload.version:'修订技术规划'} · ${e(row.task)}</b>
     <p>${e(row.payload.reason)}</p>
-    <small>${date(row.created,'full')} ${row.payload.new_task?'· 新增 '+e(row.payload.new_task):''}${row.payload.retained?' · 保留 '+row.payload.retained.length+' 项':''}</small></div>`).join('')||'<p class="hint">编排尚未调整。</p>'}
+    <small>${date(row.created,'full')} ${row.payload.new_task?'· 新增 '+e(row.payload.new_task):''}${row.payload.withdrawn?'· 撤回 '+e(row.payload.withdrawn):''}${row.payload.retained?' · 保留 '+row.payload.retained.length+' 项':''}</small>
+    ${row.payload.withdrawn?b('viewPastTask','chat','查看 '+row.payload.withdrawn+' 的对话','small',`data-task="${e(row.payload.withdrawn)}"`):''}</div>`).join('')||'<p class="hint">编排尚未调整。</p>'}
    </div>`,{symbol:'history',kind:'wide'});
 };
 A.applyDecision=async el=>{

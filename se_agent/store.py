@@ -482,7 +482,7 @@ class Store:
         if run is None:
             raise NotFound("运行不存在", run_id=run_id)
         return run, {row["task_id"]: row for row in db.execute(
-            "SELECT * FROM run_tasks WHERE run_id=?", (run_id,))}
+            "SELECT * FROM run_tasks WHERE run_id=? AND state!='retired'", (run_id,))}
 
     def _recompute(self, db, run_id):
         """Settle waiting/ready/blocked/input_required from predecessors."""
@@ -1516,7 +1516,7 @@ class Store:
         if run is None:
             raise NotFound("运行不存在", run_id=run_id)
         tasks = {}
-        for row in self.db.execute("SELECT * FROM run_tasks WHERE run_id=?", (run_id,)):
+        for row in self.db.execute("SELECT * FROM run_tasks WHERE run_id=? AND state!='retired'", (run_id,)):
             tasks[row["task_id"]] = {
                 "task_id": row["task_id"], "state": row["state"],
                 "blockers": _load(row["blockers"], []),

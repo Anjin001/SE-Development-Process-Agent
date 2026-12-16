@@ -271,6 +271,7 @@ class Board:
                 "repair": body.get("repair"),
                 "depends_on": body.get("depends_on"),
                 **({"fields": body["fields"]} if body.get("fields") else {}),
+                **({"withdraw": body["withdraw"]} if body.get("withdraw") is not None else {}),
             }
         )
         with self.store.tx() as db:
@@ -331,7 +332,10 @@ class Board:
                 raise InvalidReference("操作类型无效")
             scope = None
             if intent == "amend" and (
-                payload["repair"] or payload["depends_on"] is not None or payload.get("fields")
+                payload["repair"]
+                or payload["depends_on"] is not None
+                or payload.get("fields")
+                or payload.get("withdraw")
             ):
                 from .changes import amend
 
@@ -343,6 +347,7 @@ class Board:
                     depends_on=payload["depends_on"],
                     repair=payload["repair"],
                     fields=payload.get("fields"),
+                    withdraw=payload.get("withdraw"),
                 )
             if state == "done" and not scope and intent not in ("takeover", "return", "repair", "amend"):
                 raise InvalidState("已完成节点请选择定向修复，并核对下游影响。")
@@ -370,7 +375,10 @@ class Board:
 
     def shared(self, run):
         """Only share conclusions across branches. Large raw transcripts stay per attempt."""
+        from .changes import temporary_tasks
+
         with self.store._lock:
+            temporary = temporary_tasks(self.store, run)
             result = self.store.snapshot(run)
             tasks = self.store.plan_tasks(
                 result["project_id"], result["plan_ref"]["id"], result["plan_ref"]["version"]
@@ -391,6 +399,8 @@ class Board:
                     dict(
                         id=t["id"],
                         title=t["title"],
+                        phase=t["phase"],
+                        temporary=t["id"] in temporary,
                         depends_on=t["depends_on"],
                         state=result["tasks"][t["id"]]["state"],
                     )

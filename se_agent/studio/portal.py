@@ -35,7 +35,8 @@ def library(pipeline):
             if rid:
                 progress = dict(
                     store.db.execute(
-                        "SELECT state,count(*) FROM run_tasks WHERE run_id=? GROUP BY state", (rid,)
+                        "SELECT state,count(*) FROM run_tasks WHERE run_id=? AND state!='retired' GROUP BY state",
+                        (rid,),
                     )
                 )
             cards.append(
@@ -312,6 +313,7 @@ def write(server, body):
                 reason=body.get("text") or "预览",
                 depends_on=body.get("depends_on"),
                 repair=body.get("repair"),
+                withdraw=body.get("withdraw"),
                 fields=body.get("fields"),
                 preview=True,
             )

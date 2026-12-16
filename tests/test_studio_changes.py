@@ -224,6 +224,78 @@ class Design(unittest.TestCase):
         self.assertEqual(["T6"], current["T1"])
         self.assertEqual(["T3"], current["T4"])
 
+    def test_retract_temporary_work_via_preview_preserves_record_and_ids(self):
+        job = self.wait(self.begin(max_calls=3), "failed")
+        pid, rid = job["project_id"], job["run_id"]
+        amend(self.store, rid, "T1", reason="先检查数据", repair="数据校验")
+        current = self.store.snapshot(rid)
+        self.assertIn("T5", current["tasks"])
+        with self.assertRaises(InvalidReference):
+            amend(self.store, rid, "T2", withdraw="T1", reason="不能删原任务")
+        with self.assertRaises(InvalidReference):
+            amend(self.store, rid, "T2", withdraw="T5", depends_on={"T1": ["T0"]}, reason="不存在的上游")
+        change = dict(
+            task="T1", version=2, withdraw="T5", text="已有相同验证", request_id="cancel", owner="mine"
+        )
+        preview = portal.write(self.server, dict(job=job["id"], run=rid, action="preview", **change))
+        self.assertEqual(["T2"], preview["retained"])
+        self.assertEqual("T5", preview["withdrawn"])
+        self.assertEqual(current["plan_ref"], self.store.snapshot(rid)["plan_ref"])
+        target = change.pop("task")
+        for duplicate in (False, True):
+            result = dispatch(self.pipeline, pid, rid, target, dict(intent="amend", **change))
+            self.assertEqual(duplicate, result["duplicate"])
+        self.assertNotIn("T5", self.store.snapshot(rid)["tasks"])
+        self.assertEqual(
+            "retired",
+            self.store.db.execute(
+                "SELECT state FROM run_tasks WHERE run_id=? AND task_id='T5'", (rid,)
+            ).fetchone()[0],
+        )
+        self.assertEqual("T6", amend(self.store, rid, "T1", reason="另一件事", repair="新任务")["new_task"])
+
+    def test_steward_retracts_a_stalled_repair_and_revalidates_the_original_branch(self):
+        calls = []
+
+        def handoff(tid, p, ctx):
+            if tid == "T1":
+                if not calls:
+                    self.cli.barrier.wait()
+                    (p / "page.py").write_text("path='/draft'\n")
+                    return {"repair": {"reason": "请同伴核实数据"}}
+                self.assertEqual((p / "page.py").read_text(), "path='/draft'\n")
+                (p / "page.py").write_text("path='/booking'\n")
+                (p / "check-page").write_text("import page;assert page.path=='/booking'")
+                return {"summary": "复核原工作", "checks": [["python", "check-page"]]}
+            if tid == "T5":
+                (p / "suggestion").write_text("partial")
+                return {"repair": {"reason": "已有验证，由原任务承接"}}
+
+        def diagnose(prompt):
+            calls.append(prompt)
+            if len(calls) == 1:
+                return dict(target="T1", strategy="增派校验任务", repair="校验端点")
+            self.assertIn('"temporary":true', prompt)
+            return dict(
+                target="T1",
+                strategy="合并多余校验，原任务自行核实",
+                withdraw="T5",
+                depends_on={"T1": [], "T3": ["T1", "T2"], "T4": ["T3"]},
+            )
+
+        self.cli.fail = handoff
+        self.cli.diagnosis = diagnose
+        result = self.wait(self.begin(), "completed")
+        rid = result["run_id"]
+        state = self.store.snapshot(rid)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("T5", state["tasks"])
+        self.assertEqual(state["plan_ref"]["version"], 3)
+        self.assertEqual(len(state["tasks"]["T2"]["attempts"]), 1)
+        self.assertTrue(any(r["kind"] == "prompt" for r in self.store.board.journal(rid, "T5")))
+        self.assertTrue((self.cli.roots["T5"] / "suggestion").exists())
+        self.assertFalse((self.cli.roots["T4"] / "suggestion").exists())
+
     def test_fix_bad_output_declaration_without_changing_the_source_or_the_assertion(self):
         original = self.cli.run
 

@@ -59,7 +59,7 @@ def git(repo, *args):
                             capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or result.stdout.strip() or "Git 操作失败")
-    return result.stdout.strip()
+    return result.stdout if "-z" in args else result.stdout.strip()
 
 
 class CliWorkbench:
@@ -250,7 +250,7 @@ class CliWorkbench:
     def _release(self, run, product):
         commit = git(product, "rev-parse", "HEAD")
         version_name = run.get("next_version", "v1")
-        files = git(product, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", commit).splitlines()
+        files = [p for p in git(product, "ls-tree", "-r", "--name-only", "-z", commit).split("\0") if p]
         version = {"name": version_name, "commit": commit, "run_id": run["id"],
                    "parent_commit": run["versions"][-1]["commit"], "goal": run["goal"],
                    "files": [name for name in files if name.lower().endswith(".pdf")]}

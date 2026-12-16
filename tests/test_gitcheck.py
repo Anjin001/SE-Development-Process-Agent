@@ -51,6 +51,20 @@ class GitCase(unittest.TestCase):
 
 
 class VerifierTest(GitCase):
+    def test_filename_and_both_sides_of_a_rename_are_literal(self):
+        git(FIXTURE, "config", "core.quotePath", "true")
+        old, new = "界面 1/ 云汐拼落.html", "界面 1/试卷 第1份.html"
+        first = self.repo.commit(old, "title", "add UI")
+        self.assertIn(old, self.verifier.tracked_paths(first))
+        self.assertEqual(self.verifier.changed_paths(first), [old])
+        git(FIXTURE, "mv", old, new)
+        git(FIXTURE, "commit", "-qm", "rename")
+        second = self.verifier.head()
+        self.assertCountEqual(self.verifier.changed_paths(second, first), [old, new])
+        with self.assertRaises(OutputInvalid):
+            self.verifier.verify(second, first, allowed_paths=[new])
+        self.verifier.verify(second, first, allowed_paths=[old, new])
+
     def test_accepts_a_commit_inside_the_write_scope(self):
         self.assertIsNone(self.verifier.verify(self.c2,
                                                allowed_paths=["app/status.py"]))

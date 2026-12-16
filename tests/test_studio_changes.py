@@ -257,3 +257,118 @@ class Design(unittest.TestCase):
         self.assertEqual(records[0]["commit_sha"], records[1]["commit_sha"])
         self.assertEqual("page ok", records[-1]["spec"]["expect"])
         self.assertEqual([], records[-1]["spec"]["produces"])
+
+    def test_ambiguous_review_is_confirmed_without_approval_by_substring(self):
+        from se_agent.outcome.execution import accepted, confirm_unclear_review
+
+        calls = []
+        text = "读完文件并核对了记录。\n\n**OK**\n\n核对结论与依据如下。"
+
+        def clarify(guide, context, **kw):
+            self.assertFalse(kw["write"])
+            self.assertEqual(context["commit"], "saved")
+            self.assertEqual(context["previous_review"], text)
+            self.assertEqual(kw["folder"], "tree")
+            calls.append(context)
+            return "OK" if len(calls) == 1 else "不通过，实际入口缺失"
+
+        def ask(what):
+            return confirm_unclear_review(clarify, what, sha="saved", folder="tree", checks=[], paths=[])
+
+        self.assertFalse(accepted(text))
+        self.assertTrue(accepted(ask(text)))
+        self.assertFalse(accepted(ask(text)))
+        for plain in ("OK", "缺少入口", "拒绝", "代码里有 OK", '{"ok":false}'):
+            self.assertEqual(plain, ask(plain))
+        self.assertEqual(len(calls), 2)
+
+    def test_unicode_filename_survives_real_branch_review_merge_and_delivery(self):
+        from zipfile import ZipFile
+
+        from se_agent.outcome.branches import git
+
+        name = "目录 空格/云汐拼落.html"
+
+        def write_page(tid, p, ctx):
+            if tid == "T2" and ctx["action"] == "implement":
+                git(p, "config", "core.quotePath", "true")
+                (p / name).parent.mkdir(exist_ok=True)
+                (p / name).write_text("<p>已交付</p>", encoding="utf8")
+
+        self.cli.fail = write_page
+        done = self.wait(self.begin(), "completed")
+        run = self.server.workspace.run(done["project_id"], done["run_id"])
+        task = run["tasks"]["T2"]
+        self.assertEqual(len(task["attempts"]), 1)
+        self.assertIn(name, task["artifacts"][0]["changed_paths"])
+        with ZipFile(Path(done["delivery"]["release_directory"]) / "source.zip") as archive:
+            self.assertEqual(archive.read(name).decode("utf8"), "<p>已交付</p>")
+
+    def test_generated_check_input_is_evidence_not_a_deleted_test(self):
+        def make_report(tid, p, ctx):
+            if tid != "T1" or ctx["action"] != "implement":
+                return None
+            self.cli.barrier.wait()
+            (p / "shared").write_text("T1")
+            (p / "page.py").write_text("path='/booking'\n")
+            (p / "emit.py").write_text(
+                "from pathlib import Path\nimport page\nPath('transient').write_text(page.path)"
+            )
+            (p / "verify").write_text(
+                "import sys\nfrom pathlib import Path\nassert Path(sys.argv[1]).read_text()=='/booking'"
+            )
+            return {
+                "summary": "检查实际写入的中间数据",
+                "checks": [
+                    {"argv": ["python", "emit.py"], "produces": ["transient"]},
+                    {"argv": ["python", "verify", "transient"]},
+                ],
+            }
+
+        self.cli.fail = make_report
+        key = self.begin()
+        done = self.wait(key, "completed")
+        for tid in ("T1", "T3", "T4"):
+            checks = self.store.board.journal(done["run_id"], tid)
+            check = next(
+                r["body"] for r in checks if r["kind"] == "check" and "verify" in r["body"]["command"]
+            )
+            self.assertIn("transient", check["runtime_inputs"])
+            self.assertNotIn("transient", check["test_inputs"])
+            self.assertIn("verify", check["test_inputs"])
+            self.assertEqual(check["status"], "passed")
+        self.assertNotIn(("T3", "repair"), self.cli.events)
+        self.assertNotIn(("T4", "repair"), self.cli.events)
+
+    def test_planner_does_not_rewrite_a_feasible_plan_due_to_format(self):
+        from se_agent.outcome.protocol import unclear_review
+
+        for mixed in ("OK（可行，可以开工）。\n\n审查依据", "## 结论：通过\n\n说明", "**OK** 本轮可交付"):
+            self.assertTrue(unclear_review(mixed))
+        for clear in (
+            "OK",
+            "缺少用户要求的手册。",
+            "**结论：不通过**\n\nOK\n\n依据",
+            "> OK\n引用",
+            '{"approved":false}',
+        ):
+            self.assertFalse(unclear_review(clear))
+        calls = []
+        old = self.cli.run
+
+        def review(prompt, **kw):
+            if "按可独立验证" in prompt:
+                calls.append("plan")
+                self.assertIn("tracked_files", prompt)
+            if prompt.startswith("你是独立可行性审查人"):
+                calls.append("review")
+                return "OK（可行，可以开工）。\n\n审查依据：不缺少用户入口。"
+            if prompt.startswith("上次评审同时写了结论词"):
+                self.assertIn("不缺少用户入口", prompt)
+                calls.append("confirm")
+                return "OK"
+            return old(prompt, **kw)
+
+        self.cli.run = review
+        self.wait(self.begin(), "completed")
+        self.assertEqual(["plan", "review", "confirm"], calls)

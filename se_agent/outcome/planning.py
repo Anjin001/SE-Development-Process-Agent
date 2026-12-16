@@ -6,8 +6,18 @@ from tempfile import mkdtemp
 from ..agent_client import inspection_snapshot
 from ..contracts import InvalidState
 from ..schedule import _topological
+from .branches import git
 from .capabilities import require_tools
-from .protocol import POLICY, Blocked, digest, dump, final_ok, object_reply, redact
+from .protocol import (
+    POLICY,
+    Blocked,
+    digest,
+    dump,
+    final_ok,
+    object_reply,
+    redact,
+    unclear_review,
+)
 
 PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库，按可独立验证的用户行为拆开发任务。
 只把真正需要先拿到的成果写进依赖，能同时做的并行做。覆盖所有必需结果，不得擅自删减。
@@ -23,7 +33,7 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 PLAN_REVIEW = """你是独立可行性审查人。对照确认结果、仓库、依赖，判断能否开工。
 只阻止确实缺少的用户行为、真实依赖错误或不可实施的任务，允许不同的实现和测试办法。
 若由同一分支实现多个紧密关联的功能，只要可验收就不要求拆分。检查是否有分支依赖尚不存在的产品却从空目录开始。
-可行回答 OK 或 {"ok":true}，否则说清必须怎样调整，可直接给修订的 tasks。"""
+可行时只答 OK，不需要再论证。否则说清必须怎样调整，可直接给修订的 tasks。"""
 
 
 def _list(value):
@@ -227,7 +237,18 @@ def plan_job(pipeline, row, cli):
     from ..studio.documents import pin, read_pinned
 
     documents = pin(store, row, spec)
+    tracked = git(target["repo"], "ls-tree", "-r", "--name-only", "-z", parent).split("\0")
+    paths = [path for path in tracked if path]
     inputs = dict(
+        repository={
+            "tracked_files": len(paths),
+            "examples": paths[:45],
+            "note": (
+                "工作台已核实该版本为空白项目，直接设计，不需要再次探测目录。"
+                if not paths
+                else "根据版本中的真实实现制定增量计划，优先检查相关源码。"
+            ),
+        },
         requirement=requirement["markdown"],
         decisions=spec["decisions"],
         plan=spec.get("markdown"),
@@ -266,6 +287,13 @@ def plan_job(pipeline, row, cli):
                 answer = ask(
                     PLAN_REVIEW, dict(confirmed=inputs, proposal=proposal), "独立复核可行性和遗漏的用户行为"
                 )
+                if str(answer).strip() not in ("通过", "可行") and unclear_review(answer):
+                    answer = ask(
+                        "上次评审同时写了结论词和说明。请只提取原意见，不重新设计。若明确允许按当前方案开工，"
+                        "只答 OK。若仍有必须修改的事项，复述具体阻塞。引用、示例和有条件同意不等于通过。",
+                        dict(previous_review=answer),
+                        "沿用当前编排，核实上次评审结论",
+                    )
                 if not final_ok(answer) and str(answer).strip() not in ("通过", "可行"):
                     try:
                         verdict = object_reply(answer)
@@ -274,6 +302,8 @@ def plan_job(pipeline, row, cli):
                     if verdict.get("ok") is not True and verdict.get("approved") is not True:
                         raise ValueError(str(verdict.get("reason") or answer))
                 break
+            except Blocked:
+                raise
             except ValueError as exc:
                 feedback = str(exc)[:2400]
                 fingerprint = digest(reply, feedback)

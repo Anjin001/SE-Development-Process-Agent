@@ -191,7 +191,7 @@ class ProjectDelivery:
                 self.database.db.execute("DELETE FROM workspace_takeovers WHERE project_id=?", (project_id,))
             if intent == "existing" and (changing or not old.get("takeover")):
                 head = verifier.head()
-                files = verifier._git("ls-tree", "-r", "--name-only", head).splitlines()
+                files = verifier.tracked_paths(head)
                 tests = [f for f in files if f.startswith(("tests/", "test/")) or ".test." in f]
                 evidence = dict(source_paths=files[:200], tracked_files=len(files), test_files=tests, test_status="尚未运行")
                 self.database.db.execute("INSERT OR IGNORE INTO workspace_takeovers VALUES(?,?,?)",

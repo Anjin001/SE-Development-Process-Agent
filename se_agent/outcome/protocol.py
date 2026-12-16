@@ -91,6 +91,32 @@ def final_ok(reply):
     return not any(k in data for k in ("question", "ok", "approved", "verdict"))
 
 
+def unclear_review(reply):
+    """Request clarification of mixed prose, never promote a substring to acceptance."""
+    if not isinstance(reply, str) or final_ok(reply):
+        return False
+    try:
+        data = object_reply(reply)
+    except ValueError:
+        data = {}
+    if any(k in data for k in ("ok", "approved", "blocked", "verdict", "question", "tasks")):
+        return False
+    # This hint only routes a reply back to the independent reviewer. Explicit
+    # rejection, concrete change requests and quoted examples stay intact.
+    plain = re.sub(r"```[\s\S]*?```", "", reply)
+    if re.search(
+        r"(?im)^\s*[-*# ]*(?:(?:最终)?结论\s*[：:]\s*)?(?:不通过|未通过|拒绝|需返工|尚有阻塞|reject\b|fail\b)",
+        plain,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"(?im)^\s*[*#` ]*(?:(?:复核|评审|最终)?结论\s*[：:]\s*)?(?:ok\b|approved\b|通过|可行|可以开工)",
+            plain,
+        )
+    )
+
+
 def object_reply(value):
     if isinstance(value, dict):
         return value

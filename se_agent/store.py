@@ -1064,7 +1064,8 @@ class Store:
                 if status == "succeeded":
                     baseline = db.execute("SELECT base_commit FROM plans WHERE project_id=? AND id=? AND version=?",
                                           (run["project_id"], run["plan_id"], run["plan_version"])).fetchone()["base_commit"]
-                    problems = self._check_git(run["project_id"], task, attempt, artifacts or [], baseline, checkout_commit)
+                    problems = self._check_git(run["project_id"], task, attempt, artifacts or [],
+                                               baseline, checkout_commit, outcome=bool(outcome))
                     if problems:
                         failure = {"code": "OUTPUT_INVALID", "problems": problems}
                         # A timeout alone cannot tell us the submitted code is wrong.
@@ -1127,7 +1128,7 @@ class Store:
             self.runtime_memory.observe_attempt(attempt_id)
         return self.snapshot(run_id)
 
-    def _check_git(self, project_id, task, attempt, artifacts, baseline, reported_checkout=None):
+    def _check_git(self, project_id, task, attempt, artifacts, baseline, reported_checkout=None, *, outcome=False):
         """Reject a commit the plan cannot account for (§5 verification)."""
         verifier = self.verifier_for(project_id) if baseline or self.verifier else None
         if verifier is None:
@@ -1145,17 +1146,28 @@ class Store:
                 verifier.verify_checkout(reported_checkout,baseline,required)
             except DomainError as exc:
                 return [{"message":exc.message,"details":exc.details}]
-        scope = self.db.execute(
-            "SELECT payload FROM events WHERE run_id=? AND attempt_id=? AND type='worker.repair_scope'"
-            " ORDER BY seq DESC LIMIT 1", (attempt["run_id"],attempt["id"])).fetchone()
-        additions = _load(scope["payload"], {}).get("paths", []) if scope else []
+        # Outcome workers own a whole branch. Compare a record of what was tested
+        # with the commit, without converting the record into permissions.
+        allowed = []
+        if not outcome:
+            scope = self.db.execute(
+                "SELECT payload FROM events WHERE run_id=? AND attempt_id=? AND type='worker.repair_scope'"
+                " ORDER BY seq DESC LIMIT 1", (attempt["run_id"], attempt["id"])).fetchone()
+            additions = _load(scope["payload"], {}).get("paths", []) if scope else []
+            allowed = [*task["write_paths"], *additions]
         problems = []
         for item in {commit.get("commit_sha"):commit for commit in commits}.values():
             try:
-                verifier.verify(commit_sha=item.get("commit_sha"),
-                                     checkout_commit=checkout,
-                                     required_shas=required,
-                                     allowed_paths=[*task["write_paths"],*additions])
+                sha = item.get("commit_sha")
+                verifier.verify(commit_sha=sha, checkout_commit=checkout,
+                                required_shas=required, allowed_paths=allowed)
+                if outcome:
+                    actual = set(verifier.changed_paths(sha, checkout))
+                    recorded = set(item.get("changed_paths") or [])
+                    if recorded != actual:
+                        problems.append({"message": "实测变更清单与提交不一致，需要核对并复验",
+                                         "details": {"field": "changed_paths",
+                                                     "paths": sorted(actual ^ recorded)}})
             except DomainError as exc:
                 problems.append({"message": exc.message, "details": exc.details})
         return problems

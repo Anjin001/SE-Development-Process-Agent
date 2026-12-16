@@ -213,14 +213,16 @@ class CommitVerifier:
         return result.returncode == 0
 
     def tracked_paths(self, commit_sha):
-        return self._git("ls-tree", "-r", "--name-only", commit_sha).splitlines()
+        return [name for name in self._git("ls-tree", "-r", "--name-only", "-z", commit_sha).split("\0") if name]
 
     def changed_paths(self, commit_sha, base_commit=None):
+        # Match the manifest on the branch, independent of quotePath and rename settings.
+        options = ("--name-only", "--no-renames", "-z")
         if base_commit:
-            output = self._git("diff", "--name-only", f"{base_commit}..{commit_sha}")
+            output = self._git("diff", *options, f"{base_commit}..{commit_sha}")
         else:
-            output = self._git("show", "--pretty=format:", "--name-only", commit_sha)
-        return [line.strip() for line in output.splitlines() if line.strip()]
+            output = self._git("show", "--pretty=format:", *options, commit_sha)
+        return [name for name in output.split("\0") if name]
 
     def file_info(self, commit_sha, path):
         """Return size/blob for one exact repository file, or None."""

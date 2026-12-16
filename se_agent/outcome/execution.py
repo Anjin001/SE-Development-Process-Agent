@@ -17,6 +17,7 @@ from .protocol import (
     object_reply,
     redact,
     stable_problem,
+    unclear_review,
 )
 from .runner import run_check
 
@@ -53,6 +54,7 @@ previous_instructions 供核对已收到的补充，不要重复派工。遇到�
 REVIEW = """你独立审查本次提交。请读取当前副本的真实代码及所附实测结果，按当前阶段核对用户行为。
 不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
 核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
+若有 runtime_inputs，核实前一命令对后续输入的影响，区分中间数据和临时改写断言。
 若修改过断言或验证路径，对照修改依据、历史失败和替代验证。依据不足或降低原始要求时，指出具体问题。
 通过时只需回复 OK。需要补充依据时，可将结论单独置于开头或末尾。否则指出可复现的问题和修复建议。不要修改文件。"""
 
@@ -75,6 +77,25 @@ def accepted(answer):
     return (
         data.get("ok") is True or data.get("approved") is True or data.get("verdict") in ("pass", "approve")
     )
+
+
+def confirm_unclear_review(invoke, verdict, *, sha, checks, paths, folder):
+    """An endorsement embedded in commentary isn't itself an instruction to redo work.
+
+    Keep the original answer in the journal. Ask for a clear verdict against the
+    same immutable tree, without accepting free text or running development again.
+    """
+    if accepted(verdict) or not unclear_review(verdict):
+        return verdict
+    answer = invoke(
+        "上次复核中有独立的结论词，但无法确定它是引用还是最终判断。请核对同一提交、上次原文和实测结果。"
+        "不改文件，不降低要求，不要把示例当成结论。可交付只回复 OK，否则明确指出阻塞原因或未验证内容。",
+        dict(previous_review=verdict, commit=sha, checks=checks, paths=paths),
+        write=False,
+        folder=folder,
+        label="clarify_review",
+    )
+    return answer
 
 
 def normalize_checks(answer):
@@ -395,13 +416,18 @@ class Attempt:
 
     def check(self, tree, sha, specs):
         checks = []
-        for spec in specs:
+        # Fingerprint the original candidate before executing any tool. An earlier
+        # command can legitimately generate a fixture or report for a later one.
+        originals = [test_inputs(tree, spec) for spec in specs]
+        for spec, tracked in zip(specs, originals):
             self.guard()
             folder = self.branch.home / "evidence" / uuid4().hex
             started = time.monotonic()
             try:
-                tracked = test_inputs(tree, spec)
+                observed = test_inputs(tree, spec)
                 item = run_check(tree, spec, folder, self.progress)
+                if observed != tracked:
+                    item["runtime_inputs"] = observed
                 if tracked:
                     item["test_inputs"] = tracked
                     self.test_inputs.update(tracked)
@@ -640,6 +666,9 @@ class Attempt:
                     folder=review_tree,
                     label="review",
                 )
+                verdict = confirm_unclear_review(
+                    self.ask, verdict, sha=sha, checks=records, paths=paths, folder=review_tree
+                )
             if not accepted(verdict):
                 self.fail("独立复核反馈：" + str(verdict), sha=sha, strategy=strategy, records=records)
                 continue
@@ -648,7 +677,6 @@ class Attempt:
             self.guard()
             self.progress("核对实测版本并保存分支")
             branch.publish(sha)
-            self.session.record_repair_scope(paths)
             self.record(
                 verified=sha,
                 proof=digest(sha, records, self.inputs, paths),

@@ -40,7 +40,7 @@ class WorktreeAdapter:
         proc = self._run_git(*args, cwd=cwd)
         if check and proc.returncode:
             raise WorkspaceError(proc.stderr.strip() or f"git {' '.join(args)} 执行失败")
-        return proc.stdout.strip()
+        return proc.stdout if "-z" in args else proc.stdout.strip()
 
     def prepare(self, run_id, attempt_id, base_commit):
         """从基线创建本次尝试的分支与工作目录，返回工作目录。"""
@@ -126,8 +126,8 @@ class WorktreeAdapter:
 
     def diff_paths(self, base):
         """从起点到当前 HEAD 的改动路径，用于校验写入范围。"""
-        out = self.git("diff", "--name-only", base, "HEAD", cwd=self.path)
-        return sorted(line for line in out.splitlines() if line.strip())
+        out = self.git("diff", "--name-only", "--no-renames", "-z", base, "HEAD", cwd=self.path)
+        return sorted(name for name in out.split("\0") if name)
 
     def cleanup(self):
         """释放工作目录。提交保留在分支上，产物在运行结束后仍可读取。"""

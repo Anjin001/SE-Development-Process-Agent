@@ -91,7 +91,7 @@ S.updateKnowledge=async(signal,changed,force)=>{
 function filtered(){
   if(m.tab!=='lessons')return m.rows;
   return m.rows.filter(r=>(!m.status||r.state===m.status||m.status===r.origin)&&
-    (!m.term||Object.values(r.guidance).join(' ').toLowerCase().includes(m.term.toLowerCase())));
+    (!m.term||[r.headline,...Object.values(r.guidance)].join(' ').toLowerCase().includes(m.term.toLowerCase())));
 }
 async function reload(more=false){
   const x=m;if(!valid(x))return;
@@ -324,6 +324,7 @@ function lesson(row,data){
     ${active?b('kManage','pause','停止推荐','small','data-op="disable"'):canEnable?b('kManage','ok','选用此条','small','data-op="choose"'):''}
     ${!active&&row.state!=='disabled'?b('kManage','archive','归档停用','small','data-op="disable"'):''}
     ${row.published?b('kManage','back','撤回共享','small','data-op="unpublish"'):active?b('kPublish','people','撰写共享摘要','small'):''}</div>`;
+  const rawChanges=simple('变更说明',p.reason)+simple('曾尝试',p.tried?.join(' · '));
   const proof=data.sources.map(r=>{
     const phase=r.seq===p.failed_seq?(p.trial?'同次对话的调试与改动':'最初失败'):r.seq===p.change_seq?'对应改动':r.seq===p.verified_seq?'独立复核':r.seq===p.passed_seq?'交付候选复测':'首次转为通过';
     const link=r.data.commit||r.data.commit_sha;
@@ -336,7 +337,8 @@ function lesson(row,data){
   return line+(notes[row.state]?note(notes[row.state]):'')+advice+actions+
     (row.headline?fold('当时的问题摘要',`<p>${e(g.symptom)}</p>`):'')+
     (row.published?fold('已共享的脱敏摘要',Object.entries(fields).map(([k,name])=>simple(name,row.published[k])).join('')):'')+
-    wrap('依据与复测',`<p>${e(p.note)}</p>${simple('变更说明',p.reason)}${simple('曾尝试',p.tried?.join(' · '))}${proof}`)+
+    wrap('依据与复测',(p.note&&notes[row.state]!==p.note?`<p>${e(p.note)}</p>`:'')+
+      (rawChanges?fold('变更与尝试原文',rawChanges):'')+proof)+
     wrap('后续使用',`<div class="k-tags">${pill('提示词引用 '+used)}${pill('随后节点通过 '+(stat.approved||0))}${pill('同项再失败 '+(stat.recurred||0))}</div>
       <p class="k-muted">节点通过只能说明后续结果，无法单凭引用次数判断经验是否有效。</p>${uses}`)+
     fold('修改记录',data.history.map(r=>`<div class="k-revision"><b>v${r.version} · ${e(r.action)}</b><small>${stamp(r.created)}</small>${simple('当时做法',r.guidance.action)}</div>`).join(''));

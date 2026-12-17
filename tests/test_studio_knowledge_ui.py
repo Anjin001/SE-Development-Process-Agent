@@ -116,6 +116,8 @@ class KnowledgeUI(unittest.TestCase):
         work = configure(self.team)
         def reply(tid, root, context):
             result = work(tid, root, context)
+            if tid == "T1" and context.get("current_subtask") == "T1.2" and context["action"] == "implement":
+                result["strategy"] = dict(reason="核实显示层的输入", trace="first-diagnostic")
             if tid == "T1" and context["action"] == "repair":
                 result["lesson"] = dict(
                     symptom="大整数在数量展示时变成零", when="计算结果传递给展示层", action="保留整数计算结果，再进行展示",
@@ -154,6 +156,14 @@ class KnowledgeUI(unittest.TestCase):
         p.locator('[data-action=kTab][data-tab=lessons]').click()
         p.locator(".k-advice").wait_for()
         self.shot("k-lessons")
+        panel = p.locator("#k-detail")
+        self.assertNotIn("first-diagnostic", panel.inner_text())
+        raw = panel.locator("summary").filter(has_text="变更与尝试原文")
+        raw.click()
+        self.assertIn("first-diagnostic", panel.inner_text())
+        raw.click()
+        status = p.locator("#k-list .k-row small").first
+        self.assertTrue(status.evaluate("el => el.clientWidth >= el.scrollWidth"))
         self.tap("kEdit")
         p.locator('[name=action]').fill("计算结束后直接传递整数")
         p.locator(".k-editor [type=submit]").click()

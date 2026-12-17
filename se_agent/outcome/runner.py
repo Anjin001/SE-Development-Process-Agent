@@ -200,6 +200,8 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
     if not observed_steps(steps):
         raise ValueError("浏览器场景需要能核对的可见结果或下载")
     files, messages = [], []
+    expected = output_literals(spec.get("expect"))
+    observed = set()
     origin = urlsplit(url)
     trace.update(
         requested_protocol=origin.scheme,
@@ -293,6 +295,9 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                         expect(loc).to_contain_text(value)
                     else:
                         raise ValueError("缺少要核对的文本")
+                    # Only count literals confirmed by a visible Playwright
+                    # assertion. A click, selector or fill value proves nothing.
+                    observed.update(fragment for fragment in expected if fragment in value)
                 elif action == "download":
                     with page.expect_download() as info:
                         loc.click()
@@ -313,6 +318,11 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                 )
             if spec.get("expect_no_external") and trace["blocked_requests"]:
                 raise ValueError("浏览器观察到外部或越界请求 " + str(trace["blocked_requests"]) + " 次")
+            if expected:
+                if not set(expected).issubset(observed):
+                    visible = page.locator("body").inner_text()
+                    observed.update(fragment for fragment in expected if fragment in visible)
+                trace["matched_text"] = [fragment for fragment in expected if fragment in observed]
             return "\n".join(messages), files
         finally:
             try:
@@ -361,15 +371,22 @@ def browser_check(root, spec, env, folder, output, progress, trace):
         return result
 
 
-def verify_output(log, expected):
-    """Each literal is required, regardless of the order in which commands printed it."""
+def output_literals(expected):
     if expected is None or expected == "" or expected == []:
-        return
+        return []
     literals = [expected] if isinstance(expected, str) else expected
     if not isinstance(literals, list) or not all(isinstance(value, str) and value for value in literals):
         raise ValueError("expect 需要一段文字或多段非空文字组成的数组，每一项都必须出现在命令输出里。")
+    return literals
+
+
+def verify_output(log, expected, observed=()):
+    """Every literal needs actual terminal or rendered browser evidence."""
+    literals = output_literals(expected)
+    if not literals:
+        return
     output = log.read_text("utf-8", errors="replace")
-    missing = [value for value in literals if value not in output]
+    missing = [value for value in literals if value not in output and value not in observed]
     if missing:
         raise ValueError("输出未包含预期内容 " + "、".join(repr(value) for value in missing))
 
@@ -456,7 +473,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
                         result["exit_code"] = proc.returncode
         if result["exit_code"] != 0:
             raise ValueError("命令退出码 " + str(result["exit_code"]))
-        verify_output(log, spec.get("expect"))
+        verify_output(log, spec.get("expect"), result.get("browser", {}).get("matched_text", []))
         for name in outputs:
             if kind == "browser" and name in result.get("downloads", []):
                 # Playwright saved the observed download directly in evidence.

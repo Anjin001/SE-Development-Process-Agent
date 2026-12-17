@@ -81,3 +81,33 @@ class OutputExpectations(unittest.TestCase):
         more = dict(weak, expect=["done", "complete"])
         self.assertEqual([strict, more], regression_checks([strict], [weak, more]))
         self.assertEqual([weak, strict], regression_checks([weak], [strict]))
+
+    def test_file_browser_expect_is_verified_against_real_visible_text_not_action_names(self):
+        import os
+
+        if not os.getenv("SE_AGENT_CLI_UI_TEST"):
+            self.skipTest("local browser")
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            root = base / "source"
+            root.mkdir()
+            (root / "local.html").write_text(
+                '<meta charset=utf-8><h2>第一屏</h2><div hidden>不可见</div><input><button id="target" '
+                "onclick=\"document.querySelector('h2').innerText='复验已完成'\">继续</button>",
+                encoding="utf8",
+            )
+            steps = [
+                dict(action="contains", selector="h2", value="第一屏"),
+                dict(action="fill", selector="input", value="我自己输入"),
+                dict(action="click", selector="#target"),
+                dict(action="visible", selector="button"),
+            ]
+            spec = dict(kind="browser", file="local.html", steps=steps, expect=["第一屏", "复验已完成"])
+            done = run_check(root, spec, base / "matched")
+            self.assertEqual("passed", done["status"], done["detail"])
+            self.assertEqual(spec["expect"], done["browser"]["matched_text"])
+            negative = dict(spec, expect=["第一屏", "不可见", "我自己输入", "target"])
+            missing = run_check(root, negative, base / "failed")
+            self.assertEqual("failed", missing["status"])
+            self.assertEqual(["第一屏"], missing["browser"]["matched_text"])
+            self.assertIn("不可见", missing["detail"])

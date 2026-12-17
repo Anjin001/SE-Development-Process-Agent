@@ -17,7 +17,7 @@ from hmac import compare_digest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from .cli_registry import Registry, discover, event_paths
@@ -75,6 +75,14 @@ class DesktopHandler(Handler):
             self.respond(403, {"message": "请从桌面应用访问此工作台。"})
             return
         path = urlsplit(self.path).path
+        if path == "/native/progress/records" and self.command == "GET":
+            from .studio.monitor import live_history
+
+            try:
+                query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+                return self.respond(200, live_history(self.server.catalog, query))
+            except (TypeError, KeyError, ValueError, OSError, RuntimeError, sqlite3.Error):
+                return self.respond(400, {"message": "暂时无法读取该项目的记录。"})
         hub = getattr(self.server, "hub", None)
         if hub and path.startswith("/lib/"):
             # This handler belongs to a single request. Restore both fields for
@@ -166,6 +174,11 @@ class DesktopHandler(Handler):
                     "/native/status",
                     "/desktop/monitor.js",
                     "/desktop/monitor.css",
+                    "/desktop/reader.css",
+                    "/desktop/details.css",
+                    "/desktop/highlight.js",
+                    "/desktop/dialogue.js",
+                    "/desktop/watchlog.js",
                     "/desktop/visual.js",
                     "/desktop/skin.css",
                     "/desktop/mark.svg",

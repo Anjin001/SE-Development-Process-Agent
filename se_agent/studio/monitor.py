@@ -155,3 +155,42 @@ def overview(catalog):
                 )
             )
     return dict(projects=projects, issues=issues, checked=time())
+
+
+def live_history(catalog, query):
+    """Read an existing job's log. Never mount an active workspace from the monitor."""
+    from threading import RLock
+    from types import SimpleNamespace
+
+    from ..cli_registry import SUPPORTED, event_paths
+    from .history import summary
+    from .portal import transcript
+
+    uid = query.get("library")
+    database = catalog.default if uid == "default" else catalog.location(uid)
+    with snapshot(database) as conn:
+        item = conn.execute("SELECT payload FROM steward_jobs WHERE id=?", (query.get("job"),)).fetchone()
+        if not item:
+            raise ValueError("未找到此项目")
+        job = json.loads(item[0])
+        provider = job.get("bound_provider") or job.get("outcome_provider")
+        if provider not in SUPPORTED:
+            provider = "codebuddy"
+        paths = event_paths(database)
+        path = paths[provider]
+        if path.is_symlink() or path.resolve() != path or path.parent != Path(database).parent:
+            raise ValueError("工作台事件路径无效")
+        store = SimpleNamespace(db=conn, _lock=RLock())
+        adapter = SimpleNamespace(usage_index=SimpleNamespace(paths=paths), steward=SimpleNamespace(db=store))
+        q = dict(provider=provider, scope=query.get("scope") or ("task" if job.get("run_id") else "workflow"))
+        stats = summary(adapter, job, q)
+        if query.get("stream") == "issues":
+            return dict(stats, events=[], provider=provider)
+        q.update(
+            tail="1",
+            stream="tools" if query.get("stream") == "tools" else "full",
+            before=query.get("before"),
+            after=query.get("after"),
+        )
+        events = transcript(adapter, job, q)
+        return dict(stats, **events, provider=provider)

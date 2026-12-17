@@ -44,11 +44,13 @@
         row.className='watch-grid watch-row';
         row.innerHTML=`<div class="facts"></div>
           <button type="button" class="expand" aria-expanded="false"></button>
-          <button type="button" class="open-work">打开 ${i('arrow',15)}</button><ol class="node-list" hidden></ol>`;
+          <div class="watch-actions"><button type="button" class="view-log">看记录</button>
+          <button type="button" class="open-work">打开 ${i('arrow',15)}</button></div><ol class="node-list" hidden></ol>`;
         const toggle=row.querySelector('.expand'),list=row.querySelector('.node-list');
         toggle.addEventListener('click',()=>{
           list.hidden=!list.hidden;toggle.setAttribute('aria-expanded',String(!list.hidden));
         });
+        row.querySelector('.view-log').addEventListener('click',()=>Studio.watchLog(row.project));
         row.querySelector('.open-work').addEventListener('click',()=>{
           if(window.parent!==window){
             window.parent.postMessage({action:'openProject',id:p.id,library:p.library==='default'?'':p.library},location.origin);
@@ -60,7 +62,7 @@
       }
       row.querySelector('.expand').setAttribute('aria-label','展开或收起 '+p.title+' 的任务列表');
       row.querySelector('.open-work').setAttribute('aria-label','打开 '+p.title+' 所在工作台');
-      row.dataset.group=group;
+      row.project=p;row.dataset.group=group;
       row.hidden=filter!=='all'&&filter!==group;
       const html=summary(p);
       const change=JSON.stringify(p.tasks);

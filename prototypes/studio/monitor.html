@@ -7,8 +7,13 @@
 <title>SE-Agent · 进度总览</title>
 <link rel="icon" href="/desktop/mark.svg">
 <link rel="stylesheet" href="/desktop/skin.css">
+<link rel="stylesheet" href="/desktop/details.css">
+<link rel="stylesheet" href="/desktop/reader.css">
 <link rel="stylesheet" href="/desktop/monitor.css">
+<script defer src="/desktop/highlight.js"></script>
 <script defer src="/desktop/visual.js"></script>
+<script defer src="/desktop/dialogue.js"></script>
+<script defer src="/desktop/watchlog.js"></script>
 <script defer src="/desktop/monitor.js"></script>
 </head>
 <body>
@@ -29,5 +34,6 @@
   <div id="issues"></div>
   <footer class="watch-foot">每 4 秒读取一次已保存的状态。仅查看不消耗额度。打开工作台后，未结束的项目可能按原设置恢复执行。</footer>
 </main>
+<dialog id="panel" class="inspector transcriptview watchlog" aria-labelledby="watchtitle"></dialog>
 </body>
 </html>

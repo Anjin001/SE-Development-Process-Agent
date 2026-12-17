@@ -52,6 +52,18 @@ def _check_signature(record):
     return digest(record.get("spec"))
 
 
+def _workspace_change(before, after):
+    """Link environment-only retests for review, never for automatic recall."""
+    left, right = before.get("spec"), after.get("spec")
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    if left.get("workspace") == right.get("workspace"):
+        return False
+    return {k: v for k, v in left.items() if k != "workspace"} == {
+        k: v for k, v in right.items() if k != "workspace"
+    }
+
+
 def _family(record):
     return digest(_check_signature(record), stable_problem(_problem(record)))
 
@@ -98,8 +110,14 @@ def _trusted(db, row):
 def _insert(db, project, attempt, failure, advice, evidence, tested):
     family = _family(failure)
     key = digest(project, attempt, evidence["failed_seq"], evidence["passed_seq"])
-    if db.execute("SELECT 1 FROM studio_lessons WHERE id=?", (key,)).fetchone():
-        return 0
+    # An older release may have chosen a different approved retest for this
+    # failure. Rebuilding must preserve the original record and any edits.
+    for old in db.execute("SELECT id,evidence FROM studio_lessons WHERE project=? AND source_attempt=?",
+                          (project, attempt)):
+        earlier = _mapping(old["evidence"])
+        if old["id"] == key or (earlier.get("failed_seq") == evidence["failed_seq"]
+                                and earlier.get("failed_id") == evidence["failed_id"]):
+            return 0
     state = "active" if evidence["comparable"] and evidence["basis"] == "agent" else "candidate"
     siblings = db.execute(
         "SELECT * FROM studio_lessons WHERE project=? AND family=? AND state IN ('active','conflict','disabled')",
@@ -192,6 +210,7 @@ def learn(db, run, task, attempt):
              and r.get("status") == "passed" and r.get("commit_sha") == commit}
     if not valid:
         return 0
+    reviewed = set(valid.values())
     approved = db.execute(
         "SELECT seq FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='verified' "
         "AND json_extract(body,'$.commit')=? ORDER BY seq DESC LIMIT 1", (run, task, attempt, commit)
@@ -247,8 +266,15 @@ def learn(db, run, task, attempt):
         if data.get("status") != "passed" or not change or change.get("commit") != data.get("commit_sha"):
             continue
         for key, pos in list(pending.items()):
-            if (key != signature and signature not in pos["alternatives"]) or change["seq"] < pos["seq"]:
+            if change["seq"] < pos["seq"]:
                 continue
+            if key != signature:
+                # A replacement batch can include unrelated probes and the
+                # original check. Prefer the latter regardless of output order.
+                if key in reviewed:
+                    continue
+                if signature not in pos["alternatives"] and not _workspace_change(pos.get("failed", {}), data):
+                    continue
             trial = pos.get("trial")
             if trial:
                 # This exact operation must also pass on the frozen candidate
@@ -296,6 +322,8 @@ def learn(db, run, task, attempt):
                       "同一提交重复运行后通过，修复原因尚未证实"),
                 basis="agent" if proposal.get("action") else "change", reason=pos.get("reason", "")
             )
+            if _workspace_change(before, data):
+                evidence["note"] = "同一检查更换了工作区模式后通过，需核实数据是否沿用。仅供复盘，不自动推荐。"
             if trial:
                 evidence.update(basis="trial", trial=trial,
                                 note="同次对话内的调试先失败后通过，提交后也已复测。最初失败未冻结版本，仅供复盘，不自动推荐。")

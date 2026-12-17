@@ -25,7 +25,7 @@ class Lessons(unittest.TestCase):
                              avoid="先读后写", exception="只读请求", tags="并发冲突")
 
     def learn(self, num=1, *, changed=False, same=False, proposal=True, reviewed=True, altered=False, first=False,
-              trials=None):
+              trials=None, related=False, workspace=None):
         aid = self.aid if num == 1 else f"R-a{num}"
         if num != 1:
             self.db.execute("INSERT INTO attempts(id,run_id,task_id,number,state,created_at) "
@@ -47,6 +47,16 @@ class Lessons(unittest.TestCase):
             put("test_change", dict(reason="断言调整", previous=[self.spec], replacement=[new]))
         passed = dict(check_id=f"passed-{num}", kind="test", status="passed", detail="one",
                       spec=new, tool="workbench", commit_sha=sha)
+        receipts = []
+        if related:
+            extra = dict(self.spec, argv=["local", "another"])
+            put("test_change", dict(reason="增加一组覆盖", previous=[self.spec], replacement=[extra, self.spec]))
+            other = dict(passed, check_id="unrelated", spec=extra)
+            put("check", other)
+            receipts.append(other)
+        if workspace:
+            passed["spec"] = dict(new, workspace=workspace)
+        receipts.append(passed)
         if altered:
             passed["test_inputs"] = {"local": "changed"}
         if first:
@@ -56,7 +66,7 @@ class Lessons(unittest.TestCase):
         if reviewed:
             put("verified", dict(commit=sha, summary="完成"))
         self.db.execute("INSERT INTO outcome_attempts VALUES(?,'R','T1','stamp',?)",
-                        (aid, dump(dict(verified=sha, verified_checks=[passed]))))
+                        (aid, dump(dict(verified=sha, verified_checks=receipts))))
         self.db.execute("UPDATE attempts SET state='succeeded' WHERE id=?", (aid,))
         self.db.execute("INSERT INTO artifacts(id,run_id,task_id,attempt_id,output_id,version,kind,origin,status,"
                         "commit_sha,created_at) VALUES('out','R','T1',?,'out',?,'git_commit','agent','approved',?,'now')",
@@ -192,6 +202,36 @@ class Lessons(unittest.TestCase):
                 self.apply("enable", row)
         self.assertFalse(lessons.recall(self.store, "R", "T1", "并发请求造成重复预约"))
         self.assertEqual(self.apply("rebuild")["added"], 0)
+
+    def test_original_retest_takes_priority_over_earlier_sibling_in_reviewed_batch(self):
+        self.learn(related=True, altered=True, first=True)
+        record, = self.rows()
+        proof = record["evidence"]
+        self.assertEqual(proof["passed_id"], "passed-1")
+        self.assertEqual(record["state"], "candidate")
+        sources = lessons.detail(self.store, "P", record["id"])["sources"]
+        self.assertEqual([s["data"]["check_id"] for s in sources if s["kind"] == "check"],
+                         ["failed-1", "first-pass", "passed-1"])
+        self.assertEqual(self.apply("rebuild")["added"], 0)
+        # A rebuild after an upgrade must not duplicate or rewrite a historic entry.
+        proof.update(passed_id="unrelated", passed_seq=30)
+        self.db.execute("UPDATE studio_lessons SET id='historic',evidence=?", (dump(proof),))
+        self.assertEqual(self.apply("rebuild")["added"], 0)
+        self.assertEqual(self.rows()[0]["id"], "historic")
+
+    def test_workspace_transition_remains_a_clue_even_if_the_commit_is_unchanged(self):
+        self.spec = dict(kind="browser", argv=["test"], path="/", steps=[dict(action="visible", selector="#ok")])
+        self.learn(workspace="shared", same=True, first=True)
+        record, = self.rows()
+        proof = record["evidence"]
+        self.assertEqual(proof["passed_id"], "passed-1")
+        self.assertEqual(record["state"], "candidate")
+        self.assertIn("工作区", proof["note"])
+        self.assertFalse(proof["comparable"])
+        self.assertEqual(self.apply("rebuild")["added"], 0)
+        with self.assertRaises(InvalidState):
+            self.apply("enable", record)
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "并发请求造成重复预约"))
 
     def test_conflicting_approaches_are_paused_and_a_human_can_select_one(self):
         self.learn()

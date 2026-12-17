@@ -233,3 +233,26 @@ pre.code,.codebox{background:#f3f6fa;color:#354b66;padding:14px;border-radius:10
  .page{padding-inline:20px}.profile strong{font-size:12px}
 }
 @media(max-height:580px){.navlabel:not(.split){display:none}.profile{margin-top:4px;padding-top:6px}.backlink{margin-bottom:9px}}
+
+/* Current database and local shortcuts on the project list */
+.librarypath{margin:0 0 24px;padding:11px 16px 13px;border:1px solid #d6e5fc;border-radius:13px;background:linear-gradient(110deg,#edf5ff,#f8fbff)}
+.librarypath strong{color:#254a80;font-size:14px}
+.librarypath .row{gap:6px}
+.librarypath .btn{color:#365782}
+.librarypath .backupstatus{display:inline-flex;align-items:center;gap:4px;color:var(--green);margin-left:7px;font-size:12px}
+.dbpath{color:#536d8c;overflow-wrap:anywhere;font:12px/1.65 var(--mono);margin-top:3px;user-select:text}
+.otherlibs{margin-top:31px}
+.otherlibs .libcount{font-size:12px;font-weight:600;display:inline-block;color:var(--strong);padding:1px 7px;background:#e2edff;border-radius:6px}
+.otherlibs p{color:var(--muted);font-size:13px;margin:5px 0 15px}
+.libgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(316px,100%),1fr));gap:13px}
+.libitem{border-radius:13px;background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow);display:flex;min-width:0;align-items:center;padding-right:8px}
+.libitem:hover,.libitem:focus-within{border-color:#90b6f4;box-shadow:0 5px 12px #124fba0a}
+.libopen{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-width:0;flex:1;padding:17px 8px 17px 16px;text-align:left;border-radius:13px}
+.libopen>span{min-width:0}
+.libopen strong,.libopen small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.libopen strong{color:var(--ink);font-size:14px}
+.libopen small{color:var(--muted);margin-top:4px;font-size:12px}
+.libopen>.ico{color:#8498b7}
+.libopen:hover strong,.libopen:hover>.ico{color:var(--strong)}
+.libitem.missing .symbol,.libitem.missing small{color:var(--warn)}
+#matches .libitem{margin-top:9px}

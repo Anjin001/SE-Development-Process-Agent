@@ -131,7 +131,7 @@ function projectSummary(){
   const busy=visible.filter(c=>['running','pausing'].includes(c.status)).length;
   const decisions=visible.filter(c=>['gate','paused','failed'].includes(c.status)).length;
   const divider='<span class="middot">·</span>';
-  return visible.length?`共 ${visible.length} 个项目${divider}${busy} 个执行中${divider}${decisions} 个待处理`:'从一个需求开始，跟进从讨论到交付的每一步。';
+  return visible.length?`共 ${visible.length} 个项目${divider}${busy} 个执行中${divider}${decisions} 个待处理`:s.catalog?.recent?.length?'选择下方的项目库继续工作，或在当前库新建项目。':'从一个需求开始，跟进从讨论到交付的每一步。';
 }
 function nextAction(c){
   if(!c.id)return '';
@@ -198,15 +198,52 @@ function renderCards(){
   $$('#filters button').forEach(el=>el.classList.toggle('active',el.dataset.scope===scope));
   $$('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
 }
+function currentLibrary(){
+  const catalog=s.catalog;
+  if(!catalog){
+    if(!s.library?.selected_library)return '';
+    return `<div class="tip row wrap"><strong>${e(s.library.selected_library)}</strong><span class="grow">工作台将更改保存在所选库中。${s.library.library_backup?'打开前已自动备份。':''}</span>${s.library.library_backup?b('dataFolder','folder','查看备份位置','small'):''}</div>`;
+  }
+  const title=catalog.external?'当前项目库':'本机默认项目库';
+  return `<div class="librarypath">
+    <div class="row wrap"><strong>${title}</strong>
+    ${s.library.library_backup?`<span class="backupstatus">${i('ok',14)} 已自动备份</span>`:''}
+    <span class="grow"></span>
+    ${catalog.external?b('defaultLibrary','home','返回默认库','small quiet'):''}
+    ${s.library.library_backup?b('dataFolder','history','查看备份位置','small quiet'):''}
+    ${b('currentFolder','folder','所在文件夹','small quiet')}${ib('copyLibrary','copy','复制主数据库完整路径')}</div>
+    <div class="dbpath" title="${e(catalog.path)}">${e(catalog.path)}</div>
+    ${catalog.notice?`<small>${e(catalog.notice)}</small>`:''}</div>`;
+}
+function libraryLink(item){
+  const attrs=`data-id="${e(item.id)}"`;
+  const brief=item.path.split(/[\\/]/).slice(-2).join(' / ');
+  return `<div class="libitem${item.available?'':' missing'}">
+    <button class="libopen" type="button" data-action="${item.available?'openRecent':'library'}" ${attrs} title="${e(item.path)}">
+      <span class="symbol">${i(item.available?'folder':'alert',20)}</span>
+      <span><strong>${e(item.name)}</strong><small>${item.available?e(brief):'文件已移动或暂不可用，重新选择'}</small></span>
+      ${i('next',16)}</button>${ib('libraryMenu','more','管理快捷入口 · '+item.name,attrs)}</div>`;
+}
+function recentLibraries(){
+  const list=s.catalog?.recent;
+  if(!list?.length)return '';
+  return `<section class="otherlibs" aria-labelledby="libheading">
+      <div class="row"><h2 id="libheading">其他项目库</h2><span class="libcount">${list.length}</span></div>
+      <p>在独立窗口打开，保留各自的对话、任务和版本。恢复运行中的任务可能使用执行器额度。</p>
+      <div class="libgrid">${list.map(libraryLink).join('')}</div>
+    </section>`;
+}
+const libraryMatches=keyword=>(s.catalog?.recent||[]).filter(c=>(c.name+' '+c.path).toLowerCase().includes(keyword)).map(libraryLink).join('');
 V.projects=()=>{
   const total=s.projects.filter(c=>!c.archived).length;
   const has=s.projects.length>0;
+  const linked=!!s.catalog?.recent?.length;
   const filters=[['all','全部'],['pinned','已置顶'],['running','执行中'],['gate','待处理'],['completed','已交付'],['archived','已归档']];
   $('#content').innerHTML=`<div class="page library"><div class="pagetitle"><div><h1>我的项目</h1>
     <p id="projectSummary">${projectSummary()}</p></div>
-    <div class="row wrap">${window.chrome?.webview?b('library','history','打开历史库'):''}${has?b('new','add','新建项目','primary large'):''}</div></div>
-    ${s.library?.selected_library?`<div class="tip row wrap"><strong>${e(s.library.selected_library)}</strong><span class="grow">工作台将更改保存在所选库中。${s.library.library_backup?'打开前已自动备份。':''}</span>${s.library.library_backup?b('dataFolder','folder','查看备份位置','small'):''}</div>`:''}
-    ${!total?`<div class="welcome">
+    <div class="row wrap">${window.chrome?.webview?b('library','history','打开历史库'):''}${has||linked?b('new','add','新建项目','primary large'):''}</div></div>
+    ${currentLibrary()}
+    ${!total&&!linked?`<div class="welcome">
     <div><small>SE-AGENT  /  WORKSPACE</small><h2>从这里开始第一个项目</h2><p>把目标告诉主理人。小组会讨论方案、提出关键问题，等你确认后自动开发、联调和验收。</p>
     <div class="row">${b('new','add','创建项目','primary large')}${b('environment','terminal','检查执行器','large')}</div></div>
     <img src="/desktop/diagram.svg" alt=""></div>
@@ -214,6 +251,7 @@ V.projects=()=>{
     ${has?`<div class="toolbar"><div class="tabs" id="filters">${filters.map(([k,n])=>b('filter','',n,'tab',`data-scope="${k}"`)).join('')}</div>
       <div class="row"><label class="inputsearch">${i('search',16)}<input id="localfilter" value="${e(s.filters.keyword)}" placeholder="筛选项目" aria-label="筛选项目"></label>
       <div class="seg">${ib('view','grid','卡片视图','data-view="grid"')}${ib('view','list','列表视图','data-view="list"')}</div></div></div><div id="cards"></div>`:''}
+    ${recentLibraries()}
   </div>`;
   if(has){$('#localfilter').oninput=ev=>{s.filters.keyword=ev.target.value;renderCards();};renderCards();}
 };
@@ -223,8 +261,8 @@ V.activity=()=>{
 };
 function searchAll(){
   panel('搜索项目',`<div class="diabody"><label class="inputsearch wide">${i('search')}<input id="searchbox" placeholder="项目名或需求关键词" autocomplete="off" aria-label="搜索项目"></label><div id="matches"></div></div>`,{kind:'searchpanel',focus:'#searchbox'});
-  const update=()=>{$('#matches').innerHTML=s.projects.filter(c=>c.id&&(c.title+' '+c.description).toLowerCase().includes($('#searchbox').value.toLowerCase())).map(c=>`<a class="feedrow" href="#${projectRoute(c.id)}" data-action="follow"><span class="symbol">${i('folder')}</span><div><b>${e(c.title)}</b><p>${e(c.description)}</p></div>${badge(c.status,statusLabel(c))}</a>`).join('')||empty('search','没有匹配项目');};
-  $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a')?.click();};update();
+  const update=()=>{$('#matches').innerHTML=s.projects.filter(c=>c.id&&(c.title+' '+c.description).toLowerCase().includes($('#searchbox').value.toLowerCase())).map(c=>`<a class="feedrow" href="#${projectRoute(c.id)}" data-action="follow"><span class="symbol">${i('folder')}</span><div><b>${e(c.title)}</b><p>${e(c.description)}</p></div>${badge(c.status,statusLabel(c))}</a>`).join('')+libraryMatches($('#searchbox').value.toLowerCase())||empty('search','没有匹配项目');};
+  $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a,#matches .libopen')?.click();};update();
 }
 function newProject(){
   const provider=s.library?.provider;
@@ -311,7 +349,16 @@ function showError(error){
 async function loadProjects(signal){
   const data=await get('projects',{},signal);
   if(signal?.aborted)return;
-  s.library=data;s.projects=data.projects;
+  const catalog=data.has_catalog&&window.chrome?.webview?await get('libraries',{},signal).catch(err=>{
+    if(err.name==='AbortError')throw err;
+    return null;
+  }):null;
+  if(signal?.aborted)return;
+  s.library=data;s.projects=data.projects;s.catalog=catalog;
+  if(catalog?.external){
+    const name=data.projects.length===1?data.projects[0].title:catalog.path.split(/[\\/]/).slice(-2).join(' / ');
+    window.chrome.webview.postMessage({action:'libraryTitle',name});
+  }
 }
 async function routeNow(){
   const old=s.jobId;
@@ -348,10 +395,11 @@ async function tick(force){
       await S.updateWorkspace(controller.signal,force);
     }else if(['projects','activity'].includes(s.page)){
       if(!force&&(!$pop.hidden||$panel.open))return;
-      const old=s.projects;await loadProjects(controller.signal);if(current!==s.generation)return;
-      if(!force&&(!$pop.hidden||$panel.open)){s.projects=old;return;}
-      if(force||JSON.stringify(old)!==JSON.stringify(s.projects)){
-        if(s.page==='projects'&&$('#cards')&&!force&&s.projects.length&&old.filter(c=>!c.archived).length===s.projects.filter(c=>!c.archived).length){
+      const old=s.projects,prior=s.catalog;await loadProjects(controller.signal);if(current!==s.generation)return;
+      if(!force&&(!$pop.hidden||$panel.open)){s.projects=old;s.catalog=prior;return;}
+      const changed=JSON.stringify(prior)!==JSON.stringify(s.catalog);
+      if(force||changed||JSON.stringify(old)!==JSON.stringify(s.projects)){
+        if(s.page==='projects'&&$('#cards')&&!changed&&!force&&s.projects.length&&old.filter(c=>!c.archived).length===s.projects.filter(c=>!c.archived).length){
           if($pop.hidden&&!$panel.open)renderCards();
         }else if(!$panel.open&&document.activeElement?.id!=='localfilter'){
           shell();V[s.page]();
@@ -379,6 +427,28 @@ Object.assign(A,{
     <div class="tip">新窗口会先在本机备份数据库与配套 CLI 记录，再继续读写原库。可以恢复的任务会自动接着运行，可能使用执行器额度。请先退出占用这个库的旧程序，只选可信的工作台文件。</div>
     <p class="muted">如果你要继续开发已有代码，请在新建项目时选择已有 Git 仓库。</p>
     </div><div class="diafoot">${b('chooseLibrary','folder','选择主数据库','primary')}</div>`,{symbol:'history'}),
+  currentFolder:()=>window.chrome?.webview?.postMessage({action:'currentFolder'}),
+  defaultLibrary:()=>window.chrome?.webview?.postMessage({action:'defaultLibrary'}),
+  copyLibrary:async el=>{
+    const path=el.dataset.id?s.catalog?.recent.find(v=>v.id===el.dataset.id)?.path:s.catalog?.path;
+    if(!path)throw new Error('请刷新后重新选择。');
+    await navigator.clipboard.writeText(path);toast('已复制主数据库路径');
+  },
+  openRecent:el=>{
+    const id=el.dataset.id;
+    close();window.chrome?.webview?.postMessage({action:'recentLibrary',id});
+  },
+  libraryMenu:el=>{
+    const d=`data-id="${e(el.dataset.id)}"`;
+    const buttons=b('copyLibrary','copy','复制数据库路径','quiet',d)+b('forgetLibrary','minus','只移除快捷入口','quiet',d);
+    if($panel.open)panel('管理快捷入口',`<div class="diabody stack">${buttons}</div>`);
+    else popup(el,buttons);
+  },
+  forgetLibrary:async el=>{
+    const updated=await post('forget_library',{id:el.dataset.id});
+    close();s.catalog=updated;if(s.page==='projects')V.projects();
+    toast('已移除入口，原库和项目文件都保留在原位置。');
+  },
   chooseLibrary:()=>{close();window.chrome?.webview?.postMessage({action:'library'});},
   chooseFolder:el=>window.chrome?.webview?.postMessage({action:'folder',field:el.dataset.field}),
   legacy:el=>{location.href='/?project='+encodeURIComponent(el.dataset.project);},

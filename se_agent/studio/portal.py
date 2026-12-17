@@ -328,6 +328,8 @@ def read(server, q):
     pipeline = server.steward
     store = pipeline.db
     view = q.get("view", "projects")
+    if view == "libraries" and getattr(server, "catalog", None):
+        return dict(server.catalog.listing(), notice=getattr(server, "catalog_notice", ""))
     if view == "projects":
         return dict(
             projects=library(pipeline),
@@ -335,6 +337,7 @@ def read(server, q):
             model=getattr(server.agent, "model_id", ""),
             capabilities=getattr(server.agent, "project_capabilities", None),
             desktop=getattr(server, "desktop", False),
+            has_catalog=getattr(server, "catalog", None) is not None,
             selected_library=getattr(server, "database_title", ""),
             library_backup=getattr(server, "backup_path", ""),
         )
@@ -384,6 +387,8 @@ def write(server, body):
     pipeline = server.steward
     store = pipeline.db
     action = body.get("action")
+    if action == "forget_library" and getattr(server, "catalog", None):
+        return server.catalog.forget(body.get("id"))
     if action == "rates":
         return usage.rates(store, body)
     if action == "local_check":

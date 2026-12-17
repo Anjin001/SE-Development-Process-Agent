@@ -25,7 +25,7 @@ namespace SeAgent
 {
     internal static class Program
     {
-        public static string Profile;
+        public static string Profile, LibraryHome;
         public static string SelectedDatabase;
         public static bool Verify,Protect;
         public static int ExitCode = 0;
@@ -47,6 +47,7 @@ namespace SeAgent
                 Verify=Array.IndexOf(args,"--verify")>=0;
                 Profile=GetOption(args,"--profile") ?? Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SE-Agent","Studio");
+                LibraryHome=GetOption(args,"--library-home") ?? Profile;
                 if (Verify && GetOption(args,"--profile")==null)
                     throw new ArgumentException("启动自检需要独立测试目录。");
                 SelectedDatabase=GetOption(args,"--db");
@@ -58,9 +59,12 @@ namespace SeAgent
                 using (var alg = SHA256.Create())
                     digest=alg.ComputeHash(Encoding.UTF8.GetBytes((SelectedDatabase ?? Path.Combine(Profile,"workbench.sqlite3")).ToUpperInvariant()));
                 string suffix=BitConverter.ToString(digest,0,12).Replace("-","");
-                if (Protect && GetOption(args,"--profile")==null)
-                    Profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                         "SE-Agent","Libraries",suffix);
+                if (Protect && GetOption(args,"--profile")==null) {
+                    string standard=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SE-Agent");
+                    string parent=String.Equals(LibraryHome,Path.Combine(standard,"Studio"),StringComparison.OrdinalIgnoreCase)
+                        ? standard : LibraryHome;
+                    Profile=Path.Combine(parent,"Libraries",suffix);
+                }
                 Directory.CreateDirectory(Profile);
                 bool isFirst;
                 using (var mutex=new Mutex(true,@"Local\SE-Agent-"+suffix,out isFirst))
@@ -99,7 +103,8 @@ namespace SeAgent
         public StudioWindow(EventWaitHandle wake)
         {
             signal=wake;
-            Text="SE-Agent  ·  "+(Program.SelectedDatabase==null?"研发工作台":Path.GetFileName(Program.SelectedDatabase));
+            Text="SE-Agent  ·  "+(Program.SelectedDatabase==null?"研发工作台":
+                new FileInfo(Program.SelectedDatabase).Directory.Name+"  ·  "+Path.GetFileName(Program.SelectedDatabase));
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font=new Font("Microsoft YaHei UI",9);
             StartPosition=FormStartPosition.CenterScreen;
@@ -171,6 +176,7 @@ namespace SeAgent
                 string python=Path.Combine(Program.Root,"runtime","python.exe");
                 string launch=Path.Combine(Program.Root,"app","start.py");
                 var psi=new ProcessStartInfo(python,"-I -B -u "+Quote(launch)+" --profile "+Quote(Program.Profile));
+                psi.Arguments+=" --library-home "+Quote(Program.LibraryHome);
                 if (Program.SelectedDatabase != null) psi.Arguments+=" --db "+Quote(Program.SelectedDatabase);
                 if (Program.Protect) psi.Arguments+=" --protect";
                 if (Program.Verify) psi.Arguments+=" --verify-runtime";
@@ -272,6 +278,19 @@ namespace SeAgent
                     }
                 } else if (msg["action"]=="library"&&!Program.Verify) {
                     ChooseLibrary();
+                } else if (msg["action"]=="currentFolder"&&!Program.Verify) {
+                    OpenFolder(Path.GetDirectoryName(CurrentDatabase));
+                } else if (msg["action"]=="defaultLibrary"&&!Program.Verify) {
+                    if(!String.Equals(CurrentDatabase,HomeDatabase,StringComparison.OrdinalIgnoreCase))
+                        Launch("--profile "+Quote(Program.LibraryHome));
+                } else if (msg["action"]=="recentLibrary"&&!Program.Verify) {
+                    string uid=msg["id"];
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(uid,"^[a-f0-9]{24}$"))return;
+                    var doc=await ReadService("/native/library/"+uid);
+                    OpenLibrary((string)doc["database"]);
+                } else if (msg["action"]=="libraryTitle"&&Program.SelectedDatabase!=null) {
+                    string title=msg["name"].Replace("\r"," ").Replace("\n"," ").Trim();
+                    if(title.Length>0) Text="SE-Agent  ·  "+title.Substring(0,Math.Min(title.Length,80));
                 } else if (msg["action"]=="data") {
                     OpenFolder(Program.Profile);
                 } else if (msg["action"]=="release") {
@@ -285,6 +304,27 @@ namespace SeAgent
                 if(!Program.Verify)MessageBox.Show(this,failure.Message,"未能打开所选位置",MessageBoxButtons.OK,MessageBoxIcon.Information);
             }
         }
+        string CurrentDatabase { get { return Program.SelectedDatabase??Path.Combine(Program.Profile,"workbench.sqlite3"); } }
+        string HomeDatabase { get { return Path.Combine(Program.LibraryHome,"workbench.sqlite3"); } }
+        void Launch(string arguments)
+        {
+            using(var child=Process.Start(new ProcessStartInfo(Application.ExecutablePath,arguments){
+                UseShellExecute=false,WorkingDirectory=Program.Root
+            })) {}
+        }
+        void OpenLibrary(string file)
+        {
+            string path=Path.GetFullPath(file);
+            if(path.StartsWith(@"\\")||!File.Exists(path))
+                throw new InvalidOperationException("本机找不到工作台文件，请重新选择主数据库。");
+            if(String.Equals(path,CurrentDatabase,StringComparison.OrdinalIgnoreCase)) {
+                view.CoreWebView2.Navigate(authority+"/desktop#projects");
+                return;
+            }
+            if(String.Equals(path,HomeDatabase,StringComparison.OrdinalIgnoreCase))
+                Launch("--profile "+Quote(Program.LibraryHome));
+            else Launch("--db "+Quote(path)+" --protect --library-home "+Quote(Program.LibraryHome));
+        }
         void ChooseLibrary()
         {
             using(var dialog=new OpenFileDialog()){
@@ -293,17 +333,7 @@ namespace SeAgent
                 dialog.CheckFileExists=true;
                 dialog.RestoreDirectory=true;
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return;
-                string path=Path.GetFullPath(dialog.FileName);
-                if(path.StartsWith(@"\\")||!File.Exists(path))
-                    throw new InvalidOperationException("请选择本机的工作台数据库。");
-                string current=Program.SelectedDatabase??Path.Combine(Program.Profile,"workbench.sqlite3");
-                if(String.Equals(path,current,StringComparison.OrdinalIgnoreCase)) {
-                    view.CoreWebView2.Navigate(authority+"/desktop#projects");
-                    return;
-                }
-                Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--db "+Quote(path)+" --protect"){
-                    UseShellExecute=false,WorkingDirectory=Program.Root
-                });
+                OpenLibrary(dialog.FileName);
             }
         }
         void OpenFolder(string directory)

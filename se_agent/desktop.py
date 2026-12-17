@@ -54,6 +54,12 @@ class DesktopHandler(Handler):
             path = urlsplit(self.path).path
             if path == "/native/status":
                 return self.respond(200, {"busy": busy(self.server)})
+            if path.startswith("/native/library/") and self.server.catalog:
+                try:
+                    location = self.server.catalog.location(path[len("/native/library/"):])
+                except ValueError as exc:
+                    return self.respond(404, {"message": str(exc)})
+                return self.respond(200, {"database": location})
             if path.startswith("/native/release/"):
                 ref = re.fullmatch(r"/native/release/([a-f0-9]{32})/([a-f0-9]{16})", path)
                 if ref:
@@ -114,7 +120,7 @@ def protect_library(database, profile):
 
 
 @contextmanager
-def desktop_server(profile, ticket, *, db=None, worker=None, protect=False):
+def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, library_home=None):
     if not re.fullmatch(r"[0-9a-f]{64}", ticket):
         raise ValueError("应用启动凭据无效，请重新打开工作台。")
     profile = Path(profile).resolve()
@@ -136,6 +142,17 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False):
             server.backup_path = str(backup) if backup else ""
             server.RequestHandlerClass = DesktopHandler
             server.steward.output_root = profile / "Projects"
+            server.catalog = None
+            if library_home:
+                from .studio.libraries import Catalog, display_name
+                from .studio.portal import library
+
+                server.catalog = Catalog(library_home, db)
+                if external and protect:
+                    try:
+                        server.catalog.remember(db, display_name(db, library(server.steward)))
+                    except (OSError, ValueError, sqlite3.Error, TypeError, KeyError):
+                        server.catalog_notice = "本次未能记住项目库位置，仍可正常工作。"
             yield server
         finally:
             server.workspace.dispatch.close()
@@ -169,6 +186,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", required=True)
     parser.add_argument("--db")
+    parser.add_argument("--library-home")
     parser.add_argument("--verify-runtime", action="store_true")
     parser.add_argument("--protect", action="store_true")
     args = parser.parse_args()
@@ -177,7 +195,9 @@ def main():
     os.environ.setdefault("SE_AGENT_CODEX_REASONING_EFFORT", "low")
     control = take_control_pipe()
     ticket = control.readline().decode("ascii").strip()
-    with desktop_server(args.profile, ticket, db=args.db, protect=args.protect) as server:
+    with desktop_server(
+        args.profile, ticket, db=args.db, protect=args.protect, library_home=args.library_home
+    ) as server:
         if args.verify_runtime:
             import json
 

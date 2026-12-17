@@ -82,6 +82,8 @@ print("completed", len(sys.argv))
         argv = ["git", "status", "--porcelain"]
         for query, expected in [
             (argv, name),
+            (["git", "status", "--short"], name),
+            (["git", "log", "-3", "--oneline"], "initial"),
             (["git", "diff", "--", name], "+after"),
             (["git", "log", "--oneline"], "initial"),
             (["git", "log", "--oneline", "-20", "--", "."], "initial"),
@@ -102,6 +104,9 @@ print("completed", len(sys.argv))
                 result = self.ask("project_command", argv=query)
                 self.assertFalse(result["isError"], result)
                 self.assertIn(expected, json.loads(result["content"][0]["text"])["detail"])
+        combined = self.ask("project_command", argv=["git", "status", "--short", "&&", "git", "log", "-3", "--oneline"])
+        self.assertTrue(combined["isError"])
+        self.assertIn("分开调用", combined["content"][0]["text"])
         for tokens in [
             ["add", name],
             ["-C", "..", "status"],

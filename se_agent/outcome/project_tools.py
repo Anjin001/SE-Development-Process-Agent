@@ -32,7 +32,8 @@ _config = ContextVar("se_project_mcp", default=None)
 _receipts = ContextVar("se_project_receipts", default=None)
 
 HINT = """本次对话通过项目工具使用终端和浏览器。Bash 和 PowerShell 不在工具列表，无需反复尝试授权。
-调用 mcp__se_project__project_command，传 argv 数组。调用 mcp__se_project__project_browser，传 steps。
+调用 mcp__se_project__project_command，argv 数组一次传一条命令。工具直接执行参数，不解析 && 或管道，多步请分次调用或用项目脚本。
+调用 mcp__se_project__project_browser，传 steps。
 如需查找工具，请使用 ToolSearch，再用 DeferExecuteTool 执行。目录固定在你的项目分支。
 仅处理当前项目。遇到工作台自身的异常，报告错误与已有实测，勿查找项目外的编排器、其他工作区或宿主数据。
 若工具不可用，直接把需要的命令或场景交给工作台。工作台会在独立副本复验。
@@ -42,7 +43,7 @@ HINT = """本次对话通过项目工具使用终端和浏览器。Bash 和 Powe
 _ARGS = {
     "type": "array",
     "items": {"type": "string"},
-    "description": "Executable and individual arguments. No shell. Use project-relative paths.",
+    "description": "One executable and its arguments. No shell expansion. Use separate calls for multiple commands, and project-relative paths.",
 }
 _CWD = {"type": "string", "description": "Optional existing project subdirectory."}
 _STEPS = {

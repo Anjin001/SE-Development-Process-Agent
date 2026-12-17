@@ -130,7 +130,10 @@ def read_git(repo, argv, *, base=None):
                 )
             continue
         if not re.fullmatch(flags, arg):
-            raise ValueError("请用 git log --oneline、git status 或 git diff 查看本分支，具体文件放在 -- 后。")
+            raise ValueError(
+                "无法识别本次 Git 查询的参数。每次只传一条命令，多个查询请分开调用，"
+                "例如先用 git status --short，再用 git log --oneline。文件路径放在 -- 后。"
+            )
     safe = ["--no-ext-diff", "--no-textconv"] if action in ("diff", "log", "show") else []
     if action == "log" and not any(x.startswith("--max-count=") for x in rest):
         safe.append("--max-count=30")

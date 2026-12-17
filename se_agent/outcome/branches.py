@@ -101,8 +101,13 @@ def read_git(repo, argv, *, base=None):
     flags = r"(?:-[sbu]+|-\d{1,3}|--(?:porcelain(?:=v[12])?|short|branch|show-current|untracked-files(?:=\w+)?|name-only|name-status|stat|cached|staged|oneline|no-color|no-patch|abbrev-ref|max-count=\d{1,3})|HEAD(?:~\d+)?|[0-9a-f]{7,64})"
     for i, arg in enumerate(rest):
         if arg == "--":
-            for path in rest[i + 1 :]:
-                project_path(repo, path)
+            for j, path in enumerate(rest[i + 1 :], i + 1):
+                # A root pathspec means the current private checkout. This is
+                # specific to read-only Git queries, never a file destination.
+                if path in (".", "./", ".\\"):
+                    rest[j] = "."
+                else:
+                    project_path(repo, path)
             break
         if action == "show" and ":" in arg:
             object_name(arg)

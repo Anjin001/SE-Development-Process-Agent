@@ -121,7 +121,7 @@ function statusPanel(){
        <div id="liveCost" class="meterhint" ${usageText()?'':'hidden'}>${e(usageText())}</div>
        ${jobLink('usage','用量与费用','chart','btn small flat costlink')}`:''}</div>
     <div class="card pad"><div class="between"><h3>工作记录</h3>${b('timeline','','全部','flat small')}</div>
-    <ul class="updates">${(j.events||[]).slice(-5).reverse().map(x=>`<li><small>${date(x.time,'time')}</small><span>${e(x.title)}</span></li>`).join('')||'<li>收到需求后显示活动记录。</li>'}</ul></div>
+    <ul class="updates">${(j.events||[]).slice(-5).reverse().map(x=>`<li><small title="${date(x.time,'full')}">${date(x.time,'time')}</small><span title="${e(x.title)}">${e(x.title)}</span></li>`).join('')||'<li>收到需求后显示活动记录。</li>'}</ul></div>
     <div class="card pad locations"><h3>项目位置</h3>${[['代码',j.target?.repo],['交付',j.delivery?.release_directory||j.target?.path]].map(([name,path])=>path?`<small>${name}</small><code>${e(path)}</code>`:'').join('')||'<p class="hint">开始编排后会显示代码与交付位置。</p>'}</div>`;
 }
 function choiceCard(){

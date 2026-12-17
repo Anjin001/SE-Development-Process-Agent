@@ -56,7 +56,8 @@
 .statuspanel progress{margin:7px 0 11px}
 .updates{display:grid;gap:13px;margin-top:13px}
 .updates li{display:flex;align-items:baseline;gap:11px;font-size:12px;line-height:1.7;color:#4c627e;overflow-wrap:anywhere}
-.updates li small{font-size:11px;color:#8092ab}.updates li span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.updates li small{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:11px;color:#647b99}
+.updates li span{min-width:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .locations code{display:block;font-size:11.5px;overflow-wrap:anywhere;color:#476183}.locations small{margin:8px 0 3px;display:block}.locations p{margin-top:8px}
 .eventlist li{padding:0 0 20px 20px;border-left:1px solid #d1e0f2;position:relative}
 .eventlist li::before{content:"";background:#688fc9;width:8px;height:8px;border:4px solid #eef4ff;border-radius:50%;position:absolute;top:4px;left:-8px}

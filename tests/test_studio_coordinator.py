@@ -240,6 +240,16 @@ class LeadUI(unittest.TestCase):
         self.assertNotIn(request, json.dumps(calls, ensure_ascii=False))
         self.assertIn(task, json.dumps(calls, ensure_ascii=False))
         self.capture("lead-done")
+        # The long planning entry used to push the minutes onto a second line.
+        stamps = p.locator(".updates li small")
+        expect(stamps.first).to_be_visible()
+        split_times = stamps.evaluate_all("""xs => xs.filter(x =>
+          x.getBoundingClientRect().height > parseFloat(getComputedStyle(x).lineHeight) + 1
+        ).map(x => x.textContent)""")
+        self.assertEqual(split_times, [])
+        expect(p.locator(".updates li span").first).to_have_attribute(
+            "title", p.locator(".updates li span").first.text_content()
+        )
         p.locator("#chatbox .primary").click()
         expect(p.locator("#notice")).to_contain_text("草稿")
         self.assertEqual(f.pipeline.public(key)["status"], "completed")

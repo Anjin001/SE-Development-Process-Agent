@@ -20,7 +20,7 @@ from threading import Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .cli_registry import Registry, discover
+from .cli_registry import Registry, discover, event_paths
 from .limits import MAX_JSON_BODY_BYTES
 from .workbench import (
     PROTOTYPES,
@@ -219,8 +219,7 @@ def protect_library(database, profile):
     )
     try:
         sources = [database]
-        for suffix in ("-node-cli.sqlite3", "-codex-cli.sqlite3"):
-            companion = database.with_name(database.stem + suffix)
+        for companion in event_paths(database).values():
             if companion.is_file() and not companion.is_symlink() and companion.resolve() == companion:
                 sources.append(companion)
         for source in sources:

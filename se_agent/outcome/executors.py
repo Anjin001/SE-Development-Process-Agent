@@ -2,7 +2,6 @@
 
 import json
 import re
-from pathlib import Path
 
 from ..contracts import InvalidReference, InvalidState
 from .capabilities import probe
@@ -11,18 +10,14 @@ from .protocol import Blocked, category, dump, redact
 
 
 def factory(registry, dbpath, key):
-    from ..cli_registry import SUPPORTED, discover
-    from ..codebuddy_runtime import CodeBuddy
-    from ..codex_runtime import Codex
+    from ..cli_registry import SUPPORTED, client, discover, event_paths
 
     if key not in SUPPORTED or dbpath == ":memory:":
         raise InvalidReference("仅支持已接入本机工作台的项目执行器。")
     executable = discover(key, registry.state.get(key))
     if not executable:
         raise InvalidState("未找到所选执行器，请先核对本机配置。")
-    path = Path(dbpath).resolve()
-    state = path.with_name(path.stem + ("-codex-cli.sqlite3" if key == "codex" else "-node-cli.sqlite3"))
-    return (Codex if key == "codex" else CodeBuddy)(state, executable=executable)
+    return client(key, event_paths(dbpath)[key], executable, registry.model(key))
 
 
 def fallback_policy(value):

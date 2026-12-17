@@ -268,3 +268,21 @@
 .unitjump b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;flex:1;min-width:0}
 .unitjump span{font-weight:650}
 @media(max-width:640px){.unitrow{padding:12px}.unithead{gap:6px}.unitlinks{flex-wrap:wrap}}
+
+.clientlist{display:grid;gap:16px;min-width:0}
+.clienttiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.clienttile{display:flex;align-items:center;gap:10px;background:#fff;border-radius:11px;border:1px solid var(--line);text-align:left;padding:12px;color:#20334f;cursor:pointer}
+.clienttile:hover{background:#f5f9ff}
+.clienttile[aria-pressed=true]{background:#edf5ff;border-color:#5091ff;box-shadow:0 1px 3px #2968c412}
+.clienttile>span:nth-child(2){flex:1;min-width:0}
+.clienttile>b,.clienttile b{font-size:14px;display:block;line-height:1.4;overflow-wrap:anywhere}
+.clienttile small{color:#6c819e;font-size:12px}
+.clienttile svg{color:#7091b9;flex-shrink:0}
+.clistatus{height:8px;width:8px;border-radius:50%;background:#c6d2e1;flex-shrink:0}
+.clistatus.located{background:#0ca878;box-shadow:0 0 0 3px #e0f6ef}
+.clientedit[hidden]{display:none}
+.clientedit{border-top:1px solid var(--line);padding-top:16px;gap:11px;min-width:0}
+.clientedit .hint{margin:0;color:#63748d;font-size:12px}
+.clientedit .configresult{color:#255591;white-space:pre-wrap;overflow-wrap:anywhere}
+.clientedit .configresult:empty{display:none}
+@media(max-width:490px){.clienttiles{grid-template-columns:1fr}}

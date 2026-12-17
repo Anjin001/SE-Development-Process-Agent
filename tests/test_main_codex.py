@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
-from se_agent.cli_registry import Registry
+from se_agent.cli_registry import Registry, TOOLS
 from se_agent.codex_runtime import Codex
 from se_agent.codebuddy_runtime import cli_node
 
@@ -21,7 +21,8 @@ class MainCodexTests(TestCase):
     def test_selection(self):
         registry = Registry(self.db)
         data = registry.handle(dict(action="select",key="codex",path=str(self.exe)),None)
-        self.assertEqual(len(data["tools"]),5)
+        self.assertEqual([tool["key"] for tool in data["tools"]],list(TOOLS))
+        self.assertTrue({"trae","opencode","qwen"}.issubset({r["key"] for r in data["tools"] if r["supported"]}))
         self.assertEqual(data["active"],"api")
         self.assertEqual(Registry(self.db).state["default"],"codex")
         with self.assertRaises(ValueError):
@@ -71,7 +72,7 @@ class RegistryBrowserTest(TestCase):
                     page.locator("#cli-settings").click(timeout=6000)
                     modal=page.locator("#cli-registry")
                     modal.get_by_text("DeepSeek",exact=True).wait_for(timeout=5000)
-                    self.assertEqual(modal.locator("section").count(),5)
+                    self.assertEqual(modal.locator("section").count(),len(TOOLS))
                     row=modal.locator("section").first
                     row.get_by_role("button",name="设为默认").click()
                     row.get_by_text("已保存",exact=False).wait_for(timeout=4000)

@@ -9,6 +9,7 @@ import threading
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from ..cli_registry import SUPPORTED
 from ..contracts import InvalidReference
 from ..outcome.protocol import dump, redact
 
@@ -44,7 +45,7 @@ def save(store, owner, data):
 
 
 def provider_name(value):
-    if value not in ("codebuddy", "codex"):
+    if value not in SUPPORTED:
         raise InvalidReference("请选择已接入的执行器。")
     return value
 
@@ -296,7 +297,7 @@ def report(store, index, job, *, run=None):
                 "SELECT * FROM studio_cost_entries WHERE job=? ORDER BY rowid DESC", (job,)
             )
         ]
-        prices = {p: pref(store, "rates:" + p, EMPTY_RATES) for p in ("codebuddy", "codex")}
+        prices = {p: pref(store, "rates:" + p, EMPTY_RATES) for p in SUPPORTED}
     targets = [("task", run)] if run else [("workflow", job), *(("task", r) for r in runs)]
     calls = index.calls(targets)
     summaries = {}

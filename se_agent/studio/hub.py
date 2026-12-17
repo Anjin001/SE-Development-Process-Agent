@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import RLock
 from types import SimpleNamespace
 
+from ..cli_registry import event_paths
 from ..outcome.protocol import redact
 from . import usage
 from .libraries import display_name, identity
@@ -83,15 +84,7 @@ class LibraryHub:
                 raise ValueError("该项目不属于这个项目库。")
             with self.lock:
                 if uid not in self.indexes:
-                    self.indexes[uid] = usage.UsageIndex(
-                        {
-                            provider: db.with_name(db.stem + suffix)
-                            for provider, suffix in (
-                                ("codebuddy", "-node-cli.sqlite3"),
-                                ("codex", "-codex-cli.sqlite3"),
-                            )
-                        }
-                    )
+                    self.indexes[uid] = usage.UsageIndex(event_paths(db))
                 index = self.indexes[uid]
             return usage.report(SimpleNamespace(db=conn, _lock=RLock()), index, job)
 

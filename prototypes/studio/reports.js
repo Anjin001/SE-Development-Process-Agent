@@ -3,8 +3,8 @@
 ((S)=>{
 const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,forms:F,views:V,key,pretty,num,duration}=S;
 const {panel,close,foot,toast,get,post,request,refresh,operate,jobLink,link,go,projectRoute,download,block}=S;
-const cli=['codebuddy','codex'];
-const options=selected=>cli.map(id=>`<option value="${id}" ${selected===id?'selected':''}>${e(label(id))}</option>`).join('');
+const cli=()=>s.library?.providers||['codebuddy','codex'];
+const options=selected=>cli().map(id=>`<option value="${id}" ${selected===id?'selected':''}>${e(label(id))}</option>`).join('');
 const money=(n,currency='CNY')=>n==null?'—':(currency==='USD'?'$':'¥')+Number(n).toLocaleString('zh-CN',{maximumFractionDigits:8,minimumFractionDigits:2});
 const total=t=>Object.values(t||{}).reduce((a,b)=>a+b,0);
 const sum=(rows,fn)=>rows.reduce((a,r)=>a+(fn(r)||0),0);
@@ -245,21 +245,31 @@ function checks(cap){
 V.settings=async signal=>{
   const result=await config('list',{},signal);
   if(signal?.aborted||s.page!=='settings')return;
-  const current=result.active,available=cli.includes(current);
+  const current=result.active,available=result.tools.some(r=>r.supported&&r.key===current);
+  const clients=result.tools.filter(r=>r.supported),found=clients.filter(x=>x.path);
+  const first=clients.find(x=>x.key===s.configKey)||clients.find(x=>x.key===result.default)||clients.find(x=>x.key===current)||found[0]||clients[0];
   s.config=result;
   $('#content').innerHTML=`<div class="page settingspage">
     <div class="pagetitle"><div><h1>执行器设置</h1><p>选择本机 CLI，检查它在独立工作区内的实际操作能力。</p></div>
       ${b('classic','panels','原版工作台')}</div>
     <div class="settingsgrid"><div class="stack">
-    ${result.tools.filter(r=>r.supported).map(r=>`<div class="card pref"><div class="between"><h3 class="row"><span class="symbol">${i('terminal')}</span>${e(r.name)} CLI</h3><div class="row">
-     ${r.key===current?badge('running','正在使用'):''}${r.key===result.default?badge('done','默认'):''}</div></div>
-     <p class="hint">${r.key==='codebuddy'?'使用本机 CodeBuddy 登录状态。':'使用本机 Codex 登录状态，读写范围限定在本轮项目。'}</p>
-     <form data-form="path" class="formgrid"><input type="hidden" name="key" value="${r.key}">
-     <label>程序路径<input name="path" spellcheck="false" value="${e(r.manual)}" placeholder="${e(r.path||'留空自动检测，或填写本机完整路径')}"></label>
-     <div class="between wrap"><small>${r.path?'已找到程序':'尚未找到可执行程序'}</small><div class="row wrap">
-       <button type="submit" class="btn small">保存路径</button>${b('connectTest','pulse','测试连接','small',`data-key="${r.key}"`)}
-       ${b('prefer','check','设为默认','primary small',`data-key="${r.key}"`)}</div></div></form></div>`).join('')}
-    <div class="tip">修改路径或默认执行器后，重启应用生效。连接测试和完整自检都会发送实际请求并消耗用量。</div>
+    <div class="card clientlist">
+      <div class="between"><div><h3>本机执行器</h3><p class="hint">已找到 ${found.length} 个程序 · 可接入 ${clients.length} 家</p></div>${i('terminal',22)}</div>
+      <div class="clienttiles">${clients.map(r=>`<button class="clienttile" data-action="chooseClient" data-key="${r.key}" aria-pressed="${r===first}">
+        <span class="clistatus ${r.path?'located':''}"></span><span><b>${e(r.name)}</b>
+        <small>${r.path?'已找到':'未检测到'}${r.key===current?' · 使用中':''}${r.key===result.default?' · 默认':''}</small></span>${i('next',14)}</button>`).join('')}</div>
+      ${clients.map(r=>`<form data-form="path" data-client="${r.key}" class="formgrid clientedit" ${r===first?'':'hidden'}>
+        <div class="between wrap"><h3>${e(r.name)}</h3><small>命令　<code>${e(r.commands.join(' / '))}</code></small></div>
+        <input type="hidden" name="key" value="${r.key}">
+        <label>程序路径<input name="path" spellcheck="false" value="${e(r.manual)}" placeholder="${e(r.path||'留空自动检测，或填写已安装的程序完整路径')}"></label>
+        <label>模型标识<input name="model" spellcheck="false" value="${e(r.model)}" placeholder="${e(r.model_hint)}" ${r.model_editable?'':'disabled'}></label>
+        <p class="hint">${r.key==='trae'?'使用 TRAE Code CLI 2.0 的 traecli 命令。':r.key==='opencode'?'模型可填写供应商和模型标识，例如 provider/model。':''}${r.model_editable?'沿用本机客户端登录。保存路径和模型不会调用模型。':'请在客户端直接选择模型。'}</p>
+        <div class="row wrap"><button type="submit" class="btn small">保存设置</button>${b('connectTest','pulse','测试连接','small',`data-key="${r.key}"`)}
+        ${b('prefer','check','设为默认','primary small',`data-key="${r.key}"`)}</div>
+        <small class="configresult" role="status"></small>
+      </form>`).join('')}
+    </div>
+    <div class="tip">重启应用后使用新配置，正在运行的任务保留原执行器。测试连接和完整自检会发送真实请求并消耗用量。</div>
     <div class="card pref"><h3>数据与历史</h3><p>项目的讨论、实测、接管和版本记录保存在本机。可以在原版工作台中继续查看旧版工作流。</p>
       <div class="row wrap">${b('classic','history','查看原版数据')}${window.chrome?.webview?b('dataFolder','folder','本机数据目录'):''}</div></div>
     </div><div class="stack">
@@ -275,14 +285,23 @@ V.settings=async signal=>{
     </div></div></div>`;
 };
 A.dataFolder=()=>window.chrome?.webview?.postMessage({action:'data'});
-F.path=async data=>{await config('save',data);await refresh();toast('已保存路径，重启应用后生效。');};
+A.chooseClient=el=>{
+  s.configKey=el.dataset.key;
+  for(const button of $$('.clienttile'))button.setAttribute('aria-pressed',button===el?'true':'false');
+  for(const form of $$('.clientedit'))form.hidden=form.dataset.client!==s.configKey;
+};
+const readClient=el=>({key:el.dataset.key,path:el.form.elements.path.value.trim(),model:el.form.elements.model.value.trim()});
+F.path=async data=>{s.configKey=data.key;await config('save',data);await refresh();toast('已保存设置，重启应用后生效。');};
 A.prefer=async el=>{
-  await config('select',{key:el.dataset.key,path:el.form.elements.path.value.trim()});
+  s.configKey=el.dataset.key;
+  await config('select',readClient(el));
   await refresh();toast('已保存默认执行器，重启应用后生效。');
 };
 A.connectTest=async el=>{
-  await config('probe',{key:el.dataset.key,path:el.form.elements.path.value.trim()});
-  toast('已收到测试回复。');
+  const report=$('.configresult',el.form);
+  report.textContent='正在连接所选模型…';
+  try{await config('probe',readClient(el));report.textContent='已收到测试回复。完整的项目读写能力请在重启后自检。';}
+  catch(error){report.textContent=error.message;}
 };
 function runtimeCard(report){
   return `<div class="caplist">${report.items.map(r=>`<div class="healthitem"><div class="between"><strong>${e(r.label)}</strong>${r.ok?badge('done','通过'):r.optional?badge('waiting','可选'):badge('failed','未通过')}</div><small>${e(r.detail)}</small></div>`).join('')}</div>`;

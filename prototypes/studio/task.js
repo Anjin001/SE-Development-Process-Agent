@@ -59,17 +59,17 @@ async function loadEvents(t,signal){
   }finally{t.fetching=false;}
 }
 const activeStream=t=>s.modalId===t.uid&&s.jobId===t.job&&!!$('#streambody');
-const providers=['codebuddy','codex'];
+const providers=()=>s.library?.providers||['codebuddy','codex'];
 function defaultProvider(){
   const candidate=s.job?.bound_provider||s.library?.provider;
-  return providers.includes(candidate)?candidate:'codebuddy';
+  return providers().includes(candidate)?candidate:'codebuddy';
 }
 async function prompts({scope='workflow',node='',provider=defaultProvider(),stream='full'}={}){
   const t=s.stream={uid:key(),scope,node,provider,stream,last:0,job:s.jobId};
   const field=(k,items)=>`<select name="${k}" aria-label="${k==='scope'?'阶段':k==='stream'?'内容类别':'执行器'}">${items.map(([v,name])=>`<option value="${v}" ${t[k]===v?'selected':''}>${e(name)}</option>`).join('')}</select>`;
   panel('提示词与执行日志',`<form data-form="stream" id="streamfilter">
    ${field('scope',[['workflow','讨论与规划'],...(s.run?[['task','开发与验收']]:[])])}
-   ${field('provider',providers.map(k=>[k,label(k)]))}
+   ${field('provider',providers().map(k=>[k,label(k)]))}
    ${field('stream',[['full','提示词与回复'],['tools','工具调用']])}
    <input aria-label="节点标识" name="node" value="${e(node)}" placeholder="全部节点"><button class="btn small" type="submit">筛选</button>
    </form><div class="diabody" id="streambody"></div><div class="diafoot"><span class="grow muted">仅展示本地执行器留存的记录，敏感字段已遮盖。</span>

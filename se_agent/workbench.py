@@ -21,7 +21,6 @@ from zipfile import BadZipFile, ZipFile
 
 from .api_v2 import Router
 from .cli_workbench import CliWorkbench
-from .codebuddy_runtime import CodeBuddy
 from .contracts import DomainError, InvalidReference, InvalidState, NotFound
 from .gitcheck import CommitVerifier
 from .store import Store
@@ -786,14 +785,20 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebudd
         raise ValueError("澄清核对等待时间须为 12–60 秒（整数）。")
     if clarification_review_timeout != 12 and not clarification_model_review:
         raise ValueError("先启用澄清模型核对，才能调整该核对的等待时间。")
-    from .cli_registry import Registry, discover
+    from .cli_registry import SUPPORTED, Registry, client, discover, event_paths
     registry = Registry(db)
-    if not codebuddy and not codex and worker is None:
-        codex = registry.state.get("default") == "codex"
-        codebuddy = registry.state.get("default") == "codebuddy"
     if codebuddy and codex:
         raise ValueError("请选择一个 CLI")
-    if codebuddy or codex:
+    key = "codex" if codex else "codebuddy" if codebuddy else None
+    missing_cli = False
+    if not key and worker is None and registry.state.get("default") in SUPPORTED:
+        selected = registry.state["default"]
+        # The app must remain usable for history and settings if a CLI was removed.
+        if discover(selected, registry.state.get(selected,"")):
+            key = selected
+        else:
+            missing_cli = True
+    if key:
         check_codebuddy_startup(db)
     # Reserve the listener before opening or initializing a database. Keep this
     # same listener for the server so a second bind cannot race the first.
@@ -812,23 +817,16 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebudd
         from .studio.usage import UsageIndex
         from .studio.reconsider import recover as recover_designs
         recover_designs(database)
-        event_db = Path(db).resolve()
-        server.usage_index = UsageIndex({
-            key: event_db.with_name(event_db.stem+suffix)
-            for key,suffix in (("codebuddy","-node-cli.sqlite3"),("codex","-codex-cli.sqlite3"))
-        } if str(db) != ":memory:" else {})
+        events = event_paths(db) if str(db) != ":memory:" else {}
+        server.usage_index = UsageIndex(events)
         server.codebuddy = None
-        if codebuddy or codex:
-            from .codex_runtime import Codex
-            db_path = Path(db).resolve()
-            key = "codex" if codex else "codebuddy"
+        if key:
             manual = registry.state.get(key)
             binary = discover(key, manual)
             if manual and not binary:
                 raise AgentError("已保存的 CLI 路径不可用，请检查 " + str(registry.path))
-            database_file = db_path.with_name(db_path.stem + ("-codex-cli.sqlite3" if codex else "-node-cli.sqlite3"))
-            server.codebuddy = (Codex if codex else CodeBuddy)(database_file, **({"executable":binary} if binary else {}))
-        server.agent = server.codebuddy or getattr(worker,'native_cli',None) or configured_agent()
+            server.codebuddy = client(key, events[key], binary, registry.model(key))
+        server.agent = None if missing_cli else server.codebuddy or getattr(worker,'native_cli',None) or configured_agent()
         if server.codebuddy and worker is None:
             worker = Worker(native_cli=server.codebuddy)
         server.store = ProjectReviews(database, server.agent)
@@ -839,7 +837,7 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebudd
         server.model_settings_path = local_model_settings.settings_path(db)
         server.saved_settings_unavailable = False
         try:
-            saved = None if server.codebuddy else local_model_settings.load(server.model_settings_path)
+            saved = None if server.codebuddy or missing_cli else local_model_settings.load(server.model_settings_path)
             if saved is not None:
                 apply_model_settings(server, saved)
         except (OSError, ValueError, KeyError, TypeError):

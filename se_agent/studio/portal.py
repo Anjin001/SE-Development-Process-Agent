@@ -341,6 +341,7 @@ def read(server, q):
         return dict(
             projects=library(pipeline),
             provider=getattr(server.agent, "execution_backend", None),
+            providers=usage.SUPPORTED,
             model=getattr(server.agent, "model_id", ""),
             capabilities=getattr(server.agent, "project_capabilities", None),
             desktop=getattr(server, "desktop", False),
@@ -350,7 +351,7 @@ def read(server, q):
             library_backup=getattr(server, "backup_path", ""),
         )
     if view == "rates":
-        return {p: usage.pref(store, "rates:" + p, usage.EMPTY_RATES) for p in ("codebuddy", "codex")}
+        return {p: usage.pref(store, "rates:" + p, usage.EMPTY_RATES) for p in usage.SUPPORTED}
     key = q.get("job")
     with store._lock:
         row = pipeline._read(key)

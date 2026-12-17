@@ -183,7 +183,7 @@ class AssertionChange(unittest.TestCase):
 
     def test_full_replacement_can_travel_with_its_explanation_or_in_checks(self):
         from se_agent.outcome.assertions import expand_replacement
-        from se_agent.outcome.execution import normalize_checks
+        from se_agent.outcome.execution import normalize_checks, proposed_checks
 
         revised = deepcopy(self.failed[0])
         revised["steps"][0]["selector"] = "#title"
@@ -197,12 +197,15 @@ class AssertionChange(unittest.TestCase):
         for other in (dict(change, check_id="superseded"), dict(change, reason="")):
             with self.assertRaises(ValueError):
                 expand_replacement(dict(test_change=other), self.failed, self.results)
-        for original in (
-            dict(test_change=dict(change, replacement="解释替代方案")),
-            dict(test_change=change, commands=[["other"]]),
-            dict(test_change=change, checks=[self.failed[0]]),
-        ):
-            self.assertIs(original, expand_replacement(original, self.failed, self.results))
+        prose = dict(test_change=dict(change, replacement="解释替代方案"))
+        self.assertIs(prose, expand_replacement(prose, self.failed, self.results))
+        extra = dict(kind="test", argv=["python", "suite.py"])
+        for more in (dict(commands=[extra]), dict(checks=[extra, revised]), dict(tests=[extra])):
+            answer = dict(test_change=change, **more)
+            response, checks = proposed_checks(answer, [], self.failed, self.results)
+            self.assertEqual(checks, [revised, extra])
+            self.assertEqual(response["test_change"], change["reason"])
+            self.assertEqual(checks, response["checks"])
 
     def test_explicit_amendment_cannot_be_undone_by_a_cached_alias(self):
         from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT

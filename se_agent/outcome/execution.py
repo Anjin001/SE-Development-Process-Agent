@@ -241,6 +241,18 @@ def _unique(items):
     return list({digest(item): item for item in items}.values())
 
 
+def proposed_checks(answer, proofs, failed=(), results=()):
+    """Resolve all requested work before dispatch or pause, including nested replacements."""
+    response = object_reply(answer)
+    checks = normalize_checks(response, proofs)
+    expanded = assertions.expand_replacement(response, failed, results)
+    if expanded is not response:
+        # Additional regression checks must not silently displace the actual replacement.
+        checks = _unique([*normalize_checks(expanded, proofs), *checks])
+        expanded["checks"] = checks
+    return expanded, checks
+
+
 def complete_scenes(requested, inherited, proofs=()):
     """Fill only empty browser declarations with a matching, executable scene.
 
@@ -515,13 +527,10 @@ class Attempt:
             raise
         return reply
 
-    def remember_plan(self, answer, required, proofs, failed=()):
+    def remember_plan(self, answer, required, proofs, failed=(), results=()):
         """Resolve this call's replay handles before leaving its proof collection."""
         try:
-            plan = assertions.expand_replacement(
-                object_reply(answer), failed, self.attempt_checks or (self.previous or {}).get("last_results")
-            )
-            commands = normalize_checks(plan, proofs)
+            plan, commands = proposed_checks(answer, proofs, failed, results)
             commands, _, _ = complete_scenes(commands, required, proofs)
             continuation.prepare(self, plan, commands)
         except (ValueError, TypeError, AttributeError, KeyError):
@@ -874,7 +883,8 @@ class Attempt:
                 coordination=self.request.get("contract_amendments", []),
                 profile=self.request.get("profile"),
             )
-            assertion = assertions.focus(last_failed, required, self.attempt_checks or previous.get("last_results"))
+            results = self.attempt_checks or previous.get("last_results")
+            assertion = assertions.focus(last_failed, required, results)
             if assertion:
                 context["failed_assertion"] = assertion
             proofs = []
@@ -893,7 +903,7 @@ class Attempt:
                             guide,
                             context,
                             label="repair" if self.history or last_failed else "implement",
-                            on_pause=lambda answer: self.remember_plan(answer, required, proofs, last_failed),
+                            on_pause=lambda answer: self.remember_plan(answer, required, proofs, last_failed, results),
                         )
                 except RepeatedToolDenial as exc:
                     sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
@@ -903,9 +913,7 @@ class Attempt:
                     continue
             adjusted = None
             try:
-                results = self.attempt_checks or previous.get("last_results")
-                response = assertions.expand_replacement(object_reply(answer), last_failed, results)
-                specs = normalize_checks(response, proofs)
+                response, specs = proposed_checks(answer, proofs, last_failed, results)
                 corrected = assertions.revise(response.get("test_change"), last_failed, required, assertion, results)
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")

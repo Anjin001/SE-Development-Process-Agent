@@ -107,8 +107,7 @@ def expand_replacement(answer, failed, results):
     """Accept a full check attached to its explanation, using the normal execution path."""
     change = answer.get("test_change")
     if (not isinstance(change, dict) or "replacement" not in change
-            or "assertion" in change or "continue_from" in change
-            or any(answer.get(k) for k in ("checks", "tests", "commands", "command", "argv", "cmd", "replay"))):
+            or "assertion" in change or "continue_from" in change):
         return answer
     replacement, reason = change["replacement"], change.get("reason")
     checks = replacement if isinstance(replacement, list) else [replacement]

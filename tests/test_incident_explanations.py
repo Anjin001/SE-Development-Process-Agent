@@ -107,6 +107,54 @@ class Explanation(unittest.TestCase):
         self.assertEqual(["T1.2"], cards[0]["checks"][0]["step"])
         self.assertTrue(all("verified" not in x for x in cards))
 
+    def test_locator_miss_separates_the_old_expectation_from_observed_headings(self):
+        spec = dict(
+            steps=[
+                dict(action="fill", selector="#name", value="private"),
+                dict(action="contains", selector="#old", value="未开放"),
+            ]
+        )
+        info = explain(
+            dict(kind="browser", spec=spec),
+            "Locator expected to be visible\nActual value: None\nError: element(s) not found\n"
+            '  - waiting for locator("#old")\nAria snapshot:\n- heading "消息中心" [level=1]\n'
+            '  - heading "没有新消息" [level=2]\n- paragraph: unrelated',
+        )
+        self.assertIn("#old", info["expected"])
+        self.assertIn("未开放", info["expected"])
+        self.assertIn("没有新消息", info["actual"])
+        self.assertNotIn("private", str(info))
+        self.assertNotIn("unrelated", str(info))
+
+    def test_resolved_issue_counts_only_the_final_batch_in_the_same_attempt(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE run_tasks(run_id,task_id,state);
+            INSERT INTO run_tasks VALUES ('r','T1','done');
+            CREATE TABLE outcome_journal(seq integer primary key,run,task,attempt,kind,created,body);
+        """)
+        for n, (kind, status) in enumerate(
+            (
+                ("check_plan", ""),
+                ("check", "passed"),
+                ("check", "failed"),
+                ("check_plan", ""),
+                ("check", "passed"),
+                ("check", "passed"),
+                ("verified", ""),
+            )
+        ):
+            db.execute(
+                "INSERT INTO outcome_journal(run,task,attempt,kind,created,body) VALUES ('r','T1','T1.1',?,?,?)",
+                (kind, n, json.dumps(dict(status=status, detail="not matched"))),
+            )
+        (issue,) = grouped(task_issues(SimpleNamespace(db=db, _lock=RLock()), "r"))
+        self.assertEqual(1, issue["failed_count"])
+        self.assertEqual("节点已通过", issue["follow"])
+        self.assertEqual(2, issue["verified"]["passed"])
+        self.assertEqual(2, issue["verified"]["total"])
+
     def test_expected_and_actual_are_separate_and_never_inferred_from_a_pass_claim(self):
         check = explain(dict(kind="browser"), "Locator expected to contain text 'old'\nActual value: new\n")
         self.assertEqual("old", check["expected"])

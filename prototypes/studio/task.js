@@ -13,7 +13,7 @@ const ref=t=>({task:t.id,attempt:t.detail?.attempt?.id});
 const subject=t=>({task:t.id,attempt_id:t.detail?.attempt?.id,version:s.run.plan_ref.version,...(t.step?{subtask:t.step}:{})});
 const short=x=>e(String(x||'').slice(0,9));
 const smallText=x=>String(x??'').replace(/\s+/g,' ').slice(0,120);
-const kinds={continue_checks:'恢复实测',subtask:'开始子任务',subtask_result:'子任务实测',check_plan:'本轮要测什么',checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
+const kinds={instructions_pending:'先处理新要求',continue_checks:'恢复实测',subtask:'开始子任务',subtask_result:'子任务实测',check_plan:'本轮要测什么',checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
 function block(title,text,id,open=false,extra=''){
   return `<details class="traceblock" ${open?'open':''}><summary>${e(title)}</summary>
   <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;
@@ -420,9 +420,41 @@ function controlBox(t){
         <div class="between"><small>保留当前分支，对受影响的结果重新验收。</small><button class="btn primary" type="submit">${i('send',16)} 交还并复验</button></div></form>`:''}
     <div><h4>操作历史</h4>${actionRows(d.actions)||'<p class="hint">当前没有人工操作。</p>'}</div></div>`;
 }
-function actionRows(rows){
-  return rows.slice().reverse().map(a=>`<div class="qa"><div class="between"><b>${e(a.actor)} · ${e(label(a.intent))}</b><small>${e(label(a.state))} · ${date(a.created,'full')}</small></div><p>${e(a.payload.text)}</p></div>`).join('');
+function receiptState(a,d){
+  if(a.state==='queued'){
+    if(!a.prompt_seq)return '已排队，等待下一次处理';
+    return d?.task.state==='running'&&d.task.attempts.at(-1)?.id===a.prompt_attempt?
+      '已写入提示词，等待 Agent 回复':'已写入提示词，等待继续';
+  }
+  return ({applied:'已收到回复，等待节点复验',verified:'本次节点复验通过',attempted:'已回复，本次节点未通过'})[a.state]||label(a.state);
 }
+function actionRows(rows,d){
+  return rows.slice().reverse().map(a=>`<div class="qa"><div class="between"><b>${e(a.actor)} · ${e(label(a.intent))}</b><small>${e(d?receiptState(a,d):label(a.state))} · ${date(a.created,'full')}</small></div><p class="prewrap">${e(a.payload.text)}</p>
+    ${d&&a.prompt_seq?`<div class="row"><small>${date(a.prompt_time,'time')} · ${e(attemptName(a.prompt_attempt))}</small>
+    ${b('instructionPrompt','next','查看这次提示词','quiet small',`data-seq="${a.prompt_seq}" data-attempt="${e(a.prompt_attempt)}"`)}</div>`:''}</div>`).join('');
+}
+function receipts(actions,d){
+  if(!actions?.length)return '';
+  const latest=actions.at(-1);
+  return `<details class="qa sentnotes" data-fold="instructions"><summary>
+    <span>给节点的要求与处理状态 · ${actions.length}</span><strong aria-live="polite">${e(receiptState(latest,d))}</strong>
+    </summary>${actionRows(actions,d)}</details>`;
+}
+A.instructionPrompt=async el=>{
+  let t=s.inspector;
+  const {seq,attempt}=el.dataset;
+  if(t.step||t.attempt&&t.attempt!==attempt){
+    rememberDraft(t);
+    await showTask(t.id,'chat',attempt,null,null,t.drafts);
+    t=s.inspector;
+  }
+  while(active(t)&&t.older&&t.logs[0]?.seq>+seq&&!t.loading)await readTask(t,null,true,true);
+  if(!active(t))return;
+  const prompt=document.getElementById('journal'+seq);
+  if(!prompt)return toast('正在刷新记录，请稍后再试。');
+  for(let parent=prompt.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
+  prompt.closest('article').scrollIntoView({block:'start'});
+};
 function chatFoot(t){
   if(!editable(t))return `<div class="diafoot"><span class="grow muted">已留存本次对话，可在项目的下一轮继续。</span>${jobLink('versions','版本与迭代','branch')}</div>`;
   const done=t.detail.task.state==='done';
@@ -454,7 +486,7 @@ function drawFoot(t,reset){
         blank.disabled=true;list.prepend(blank);list.value='';list.required=true;
       }
     }
-    list.onchange=()=>$('#chathint').textContent=({question:'读取当前项目副本后回答，会消耗一次调用，不改文件',note:'下一次调用时读取，不打断当前执行',
+    list.onchange=()=>$('#chathint').textContent=({question:'读取当前项目副本后回答，会消耗一次调用，不改文件',note:'不打断当前调用。收到后优先处理，保留原验收要求',
       repair:t.detail.task.state==='done'?'会重开这个节点并复验受影响的下游':'保留已有改动，交给 Agent 修复并复验', '':'节点状态有变化，请重新选择发送方式'})[list.value];
     list.onchange();
   }
@@ -502,7 +534,7 @@ async function renderTab(t,reset,force=false,older=false){
     const actions=t.detail.actions?.filter(a=>!t.step||a.payload.subtask===t.step);
     const lead=chat?`<div class="between chatheader"><small>${t.step?e(t.step):'本节点'} 沟通记录 · ${rows.length} 条 · 新记录在前</small>
       ${b('nodeTools','terminal','工具调用','small')}</div>
-      ${actions?.length?`<details class="qa" data-fold="instructions"><summary>给节点的要求与处理状态</summary>${actionRows(actions)}</details>`:''}`:'';
+      ${receipts(actions,t.detail)}`:'';
     const problems=rows.filter(r=>['blocked','failed','diagnosis','problem','error'].includes(r.kind)||r.body?.status==='failed');
     const showProblems=t.filter?.[tab]===true;
     const categories=chat?'':`<div class="recordtypes">

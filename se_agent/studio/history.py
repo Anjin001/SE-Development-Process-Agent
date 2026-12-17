@@ -22,6 +22,41 @@ def _cmd(spec):
     return ""
 
 
+def _missing_element(spec, detail):
+    """Explain an observed locator miss without deciding whether the test or UI is wrong."""
+    if "element(s) not found" not in detail:
+        return None
+    locator = re.search(r"""waiting for locator\((['"])([^\n]{1,512}?)\1\)""", detail)
+    if not locator:
+        return None
+    selector = locator[2]
+    steps = spec.get("steps")
+    goals = {
+        _compact(step["value"], 100)
+        for step in (steps if isinstance(steps, list) else [])
+        if isinstance(step, dict)
+        and step.get("selector") == selector
+        and step.get("action") == "contains"
+        and isinstance(step.get("value"), str)
+        and step["value"]
+    }
+    expected = "找到 " + _compact(selector, 100)
+    if len(goals) == 1:
+        expected += " 并看到“" + next(iter(goals)) + "”"
+    snapshot = detail.partition("Aria snapshot:")[2]
+    headings = re.findall(r'^\s*-\s+heading "([^"\n]+)"', snapshot, re.M)
+    observed = "检查时未找到该元素"
+    if headings:
+        observed += "。当时页面的标题有“" + "”、“".join(_compact(h, 52) for h in headings[:3]) + "”"
+    return dict(
+        title="测试在页面上找不到指定元素",
+        impact="这一步未能核对预期内容。需确认产品页面或测试定位方式是否发生了变化。",
+        expected=expected,
+        actual=observed,
+        advice="核对当时的页面和目标功能。如果页面已经改版，请按原需求验证实际功能并补测，不能只删掉旧断言。",
+    )
+
+
 def explain(check, detail):
     """Short labels derived from the recorded execution stage, expected value and actual value."""
     detail = str(detail or "").strip()
@@ -38,6 +73,10 @@ def explain(check, detail):
             actual="没有提供命令或参数",
             advice="核对这项检查原本要验证的功能。补上等效命令并实际运行，保留原来的验收要求。",
         )
+    if kind == "browser" or check.get("kind") == "browser":
+        missing_element = _missing_element(spec, detail)
+        if missing_element:
+            return missing_element
     if expected and actual:
         return dict(
             title="页面显示的文字与测试预期不同",
@@ -151,9 +190,16 @@ def _result_context(store, run, node):
         counts = {
             a: dict(total=n, passed=k)
             for a, n, k in store.db.execute(
-                """SELECT attempt, count(*), sum(json_extract(body,'$.status')='passed')
-             FROM outcome_journal WHERE run=? AND kind='check' GROUP BY attempt""",
-                (run,),
+                # Multiple fixes can share an attempt. Show the final batch on the
+                # proof, while retaining every prior failure in the incident list.
+                """WITH batches AS (
+                  SELECT attempt, max(seq) AS start FROM outcome_journal
+                  WHERE run=? AND kind='check_plan' GROUP BY attempt
+                )
+                SELECT j.attempt, count(*), sum(json_extract(j.body,'$.status')='passed')
+                FROM outcome_journal j LEFT JOIN batches b ON j.attempt=b.attempt
+                WHERE j.run=? AND j.kind='check' AND j.seq>coalesce(b.start,0) GROUP BY j.attempt""",
+                (run, run),
             )
         }
     return states, rows, counts

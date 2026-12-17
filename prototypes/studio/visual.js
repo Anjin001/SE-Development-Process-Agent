@@ -62,6 +62,7 @@ window.Studio = (() => {
   const label = value=>{
     if(Object.hasOwn(labels,value))return labels[value];
     const text=String(value||''),pair=text.split(':');
+    if(pair[1]==='question')return pair[0]+' · 只读提问';
     if(pair[0]==='confirm'&&['technology','product'].includes(pair[1]))return '编写'+labels[pair[1]];
     if(['race','evaluate','discussion'].includes(pair[0])&&pair[1])return pair[1]+' 组 · '+labels[pair[0]];
     return text;

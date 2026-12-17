@@ -135,6 +135,7 @@ class Board:
                 "subtask_result": ("summary", "commit", "files"),
                 "restore": ("source", "paths"),
                 "continue_checks": ("source", "summary"),
+                "instructions_pending": ("summary", "commit", "completed"),
                 "conflict": ("files",),
                 "resolution": ("files", "source"),
                 "consultation": ("source", "target", "question", "answer", "examined", "snapshot_owner"),

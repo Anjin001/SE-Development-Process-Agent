@@ -336,6 +336,10 @@ def handoff(previous):
     ]
 
 
+class _NewInstructions(Exception):
+    """Yield at a command boundary without treating a partial checklist as a result."""
+
+
 class Attempt:
     def __init__(self, worker, req, session, progress):
         self.cli = worker.native_cli
@@ -435,6 +439,8 @@ class Attempt:
             include_product=self.task["phase"] != "development" or not write,
         )
         self.board.reserve(self.run)
+        if messages and label != "merge":
+            metadata["instruction_ids"] = [m["request_id"] for m in messages]
         self.log("prompt", dict(role=self.role, action=label, text=prompt, **metadata))
         title = self.current["id"] + " · " + self.current["title"] if self.current else self.task["title"]
         self.progress("独立核对代码与实测结果" if not write else "正在处理 " + title)
@@ -618,11 +624,11 @@ class Attempt:
         self.record(candidate=sha, tree=tree, paths=paths, **values)
         return tree
 
-    def check(self, tree, sha, specs, failed=()):
+    def check(self, tree, sha, specs, failed=(), *, responsive=False):
         with schedule(tree, specs, failed) as order:
-            return self.run_order(tree, sha, specs, order)
+            return self.run_order(tree, sha, specs, order, responsive=responsive)
 
-    def run_order(self, tree, sha, specs, order):
+    def run_order(self, tree, sha, specs, order, *, responsive=False):
         checks = []
         # Fingerprint the original candidate before executing any tool. An earlier
         # command can legitimately generate a fixture or report for a later one.
@@ -630,6 +636,12 @@ class Attempt:
         for index, prepared in order:
             spec, tracked = specs[index], originals[index]
             self.guard()
+            if responsive and self.board.pending(self.run, self.tid):
+                # Preserve the identity of not-yet-run test files for the next diff.
+                for source in originals:
+                    self.test_inputs.update(source or {})
+                self.record(test_inputs=self.test_inputs)
+                raise _NewInstructions(len(checks))
             folder = self.branch.home / "evidence" / uuid4().hex
             started = self.board.begin(self.run)
             try:
@@ -939,6 +951,12 @@ class Attempt:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
             self.log("check_plan", plan)
             self.record(check_plan=plan)
+            # Snapshot the queue before reserving a verification. A later arrival
+            # belongs to the next call and cannot consume its duplicate guard.
+            actions = self.board.entries(self.run, self.tid)
+            responsive = (
+                not asking and not group and all(c["kind"] in ("test", "entry", "browser") for c in manifest)
+            )
             key = digest(
                 "commands",
                 # A saved command after an engine update now has different
@@ -948,19 +966,37 @@ class Attempt:
                 tree_id,
                 all_checks,
                 None if exploring else evidence,
-                coordination_key(self.board.entries(self.run, self.tid)),
+                coordination_key(actions),
             )
+            queued = responsive and any(item["state"] == "queued" for item in actions)
             # A reservation interrupted by an explicit pause is not a failed repair.
             # It is reclaimed only once, on the identical restored candidate.
-            if reserved != key and self.board.repeated(self.run, self.tid, key, stable_problem(strategy)):
+            if (
+                not queued
+                and reserved != key
+                and self.board.repeated(self.run, self.tid, key, stable_problem(strategy))
+            ):
                 raise Blocked("stalled", "相同代码和输入已执行过这些检查，请改用新策略或补充诊断。")
             continuation.prepare(self, response, specs, key)
             required = _unique([*required, *[s for s in specs if s["kind"] not in ("inspect", "setup")]])
             self.record(required=required)
-            with inspection_snapshot(branch.path, sha) as tree:
-                if tree is None:
-                    raise ValueError("无法检出待验证提交")
-                records = self.check(tree, sha, all_checks, focus)
+            try:
+                with inspection_snapshot(branch.path, sha) as tree:
+                    if tree is None:
+                        raise ValueError("无法检出待验证提交")
+                    records = self.check(tree, sha, all_checks, focus, responsive=responsive)
+            except _NewInstructions as interruption:
+                self.unfinished = None
+                completed_count = interruption.args[0]
+                reason = (
+                    f"收到新要求，先处理补充。本批已执行 {completed_count} / {len(all_checks)} 项，"
+                    "原检查已保留，更新后重新验证。"
+                )
+                self.history.append(dict(previous=summary, reason=reason, commit=sha))
+                self.log("instructions_pending", dict(summary=reason, commit=sha, completed=completed_count))
+                self.record(check_plan={**plan, "summary": reason})
+                self.progress(reason)
+                continue
             if not exploring:
                 checked_summary = summary
             setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] == "passed"]
@@ -1128,7 +1164,9 @@ def execute(worker, req, session, progress, started_at):
             state.update(checkout_commit=attempt.branch.checkout, validation_checks=attempt.attempt_checks)
             attempt.log("blocked", dict(category=kind, reason=message))
             pending = continuation.save(attempt) if kind == "suspended" else None
-            attempt.record(failure=message, category=kind, **({"unfinished_checks": pending} if pending else {}))
+            attempt.record(
+                failure=message, category=kind, **({"unfinished_checks": pending} if pending else {})
+            )
             if kind in ("login", "permission", "quota", "budget", "capability"):
                 attempt.board.suspend(attempt.run, message)
         return worker._result(

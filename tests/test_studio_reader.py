@@ -436,3 +436,61 @@ class InspectUI(unittest.TestCase):
             self.assertFalse(self.errors)
         finally:
             release.set()
+
+    def test_follow_a_message_from_queue_to_prompt_and_recheck(self):
+        from playwright.sync_api import expect
+
+        f, p = self.fixture, self.page
+        started, writing, release, finish = (threading.Event() for _ in range(4))
+        for event in (release, finish):
+            self.addCleanup(event.set)
+        calls = []
+
+        def hold(tid, folder, payload):
+            if tid != "T3":
+                return
+            calls.append(payload)
+            if payload["action"] == "implement":
+                (folder / "page.py").write_text("path='/booking'\n")
+                (folder / "flow.py").write_text(
+                    "import page, service\nassert service.routes.get(page.path)=='ok'\nprint('booked')\n"
+                )
+                started.set()
+                release.wait(90)
+            else:
+                writing.set()
+                finish.wait(90)
+            return dict(summary="实测预约和服务的连接", checks=[["python", "flow.py"]])
+
+        self.team.fail = hold
+        key = f.begin()
+        f.wait_entered(key, started)
+        try:
+            self.visit("w/" + key + "/graph")
+            p.locator(".tile[data-taskid=T3] .nodetitle").click()
+            p.locator('#nodeTabs [data-tab="chat"]').click()
+            p.locator("#agentform select").select_option("note")
+            note = "请从用户预约入口实际提交，保留原有服务端检查。"
+            p.locator("#agentform textarea").fill(note)
+            p.locator("#agentform button[type=submit]").click()
+            receipt = p.locator(".sentnotes")
+            expect(receipt.locator("summary")).to_contain_text("已排队", timeout=15000)
+            receipt.locator("summary").click()
+            expect(receipt.locator("p")).to_have_text(note)
+            release.set()
+            f.wait_entered(key, writing)
+            expect(receipt.locator("summary")).to_contain_text("已写入提示词", timeout=15000)
+            expect(receipt.locator("p")).to_be_visible()
+            expect(p.locator(".turnstate").filter(has_text="先处理新要求")).to_be_visible()
+            self.capture("receipt")
+            self.tap("instructionPrompt")
+            expect(p.locator(".conversation pre:visible").filter(has_text=note)).to_be_visible()
+            self.assertEqual([note], calls[-1]["instructions"])
+            finish.set()
+            self.fixture.wait(key, "completed")
+            expect(receipt.locator("summary")).to_contain_text("本次节点复验通过", timeout=15000)
+            self.assertEqual(2, len(calls))
+            self.assertFalse(self.errors)
+        finally:
+            release.set()
+            finish.set()

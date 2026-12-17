@@ -111,6 +111,7 @@ function collect(rows){
         group.checks.push(x);
       }
       if(kind==='check_plan')group.plan=x;
+      if(kind==='instructions_pending')group.yielded=x.summary;
       if(kind==='change'||kind==='subtask_result'){
         if(Array.isArray(x.files))group.files=x.files;
         group.sha=x.commit;
@@ -137,12 +138,12 @@ function readout(group,task){
   const changes=sha||work.length?`<div><dt>${step?'本步改动':'分支改动'}</dt><dd>${work.length?'涉及 '+work.length+' 个文件':'没有文件差异'} ${fileList}${work.length>3?' 等':''}${sha?` <small>${e(String(sha).slice(0,8))}</small>`:''}</dd></div>`:'';
   const detail=other?' · '+other+' 项未通过或跳过':'';
   const deferred=plan?.deferred?' · '+num(plan.deferred)+' 项留到交付验收':'';
-  const remaining=total>checks.length?' · 还有 '+num(total-checks.length)+' 项待测':'';
+  const remaining=group.yielded?' · 已转交下一轮':total>checks.length?' · 还有 '+num(total-checks.length)+' 项待测':'';
   const metrics=total?`<div><dt>工作台实测</dt><dd class="${status}"><b>${label}</b>${detail}${remaining}${deferred}
     ${task&&checks.length?b('jumpCheck','next','看实测','quiet small',`data-seq="${group.firstCheck}"`):''}</dd></div>`:'';
   const issue=reason?`<div><dt>还需处理</dt><dd class="attention">${e(clip(reason,220))}</dd></div>`:'';
   const html=changes||metrics||issue?`<dl class="receipt">${changes}${metrics}${issue}</dl>`:'';
-  return {html,label,status};
+  return {html,label:group.yielded?'先处理新要求':label,status};
 }
 function round(group,prefix,first,task,expanded){
   const {row,parts,info}=group;

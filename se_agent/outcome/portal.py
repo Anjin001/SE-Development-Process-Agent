@@ -45,6 +45,23 @@ def _visible(row, owner):
     )
 
 
+def _task_actions(board, run, task, owner):
+    """Match the latest prompt by request ID even when the chat page no longer contains it."""
+    actions = [_visible(row, owner) for row in board.entries(run, task)]
+    if not actions:
+        return actions
+    by_id = {r["request_id"]: r for r in actions}
+    for uid, attempt, seq, created in board.db.execute(
+        "SELECT i.value, j.attempt, j.seq, j.created FROM outcome_journal AS j, "
+        "json_each(j.body, '$.instruction_ids') AS i "
+        "WHERE j.run=? AND j.task=? AND j.kind='prompt' ORDER BY j.seq",
+        (run, task),
+    ):
+        if uid in by_id:
+            by_id[uid].update(prompt_attempt=attempt, prompt_seq=seq, prompt_time=created)
+    return actions
+
+
 def overview(pipeline, pid, rid, owner, after=0):
     store = pipeline.db
     board = store.board
@@ -210,7 +227,7 @@ def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None, *, tai
             journal=journal[:120][::-1] if backward else journal[:120],
             more=not backward and len(journal) > 120,
             older=backward and len(journal) > 120,
-            actions=[_visible(row, owner) for row in board.entries(rid, task)],
+            actions=_task_actions(board, rid, task, owner),
         )
     hold = result["hold"]
     if (

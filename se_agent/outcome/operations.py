@@ -9,8 +9,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
+from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidReference, InvalidState, NotFound
-from . import subtasks
+from ..studio.briefing import Reading
+from . import references, subtasks
 from .branches import changed, git
 from .protocol import POLICY, digest, dump, file_sha256, project_path, redact
 from .runner import run_check
@@ -213,7 +215,7 @@ def inspect_candidate(folder):
         yield source
 
 
-def _question(pipeline, run, task, attempt, folder, data, info, body):
+def _question(pipeline, project, run, task, attempt, folder, data, info, body):
     question = body.get("text")
     if not isinstance(question, str) or not question.strip():
         raise InvalidReference("请填写要问这个 Agent 的问题。")
@@ -242,25 +244,42 @@ def _question(pipeline, run, task, attempt, folder, data, info, body):
                             for k in ("check_id", "commit_sha", "kind", "status", "command", "detail")
                         }
                     )
-    prompt = "这是用户向当前节点的只读提问。请查看实际文件和进度，直接回答，不改动任何文件或任务。\n" + dump(
-        redact(
-            dict(
-                question=question,
-                task=task,
-                subtask=step,
-                goal=info["goal"],
-                progress=data.get("summary"),
-                recent=recent,
-                board=board.shared(run),
-            )
-        )
+    reading = Reading(agent, topic=question)
+    prompt, metadata = reading.task_prompt(
+        "这是用户向当前节点的只读提问。请查看实际文件和进度，直接回答，不改动任何文件或任务。",
+        dict(
+            action="question",
+            question=question,
+            task=task,
+            subtask=step,
+            goal=info["goal"],
+            progress=data.get("summary"),
+        ),
+        dict(checks=recent, board=board.shared(run)),
+        {},
     )
     with inspect_candidate(folder) as source:
         board.reserve(run)
         board.put(
-            run, task, attempt, "prompt", dict(action="question", text=prompt, question=question, **scene)
+            run,
+            task,
+            attempt,
+            "prompt",
+            dict(action="question", text=prompt, question=question, **scene, **metadata),
         )
-        result = agent.run(prompt, workdir=source, mode="ask")
+        # Inspecting a snapshot must neither replace nor compete for the active writer's CLI slot.
+        usage = board.info(run)
+        with (
+            references.attached(reading.sources),
+            cli_node(
+                "task",
+                run,
+                task + ":question",
+                project_id=project,
+                remaining=usage["max_seconds"] - usage["seconds"],
+            ),
+        ):
+            result = agent.run(prompt, workdir=source, mode="ask")
     board.put(run, task, attempt, "reply", dict(action="question", text=result, **scene))
     return dict(text=redact(result))
 
@@ -308,7 +327,7 @@ def manual(pipeline, project, run, task, body):
     started = board.begin(run) if action in ("question", "command") else None
     try:
         if action == "question":
-            result = _question(pipeline, run, task, aid, folder, data, info, body)
+            result = _question(pipeline, project, run, task, aid, folder, data, info, body)
         elif action in ("write", "delete"):
             result = _edit(folder, body)
         elif action == "command":

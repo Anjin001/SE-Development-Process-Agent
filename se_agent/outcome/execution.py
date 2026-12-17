@@ -1,6 +1,10 @@
 """Work on the actual branch, measure, repair, review. No file or framework contract."""
 
+from contextlib import contextmanager
+from pathlib import Path
+from shutil import copytree
 from subprocess import SubprocessError
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
@@ -48,7 +52,9 @@ produces 仅列本条命令实际新建或重新生成、需另行打包的文�
 源码、测试脚本、说明文件会由版本库自动交付，不要把仅读取或验证、没有生成的已有文件填入 produces。
 不要为满足协议而临时改时间戳、复制旧产物或弱化检查。CLI 内部命令受限时直接交给工作台实跑。
 可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
-每轮复验从本次提交的干净副本开始，终端里生成但未提交的文件不会自动出现。同一批命令按顺序共享目录。
+每轮复验从本次提交的干净副本开始，终端里生成但未提交的文件不会自动出现。构建、命令和后续检查按顺序共享准备好的文件。
+浏览器独立启动服务时，默认在当前文件的独立副本中运行，各场景的写入不会影响其他检查。
+若要验证跨重启持久化，可在关联的检查中都写 workspace:"shared"。其他命令也可用 workspace:"isolated" 要求隔离副本。
 如需生成安装包或成品，先在 checks 中给出构建命令并用 produces 标明用户要拿到的文件，再执行依赖它的检查。
 合并回归时先执行 setup，再执行本轮其余命令和继承的上游检查。前置命令请按需列出，可先请求 inspect 或 setup 查看结果。
 可用 git status 或 git diff 对照分支状态，版本写入由工作台负责。这类查询属于诊断。
@@ -140,6 +146,7 @@ def normalize_checks(answer, proofs=()):
                 "produces",
                 "cwd",
                 "timeout_seconds",
+                "workspace",
                 "expect_no_external",
             )
             if k in check
@@ -152,6 +159,8 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("命令请按 argv 数组提供")
         if any(k in spec and not isinstance(spec[k], list) for k in ("steps", "produces")):
             raise ValueError("steps 和 produces 需要数组")
+        if "workspace" in spec and spec["workspace"] not in ("isolated", "shared"):
+            raise ValueError("workspace 可省略，或选择 isolated（独立）与 shared（连续验证）。")
         if is_git_command(spec["argv"]) and spec["kind"] != "browser":
             spec["kind"] = "inspect"
         specs.append(spec)
@@ -255,6 +264,26 @@ def regression_checks(requested, inherited):
     ]
     # Don't combine differently ordered steps within an Agent's own sequence.
     return _unique([*requested, *remaining])
+
+
+def isolated_check(spec):
+    if "workspace" in spec:
+        return spec["workspace"] == "isolated"
+    return spec["kind"] == "browser" and bool(spec.get("argv"))
+
+
+@contextmanager
+def check_tree(tree, spec):
+    """Run independent services with the setup, build and fixtures already present.
+
+    A fresh browser context does not reset the server's files. Keep the input
+    tree intact between such scenarios. Explicit chains can still share state.
+    """
+    if not isolated_check(spec):
+        yield tree
+        return
+    with TemporaryDirectory(prefix="se-scenario-", ignore_cleanup_errors=True) as folder:
+        yield copytree(tree, Path(folder) / "source", symlinks=True)
 
 
 def handoff(previous):
@@ -530,14 +559,16 @@ class Attempt:
             started = self.board.begin(self.run)
             try:
                 observed = test_inputs(tree, spec)
-                item = run_check(
-                    tree,
-                    spec,
-                    folder,
-                    self.progress,
-                    git_repo=self.branch.path,
-                    baseline=self.branch.checkout,
-                )
+                with check_tree(tree, spec) as workspace:
+                    item = run_check(
+                        workspace,
+                        spec,
+                        folder,
+                        self.progress,
+                        git_repo=self.branch.path,
+                        baseline=self.branch.checkout,
+                    )
+                    item["workspace_mode"] = "isolated" if workspace != tree else "shared"
                 if observed != tracked:
                     item["runtime_inputs"] = observed
                 if tracked:
@@ -747,6 +778,9 @@ class Attempt:
             all_checks.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             key = digest(
                 "commands",
+                # A saved command after an engine update now has different
+                # isolation and observable browser output. Recheck it once.
+                *(("scoped-browser-text-v1",) if any(c["kind"] == "browser" for c in all_checks) else ()),
                 self.stamp,
                 tree_id,
                 all_checks,

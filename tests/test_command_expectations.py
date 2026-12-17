@@ -1,10 +1,11 @@
 """Regression for multi-line evidence from a clean checkout of a project."""
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
-from se_agent.outcome.execution import normalize_checks, regression_checks
+from se_agent.outcome.execution import check_tree, normalize_checks, regression_checks
 from se_agent.outcome.runner import run_check, verify_output
 
 
@@ -81,6 +82,35 @@ class OutputExpectations(unittest.TestCase):
         more = dict(weak, expect=["done", "complete"])
         self.assertEqual([strict, more], regression_checks([strict], [weak, more]))
         self.assertEqual([weak, strict], regression_checks([weak], [strict]))
+
+    def test_services_start_with_fixtures_but_not_previous_scene_writes(self):
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            with closing(sqlite3.connect(base / "data.db")) as db:
+                db.execute("CREATE TABLE customers (name TEXT)")
+                db.execute("INSERT INTO customers VALUES ('before')")
+                db.commit()
+            spec = dict(kind="browser", argv=["server"])
+            for _ in range(2):
+                with check_tree(base, spec) as root:
+                    self.assertNotEqual(base, root)
+                    with closing(sqlite3.connect(root / "data.db")) as db:
+                        self.assertEqual("before", db.execute("SELECT name FROM customers").fetchone()[0])
+                        db.execute("UPDATE customers SET name='after'")
+                        db.commit()
+                self.assertFalse(root.exists())
+            shared = normalize_checks({"checks": [dict(spec, workspace="shared")]})[0]
+            with check_tree(base, shared) as root:
+                (root / "step1").write_text("ready")
+            with check_tree(base, shared) as root:
+                self.assertEqual("ready", (root / "step1").read_text())
+            with check_tree(base, dict(kind="test", workspace="isolated")) as root:
+                self.assertNotEqual(root, base)
+                self.assertTrue((root / "step1").exists())
+            with self.assertRaises(ValueError):
+                normalize_checks({"checks": [dict(spec, workspace="../other")]})
 
     def test_file_browser_expect_is_verified_against_real_visible_text_not_action_names(self):
         import os

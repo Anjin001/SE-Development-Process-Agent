@@ -94,7 +94,9 @@ def _index(item):
     if not isinstance(spec, dict):
         return _check(item)
     index = {
-        k: spec[k] for k in ("kind", "file", "path", "cwd", "expect_no_external", "produces") if k in spec
+        k: spec[k]
+        for k in ("kind", "file", "path", "cwd", "workspace", "expect_no_external", "produces")
+        if k in spec
     }
     index.update({k: item[k] for k in ("status", "exit_code") if k in item})
     if spec.get("steps"):
@@ -113,7 +115,7 @@ def _check(item):
         return {"record": _clip(dump(item), 900)}
     summary = {
         k: spec[k]
-        for k in ("kind", "file", "path", "cwd", "expect", "produces", "expect_no_external")
+        for k in ("kind", "file", "path", "cwd", "workspace", "expect", "produces", "expect_no_external")
         if k in spec
     }
     if spec.get("argv") or item.get("command"):

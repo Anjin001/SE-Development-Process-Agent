@@ -14,6 +14,17 @@ from se_agent.outcome.planning import normalize
 
 
 class Scheduling(unittest.TestCase):
+    def test_old_empty_placeholder_never_drops_assertions_or_real_commands(self):
+        blank = dict(kind="test", argv=[])
+        self.assertTrue(regression.legacy_placeholder(blank))
+        for spec in [
+            dict(blank, expect="x"),
+            dict(blank, argv=["python"]),
+            dict(blank, kind="browser"),
+            dict(blank, produces=["file"]),
+        ]:
+            self.assertFalse(regression.legacy_placeholder(spec))
+
     def test_summary_does_not_invent_commands_or_browser_results(self):
         from se_agent.outcome.execution import normalize_checks
         from se_agent.outcome.replay import remember

@@ -37,6 +37,7 @@ from .protocol import (
 from .regression import (
     approved_manifest,
     downstream_acceptance,
+    legacy_placeholder,
     plan_summary,
     proof,
     schedule,
@@ -748,6 +749,13 @@ class Attempt:
             ]
         evidence = previous.get("diagnostic_evidence")
         revisions = list(previous.get("test_revisions", []))
+        placeholders = [s for s in required if legacy_placeholder(s)]
+        if placeholders:
+            required = [s for s in required if not legacy_placeholder(s)]
+            last_failed = [s for s in last_failed if not legacy_placeholder(s)]
+            reason = "旧版把文字摘要保存成了空命令。空命令不算实测。请核对改动并提交可复现的替代验证。"
+            self.log("diagnosis", dict(problem=reason, strategy="保留分支和所有带有实际操作或断言的检查"))
+            self.history.append(dict(problem=reason))
         checked_summary = previous.get("summary")
         adjusted = None
         step_base, step_owner = branch.head(), None
@@ -758,7 +766,9 @@ class Attempt:
             if self.task["phase"] == "development":
                 self.choose_step()
                 if self.current:
-                    last_failed = self.current.get("failed_checks", [])
+                    last_failed = [
+                        s for s in self.current.get("failed_checks", []) if not legacy_placeholder(s)
+                    ]
                     if step_owner != self.current["id"]:
                         step_base, step_owner = branch.head(), self.current["id"]
             if previous.get("category") == "context":
@@ -878,6 +888,20 @@ class Attempt:
                     revisions.append(correction)
                     self.record(test_revisions=revisions)
                     self.log("test_change", correction)
+            if placeholders and not exploring:
+                revision = dict(
+                    reason="弃用旧版无法执行的空命令，提交实际验证供评审核对。",
+                    previous=placeholders,
+                    replacement=specs,
+                    files=[],
+                    patch="",
+                    commit=sha,
+                    explanation_source="protocol",
+                )
+                revisions.append(revision)
+                self.log("test_change", revision)
+                self.record(test_revisions=revisions)
+                placeholders = []
             manifest = _unique(specs) if exploring else regression_checks(specs, required)
             manifest.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             focus = [] if exploring else last_failed

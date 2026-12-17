@@ -9,6 +9,11 @@ from tempfile import TemporaryDirectory, gettempdir
 from .protocol import Blocked, digest
 
 
+def legacy_placeholder(spec):
+    """Older builds turned prose-only receipts into this empty, permanently failing process."""
+    return spec == {"kind": "test", "argv": []}
+
+
 def downstream_acceptance(tasks, task):
     """Allow deferral only on a real path to a later acceptance task."""
     if task["phase"] == "verification":

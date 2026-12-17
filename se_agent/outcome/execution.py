@@ -10,7 +10,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from . import references, subtasks
+from . import continuation, references, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -358,6 +358,7 @@ class Attempt:
         self.test_inputs = {}
         self.history = []
         self.role = self.task["role"]
+        self.unfinished = None
         self.steps = []
         self.current = None
         self.scope = []
@@ -383,7 +384,7 @@ class Attempt:
             if self.board.info(self.run)["stop_reason"]:
                 raise Blocked("suspended", "本轮已挂起，改动已保留。")
 
-    def ask(self, guide, details, *, write=True, folder=None, label="implement"):
+    def ask(self, guide, details, *, write=True, folder=None, label="implement", on_pause=None):
         self.guard()
         entries = self.board.entries(self.run, self.tid)
         messages = [r for r in entries if r["state"] == "queued"] if write else []
@@ -461,8 +462,23 @@ class Attempt:
         self.log("reply", dict(role=self.role, action=label, text=reply))
         if label != "merge":
             self.board.consume(self.session, self.tid, [m["request_id"] for m in messages])
-        self.guard()
+        try:
+            self.guard()
+        except Blocked as stop:
+            if stop.category == "suspended" and on_pause:
+                on_pause(reply)
+            raise
         return reply
+
+    def remember_plan(self, answer, required, proofs):
+        """Resolve this call's replay handles before leaving its proof collection."""
+        try:
+            plan = object_reply(answer)
+            commands = normalize_checks(plan, proofs)
+            commands, _, _ = complete_scenes(commands, required, proofs)
+            continuation.prepare(self, plan, commands)
+        except (ValueError, TypeError, AttributeError, KeyError):
+            return  # Keep partial files, but do not store an incomplete request.
 
     def resolve(self, paths):
         self.progress("正在合并，处理冲突文件 " + "、".join(paths))
@@ -757,10 +773,12 @@ class Attempt:
             self.log("diagnosis", dict(problem=reason, strategy="保留分支和所有带有实际操作或断言的检查"))
             self.history.append(dict(problem=reason))
         checked_summary = previous.get("summary")
-        adjusted = None
+        adjusted, reservation = continuation.read(self)
         step_base, step_owner = branch.head(), None
         while True:
+            self.unfinished = None
             self.guard()
+            reserved, reservation = reservation, None
             board = self.board.shared(self.run)
             can_defer = downstream_acceptance(board["tasks"], self.task)
             if self.task["phase"] == "development":
@@ -792,6 +810,7 @@ class Attempt:
             if adjusted and not self.board.pending(self.run, self.tid):
                 answer = adjusted
             else:
+                reserved = None
                 try:
                     with collect_results() as proofs:
                         guide = WORK
@@ -800,7 +819,10 @@ class Attempt:
                         elif self.task["phase"] == "development":
                             guide += "\n如果本任务包含多件事，可随本次验证附带 subtasks（标题和最小自测的列表），以便逐项推进。已实测多项可在 completed_subtasks 列出本次覆盖的子编号。"
                         answer = self.ask(
-                            guide, context, label="repair" if self.history or last_failed else "implement"
+                            guide,
+                            context,
+                            label="repair" if self.history or last_failed else "implement",
+                            on_pause=lambda answer: self.remember_plan(answer, required, proofs),
                         )
                 except RepeatedToolDenial as exc:
                     sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
@@ -928,8 +950,11 @@ class Attempt:
                 None if exploring else evidence,
                 coordination_key(self.board.entries(self.run, self.tid)),
             )
-            if self.board.repeated(self.run, self.tid, key, stable_problem(strategy)):
+            # A reservation interrupted by an explicit pause is not a failed repair.
+            # It is reclaimed only once, on the identical restored candidate.
+            if reserved != key and self.board.repeated(self.run, self.tid, key, stable_problem(strategy)):
                 raise Blocked("stalled", "相同代码和输入已执行过这些检查，请改用新策略或补充诊断。")
+            continuation.prepare(self, response, specs, key)
             required = _unique([*required, *[s for s in specs if s["kind"] not in ("inspect", "setup")]])
             self.record(required=required)
             with inspection_snapshot(branch.path, sha) as tree:
@@ -979,6 +1004,7 @@ class Attempt:
                 self.consult(response, sha, strategy)
                 continue
             if problem:
+                self.unfinished = None
                 detail = next((c["detail"] for c in records if c["status"] != "passed"), "")
                 self.fail(problem + "\n" + detail, sha=sha, strategy=strategy, records=records)
                 failed = next((c for c in records if c.get("unchanged_output")), None)
@@ -1101,7 +1127,8 @@ def execute(worker, req, session, progress, started_at):
         if attempt:
             state.update(checkout_commit=attempt.branch.checkout, validation_checks=attempt.attempt_checks)
             attempt.log("blocked", dict(category=kind, reason=message))
-            attempt.record(failure=message, category=kind)
+            pending = continuation.save(attempt) if kind == "suspended" else None
+            attempt.record(failure=message, category=kind, **({"unfinished_checks": pending} if pending else {}))
             if kind in ("login", "permission", "quota", "budget", "capability"):
                 attempt.board.suspend(attempt.run, message)
         return worker._result(

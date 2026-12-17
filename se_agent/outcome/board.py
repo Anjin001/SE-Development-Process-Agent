@@ -134,6 +134,7 @@ class Board:
                 "subtask": ("summary",),
                 "subtask_result": ("summary", "commit", "files"),
                 "restore": ("source", "paths"),
+                "continue_checks": ("source", "summary"),
                 "conflict": ("files",),
                 "resolution": ("files", "source"),
                 "consultation": ("source", "target", "question", "answer", "examined", "snapshot_owner"),

@@ -1,0 +1,154 @@
+"""Reproduced failures can inform future workers without ever becoming a task gate."""
+
+import json
+import time
+import unittest
+from types import SimpleNamespace
+
+from se_agent.contracts import InvalidReference, InvalidState
+from se_agent.outcome.protocol import dump
+from se_agent.store import Store
+from se_agent.studio import lessons
+from se_agent.studio.briefing import Reading
+from test_studio_knowledge import seed
+
+
+class Lessons(unittest.TestCase):
+    def setUp(self):
+        self.store = Store()
+        self.addCleanup(self.store.close)
+        self.db, self.board = self.store.db, self.store.board
+        self.aid = seed(self.store)
+        seed(self.store, "other", "run2")
+        self.spec = dict(kind="test", argv=["local", "dedup"], expect="one")
+        self.guidance = dict(symptom="并发请求造成重复预约", when="同一时段", action="将检查与写入放入事务",
+                             avoid="先读后写", exception="只读请求", tags="并发冲突")
+
+    def learn(self, num=1, *, changed=False, same=False, proposal=True, reviewed=True, altered=False, first=False):
+        aid = self.aid if num == 1 else f"R-a{num}"
+        if num != 1:
+            self.db.execute("INSERT INTO attempts(id,run_id,task_id,number,state,created_at) "
+                            "VALUES(?,'R','T1',?,'running','now')", (aid, num))
+        sha = "before" if same else f"after-{num}"
+        def put(kind, value):
+            return self.board.put("R", "T1", aid, kind, value)
+        failed = dict(check_id=f"failed-{num}", kind="test", status="failed", detail="重复预约 password=private",
+                      spec=self.spec, tool="workbench", commit_sha="before")
+        put("check", failed)
+        put("diagnosis", dict(problem="发现重复", strategy="只检查缓存"))
+        change = dict(summary="执行项目", commit=sha, lesson=self.guidance if proposal else None)
+        put("change", change)
+        new = dict(self.spec, expect=None) if changed else self.spec
+        if changed:
+            put("test_change", dict(reason="断言调整", previous=[self.spec], replacement=[new]))
+        passed = dict(check_id=f"passed-{num}", kind="test", status="passed", detail="one",
+                      spec=new, tool="workbench", commit_sha=sha)
+        if altered:
+            passed["test_inputs"] = {"local": "changed"}
+        if first:
+            put("check", dict(passed, check_id="first-pass"))
+            put("change", dict(commit=sha, summary="最终恢复"))
+        put("check", passed)
+        if reviewed:
+            put("verified", dict(commit=sha, summary="完成"))
+        self.db.execute("INSERT INTO outcome_attempts VALUES(?,'R','T1','stamp',?)",
+                        (aid, dump(dict(verified=sha, verified_checks=[passed]))))
+        self.db.execute("UPDATE attempts SET state='succeeded' WHERE id=?", (aid,))
+        self.db.execute("INSERT INTO artifacts(id,run_id,task_id,attempt_id,output_id,version,kind,origin,status,"
+                        "commit_sha,created_at) VALUES('out','R','T1',?,'out',?,'git_commit','agent','approved',?,'now')",
+                        (aid, num, sha))
+        self.board.settle(self.db, "R", "T1", aid, True)
+        return failed
+
+    def rows(self, project="P"):
+        return lessons.listing(self.store, project)["lessons"]
+
+    def apply(self, op, row=None, project="P", **kwargs):
+        return lessons.manage(self.store, project,
+                              dict(operation=op, id=row and row["id"], version=row and row["version"], **kwargs))
+
+    def test_two_distinct_receipts_and_the_first_fix_are_visible_and_recall_is_measured(self):
+        failed = self.learn(first=True)
+        row = self.rows()[0]
+        self.assertEqual(row["state"], "active")
+        self.assertEqual(row["guidance"]["action"], self.guidance["action"])
+        self.assertNotIn("password=private", str(row))
+        self.assertEqual(row["evidence"]["tried"], ["只检查缓存"])
+        self.assertEqual(self.apply("rebuild")["added"], 0)
+        detail = lessons.detail(self.store, "P", row["id"])
+        self.assertEqual([s["kind"] for s in detail["sources"]], ["check", "change", "check", "check", "verified"])
+        self.assertEqual(lessons.recall(self.store, "R", "T1", "绘制气象图"), [])
+        self.assertFalse(lessons.recall(self.store, "run2", "T1", "重复预约", failed=[failed]))
+        reading = Reading(SimpleNamespace(supports_references=True), "并发请求造成重复预约").bind(self.board, "R", "T1")
+        text, meta = reading.task_prompt("guide", dict(action="repair"), dict(recent=[dict(checks=[failed])]), {})
+        self.assertIn(self.guidance["action"], text)
+        self.assertEqual(self.rows()[0]["stats"], {})
+        self.board.put("R", "T1", self.aid, "prompt", dict(text=text, **reading.trace(meta)))
+        self.assertEqual(self.rows()[0]["stats"], {"presented": 1})
+        self.board.put("R", "T1", self.aid, "check", dict(failed, check_id="second"))
+        self.assertEqual(self.rows()[0]["stats"], {"recurred": 1})
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "重复预约", failed=[failed]))
+
+    def test_no_review_changed_tests_same_sha_or_missing_explanation_do_not_promote(self):
+        self.learn(reviewed=False)
+        self.assertFalse(self.rows())
+        self.learn(2, changed=True)
+        self.learn(3, same=True)
+        self.learn(4, proposal=False)
+        self.learn(5, altered=True)
+        self.assertEqual([r["state"] for r in self.rows()], ["candidate"] * 4)
+        for row in self.rows():
+            with self.assertRaises(InvalidState):
+                self.apply("enable", row)
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "并发请求造成重复预约"))
+        self.assertEqual(self.apply("rebuild")["added"], 0)
+
+    def test_conflicting_approaches_are_paused_and_a_human_can_select_one(self):
+        self.learn()
+        self.guidance["action"] = "使用唯一性约束"
+        self.learn(2)
+        a, b = self.rows()
+        self.assertEqual([a["state"], b["state"]], ["conflict", "conflict"])
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "并发请求造成重复预约"))
+        self.apply("choose", a)
+        self.assertEqual({r["state"] for r in self.rows()}, {"active", "disabled"})
+        winner = next(r for r in self.rows() if r["state"] == "active")
+        self.apply("edit", winner, guidance=dict(self.guidance, action="原子操作"))
+        with self.assertRaises(InvalidState):
+            self.apply("disable", winner)
+        self.apply("disable", self.rows()[0])
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "并发请求造成重复预约"))
+        self.assertEqual(self.apply("rebuild")["added"], 0)
+        self.assertTrue(all(r["state"] == "disabled" for r in self.rows()))
+
+    def test_shared_advice_requires_both_sides_only_contains_new_text_and_is_revocable(self):
+        self.learn()
+        item = self.rows()[0]
+        for text in ("password=QWERTY", "https://example.org/path", r"C:\Users\someone\doc", "user@company.net"):
+            with self.assertRaises(InvalidReference):
+                self.apply("publish", item, guidance=dict(self.guidance, action=text), sanitized=True)
+        public = dict(symptom="同一资源被重复预订", when="并发写入", action="检查唯一性约束")
+        self.apply("publish", item, guidance=public, sanitized=True)
+        self.assertEqual(self.rows("other"), [])
+        self.apply("shared", project="other", enabled=True)
+        other = self.rows("other")[0]
+        self.assertEqual(other["guidance"], public)
+        self.assertNotIn("evidence", other)
+        self.assertNotEqual(item["id"], other["id"])
+        with self.assertRaises(InvalidReference):
+            lessons.detail(self.store, "other", item["id"])
+        with self.assertRaises(InvalidState):
+            self.apply("edit", item, project="other", guidance=public)
+        self.apply("disable", item)
+        self.assertEqual(self.rows("other"), [])
+        self.apply("enable", self.rows()[0])
+        self.assertEqual(self.rows("other"), [])
+
+    def test_stale_or_superseded_evidence_is_not_injected(self):
+        self.learn()
+        self.db.execute("UPDATE studio_lessons SET tested=0")
+        self.assertEqual(self.rows()[0]["state"], "stale")
+        self.db.execute("UPDATE studio_lessons SET tested=?", (time.time(),))
+        self.db.execute("UPDATE artifacts SET status='superseded'")
+        self.assertEqual(self.rows()[0]["state"], "superseded")
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "并发请求造成重复预约"))

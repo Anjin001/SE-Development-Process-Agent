@@ -48,6 +48,7 @@ from .runner import observed_steps, run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
 分支内自行选择和新增文件及目录。交付时由工作台记录实际变更清单，无需申请目录或自行申报源码路径。
+解决实际故障后，可在回复中附上 lesson 简述适用条件、先前误区、处理与例外，沿用原检查复验。无需填写模板。
 遵守已确认的用户行为。实现方法由你决定。不要改 Git、密钥、项目外文件或系统配置。
 开发仅为本任务自测，集成负责合并、补联调与复验，验收从真实入口验证全部用户要求。
 结合黑板核对本分支的职责与前置成果，不替并行同伴从零重做相同模块。若只有一项开发任务，可直接实现完整成品。
@@ -885,7 +886,10 @@ class Attempt:
                 continue
             sha, paths = branch.save(self.tid + " " + self.task["title"][:120])
             tree_id = self.save_candidate(sha, paths)
-            self.log("change", dict(summary=summary, files=paths, commit=sha))
+            change = dict(summary=summary, files=paths, commit=sha, strategy=strategy)
+            if response.get("lesson"):
+                change["lesson"] = response["lesson"]
+            self.log("change", change)
             if asking and not specs and not corrected:
                 self.consult(response, sha, strategy)
                 continue

@@ -131,6 +131,14 @@ class Board:
                 from ..studio.knowledge import archive
 
                 archive(db, record.lastrowid, run, task, materials)
+            if kind == "prompt" and clean.get("recalled"):
+                from ..studio.lessons import track
+
+                track(db, record.lastrowid, clean)
+            if kind == "check" and clean.get("status") == "failed":
+                from ..studio.lessons import observed
+
+                observed(db, run, task, attempt, clean)
             # Publish in the same transaction. Final validation alone would hide
             # failures fixed during this attempt and all mid-flight progress.
             fields = {
@@ -286,6 +294,9 @@ class Board:
         return not self.hold(run, task)
 
     def settle(self, db, run, task, attempt, passed):
+        from ..studio.lessons import settle
+
+        settle(self.store, db, run, task, attempt, passed)
         db.execute(
             "UPDATE outcome_actions SET state='held' WHERE run=? AND task=? AND intent='takeover' "
             "AND state='requested'",

@@ -135,11 +135,13 @@ class Reading:
         self.board = None
         self.read_budget = getattr(cli, "prompt_char_budget", None)
         self.pressure = False
+        self.recalled = []
 
     def bind(self, board, run, task, *, pinned=None):
         from . import knowledge
 
         self.board = board
+        self.run, self.task_id = run, task
         self.catalog, self.versions = knowledge.snapshot(board.store, run, task, pinned=pinned)
         if self.enabled:
             self.sources.update(self.catalog)
@@ -148,7 +150,7 @@ class Reading:
     def trace(self, metadata):
         if not self.board:
             return metadata
-        return dict(metadata, _materials={**self.catalog, **self.sources}, versions=self.versions,
+        return dict(metadata, recalled=self.recalled, _materials={**self.catalog, **self.sources}, versions=self.versions,
                     selection=self.selection, access="lookup" if self.enabled else "inline")
 
     def attached(self, seq):
@@ -295,6 +297,17 @@ class Reading:
         return result
 
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
+        if self.board and common.get("action") in ("implement", "repair", "diagnosis", "merge"):
+            from . import lessons
+
+            recent = list(details.get("evidence") or []) if isinstance(details.get("evidence"), list) else []
+            for item in details.get("recent") or []:
+                if isinstance(item, dict) and item.get("checks"):
+                    recent.extend(item["checks"])
+            self.recalled = lessons.recall(self.board.store, self.run, self.task_id, self.topic, failed=recent)
+            if self.recalled:
+                common = dict(common, lessons=self.recalled)
+                guide += "\n" + lessons.NOTE
         full = {**common, **details}
         if documents:
             full["implementation_plan"] = documents.get("technology")

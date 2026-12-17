@@ -19,4 +19,23 @@ CREATE TABLE IF NOT EXISTS studio_contexts(
  seq INTEGER PRIMARY KEY REFERENCES outcome_journal(seq) ON DELETE CASCADE,
  run TEXT NOT NULL, task TEXT NOT NULL, project TEXT NOT NULL, manifest TEXT NOT NULL, reads TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS studio_contexts_lookup ON studio_contexts(run,task,seq);
+CREATE TABLE IF NOT EXISTS studio_lessons(
+ id TEXT PRIMARY KEY, project TEXT NOT NULL, family TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
+ guidance TEXT NOT NULL, evidence TEXT NOT NULL, source_attempt TEXT NOT NULL,
+ created REAL NOT NULL, updated REAL NOT NULL, tested REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS studio_lessons_lookup ON studio_lessons(project,family,state);
+CREATE TABLE IF NOT EXISTS studio_lesson_history(
+ id TEXT NOT NULL, version INTEGER NOT NULL, action TEXT NOT NULL, data TEXT NOT NULL, created REAL NOT NULL,
+ PRIMARY KEY(id,version));
+CREATE TABLE IF NOT EXISTS studio_lesson_uses(
+ seq INTEGER NOT NULL REFERENCES outcome_journal(seq) ON DELETE CASCADE, id TEXT NOT NULL,
+ version INTEGER NOT NULL, reason TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT 'presented',
+ PRIMARY KEY(seq,id));
+CREATE INDEX IF NOT EXISTS studio_lesson_uses_by_lesson ON studio_lesson_uses(id,seq);
+CREATE TABLE IF NOT EXISTS studio_shared_lessons(
+ token TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, version INTEGER NOT NULL, guidance TEXT NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_lesson_preferences(
+ project TEXT PRIMARY KEY, shared INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS studio_lesson_skips(
+ project TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY(project,token));
 """

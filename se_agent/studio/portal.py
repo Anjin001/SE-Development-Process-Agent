@@ -364,6 +364,12 @@ def read(server, q):
     key = q.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if view in ("lessons", "lesson") and row.get("project_id"):
+        from . import lessons
+
+        if view == "lesson":
+            return lessons.detail(store, row["project_id"], q.get("id"))
+        return lessons.listing(store, row["project_id"])
     if view in ("knowledge", "contexts") and row.get("run_id"):
         from . import knowledge
 
@@ -436,6 +442,10 @@ def write(server, body):
     key = body.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if action == "lesson" and row.get("project_id"):
+        from . import lessons
+
+        return lessons.manage(store, row["project_id"], body)
     if action == "project":
         return configure(pipeline, key, body)
     if action == "edit":

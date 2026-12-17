@@ -18,14 +18,27 @@ function block(title,text,id,open=false,extra=''){
   return `<details class="traceblock" ${open?'open':''}><summary>${e(title)}</summary>
   <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;
 }
+function promptPreview(x,text){
+  const action={implement:'开始实现',repair:'根据检查结果修复',review:'独立复核',diagnosis:'主理人排查阻塞',clarify_review:'核实复核结论'}[x.action];
+  if(!action)return '';
+  try{
+    const payload=JSON.parse(text.slice(text.lastIndexOf('\n{')+1));
+    const title=payload.task?.title||payload.task?.id||(typeof payload.task==='string'?payload.task:'');
+    const note=payload.instructions?.at(-1)||payload.feedback?.message||payload.recent?.at(-1)?.problem;
+    return [action,title,typeof note==='string'?note:''].filter(Boolean).join(' · ');
+  }catch{return '';}
+}
 function eventBlock(row,prefix='trace'){
   const {body:x,kind,seq}=row,author=row.title||label(kind),tag=kind==='prompt'?'robot':kind==='reply'?'response':'';
   let text=typeof x==='object'&&x?.text?x.text:pretty(x);
   if(kind==='reply'&&typeof text==='string')try{text=pretty(JSON.parse(text));}catch{}
+  const preview=kind==='prompt'?promptPreview(x,text):'';
+  const sources=Object.keys(x?.references||{}).length;
   return `<article class="transcript ${tag}"><div class="between"><span class="row">${i(kind==='prompt'?'send':kind==='human'?'user':kind==='tool'?'terminal':'chip',16)}
     <b>${e(author)}</b><small>${e(row.node?label(row.node):label(x?.action))}${row.attempt?' · '+e(row.attempt):''}</small></span><small>${date(row.created||row.stamp,'full')}</small></div>
     ${x?.question?`<p>${e(x.question)}</p>`:''}
-    ${text.length>560?`<p class="summaryline">${e(smallText(text))}…</p>`:''}
+    ${preview||text.length>560?`<p class="summaryline">${e(smallText(preview||text))}${(preview||text).length>120?'…':''}</p>`:''}
+    ${sources?`<p class="smallmeta">已附 ${sources} 份可按需读取的资料 · 提示词正文 ${num(x.inline_chars)} 字 · 全部展开 ${num(x.full_chars)} 字</p>`:''}
     ${block((text.length>560?'展开全文':'查看原文')+' · '+num(text.length)+' 字',text,prefix+seq,text.length<=560)}
     </article>`;
 }
@@ -170,10 +183,18 @@ function browserFacts(r){
     ${x.blocked_origins?.length?`<p>拦截来源　${e(x.blocked_origins.join('、'))}</p>`:''}
     ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
 }
+function checkNote(c){
+  const found={expectation:'检查预期未满足。程序已正常退出，需对照实际输出、页面和原需求核实断言。',browser:'浏览器操作或页面检查未完成。请对照失败步骤、实测截图和启动日志。',command:'项目命令未完成。核对退出码、测试失败信息和执行环境。',artifact:'产物检查未通过。请核对构建输出和准备交付的文件。',environment:'运行环境缺少所需的程序或依赖。',evidence:'本次调用没有提供有效的功能验证。',log:'日志超过本次记录上限。'}[c.failure_stage];
+  if(found)return found;
+  if(c.status==='failed'&&c.exit_code===0&&c.detail?.includes('输出未包含预期内容'))return '历史检查的输出与断言不符。请核实实际页面、控制台输出和期望值。';
+  return '';
+}
 function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard">
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(r.attempt)} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
+    ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
+    ${c.workspace_mode==='isolated'?'<p class="smallmeta">使用独立副本，保留构建结果，隔离场景写入。</p>':''}
     ${browserFacts(r)}${cmd?`<pre>${e(cmd)}</pre>`:''}<p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
     ${c.detail?`<pre class="output">${e(c.detail)}</pre>`:''}
     ${(c.files||[]).map(f=>fileButton(f.name,r.seq,r.attempt,f.size)).join('')}
@@ -368,7 +389,7 @@ async function openFile(t,path,seq='',attempt=''){
   if(!active(t)||!pane.isConnected||ticket!==t.fileTicket)return;
   t.file=f;t.fileRef=dest;
   const same=held(t)&&dest.attempt===t.detail.attempt?.id&&!seq;
-  const download=seq?`<a class="btn small" href="/workspace/outcome?${e(params({project:s.job.project_id,run:s.run.id,...dest,view:'download'}))}" download>${i('download',15)}下载</a>`:'';
+  const download=seq?`<a class="btn small" href="${S.scoped('/workspace/outcome')}?${e(params({project:s.job.project_id,run:s.run.id,...dest,view:'download'}))}" download>${i('download',15)}下载</a>`:'';
   let preview=f.image?`<div class="picture"><img src="${e(f.image)}" alt="${e(path)}"></div>`:f.content!=null?`<pre class="filecontent" id="filecontent">${e(f.content)}</pre>`:empty('box','二进制文件','可从对应的实测记录或交付归档下载。');
   if(!f.exists)preview=empty('document','文件已移除','可以通过改动记录查看原有内容。');
   pane.innerHTML=`<div class="filehead"><div class="between"><h4>${e(path)}</h4><div class="row">

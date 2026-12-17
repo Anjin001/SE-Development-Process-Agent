@@ -13,11 +13,17 @@ from se_agent.codebuddy_runtime import (
     cli_node,
 )
 from se_agent.outcome.diagnostics import coordination_key, failure_key, remedy_key
-from se_agent.outcome.protocol import Blocked
+from se_agent.outcome.protocol import Blocked, category
 from se_agent.outcome.resources import ExecutionTime, active_window
 
 
 class RetryHistory(unittest.TestCase):
+    def test_account_change_is_not_quota_or_a_product_failure(self):
+        error = "Session authentication changed. Resume the session before continuing."
+        self.assertEqual("login", category(error))
+        self.assertEqual("login", category(error + " Previous quota exceeded."))
+        self.assertEqual("quota", category("insufficient credits"))
+
     def test_output_errors_need_no_top_level_message_and_revisions_matter(self):
         error = dict(
             code="OUTPUT_INVALID", problems=[{"message": "产物未生成", "details": {"paths": ["题卷.html"]}}]

@@ -26,6 +26,7 @@ class OutputExpectations(unittest.TestCase):
             missing = dict(strong, expect=["tests 24", "pass 25", "fail 0", "新断言"])
             no = run_check(root, missing, base / "partial")
             self.assertEqual(0, no["exit_code"])
+            self.assertEqual("expectation", no["failure_stage"])
             self.assertEqual("failed", no["status"])
             failure = no["detail"].split("输出未包含预期内容")[-1]
             self.assertIn("pass 25", failure)
@@ -140,4 +141,5 @@ class OutputExpectations(unittest.TestCase):
             missing = run_check(root, negative, base / "failed")
             self.assertEqual("failed", missing["status"])
             self.assertEqual(["第一屏"], missing["browser"]["matched_text"])
+            self.assertEqual("expectation", missing["failure_stage"])
             self.assertIn("不可见", missing["detail"])

@@ -440,6 +440,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
     detail = ""
     env = clean_env(root)
     log = folder / "output.log"
+    phase = "browser" if kind == "browser" else "command"
     try:
         with log.open("wb") as output:
             remaining_window()
@@ -473,7 +474,9 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
                         result["exit_code"] = proc.returncode
         if result["exit_code"] != 0:
             raise ValueError("命令退出码 " + str(result["exit_code"]))
+        phase = "expectation"
         verify_output(log, spec.get("expect"), result.get("browser", {}).get("matched_text", []))
+        phase = "artifact"
         for name in outputs:
             if kind == "browser" and name in result.get("downloads", []):
                 # Playwright saved the observed download directly in evidence.
@@ -500,19 +503,23 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
     except Blocked:
         raise
     except Exception as exc:
+        result["failure_stage"] = phase
         detail = ("执行超时" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)) + "\n" + detail
         if isinstance(exc, (FileNotFoundError, ImportError)):
             result["status"] = "blocked"
+            result["failure_stage"] = "environment"
     if log.stat().st_size > 32 * 1024 * 1024:
         result["status"] = "failed"
         with log.open("rb+") as fp:
             fp.truncate(32 * 1024 * 1024)
+        result["failure_stage"] = "log"
         detail += "\n输出超限，已截断，请精简日志。"
     output = redact(log.read_text("utf-8", errors="replace") + "\n" + detail).strip()
     if kind == "test" and re.search(
         r"(?im)^\s*(?:Ran 0 tests?\b|# tests 0\b|collected 0 items|no tests (?:ran|found)|# pass 0\b)", output
     ):
         result["status"] = "failed"
+        result["failure_stage"] = "evidence"
         output += "\n没有执行有效测试。"
     if (
         kind in ("entry", "test")
@@ -526,6 +533,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
         )
     ):
         result["status"] = "failed"
+        result["failure_stage"] = "evidence"
         output += "\n环境探测不能作为功能验证。"
     log.write_text(output, "utf-8")
     result.update(detail=output[-6000:] or "命令正常退出，无控制台输出", finished=time.time())

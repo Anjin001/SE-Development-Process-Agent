@@ -150,6 +150,8 @@ def category(error):
     if isinstance(error, Blocked):
         return error.category
     text = str(error)
+    if re.search(r"session authentication changed|会话(?:的)?登录状态已变更", text, re.I):
+        return "login"
     for key, pattern in (
         (
             "quota",

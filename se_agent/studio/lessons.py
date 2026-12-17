@@ -75,12 +75,23 @@ def _change(db, row, action, *, state=None, guidance=None):
     ))
 
 
+def _mapping(text):
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _trusted(db, row):
+    evidence = _mapping(row["evidence"])
+    if not evidence.get("commit") or not evidence.get("run") or not evidence.get("task"):
+        return False
     return bool(db.execute(
         "SELECT 1 FROM artifacts a JOIN attempts t ON t.id=a.attempt_id "
         "JOIN runs r ON r.id=a.run_id WHERE a.attempt_id=? AND a.status='approved' "
         "AND t.state='succeeded' AND r.project_id=? AND a.commit_sha=?",
-        (row["source_attempt"], row["project"], json.loads(row["evidence"])["commit"])
+        (row["source_attempt"], row["project"], evidence["commit"])
     ).fetchone())
 
 
@@ -267,18 +278,28 @@ def _published(db, project):
         (project, project)
     )
     for row in rows:
-        if _status(db, row) == "active":
+        public = _mapping(row["published"])
+        if _status(db, row) == "active" and public.get("action") and all(isinstance(v, str) for v in public.values()):
             yield dict(id=row["token"], origin="shared", version=row["version"], state="active",
-                       guidance=json.loads(row["published"]))
+                       guidance=public)
 
 
 def _pool(db, project):
     for row in db.execute("SELECT * FROM studio_lessons WHERE project=? AND state='active'", (project,)):
         if _status(db, row) != "active":
             continue
-        yield dict(id=row["id"], version=row["version"], guidance=json.loads(row["guidance"]),
-                   origin="private", age=_age(row), evidence=json.loads(row["evidence"]))
+        guidance = _mapping(row["guidance"])
+        if not guidance.get("action") or not all(isinstance(v, str) for v in guidance.values()):
+            continue
+        yield dict(id=row["id"], version=row["version"], guidance=guidance,
+                   origin="private", age=_age(row), evidence=_mapping(row["evidence"]), family=row["family"])
     yield from _published(db, project)
+
+
+def signals(records):
+    """Keep only local hashes. A different failure of the same command is not a recurrence."""
+    return sorted({_family(row) for row in (records or []) if isinstance(row, dict)
+                   and row.get("status") == "failed" and row.get("spec") and _problem(row)})
 
 
 def recall(store, run, task, topic, *, failed=None, budget=1500):
@@ -296,8 +317,7 @@ def recall(store, run, task, topic, *, failed=None, budget=1500):
                 "WHERE j.run=? AND j.task=? AND u.outcome='recurred'", (run, task)
             )
         }
-    failure_signatures = {_check_signature(r) for r in (failed or []) if isinstance(r, dict) and r.get("spec")
-                          and r.get("status") == "failed"}
+    failures = set(signals(failed))
     fault = " ".join(_problem(r) for r in (failed or []) if isinstance(r, dict) and r.get("status") == "failed")
     query = (fault + " " + topic).strip()
     documents = [" ".join(r["guidance"].get(k, "") for k in ("when", "symptom", "tags", "action")) for r in pool]
@@ -306,22 +326,22 @@ def recall(store, run, task, topic, *, failed=None, budget=1500):
         if (item["id"], item["version"]) in prior:
             continue
         evidence = item.get("evidence", {})
-        same = evidence.get("signature") in failure_signatures
+        same = item.get("family") in failures
         overlap = sorted(terms(query) & terms(doc), key=lambda t: (-len(t), t))
         relevance = (match + 0.22 * related) * math.exp(-item.get("age", 0) / 160)
         if not same and (relevance < 0.07 or (len(overlap) < 2 and not any(len(t) >= 4 for t in overlap)
                                               and not (bridge and related > 0.4))):
             continue
         if same:
-            why = "本次失败与历史复验使用相同检查"
+            why = "本次失败与历史记录的检查和问题一致"
         elif match:
             why = "当前问题与经验都提到" + "、".join(overlap[:3])
         else:
             why = "项目内关联表达" + "、".join(bridge)
         payload = dict(id=item["id"], version=item["version"], origin=item["origin"],
                        reason=why, **item["guidance"])
-        if evidence:
-            payload["source"] = dict(run=evidence["run"], task=evidence["task"], commit=evidence["commit"][:10],
+        if evidence and evidence.get("passed_seq"):
+            payload["source"] = dict(run=evidence["run"], task=evidence["task"], commit=str(evidence["commit"])[:10],
                                      check=evidence["passed_seq"])
         ranked.append((relevance + int(same), payload))
     chosen = []
@@ -344,11 +364,17 @@ def track(db, seq, data):
 def observed(db, run, task, attempt, record):
     if record.get("status") != "failed" or not record.get("spec"):
         return
+    family = _family(record)
+    # Private lessons have a local originating failure. Shared suggestions only
+    # have an opaque token. Compare them to symptoms in this project's prompt,
+    # without reading the publishing project's evidence or identifying it.
     db.execute(
-        "UPDATE studio_lesson_uses SET outcome='recurred' WHERE outcome='presented' AND seq IN "
-        "(SELECT seq FROM outcome_journal WHERE run=? AND task=? AND attempt=?) AND id IN "
-        "(SELECT id FROM studio_lessons WHERE json_extract(evidence,'$.signature')=?)",
-        (run, task, attempt, _check_signature(record))
+        "UPDATE studio_lesson_uses AS u SET outcome='recurred' WHERE outcome='presented' AND EXISTS ("
+        "SELECT 1 FROM outcome_journal j LEFT JOIN studio_lessons l ON l.id=u.id "
+        "WHERE j.seq=u.seq AND j.run=? AND j.task=? AND j.attempt=? "
+        "AND (l.family=? OR (l.id IS NULL AND ? IN "
+        "(SELECT value FROM json_each(j.body, '$.lesson_signals')))))",
+        (run, task, attempt, family, family)
     )
 
 
@@ -381,9 +407,9 @@ def listing(store, project, *, include_shared=True):
             published = db.execute("SELECT guidance FROM studio_shared_lessons WHERE id=?", (row["id"],)).fetchone()
             rows.append(dict(
                 id=row["id"], origin="private", version=row["version"], state=_status(db, row),
-                guidance=json.loads(row["guidance"]), evidence=json.loads(row["evidence"]),
+                guidance=_mapping(row["guidance"]), evidence=_mapping(row["evidence"]),
                 updated=row["updated"], tested=row["tested"], stats=_stats(db, row["id"]),
-                published=json.loads(published[0]) if published else None
+                published=_mapping(published[0]) if published else None
             ))
         if include_shared:
             rows.extend(_published(db, project))
@@ -396,7 +422,7 @@ def detail(store, project, key):
         row = db.execute("SELECT * FROM studio_lessons WHERE project=? AND id=?", (project, key)).fetchone()
         if not row:
             raise InvalidReference("当前项目中没有这条经验。")
-        proof = json.loads(row["evidence"])
+        proof = _mapping(row["evidence"])
         history = [dict(version=h["version"], action=h["action"], created=h["created"], **json.loads(h["data"]))
                    for h in db.execute("SELECT * FROM studio_lesson_history WHERE id=? ORDER BY version DESC", (key,))]
         sources = []
@@ -444,11 +470,11 @@ def manage(store, project, body):
             row = db.execute("SELECT * FROM studio_lessons WHERE project=? AND id=?", (project, key)).fetchone()
             if not row or body.get("version") != row["version"]:
                 raise InvalidState("经验已更新，请刷新后再操作。")
-            proof = json.loads(row["evidence"])
+            proof = _mapping(row["evidence"])
             if command == "disable":
                 _change(db, row, "停止推荐", state="disabled")
             elif command in ("enable", "choose"):
-                if not proof["comparable"] or not _trusted(db, row) or _age(row) > 180:
+                if not proof.get("comparable") or not _trusted(db, row) or _age(row) > 180:
                     raise InvalidState("缺少仍然有效的同条件复验证据，保留为历史记录。")
                 if proof.get("basis") != "agent" and not db.execute(
                     "SELECT 1 FROM studio_lesson_history WHERE id=? AND action='人工纠正'", (key,)

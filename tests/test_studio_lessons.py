@@ -89,6 +89,47 @@ class Lessons(unittest.TestCase):
         self.assertEqual(self.rows()[0]["stats"], {"recurred": 1})
         self.assertFalse(lessons.recall(self.store, "R", "T1", "重复预约", failed=[failed]))
 
+    def test_the_same_test_with_a_different_error_is_not_counted_as_a_repeat(self):
+        failed = self.learn()
+        changed = dict(failed, detail="启动失败，数据库文件不存在", check_id="startup")
+        tips = lessons.recall(self.store, "R", "T1", "启动时缺少文件", failed=[changed])
+        self.assertFalse(tips)
+        reading = Reading(SimpleNamespace(supports_references=True), "并发请求造成重复预约").bind(self.board, "R", "T1")
+        text, meta = reading.task_prompt("guide", dict(action="repair"), dict(evidence=[failed]), {})
+        self.board.put("R", "T1", self.aid, "prompt", dict(text=text, **reading.trace(meta)))
+        self.board.put("R", "T1", self.aid, "check", changed)
+        self.assertEqual(self.rows()[0]["stats"], {"presented": 1})
+        self.board.put("R", "T1", self.aid, "check", dict(failed, check_id="again"))
+        self.assertEqual(self.rows()[0]["stats"], {"recurred": 1})
+
+    def test_only_the_receiving_projects_own_failure_can_suppress_a_shared_tip(self):
+        self.learn()
+        public = dict(symptom="相同资源被重复预订", when="并发写入", action="添加唯一性约束")
+        self.apply("publish", self.rows()[0], guidance=public, sanitized=True)
+        self.apply("shared", project="other", enabled=True)
+        failed = dict(spec=dict(argv=["test", "resource"]), status="failed", detail="相同资源被重复预订",
+                      check_id="remote-local", kind="test", commit_sha="unique")
+        reading = Reading(SimpleNamespace(supports_references=True), "并发写入").bind(self.board, "run2", "T1")
+        text, meta = reading.task_prompt("guide", dict(action="repair"), dict(evidence=[failed]), {})
+        self.assertIn(public["action"], text)
+        self.assertNotIn(self.guidance["action"], text)
+        self.board.put("run2", "T1", "run2-a", "prompt", dict(text=text, **reading.trace(meta)))
+        self.board.put("run2", "T1", "run2-a", "check", dict(failed, detail="文件找不到"))
+        self.assertTrue(lessons.recall(self.store, "run2", "T1", "并发写入", failed=[failed]))
+        self.board.put("run2", "T1", "run2-a", "check", dict(failed, check_id="retry"))
+        self.assertFalse(lessons.recall(self.store, "run2", "T1", "并发写入", failed=[failed]))
+        self.assertEqual(self.rows()[0]["stats"], {})
+
+    def test_a_malformed_historical_entry_does_not_stop_the_current_task(self):
+        failed = self.learn()
+        self.db.execute("UPDATE studio_lessons SET evidence='bad historical payload'")
+        self.assertEqual(self.rows()[0]["state"], "superseded")
+        reading = Reading(SimpleNamespace(supports_references=True), "并发请求造成重复预约").bind(self.board, "R", "T1")
+        text, meta = reading.task_prompt("guide", dict(action="repair"), dict(evidence=[failed]), {})
+        self.assertFalse(reading.recalled)
+        self.assertNotIn(self.guidance["action"], text)
+        self.board.put("R", "T1", self.aid, "check", dict(failed, check_id="still-running"))
+
     def test_no_review_changed_tests_same_sha_or_missing_explanation_do_not_promote(self):
         self.learn(reviewed=False)
         self.assertFalse(self.rows())

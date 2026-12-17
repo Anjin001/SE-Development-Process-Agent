@@ -136,6 +136,7 @@ class Reading:
         self.read_budget = getattr(cli, "prompt_char_budget", None)
         self.pressure = False
         self.recalled = []
+        self.lesson_signals = []
         self.transfer = None
 
     def bind(self, board, run, task, *, pinned=None):
@@ -154,7 +155,8 @@ class Reading:
     def trace(self, metadata):
         if not self.board:
             return metadata
-        return dict(metadata, recalled=self.recalled, transfer=self.transfer, _materials={**self.catalog, **self.sources}, versions=self.versions,
+        return dict(metadata, recalled=self.recalled, lesson_signals=self.lesson_signals,
+                    transfer=self.transfer, _materials={**self.catalog, **self.sources}, versions=self.versions,
                     selection=self.selection, access="lookup" if self.enabled else "inline")
 
     def attached(self, seq):
@@ -310,6 +312,7 @@ class Reading:
                     recent.extend(item["checks"])
             self.recalled = lessons.recall(self.board.store, self.run, self.task_id, self.topic, failed=recent)
             if self.recalled:
+                self.lesson_signals = lessons.signals(recent)
                 common = dict(common, lessons=self.recalled)
                 guide += "\n" + lessons.NOTE
         if self.transfer:

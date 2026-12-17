@@ -39,6 +39,7 @@ def summary(store, run):
 
 
 def effective(store, run, task=None):
+    """Only the signed-off action travels with a task. A question may contain a rejected proposal."""
     with store._lock:
         result = []
         for row in store.db.execute(
@@ -46,7 +47,7 @@ def effective(store, run, task=None):
         ):
             case = json.loads(row[0])
             if not task or task in case["affected"]:
-                result.append({k: case[k] for k in ("uid", "task", "question", "resolution", "decided")})
+                result.append({k: case[k] for k in ("uid", "task", "resolution", "decided")})
         return sorted(result, key=lambda r: r["decided"])
 
 
@@ -224,13 +225,15 @@ def _revise(pipeline, job, policy, item):
     if documents.binding(job, spec) != policy["documents"]["binding"]:
         raise InvalidState("基础方案已有变化，请先核对本轮绑定的方案。")
     docs = documents.read_pinned(store, policy)
-    change = (f"\n\n## 用户确认的补充决定 · {item['task']}\n\n**原有分歧** {item['question']}"
-              f"\n\n**执行决定** {item['resolution']}\n\n**影响范围** " + "、".join(item["affected"]))
+    heading = f"用户确认的补充决定 · {item['task']}"
+    change = (f"\n\n## {heading}\n\n**执行决定** {item['resolution']}\n\n**影响范围** "
+              + "、".join(item["affected"])
+              + "\n\n同一事项按最新确认的决定执行，其他要求和验收条件保持不变。")
     for kind in ("product", "technology"):
         suffix = change
         if kind == "technology":
             suffix += "\n\n沿用未受影响的提交，按这个决定调整衔接，复测受影响场景和最终用户入口。"
-        documents.insert(store, job, spec, kind, docs[kind] + suffix, "用户确认", item["question"])
+        documents.insert(store, job, spec, kind, docs[kind] + suffix, "用户确认", heading)
     ref = documents.pin(store, job, spec)
     current, _ = store._task_map(store.db, item["run"])
     store.db.execute("UPDATE outcome_runs SET settings=json_set(settings,'$.documents',json(?)) WHERE run=?",

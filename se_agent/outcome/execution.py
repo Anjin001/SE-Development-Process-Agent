@@ -453,7 +453,7 @@ class Attempt:
         resolutions = decisions.effective(self.board.store, self.run, self.tid)
         if resolutions:
             common["confirmed"]["resolutions"] = resolutions
-            guide += "\n用户确认的补充决定只更新明确涉及的产品取舍。沿用原授权和其余验收条件，未采纳的讨论无需执行。"
+            guide += "\n用户补充决定按确认时间从早到晚排列。同一事项以最新决定为准，只更新明确涉及的产品取舍。沿用原授权和其余验收条件。"
         if self.policy.get("agreements"):
             details = dict(details, initial_agreements=self.policy["agreements"])
             guide += "\ninitial_agreements 是编排时的约定，以已确认产品目标和后续有效协作变更为准。"

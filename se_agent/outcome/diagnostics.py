@@ -2,7 +2,7 @@
 
 import json
 
-from .protocol import digest, dump, redact, stable_problem
+from .protocol import digest, dump, object_reply, redact, stable_problem
 
 
 def normalize(value):
@@ -85,7 +85,15 @@ def recent_failures(board, rid, tid, limit=6):
         if kind == "check":
             item.update(command=dump(data.get("spec"))[:420], result=str(data.get("detail") or "")[-680:])
         elif kind == "reply":
-            item.update(decision=str(data.get("text") or "")[:750])
+            # A request for a product discussion can contain mutually exclusive
+            # options. Keep it in the audit trail, never replay it as a repair.
+            try:
+                diagnosis = object_reply(data.get("text"))
+            except ValueError:
+                continue
+            if "decision_request" in diagnosis:
+                continue
+            item.update(decision=dump(diagnosis)[:750])
         else:
             item.update(result=str(data.get("problem") or data.get("reason") or "")[-680:])
             if data.get("strategy"):

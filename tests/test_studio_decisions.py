@@ -101,11 +101,18 @@ class Decisions(unittest.TestCase):
         self.assertEqual(decisions.effective(self.store,run,"T2"), [])
         self.assertEqual(decisions.effective(self.store,run,"T3")[0]["resolution"], self.answer)
         self.assertTrue(any(self.answer in p for p in self.prompts))
-        self.assertFalse(any(self.question in p or self.draft in p for p in self.prompts))
+        archive = portal.read(self.server, dict(job=key, view="decisions"))[0]
+        self.assertEqual(archive["question"], self.need)
+        self.assertEqual(archive["messages"][0]["answer"], self.draft)
+        private = (self.need, self.question, self.draft, "取消查询", "只保留本人的预约")
+        for detail in private:
+            self.assertNotIn(detail, json.dumps(decisions.effective(self.store, run), ensure_ascii=False))
+            self.assertFalse(any(detail in p for p in self.prompts), detail)
         self.assertFalse(done["decisions_waiting"])
         for text in documents.read_pinned(self.store, self.store.board.info(run)).values():
             self.assertIn(self.answer, text)
-            self.assertNotIn(self.draft, text)
+            for detail in private:
+                self.assertNotIn(detail, text)
         with self.assertRaises(InvalidState):
             portal.write(self.server, dict(ctx, action="decision_confirm", text=self.answer))
 

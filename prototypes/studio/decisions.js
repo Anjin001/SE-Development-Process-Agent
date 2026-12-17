@@ -66,8 +66,8 @@ function render(item,prefill=''){
       ${blocked?'':`<form data-form="dDiscuss" id="d-ask"><input aria-label="讨论问题" name="question" value="${e(prefill)}" placeholder="先问清影响、代价或其他选择…" required autocomplete="off">
         <button class="btn" type="submit">${i('chat',16)} 只讨论</button></form><small>每次讨论会使用一次主理人调用。</small>`}</section>
     ${x.state==='withdrawn'?'<p>讨论已撤回，沿用原方案。</p>':blocked?`<h3>确认的决定</h3><p>${lines(x.resolution)}</p>`:
-      `<form data-form="dConfirm" id="d-confirm"><label>最终决定<textarea name="text" rows="3" required placeholder="写下本次需要改变的产品行为，以及保留不变的部分。">${e(text)}</textarea></label>
-        <small>只会把最终决定交给相关任务。企划和规划将保留旧版，已通过的独立分支不会重做。此操作不会扩大终端或系统权限。</small></form>`}
+      `<form data-form="dConfirm" id="d-confirm"><label>最终决定<textarea name="text" rows="3" required placeholder="写清采用的做法和保留的行为，避免只写“选第二种”。">${e(text)}</textarea></label>
+        <small>相关任务只收到最终决定，讨论记录留在这里。企划和规划将更新并保留旧版，独立成果继续沿用，系统权限保持不变。</small></form>`}
     </div><div class="diafoot">${b('close','',blocked?'关闭':'稍后再看','quiet')}${!blocked&&x.manual?b('dWithdraw','history','撤回讨论','small'):''}${blocked?'':b('dReload','repeat','刷新范围','small')}
     ${blocked?'':`<button class="btn primary" type="submit" form="d-confirm">${i('check',17)} 确认决定并复验</button>`}</div>`;
   panel('产品讨论',content,{kind:'editing d-modal',symbol:'people'});

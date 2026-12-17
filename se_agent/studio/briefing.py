@@ -122,6 +122,79 @@ def _check(item):
     return summary
 
 
+def _expectations(checks):
+    """Compare declared observations, not similar-looking action sequences or test outcomes."""
+    for number, item in enumerate(checks, 1):
+        if not isinstance(item, dict):
+            continue
+        spec = item.get("spec", item)
+        if not isinstance(spec, dict):
+            continue
+        for key in ("expect", "produces", "expect_no_external"):
+            if key in spec:
+                yield str(number), dump({key: spec[key]})
+        steps = spec.get("steps")
+        if isinstance(steps, list):
+            for i, step in enumerate(steps, 1):
+                if isinstance(step, dict) and step.get("action") in ("contains", "value", "visible", "hidden", "download"):
+                    yield f"{number}.{i}", dump(step)
+
+
+def _unmatched(records, other):
+    # Compare multisets. Duplicates matter, but an unchanged expectation
+    # moving to a later step does not itself prove a change or equivalence.
+    matches = Counter(value for _, value in other)
+    count, examples = 0, []
+    for position, value in records:
+        if matches[value]:
+            matches[value] -= 1
+        else:
+            count += 1
+            if len(examples) < 3:
+                examples.append(position + " " + _clip(value, 160))
+    return dict(count=count, examples=examples)
+
+
+def _revision_index(revisions):
+    """An addressable change log rather than two large command lists per edit."""
+    lines, rows, start = [], [], 0
+    for number, original in enumerate(revisions, 1):
+        record = redact(original)
+        before, after = record.get("previous"), record.get("replacement")
+        if not isinstance(before, list) or not isinstance(after, list):
+            return None
+        # Keep one JSON object per edit. Address long sections directly, even
+        # when an earlier patch contains the same key or a quoted JSON example.
+        sections, fields = {}, []
+        offset = start + 1
+        for key in sorted(record):
+            prefix = dump(key) + ":"
+            if record[key] and key in ("patch", "previous", "replacement", "reason"):
+                sections[key] = offset + len(prefix)
+            field = prefix + dump(record[key])
+            fields.append(field)
+            offset += len(field) + 1
+        raw = "{" + ",".join(fields) + "}\n"
+        lines.append(raw)
+        row = dict(reference="test_revisions", start=start, length=len(raw), index=number,
+                   previous_count=len(before), replacement_count=len(after))
+        if len(raw) > 3600:
+            row["section_starts"] = sections
+        start += len(raw)
+        for k in ("commit", "files", "explanation_source", "reason"):
+            if k in record:
+                value = record[k]
+                row[k] = _clip(value, 480) if isinstance(value, str) else value
+        if before:
+            old, new = list(_expectations(before)), list(_expectations(after))
+            lost = _unmatched(old, new)
+            if lost["count"]:
+                row["only_before"] = lost
+                row["only_after"] = _unmatched(new, old)
+        rows.append(row)
+    return rows, "".join(lines)
+
+
 class Reading:
     """One ephemeral set of references, never shared across parallel tasks or users."""
 
@@ -266,6 +339,22 @@ class Reading:
         self.sources[name] = original
         return summary
 
+    def _revisions(self, revisions):
+        return [
+            {
+                k: (
+                    self.checks(f"revision_{i}_{k}", v)
+                    if k in ("previous", "replacement")
+                    else self._reduce(f"patch_{i}", v, "diff") if k == "patch" and self.pressure
+                    else self.document(f"patch_{i}", v, 2400)
+                    if k == "patch"
+                    else v
+                )
+                for k, v in record.items()
+            }
+            for i, record in enumerate(revisions, 1)
+        ]
+
     def task(self, details, documents, *, include_product=False):
         result = dict(details)
         if documents:
@@ -279,20 +368,17 @@ class Reading:
                 result[name] = self.checks(name, result[name])
         revisions = result.get("test_revisions")
         if self.enabled and isinstance(revisions, list) and all(isinstance(v, dict) for v in revisions):
-            result["test_revisions"] = [
-                {
-                    k: (
-                        self.checks(f"revision_{i}_{k}", v)
-                        if k in ("previous", "replacement")
-                        else self._reduce(f"patch_{i}", v, "diff") if k == "patch" and self.pressure
-                        else self.document(f"patch_{i}", v, 2400)
-                        if k == "patch"
-                        else v
-                    )
-                    for k, v in record.items()
-                }
-                for i, record in enumerate(revisions, 1)
-            ]
+            index = _revision_index(revisions) if self.pressure and len(dump(revisions)) > 6000 else None
+            if index and len(dump(index[0])) < len(index[1]) * 0.86:
+                result["test_revisions"], self.sources["test_revisions"] = index
+                result["revision_note"] = (
+                    "变更索引按检查编号.步骤编号列出部分原文差异。only_before 是旧检查中未原样匹配的预期，"
+                    "only_after 是新检查中未原样匹配的预期。只比较显式断言及其次数，未比较执行顺序、"
+                    "前置操作、命令语义或文件内容。不能据此认定等效或降级，请调阅变更原文和实测。"
+                    "start 是本条起点，section_starts 可直接作为 start 查对应部分。"
+                )
+            else:
+                result["test_revisions"] = self._revisions(revisions)
         for name in ("recent", "previous"):
             if isinstance(result.get(name), list):
                 result[name] = [

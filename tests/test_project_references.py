@@ -20,6 +20,96 @@ from se_agent.studio.briefing import Reading, extract
 class ReadingList(unittest.TestCase):
     cli = SimpleNamespace(supports_references=True)
 
+    def test_review_keeps_exact_differences_between_explicit_expectations(self):
+        old = dict(action="contains", selector="#summary", value="计数 117")
+        label = dict(old, value="计数")
+        same = dict(action="hidden", selector=".progress")
+        # The same expectation also appears in a different check. Removing
+        # only the second occurrence must still be visible to the reviewer.
+        before = [
+            dict(kind="browser", steps=[same, old, old], expect_no_external=True),
+            dict(kind="test", expect=["稀疏输入"], produces=["result.txt"]),
+        ]
+        after = [
+            dict(kind="browser", steps=[old, label, same], expect_no_external=True),
+            dict(kind="test", expect=["稀疏输入"]),
+        ]
+        record = dict(previous=before, replacement=after, reason="数据可变", patch="差异说明" * 2100)
+        reading = Reading(SimpleNamespace(supports_references=True, prompt_char_budget=3000))
+        text, info = reading.task_prompt("guide", dict(action="review"), dict(test_revisions=[record]), {})
+        out = json.loads(text.splitlines()[-1])
+        diff = out["test_revisions"][0]
+        self.assertLess(info["inline_chars"], 2000)
+        self.assertEqual(diff["only_before"]["count"], 2)
+        self.assertEqual(diff["only_after"]["count"], 1)
+        self.assertIn("计数 117", str(diff["only_before"]["examples"]))
+        self.assertIn("result.txt", str(diff["only_before"]["examples"]))
+        self.assertIn("计数", str(diff["only_after"]["examples"]))
+        self.assertNotIn("稀疏输入", text)
+        self.assertEqual(diff["reason"], "数据可变")
+        self.assertIn("不能据此认定等效或降级", out["revision_note"])
+        self.assertEqual(json.loads(reading.sources["test_revisions"]), record)
+
+    def test_revision_index_keeps_offsets_after_redaction_and_can_page_across_large_records(self):
+        before = [dict(kind="test", argv=["cmd", "A"], expect="旧值")]
+        changed = [dict(kind="test", argv=["cmd", "B"], expect="新值")]
+        revisions = [
+            dict(previous=before, replacement=changed, commit=str(i), files=["d/e"],
+                 reason='测量 "replacement" 已有值 ' + str(i) + "\n" + "🔍" * 500,
+                 patch='{"previous":999,"replacement":"包含引号"}\n' + "password=private123\n" + "a" * 18000)
+            for i in range(3)
+        ]
+        snapshot = dump(revisions)
+        reading = Reading(self.cli)
+        text, _ = reading.task_prompt("guide", dict(action="review"), dict(test_revisions=revisions), {})
+        view = json.loads(text.splitlines()[-1])["test_revisions"]
+        self.assertEqual(len(view), 3)
+        self.assertEqual(snapshot, dump(revisions))
+        self.assertNotIn("private123", text)
+        self.assertNotIn("private123", reading.sources["test_revisions"])
+        with reading.attached(None):
+            source = references.current()
+            for row, original in zip(view, revisions):
+                spec = dict(source=row["reference"], start=row["start"])
+                chunk = references.read(source, dict(spec, length=16000))
+                more = references.read(source, dict(spec, start=chunk["next_start"], length=row["length"] - 16000))
+                self.assertEqual(json.loads(chunk["text"] + more["text"]), redact(original))
+                for key, offset in row["section_starts"].items():
+                    expected = dump(redact(original[key]))
+                    piece = references.read(source, dict(spec, start=offset, length=len(expected)))
+                    self.assertEqual(piece["text"], expected[:16000])
+
+    def test_revision_index_is_only_for_long_retrievable_material(self):
+        check = dict(kind="test", expect="返回准确内容")
+        edit = dict(reason="原命令错误", previous=[check], replacement=[check], patch="短说明")
+        short = Reading(self.cli)
+        self.assertEqual(short.task(dict(test_revisions=[edit]), {})["test_revisions"], [edit])
+        self.assertNotIn("test_revisions", short.sources)
+        details = dict(test_revisions=[dict(edit, patch="大量上下文" * 9200)])
+        client = Reading(SimpleNamespace(supports_references=False))
+        text, meta = client.task_prompt("review", {}, details, {})
+        self.assertEqual(json.loads(text.splitlines()[-1]), details)
+        self.assertEqual(meta, {})
+        self.assertFalse(client.sources)
+
+    def test_index_omits_values_already_matched_and_bounds_the_examples(self):
+        a = dict(kind="test", expect="base")
+        b = dict(kind="browser", steps=[dict(action="click", selector="button")])
+        step = dict(action="contains", selector=".details", value="各项目")
+        records = [
+            dict(reason="只调整顺序", previous=[a, b], replacement=[b, a]),
+            dict(reason="更改页面", previous=[dict(b, steps=[step] * 30)], replacement=[a]),
+            dict(reason="另一处", previous=[], replacement=[b]),
+        ]
+        reader = Reading(self.cli, compact=True)
+        reader.pressure = True
+        records[-1]["patch"] = "原文" * 4000
+        rows = reader.task(dict(test_revisions=records), {})["test_revisions"]
+        self.assertNotIn("only_before", rows[0])
+        self.assertEqual(rows[1]["only_before"]["count"], 30)
+        self.assertEqual(len(rows[1]["only_before"]["examples"]), 3)
+        self.assertNotIn("only_before", rows[-1])
+
     def test_question_keeps_recent_receipts_and_retrievable_long_output(self):
         common = dict(action="question", task="T1", question="这一项为什么没有通过？")
         check = dict(check_id="local", command=["python", "numeric"], status="failed", detail="误差超限")

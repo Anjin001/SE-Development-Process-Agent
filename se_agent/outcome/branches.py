@@ -109,6 +109,14 @@ def read_git(repo, argv, *, base=None):
                 else:
                     project_path(repo, path)
             break
+        if action == "log" and (
+            arg == "--all" or re.fullmatch(
+                r"--(?:format|pretty)=(?:[\w., :()\[\]+/-]|%[HhTtPpsfbdn%]|%[ac][nNedtis]){1,180}", arg
+            )
+        ):
+            # These only format ordinary metadata in this private repository.
+            # Keep external signature verification and output paths unavailable.
+            continue
         if action == "show" and ":" in arg:
             object_name(arg)
             continue
@@ -122,7 +130,7 @@ def read_git(repo, argv, *, base=None):
                 )
             continue
         if not re.fullmatch(flags, arg):
-            raise ValueError("查询请使用分支内的状态或差异，具体文件放在 -- 后。")
+            raise ValueError("请用 git log --oneline、git status 或 git diff 查看本分支，具体文件放在 -- 后。")
     safe = ["--no-ext-diff", "--no-textconv"] if action in ("diff", "log", "show") else []
     if action == "log" and not any(x.startswith("--max-count=") for x in rest):
         safe.append("--max-count=30")

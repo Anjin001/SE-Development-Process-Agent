@@ -177,3 +177,4 @@
 .erroroccurrence{padding-top:6px}.casefile .erroroccurrence .between{margin-top:4px}
 .casefile .between .row{gap:6px}
 @media(max-width:600px){.expectpair{grid-template-columns:1fr}.olderissues{padding:10px}.casefile .receipt>div{display:block}}
+.casefile .issuetip{display:block;margin-top:9px;color:var(--muted);text-align:right;line-height:1.6}

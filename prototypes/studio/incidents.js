@@ -14,17 +14,20 @@ const proof=x=>{
 function nextStep(x){
   if(x.verified)return '这个节点后来已通过复核，无需重开。若成品仍有问题，可附上复现步骤再跟进。';
   if(settled(x))return '同一节点后来已有回复。可以核对后续对话，确认原问题是否仍有影响。';
-  if(x.follow==='已有后续尝试'||x.follow==='节点执行中')return '已有后续工作，先核对最新实测，避免重复提交修复。';
+  if(x.follow==='节点执行中')return '这个节点还在执行，先等下一次实测。有复现线索可发给 Agent，无需重新派发。';
+  if(x.follow==='已有后续尝试')return '已有后续尝试，先查看最新一次的实测和诊断。';
   return x.context.advice;
 }
-function draft(x,mode){
+function draft(x,mode,tasks){
   const info=x.context;
-  const evidence=[titleOf(x),attemptName(x.attempt),date(x.created,'full'),x.checks[0]?.step?.join('、')].filter(Boolean).join(' · ');
+  const evidence=[titleOf(x,tasks),attemptName(x.attempt),date(x.created,'full'),x.checks[0]?.step?.join('、')].filter(Boolean).join(' · ');
   const facts=[info.title,info.expected?'预期为“'+info.expected+'”':'',info.actual?'实际为“'+info.actual+'”':'',
     info.impact,x.checks[0]?.command?'检查命令　'+x.checks[0].command:'',x.checks[0]?.check_id?'记录 '+x.checks[0].check_id:''].filter(Boolean).join('\n');
-  const ask=mode==='question'?'请先解释哪里出了问题、影响哪些功能、是否已解决，并根据测试记录和当前代码说明下一步，不修改文件。':
+  const receipt=[x.follow,x.change?.empty&&x.change.command?'后续由 '+x.change.task+' 补上命令 '+x.change.command:'',proof(x)].filter(Boolean).join(' · ');
+  const ask=mode==='note'?'请在当前进度上核对这条记录，若已解决请沿用现有成果。我还观察到 ':
+    mode==='question'?'请先解释哪里出了问题、影响哪些功能、是否已解决，并根据测试记录和当前代码说明下一步，不修改文件。':
     '请先检查当前分支和这条记录，确认问题仍存在再处理。'+info.advice+' 保留其他已通过的成果，报告实际运行的检查和结果。';
-  return [evidence,facts,ask].join('\n');
+  return [evidence,facts,receipt,ask].join('\n');
 }
 function renderCase(x,n,tasks,canAct){
   const ctx=x.context,done=settled(x),fix=x.change;
@@ -34,8 +37,11 @@ function renderCase(x,n,tasks,canAct){
   const inspect=canAct&&x.attempt&&target;
   const controls=inspect?`${jump('chat','查看本轮对话')}${jump('log','过程日志',x.seq)}`:x.attempt?'':jump('stream','相关对话');
   const action=(name,text,primary='')=>b('issueMessage',name==='question'?'chat':'send',text,'small '+primary,`data-n="${n}" data-mode="${name}"`);
+  const running=target?.state==='running';
   const input=inspect&&S.state.run?.active?
-    `${action('question',done?'追问原因':'问 Agent 原因')}${done?'':action('repair','起草定向修复','primary')}`:'';
+    `${action('question',done?'追问原因':'问 Agent 原因',!done&&running?'primary':'')}${!done&&running?action('note','补充线索'):''}${done?'':action('repair','起草定向修复',running?'':'primary')}`:'';
+  const tip=input?(done?'只读提问会消耗一次调用，不会重开任务。':'点击只生成草稿，发送后生效。只读提问会消耗一次调用。'):
+    (!canAct&&x.attempt?'如需跟进，打开主工作台的「问题与异常」，找到 '+x.task+' 并选择跟进方式。':'');
   const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>
       <div><small>当时实际情况</small><p>${e(ctx.actual)}</p></div></div>`:'';
   const count=[x.occurrences.length>1?x.occurrences.length+(x.attempt?' 次尝试':' 条记录'):attemptName(x.attempt),x.failed_count?x.failed_count+' 项未通过':''].filter(Boolean).join(' · ');
@@ -64,7 +70,8 @@ function renderCase(x,n,tasks,canAct){
     ${fix?.note&&!solution?`<details data-fold="change-${key}"><summary>查看 Agent 写下的检查调整说明</summary><p>${e(fix.note)}</p></details>`:''}
     <details class="issuetrace" data-fold="proof-${key}"><summary>查看各次实测和诊断记录</summary>${records}</details>
     <div class="between"><small>最近出现　${date(x.created,'full')}</small>
-    <div class="row wrap">${canAct?controls+input:b('watchCopy','copy','复制跟进建议','small',`data-n="${n}"`)}</div></div>`;
+    <div class="row wrap">${canAct?controls+input:b('watchCopy','copy','复制跟进建议','small',`data-n="${n}"`)}</div></div>
+    ${tip?`<small class="issuetip">${e(tip)}</small>`:''}`;
   return `<article class="casefile">${content}</article>`;
 }
 function panel(items,tasks,mode='all',canAct=false){

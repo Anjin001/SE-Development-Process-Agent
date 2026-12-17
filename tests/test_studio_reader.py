@@ -1,6 +1,7 @@
 """Read the actual archive and render immutable events. There are no calls to a vendor."""
 
 import os
+import threading
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -265,6 +266,18 @@ class InspectUI(unittest.TestCase):
         expect(p.locator(".conversation").filter(has_text="第 0 次预约")).to_have_count(1)
         self.assertEqual(1, last.locator(".traceblock[open]").count())
         self.assertEqual(1, p.locator(".conversation").filter(has_text="第 64 次预约").count())
+        # More than a tail page arrives between two polls. No manual reload or history
+        # request should be needed to see the last question.
+        more_history(self.fixture.store, rid)
+        self.fixture.store.board.put(
+            rid,
+            "T1",
+            self.fixture.store.board.journal(rid, "T1")[0]["attempt"],
+            "reply",
+            dict(action="question", text=dict(summary="刚刚收到最后回复")),
+        )
+        self.tap("reloadNode")
+        expect(p.locator(".conversation").first).to_contain_text("刚刚收到最后回复")
         self.assertFalse(self.errors)
 
     def test_newest_first_after_multiple_pages_and_open_problem_from_summary(self):
@@ -330,3 +343,90 @@ class InspectUI(unittest.TestCase):
         self.button("返回问题").click()
         expect(case).to_be_visible()
         self.assertFalse(self.errors)
+
+    def test_open_an_active_issue_drafts_evidence_and_only_sends_on_request(self):
+        from playwright.sync_api import expect
+
+        f, p = self.fixture, self.page
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        asked, original = [], self.team.run
+
+        def hold(tid, folder, payload):
+            if tid == "T3" and payload["action"] == "implement":
+                (folder / "partial.py").write_text("name='first'\n")
+                entered.set()
+                release.wait(100)
+
+        def respond(prompt, workdir=None, **kwargs):
+            if prompt.startswith("这是用户向当前节点的只读提问"):
+                asked.append(prompt)
+                return "读取分支副本确认记录 " + (workdir / "partial.py").read_text()
+            return original(prompt, workdir=workdir, **kwargs)
+
+        self.team.run, self.team.fail = respond, hold
+        key = f.begin()
+        f.wait_entered(key, entered)
+        run = self.pipeline.public(key)["run_id"]
+        board = f.store.board
+        attempt = board.journal(run, "T3")[0]["attempt"]
+        board.put(
+            run,
+            "T3",
+            attempt,
+            "check",
+            dict(
+                status="failed",
+                failure_stage="expectation",
+                exit_code=0,
+                kind="test",
+                detail="预约成功\n输出未包含预期内容 已预约",
+                command=["python", "check.py"],
+                spec=dict(argv=["python", "check.py"]),
+                check_id="sample-test-01",
+                subtask_ids=["T3.1"],
+            ),
+        )
+        try:
+            self.visit("w/" + key + "/home")
+            self.tap("prompts")
+            p.locator('[data-stream="issues"]').click()
+            case = p.locator(".casefile").filter(has_text="预约成功").first
+            expect(case).to_be_visible()
+            self.capture("active")
+            case.locator('[data-mode="repair"]').click()
+            intent = p.locator("#agentform select")
+            text = p.locator("#agentform textarea")
+            expect(intent).to_have_value("repair")
+            for part in ("T3.1", "已预约", "预约成功", "python check.py", "sample-test-01", "仍存在"):
+                self.assertIn(part, text.input_value())
+            text.fill(text.input_value() + "\n请保留这条手动补充")
+            self.tap("backIssues")
+            case.locator('[data-mode="note"]').click()
+            expect(intent).to_have_value("note")
+            expect(p.locator("#chathint")).to_contain_text("不打断")
+            self.tap("backIssues")
+            case.locator('[data-mode="repair"]').click()
+            self.assertIn("请保留这条手动补充", text.input_value())
+            self.tap("backIssues")
+            case.locator('[data-mode="question"]').click()
+            expect(intent).to_have_value("question")
+            self.assertIn("不修改文件", text.input_value())
+            expect(p.locator("#chathint")).to_contain_text("消耗一次调用")
+            self.assertNotIn("请保留这条手动补充", text.input_value())
+            self.assertFalse(asked)
+            self.assertFalse(board.pending(run, "T3"))
+            self.capture("draft")
+            p.locator("#agentform button[type=submit]").click()
+            expect(p.locator(".transcript.response").filter(has_text="读取分支副本确认记录")).to_contain_text(
+                "first"
+            )
+            expect(text).to_have_value("")
+            self.assertEqual(0, p.locator("#nodebody").evaluate("el=>el.scrollTop"))
+            self.assertEqual(1, len(asked))
+            self.assertIn("sample-test-01", asked[0])
+            self.assertFalse(board.pending(run, "T3"))
+            self.assertEqual({attempt}, {r["attempt"] for r in board.journal(run, "T3")})
+            self.assertFalse(self.errors)
+        finally:
+            release.set()

@@ -31,9 +31,12 @@ A.issueMessage=async el=>{
   const t=s.stream,x=t.summary.issues[+el.dataset.n];
   if(!x||!s.run?.active)throw Error('节点已结束，请查看交付版本。');
   const mode=el.dataset.mode;
-  t.scroll=$('#streambody').scrollTop;
-  const message=S.issueDraft(x,mode);
-  await showTask(x.task,'chat',null,null,null,{all:{text:message,intent:mode}});
+  rememberIssues(t);
+  const ids=[...new Set(x.checks.flatMap(c=>c.step||[]))];
+  const step=ids.length===1&&node(x.task)?.steps?.items?.some(i=>i.id===ids[0])?ids[0]:null;
+  const message=S.issueDraft(x,mode,s.run.nodes);
+  const draft=t.issueDrafts?.get(x.seq+'-'+mode)||{text:message,intent:mode};
+  await showTask(x.task,'chat',null,null,step,{[step||'all']:draft});
   if(!active(s.inspector))return;
   $('#nodeTabs')?.insertAdjacentHTML('beforebegin',b('backIssues','back','返回问题','small'));
   const form=$('#agentform');
@@ -42,16 +45,26 @@ A.issueMessage=async el=>{
     form.elements.text.value='';
     toast('此任务暂无可读取的分支。可查看本轮对话与实测。',true);return;
   }
-  form.elements.text.focus();
-  toast('已带入失败证据，请查看草稿后发送。');
+  s.inspector.issueKey=x.seq+'-'+mode;
+  const field=form.elements.text;
+  field.style.height=(field.scrollHeight+3)+'px';
+  field.focus({preventScroll:true});
+  if(mode==='note')field.setSelectionRange(field.value.length,field.value.length);
+  else{field.setSelectionRange(0,0);field.scrollTop=0;}
+  toast('请核对草稿，点击发送后生效。');
 };
+function rememberIssues(t){
+  const box=$('#streambody');
+  t.scroll=box.scrollTop;
+  t.folds=S.folds(box);
+}
 function pickStream(t,options={}){
   return prompts({scope:t.scope,provider:t.provider,node:t.node,stream:t.stream,issue:t.issue,...options});
 }
 A.inspectIssue=async el=>{
   const t=s.stream,x=t.summary.issues[+el.dataset.n],{tab,seq}=el.dataset;
   if(tab==='stream')return pickStream(t,{scope:x.scope,node:x.task,stream:'full'});
-  t.scroll=$('#streambody').scrollTop;
+  rememberIssues(t);
   await showTask(x.task,tab,x.occurrences?.[+el.dataset.occurrence]?.attempt||x.attempt);
   const inspector=s.inspector;
   if(!active(inspector))return;
@@ -68,11 +81,19 @@ A.inspectIssue=async el=>{
   }
 };
 A.backIssues=async()=>{
-  const t=s.stream;
+  const t=s.stream,inspector=s.inspector;
+  if(inspector.issueKey){
+    rememberDraft(inspector);
+    const draft=inspector.drafts[inspector.step||'all'];
+    t.issueDrafts??=new Map();
+    if(draft?.text&&inspector.issueKey.endsWith('-'+draft.intent))t.issueDrafts.set(inspector.issueKey,draft);
+    else t.issueDrafts.delete(inspector.issueKey);
+  }
   await pickStream(t);
-  const older=$('.olderissues');
-  if(older)older.open=true;
-  if($('#streambody'))$('#streambody').scrollTop=t.scroll||0;
+  if(!activeStream(s.stream)||s.stream.job!==t.job)return;
+  s.stream.issueDrafts=t.issueDrafts;
+  if(t.folds)S.restoreFolds($('#streambody'),t.folds);
+  $('#streambody').scrollTop=t.scroll||0;
 };
 function counter(t,unseen=0){
   const box=$('#streamstatus'),info=t.summary.scopes[t.scope];
@@ -226,6 +247,7 @@ async function readTask(t,signal,force,older=false){
       showTask(t.id,t.tab,ev.target.value||null,null,t.step,t.drafts);
     };
     await renderTab(t,!prev,force,older);
+    if(d.more&&!older&&d.journal.length&&active(t))queueMicrotask(()=>readTask(t,signal,true).catch(messageError));
   }catch(error){
     if(active(t)&&$('#nodebody .boot')&&error.name!=='AbortError'){
       $('#nodebody').innerHTML=empty('alert','暂时无法读取这次任务',error.message,b('reloadNode','repeat','重新载入'));
@@ -237,7 +259,7 @@ A.reloadNode=()=>readTask(s.inspector,null,true);
 A.olderNode=()=>readTask(s.inspector,null,true,true);
 S.refreshDrawer=async(signal,force)=>{
   const t=s.inspector;
-  if(t&&active(t)&&(!t.detail?.more||force))await readTask(t,signal,force);
+  if(t&&active(t))await readTask(t,signal,force);
   const v=s.stream;
   if(v&&activeStream(v))await loadEvents(v,signal);
 };
@@ -411,7 +433,7 @@ function drawFoot(t,reset){
   const foot=$('#nodefoot'),active=editable(t);
   const sign=[active,t.tab,t.detail.task.state,t.detail.hold?.state,!!t.detail.workspace].join(',');
   if(!reset&&foot.dataset.sign===sign)return;
-  const old=$('textarea',foot)?.value;
+  const old=$('textarea',foot)?.value,previous=$('select',foot)?.value;
   foot.dataset.sign=sign;
   foot.innerHTML=t.tab==='chat'?chatFoot(t):t.tab==='detail'?`<div class="diafoot">
    ${active?b('editTask','edit','调整任务','small',`data-task="${t.id}"`)+b('rethink','people','技术复议','small',`data-task="${t.id}"`):''}
@@ -420,12 +442,17 @@ function drawFoot(t,reset){
   const list=$('select',foot);
   if(list){
     const saved=t.drafts[t.step||'all'];
-    if(saved&&reset){
-      $('textarea',foot).value=saved.text;
-      if([...list.options].some(x=>x.value===saved.intent))list.value=saved.intent;
+    const draft=reset?saved:{text:old,intent:previous};
+    if(draft?.text){
+      $('textarea',foot).value=draft.text;
+      if([...list.options].some(x=>x.value===draft.intent))list.value=draft.intent;
+      else{
+        const blank=new Option('请选择用途','','',true);
+        blank.disabled=true;list.prepend(blank);list.value='';list.required=true;
+      }
     }
-    if(old&&!reset)$('textarea',foot).value=old;
-    list.onchange=()=>$('#chathint').textContent=({question:'读取当前项目副本后回答，会消耗一次调用',note:'送入下一次调用，保留当前执行',repair:'重开受影响节点并复验下游'})[list.value];
+    list.onchange=()=>$('#chathint').textContent=({question:'读取当前项目副本后回答，会消耗一次调用，不改文件',note:'下一次调用时读取，不打断当前执行',
+      repair:t.detail.task.state==='done'?'会重开这个节点并复验受影响的下游':'保留已有改动，交给 Agent 修复并复验', '':'节点状态有变化，请重新选择发送方式'})[list.value];
     list.onchange();
   }
 }
@@ -529,7 +556,7 @@ F.nodeChat=async(data,form)=>{
     form.elements.text.value='';
     delete s.inspector.drafts[s.inspector.step||'all'];
   }
-  const box=$('#nodebody');if(form.isConnected&&box)box.scrollTop=box.scrollHeight;
+  const box=$('#nodebody');if(form.isConnected&&box)box.scrollTop=0;
 };
 function splitCommand(raw){
   const text=raw.trim();

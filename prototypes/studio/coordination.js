@@ -26,13 +26,13 @@ function status(x,n){
   const pending=S.pendingChoice(n.id);
   if(pending)return ['wait','等你决定',pending.question];
   if(n.hold)return ['wait','人工接管中','交还后，主理人会继续跟进。'];
-  if(x.state==='attempted'&&(!match||n.state!=='failed'))return ['past','已换策略','这次没有通过，后续记录显示了新的处理进展。'];
+  if(x.state==='attempted'&&(!match||n.state!=='failed'))return ['past','本次未通过','这条记录保留当时的处理结果，最新状态以当前节点为准。'];
   if(!active())return ['past','本轮已结束','这条记录没有对应的通过证明。'];
   if(n.state==='paused'||s.job.status==='paused'||s.job.status==='pausing')return ['wait','已保留进度','恢复运行后继续执行。'];
   if(s.job.status==='failed'||(n.state==='failed'&&x.state!=='queued'))
     return ['wait','待继续处理',n.issue?.guidance||s.job.failure?.guidance||'这次没有通过。可以告诉主理人新的线索。'];
   if(x.state==='queued')return ['queued','已派发',n.state==='running'?'先完成当前调用，再处理这项要求。':'等待执行者接收。'];
-  if(x.state==='applied'&&match)return ['queued','正在处理',n.checks?'最近一批已通过 '+n.passed+' / '+n.checks+' 项，等待复核。':'执行者已收到要求，等待实测。'];
+  if(x.state==='applied'&&match)return ['queued','正在处理',n.checks?'节点最近一批通过 '+n.passed+' / '+n.checks+' 项，仍需确认本次修复。':'执行者已收到要求，等待实测。'];
   return ['past','已记录','暂无对应的复验结果。'];
 }
 function followKey(){
@@ -102,15 +102,16 @@ function refreshLead(force=false){
     (!active()?'<p class="lead-end">本轮已结束，后续变更可以在项目概览发起迭代。</p>':'');
   body.dataset.key=key;S.restoreFolds(body,folds);body.scrollTop=stick?body.scrollHeight:old;
 }
-function openLead({task='',text='',issueKey='',question=false}={}){
+function openLead({task='',step='',text='',issueKey='',question=false}={}){
   if(!active())throw Error('当前没有正在执行的开发任务。');
   const n=node(task);
-  const caption=n?task+' · '+n.title:'整个项目';
-  const id=['lead',s.jobId,s.run.id,task,issueKey].join('-');
+  const target=n?.steps?.items?.find(v=>v.id===step)||n;
+  const caption=target?target.id+' · '+target.title:'整个项目';
+  const id=['lead',s.jobId,s.run.id,step||task,issueKey].join('-');
   S.panel('与主理人对话',`<div class="lead-place"><span>当前现场　<b>${e(caption)}</b></span>
     ${issueKey?b('backIssues','back','返回问题','small'):''}</div>
     <div id="leadHistory" class="diabody" role="log" aria-label="项目主理人对话" data-job="${e(s.jobId)}" data-run="${e(s.run.id)}"></div>
-    <form data-form="coordinate" id="agentform" data-task="${e(task)}" data-issue="${e(issueKey)}">
+    <form data-form="coordinate" id="agentform" data-task="${e(step||task)}" data-issue="${e(issueKey)}">
       <textarea name="text" rows="3" maxlength="20000" required data-send aria-label="给主理人的消息" placeholder="告诉我哪里不符合预期，我来定位负责的节点…"></textarea>
       <div class="between"><select name="intent" aria-label="主理人处理方式"><option value="steward">交给主理人</option><option value="ask">只问情况</option></select>
         <small id="chathint"></small><button class="btn primary" type="submit">${i('send',16)} 发送</button></div>
@@ -133,6 +134,6 @@ F.coordinate=async({text,intent},form)=>{
     refreshLead(true);
   }
 };
-A.lead=el=>openLead({task:el.dataset.task||''});
+A.lead=el=>openLead({task:el.dataset.task||'',step:el.dataset.step||''});
 Object.assign(S,{openLead,askLead,refreshLead,followUps,followKey,leadActive:active});
 })(Studio);

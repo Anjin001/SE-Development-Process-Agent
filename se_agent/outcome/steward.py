@@ -23,6 +23,7 @@ GUIDE = """# 项目主理人 · 运行对话
 focus 是进入对话的位置，不一定是根因。优先处理原始故障，不把受牵连的下游当成源头。
 用户希望你解决问题时，普通技术问题由你协调。输出 {"target":"节点或子任务编号","instruction":"工作目标、依据和复验办法"}。
 只交代该执行者需要的工作。不要转发聊天原文、假设、未确认的选项或无关历史。不要重复无效的修复。
+可另附 reply，用一句面向使用者的话概括当前影响和拟处理办法。不要在执行前声称已经解决。
 需要你亲自修复时附 role 为 steward。也可以按需附 role 重新分配，agreement 更新内部约定，
 depends_on 指明新依赖，或用 repair 写出要先增加的临时修复任务标题。执行结果由系统回执说明。
 不能借此改动已确认的产品范围、放宽验收条件、切换付费执行器、自动授权敏感操作或修改用户的暂停决定。
@@ -72,8 +73,11 @@ def _context(pipeline, row, message, question, focus=None):
         if job["id"] != row["id"]:
             raise InvalidState("原对话已经移交，请打开当前项目。")
         tasks = state["tasks"]
+        anchor = focus
         if focus and focus not in tasks:
-            raise InvalidState("这个节点已调整，请在当前运行重新查看。")
+            focus = focus.rpartition(".")[0]
+            if focus not in tasks:
+                raise InvalidState("这个节点已调整，请在当前运行重新查看。")
         stamps = {tid: _stamp(board, rid, tid, t) for tid, t in tasks.items()}
         # A single branch is never presented as the merged product. Other
         # branches are represented by their own approved results and checks.
@@ -113,6 +117,8 @@ def _context(pipeline, row, message, question, focus=None):
                         tid,
                     )
                 )
+        if anchor != focus and not subtasks.find(notes[focus]["steps"]["items"], anchor):
+            raise InvalidState("这个子任务已调整，请核对当前任务。")
         tid = max(options)[1] if options else None
         aid = stamps[tid][1] if tid else None
         if tid:
@@ -126,7 +132,7 @@ def _context(pipeline, row, message, question, focus=None):
         else:
             folder = None
         context = dict(
-            message=message, focus=focus, task=tid, action="steward_chat",
+            message=message, focus=anchor, task=tid, action="steward_chat",
             question_only=question,
             resolved=decisions.effective(pipeline.db, rid),
             pending_decisions=[
@@ -237,7 +243,10 @@ def _apply(pipeline, row, message, parsed, question, state, stamps):
     if result.get("duplicate"):
         receipt = "此前已登记同一请求，未重复派发。"
     next_step = "本轮仍暂停，恢复后再执行。" if result.get("paused") else "处理进度和实测结果会更新在本次对话里。"
-    return receipt + next_step + "\n" + text
+    explanation = reply.strip() if isinstance(reply, str) else ""
+    if not explanation and len(text) < 150:
+        explanation = text
+    return "\n".join(filter(None, (receipt + next_step, explanation)))
 
 
 def advise(pipeline, row, message, *, question, focus=None):

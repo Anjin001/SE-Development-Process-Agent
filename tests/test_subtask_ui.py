@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import test_studio_ui as desk
-from test_scoped_checks import configure
+from test_scoped_checks import configure, share_cases
 
 
 @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires a local Playwright browser")
@@ -17,6 +17,24 @@ class SubtaskUI(unittest.TestCase):
     button = desk.StudioUI.button
     visit = desk.StudioUI.visit
     tap = desk.StudioUI.tap
+
+    def test_follow_shared_test_back_to_the_original_record(self):
+        f, p = self.fixture, self.page
+        share_cases(f, configure(self.team))
+        job = f.wait(f.begin(), "completed")
+        self.visit("w/" + job["id"] + "/graph")
+        p.locator(".tile[data-taskid=T1] .nodetitle").click()
+        step = p.locator('[data-stepid="T1.2"]')
+        step.wait_for()
+        self.assertIn("沿用 T1.1 的实测", step.inner_text())
+        step.locator('button[data-tab="tests"]').click()
+        p.locator("#nodebody").filter(has_text="未重复执行").wait_for()
+        if os.getenv("SE_STEPS_SHOTS"):
+            p.screenshot(path=str(Path(os.environ["SE_STEPS_SHOTS"]) / "shared-batch.png"), animations="disabled")
+        self.button("查看原始实测").click()
+        p.locator(".checkcard").filter(has_text="both").wait_for()
+        self.assertIn("T1.1", p.locator("#stepscope").inner_text())
+        self.assertFalse(self.errors)
 
     def test_observe_ask_and_repair_one_child_while_the_next_is_running(self):
         work = configure(self.team, third=True)

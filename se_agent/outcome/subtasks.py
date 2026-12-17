@@ -68,7 +68,7 @@ def find(steps, key):
 def brief(steps):
     return [
         {
-            k: v
+            k: v[:380] if k == "summary" else v
             for k, v in s.items()
             if k
             in (
@@ -82,8 +82,10 @@ def brief(steps):
                 "problem",
                 "passed",
                 "checks",
+                "evidence_from",
+                "summary",
             )
-            and v
+            and v and (k != "summary" or s.get("evidence_from"))
         }
         for s in steps
     ]
@@ -125,8 +127,27 @@ def related(steps, active, response):
     return [s for s in steps if s is active or (s["id"] in others and s.get("state") != "checked")]
 
 
-def receipt(group, records, sha, paths, attempt, summary, problem):
+def shareable(batch, fingerprint, scope, response):
+    """The next step may explicitly cite a successful batch on this exact development snapshot."""
+    if not batch or not scope or batch["fingerprint"] != fingerprint:
+        return False
+    completed = response.get("completed_subtasks") or []
+    if isinstance(completed, str):
+        completed = [completed]
+    return bool(
+        isinstance(completed, list)
+        and all(tid in completed and tid not in batch["scope"] for tid in scope)
+        and response.get("summary")
+        and not response.get("test_change")
+        and not response.get("strategy")
+    )
+
+
+def receipt(group, records, sha, paths, attempt, summary, problem, *, source=None):
     for s in group:
+        s.pop("evidence_from", None)
+        if source:
+            s["evidence_from"] = list(source)
         s.update(
             state="failed" if problem else "checked",
             commit=sha,
@@ -150,4 +171,5 @@ def context(steps, current):
 GUIDE = """子任务属于同一分支。沿用已有改动，优先完成 current_subtask 并给出该项最小、可复现的验证。
 已有可测逻辑时，优先用单元测试定位边界条件，不必每步启动整套产品；有跨模块影响再增加相应验证。
 通过后工作台会自动记下该项的提交和实测，继续下一项。若一次已实现并实测多个紧密关联的小项，可在 completed_subtasks 列出它们的编号，共用这次实测。
+若上一子任务在同一提交上的整批单测也覆盖了当前子任务，可在摘要中解释覆盖依据，在 completed_subtasks 中列出本项，提交同一组检查来引用原实测。缺少对应断言时补充验证。
 如果没有 current_subtask，依据全部记录完成剩余整合或处理复核意见。子任务编号与分支尝试次数无关。"""

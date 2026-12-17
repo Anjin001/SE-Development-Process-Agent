@@ -148,6 +148,20 @@ class Scheduling(unittest.TestCase):
         tasks[-1]["depends_on"] = []
         self.assertFalse(regression.downstream_acceptance(tasks, tasks[0]))
 
+    def test_shared_evidence_requires_an_explicit_new_step_on_the_identical_snapshot(self):
+        batch = dict(fingerprint=("tree", "sha", "checks", "operator"), scope=["T1.1"])
+        response = dict(completed_subtasks=["T1.2"], summary="已覆盖空行和空格两种边界")
+        self.assertTrue(subtasks.shareable(batch, batch["fingerprint"], ["T1.2"], response))
+        for key in range(4):
+            other = list(batch["fingerprint"])
+            other[key] = "new"
+            self.assertFalse(subtasks.shareable(batch, tuple(other), ["T1.2"], response))
+        for change in [dict(strategy="更换环境"), dict(test_change="另测"), dict(summary=""),
+                       dict(completed_subtasks=[]), dict(completed_subtasks=["T1.1"])]:
+            self.assertFalse(subtasks.shareable(batch, batch["fingerprint"], ["T1.2"], {**response, **change}))
+        self.assertFalse(subtasks.shareable(batch, batch["fingerprint"], ["T1.1"],
+                                           dict(summary="重复", completed_subtasks="T1.1")))
+
     def test_subtasks_are_optional_stable_and_separate_from_attempts(self):
         tasks = normalize(
             dict(
@@ -227,12 +241,57 @@ def configure(team, third=False):
     return work
 
 
+def share_cases(f, other):
+    calls = []
+
+    def work(tid, folder, payload):
+        if tid != "T1":
+            return other(tid, folder, payload)
+        step = payload["current_subtask"]
+        calls.append(step)
+        if step == "T1.1":
+            (folder / "value.py").write_text("def value(): return 10000000000000001\n")
+            (folder / "show.py").write_text("from value import value\nprint(value())\n")
+            (folder / "both").write_text(
+                "import subprocess,sys\nfrom value import value\n"
+                "assert value()==10000000000000001\n"
+                "assert subprocess.check_output([sys.executable,'show.py']).strip()==b'10000000000000001'\n"
+            )
+        return dict(summary="核对整数和终端显示的每一位", completed_subtasks=[step],
+                    checks=[["python", "both"]])
+
+    f.cli.fail = work
+    return calls
+
+
 class ScopedRun(unittest.TestCase):
     def setUp(self):
         f = self.fixture = flow.RealFlow()
         f.setUp()
         self.addCleanup(f.doCleanups)
         self.work = configure(f.cli)
+
+    def test_two_steps_cite_one_real_batch_then_retest_integration_and_delivery(self):
+        f = self.fixture
+        calls = share_cases(f, self.work)
+        job = f.wait(f.begin(), "completed")
+        rid = job["run_id"]
+        records = f.store.board.journal(rid, "T1")
+        checks = [c["body"] for c in records if c["kind"] == "check"]
+        self.assertEqual(["T1.1", "T1.2"], calls)
+        self.assertEqual(1, len(checks))
+        first, second = [c["body"] for c in records if c["kind"] == "subtask_result"]
+        self.assertEqual(first["checks"], second["checks"])
+        self.assertEqual(["T1.1"], second["evidence_from"])
+        self.assertEqual(first["commit"], second["commit"])
+        self.assertIn("没有重复运行", second["summary"])
+        review = next(c["body"]["text"] for c in records if c["kind"] == "prompt"
+                      and c["body"]["action"] == "review")
+        self.assertIn("evidence_from", json.loads(review.splitlines()[-1])["subtasks"][1])
+        final = [c["body"] for c in f.store.board.journal(rid, "T3") if c["kind"] == "check"]
+        self.assertTrue(any(c["kind"] == "entry" for c in final))
+        self.assertTrue(any(c["spec"].get("argv") == ["python", "both"] for c in final))
+        self.assertFalse(set(first["checks"]).intersection(c["check_id"] for c in final))
 
     def test_failure_retries_only_the_second_step_and_delivery_rechecks_all(self):
         f = self.fixture

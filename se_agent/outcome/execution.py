@@ -96,6 +96,7 @@ previous_instructions 供核对已收到的补充，不要重复派工。遇到�
 若需要调度其他节点写入、增派修复或重排依赖，可回传 repair 对象，说明 target、reason 和处理策略。
 不要自行启动长驻服务，传给工作台执行。不要将测试运行时的临时文件提交。"""
 REVIEW = """你独立审查本次提交。请读取当前副本的真实代码及所附实测结果，按当前阶段核对用户行为。
+子任务带有 evidence_from 时，与前一项共用同一份实测。请核对测试逻辑是否实际覆盖每项要求，未覆盖的指出缺少的行为和断言。
 不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
 核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
 重点看更换验证方法后还能否发现原先的错误。若只检查操作成功、页面标题或文件存在，请查找真正核对内容的证据。
@@ -880,7 +881,11 @@ class Attempt:
         checked_summary = previous.get("summary")
         adjusted, reservation = continuation.read(self)
         step_base, step_owner = branch.head(), None
+        shareable_batch = None
         while True:
+            # Only immediately adjacent steps of this attempt can share a real receipt.
+            # A pause, a failed step, a tool-only turn or a review consumes that opportunity.
+            previous_batch, shareable_batch = shareable_batch, None
             self.unfinished = None
             self.guard()
             reserved, reservation = reservation, None
@@ -1068,12 +1073,6 @@ class Attempt:
             )
             if exploring:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
-            self.batch += 1
-            self.requested = {digest(spec) for spec in specs}
-            for fingerprint in self.requested:
-                self.check_sources[fingerprint] = f"本次尝试的第 {self.batch} 批"
-            self.log("check_plan", plan)
-            self.record(check_plan=plan)
             # Snapshot the queue before reserving a verification. A later arrival
             # belongs to the next call and cannot consume its duplicate guard.
             actions = self.board.entries(self.run, self.tid)
@@ -1089,25 +1088,51 @@ class Attempt:
                 tree_id,
                 all_checks,
                 None if exploring else evidence,
-                coordination_key(actions),
+                # A request received after this reply cannot have influenced its checks.
+                coordination_key([item for item in actions if item["state"] != "queued"]),
             )
-            queued = responsive and any(item["state"] == "queued" for item in actions)
+            self.requested = {digest(spec) for spec in specs}
+            fingerprint = (
+                key, sha, frozenset(self.requested),
+                tuple((item["request_id"], item["state"]) for item in actions),
+            )
+            has_pending = any(item["state"] == "queued" for item in actions)
+            share = (
+                not asking and not exploring and not focus and not changed and not corrected and not has_pending
+                and subtasks.shareable(previous_batch, fingerprint, self.scope, response)
+            )
+            source = previous_batch["scope"] if share else None
+            if share:
+                plan = dict(plan, planned=0, shared=len(previous_batch["records"]), evidence_from=source,
+                            summary="沿用 " + "、".join(source) + " 的同一提交实测，本次没有重复运行")
+            else:
+                self.batch += 1
+                for signature in self.requested:
+                    self.check_sources[signature] = f"本次尝试的第 {self.batch} 批"
+            self.log("check_plan", plan)
+            self.record(check_plan=plan)
+            queued = responsive and has_pending
             # A reservation interrupted by an explicit pause is not a failed repair.
             # It is reclaimed only once, on the identical restored candidate.
             if (
-                not queued
+                not queued and not share
                 and reserved != key
                 and self.board.repeated(self.run, self.tid, key, stable_problem(strategy))
             ):
                 raise Blocked("stalled", "相同代码和输入已执行过这些检查，请改用新策略或补充诊断。")
-            continuation.prepare(self, response, specs, key)
+            if not share:
+                continuation.prepare(self, response, specs, key)
             required = _unique([*required, *[s for s in specs if s["kind"] not in ("inspect", "setup")]])
             self.record(required=required)
             try:
-                with inspection_snapshot(branch.path, sha) as tree:
-                    if tree is None:
-                        raise ValueError("无法检出待验证提交")
-                    records = self.check(tree, sha, all_checks, focus, responsive=responsive)
+                if share:
+                    self.guard()
+                    records = previous_batch["records"]
+                else:
+                    with inspection_snapshot(branch.path, sha) as tree:
+                        if tree is None:
+                            raise ValueError("无法检出待验证提交")
+                        records = self.check(tree, sha, all_checks, focus, responsive=responsive)
             except _NewInstructions as interruption:
                 self.unfinished = None
                 completed_count = interruption.args[0]
@@ -1125,7 +1150,7 @@ class Attempt:
             setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] == "passed"]
             failed_setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] != "passed"]
             required = _unique([s for s in [*setup, *required] if s not in failed_setup])
-            self.tool_history = runtime_notes.update(self.tool_history, self.tid, proofs, records)
+            self.tool_history = runtime_notes.update(self.tool_history, self.tid, proofs, [] if share else records)
             self.record(required=required, tool_history=self.tool_history)
             if exploring:
                 evidence = digest([(c["spec"], c["status"], stable_problem(c["detail"])) for c in records])
@@ -1146,12 +1171,15 @@ class Attempt:
                 for step in group:
                     step["failed_checks"] = last_failed
                 failure = next((c.get("detail", "") for c in records if c["status"] != "passed"), "")
-                subtasks.receipt(group, records, sha, files, self.aid, summary, (failure or problem)[:1000])
+                subtasks.receipt(group, records, sha, files, self.aid, summary, (failure or problem)[:1000],
+                                 source=source)
                 self.record(subtasks=self.steps)
                 self.log(
                     "subtask_result",
                     dict(
-                        summary="、".join(self.scope) + (" · 需要修复" if problem else " · 自测通过"),
+                        summary="、".join(self.scope) + (" · 需要修复" if problem else
+                                                      " · " + plan["summary"] if source else " · 自测通过"),
+                        evidence_from=source,
                         commit=sha,
                         files=files,
                         checks=group[0]["check_ids"],
@@ -1224,6 +1252,10 @@ class Attempt:
                                     self.history.append(dict(review=reply, commit=sha))
                 continue
             if group and any(s.get("state") != "checked" for s in self.steps):
+                if (self.task["phase"] == "development" and not has_pending and len(records) == len(all_checks)
+                        and all(c["kind"] == "test" and not c["spec"].get("produces") for c in records)
+                        and all(digest(spec) in self.requested for spec in all_checks)):
+                    shareable_batch = dict(fingerprint=fingerprint, scope=source or self.scope[:], records=records)
                 self.history.clear()
                 self.current, self.scope = None, []
                 self.record(current_subtask=None)

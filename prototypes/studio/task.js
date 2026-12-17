@@ -37,7 +37,7 @@ A.issueMessage=async el=>{
   const message=S.issueDraft(x,mode==='leadAsk'?'question':mode,s.run.nodes);
   const draft=t.issueDrafts?.get(x.seq+'-'+mode)||{text:message,intent:mode};
   if(['steward','leadAsk'].includes(mode))return S.openLead({
-    task:x.task,text:draft.text,issueKey:x.seq+'-'+mode,question:mode==='leadAsk'
+    task:x.task,step,text:draft.text,issueKey:x.seq+'-'+mode,question:mode==='leadAsk'
   });
   await showTask(x.task,'chat',null,null,step,{[step||'all']:draft});
   if(!active(s.inspector))return;
@@ -304,7 +304,7 @@ function stepLine(s,n,t){
     ${s.depends_on?`<p><small>前置</small> ${e(s.depends_on)}</p>`:''}
     ${s.tests?`<p><small>怎么测</small> ${e(s.tests)}</p>`:''}
     ${s.problem?`<pre class="unitproblem">${e(s.problem)}</pre>`:''}
-    ${s.summary?`<details class="unitreceipt"><summary>上次实测 ${s.passed} / ${s.checks} · 提交 ${short(s.commit)} · ${s.paths?.length||0} 个文件</summary>
+    ${s.summary?`<details class="unitreceipt"><summary>${s.evidence_from?.length?'沿用 '+e(s.evidence_from.join('、'))+' 的实测':'上次实测'} ${s.passed} / ${s.checks} · 提交 ${short(s.commit)} · ${s.paths?.length||0} 个文件</summary>
       <p>${e(s.summary)}</p>${s.shared_with?.length?`<p>与 ${e(s.shared_with.join('、'))} 一起验证</p>`:''}
       ${s.paths?.length?`<div class="changedlist">${s.paths.map(x=>fileButton(x,'',s.attempt)).join('')}</div>`:''}</details>`:''}
     <div class="row unitlinks">${target('chat','chat','对话跟进')}${target('tests','shield','实测记录')}
@@ -504,7 +504,7 @@ function drawFoot(t,reset){
    ${active?b('editTask','edit','调整任务','small',`data-task="${t.id}"`)+b('rethink','people','技术复议','small',`data-task="${t.id}"`):''}
    <span class="grow"></span>${active?b('taskTab','user','人工接管','','data-tab="control"'):''}
    ${b('taskTab','chat','进入 Agent 对话','','data-tab="chat"')}
-   ${active?b('lead','chat','找主理人','primary',`data-task="${e(t.id)}"`):''}</div>`:'';
+   ${active?b('lead','chat','找主理人','primary',`data-task="${e(t.id)}" data-step="${e(t.step||'')}"`):''}</div>`:'';
   const list=$('select',foot);
   if(list){
     const saved=t.drafts[t.step||'all'];
@@ -569,9 +569,15 @@ async function renderTab(t,reset,force=false,older=false){
     let rows=t.logs.filter(r=>tab==='chat'?['reply','prompt','human'].includes(r.kind):tab==='tests'?r.kind==='check'||r.kind==='manual'&&r.body.action==='command':true);
     const chat=tab==='chat';
     const actions=t.detail.actions?.filter(a=>!t.step||a.payload.subtask===t.step);
+    const inherited=tab==='tests'&&selected(t)?.evidence_from;
+    const link=inherited?.length?`<div class="d-inline">
+      <b>共用实测 · 提交 ${short(selected(t).commit)}</b>
+      <p>这项与 ${e(inherited.join('、'))} 共用同一提交的 ${selected(t).checks} 项检查，未重复执行。${e(selected(t).summary)}</p>
+      ${b('stepTab','shield','查看原始实测','small',`data-tab="tests" data-step="${e(inherited[0])}"`)}
+    </div>`:'';
     const lead=chat?`<div class="between chatheader"><small>${t.step?e(t.step):'本节点'} 沟通记录 · ${rows.length} 条 · 新记录在前</small>
       ${b('nodeTools','terminal','工具调用','small')}</div>
-      ${receipts(actions,t.detail)}`:'';
+      ${receipts(actions,t.detail)}`:link;
     const problems=rows.filter(r=>['blocked','failed','diagnosis','problem','error'].includes(r.kind)||['failed','blocked'].includes(r.body?.status));
     const showProblems=t.filter?.[tab]===true;
     const categories=chat?'':`<div class="recordtypes">
@@ -581,7 +587,7 @@ async function renderTab(t,reset,force=false,older=false){
       ${b('allProblems','alert','查全部问题','small quiet')}</div>`;
     if(showProblems)rows=problems;
     const history=t.older?b('olderNode','down','加载更早记录','small historypage'):'';
-    body.innerHTML=lead+categories+`<div class="journalitems">${(chat?S.dialogue(t.logs,'journal',true,expanded):rows.reverse().map(logRow).join(''))||empty(chat?'chat':tab==='tests'?'shield':'history',showProblems?'当前页未发现异常':chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。')}</div>`+
+    body.innerHTML=lead+categories+`<div class="journalitems">${(chat?S.dialogue(t.logs,'journal',true,expanded):rows.reverse().map(logRow).join(''))||(link&&!showProblems?'':empty(chat?'chat':tab==='tests'?'shield':'history',showProblems?'当前页未发现异常':chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。'))}</div>`+
       history+(t.detail.more?b('reloadNode','down','加载更多','small'):'');
   }
   if(!reset){
@@ -630,10 +636,10 @@ F.nodeChat=async(data,form)=>{
   }
   if(data.intent==='steward'){
     const t=s.inspector;
-    await S.askLead(value,false,t.id);
+    await S.askLead(value,false,t.step||t.id);
     if(form.isConnected&&s.inspector===t&&form.elements.text.value===data.text){
       delete t.drafts[t.step||'all'];
-      if(S.leadActive())S.openLead({task:t.id});
+      if(S.leadActive())S.openLead({task:t.id,step:t.step});
       else S.toast('主理人已答复，可在项目概览查看。');
     }
     return;

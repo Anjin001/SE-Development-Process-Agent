@@ -70,7 +70,7 @@ class Lead(unittest.TestCase):
         f.wait_entered(key, entered)
         job = f.pipeline.public(key)
         rid = job["run_id"]
-        args = dict(run_id=rid, hint="T1")
+        args = dict(run_id=rid, hint="T1.2")
         before = f.store.board.info(rid)["calls"]
         try:
             with self.assertRaises(InvalidState):
@@ -81,6 +81,7 @@ class Lead(unittest.TestCase):
             self.assertTrue(answers[-1]["question_only"])
             self.assertTrue(answers[-1]["progress"]["T1"]["steps"]["items"])
             self.assertEqual("T1", answers[-1]["inspecting"])
+            self.assertEqual("T1.2", answers[-1]["focus"])
             result = f.pipeline.chat(key, "错误编号", "coordinate", args)
             self.assertIn("没有这个子任务", result["messages"][-1]["text"])
             self.assertFalse(f.store.board.entries(rid))

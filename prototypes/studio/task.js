@@ -243,8 +243,8 @@ async function readTask(t,signal,force,older=false){
     }
     t.detail=d;
     const choices=d.task.attempts?.slice().reverse()||[];
-    const opts=choices.map((a,n)=>`<option value="${e(a.id)}" ${t.attempt===a.id?'selected':''}>第 ${a.number} 次 · ${e(label(a.state))}</option>`).join('');
-    $('#tryMenu').innerHTML=`${choices.length?`<select id="tryPicker" aria-label="执行尝试"><option value="" ${!t.attempt?'selected':''}>跟随最新</option>${opts}</select>`:''}${ib('reloadNode','repeat','刷新节点')}`;
+    const opts=choices.map((a,n)=>`<option value="${e(a.id)}" ${t.attempt===a.id?'selected':''}>第 ${a.number} 次 · ${a.parked?'已撤回改派':e(label(a.state))}</option>`).join('');
+    $('#tryMenu').innerHTML=`${choices.length?`<select id="tryPicker" aria-label="执行尝试"><option value="" ${!t.attempt?'selected':''}>${node(t.id)?.adopted?'采用第 '+node(t.id).adopted+' 次成果':'跟随最新'}</option>${opts}</select>`:''}${ib('reloadNode','repeat','刷新节点')}`;
     if($('#tryPicker'))$('#tryPicker').onchange=ev=>{
       rememberDraft(t);
       showTask(t.id,t.tab,ev.target.value||null,null,t.step,t.drafts);
@@ -342,11 +342,12 @@ function summary(t){
   const tasks=`<div class="relations"><div><small>先完成</small>${neighbor(n.depends_on)}</div><div>${i('next',16)}</div><div><small>继续到</small>${neighbor(downstream)}</div></div>`;
   return `<div class="inspection-summary">
     <div class="stack"><div class="between"><h3>要完成的工作</h3>${badge(history?a?.state:d.hold?.state||d.task.state)}</div>
+    ${a?.parked?'<div class="planhint">本次改派已撤回，记录和分支仍可查阅。当前采用此前已通过的版本。</div>':n.adopted&&!history?`<div class="planhint">已恢复第 ${n.adopted} 次通过的成果。撤回的派发保留在尝试记录中。</div>`:''}
     ${breakdown(t)}
     ${n.check_plan?.summary?`<div class="planhint">${i('shield',16)}<span>${e(c.check_plan?.summary||n.check_plan.summary)}</span></div>`:''}
     ${d.subtasks?.length?`<details class="unitreceipt"><summary>整个节点的验收条件</summary><p class="prewrap">${e(n.completion_condition)}</p></details>`:`<p class="prewrap">${e(n.completion_condition)}</p>`}
     ${!selected(t)&&text?`<div class="resultsummary"><h4>${c.verified?'已核对的成果':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''}
-    ${error?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
+    ${error&&!a?.parked?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
     ${!selected(t)&&!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map((a,index)=>`<div><span>${e(a.label)}</span><small data-age="${index}">${e(activityTime(a))}</small></div>`).join('')}</div>`:''}
     <h4>前后依赖</h4>${tasks}
     ${!selected(t)&&d.paths?.length?`<div><h4>本次变化 · ${num(d.paths.length)} 个文件</h4><div class="changedlist">${d.paths.slice(0,10).map(x=>fileButton(x)).join('')}</div></div>`:''}
@@ -428,11 +429,12 @@ function receiptState(a,d){
     return d?.task.state==='running'&&d.task.attempts.at(-1)?.id===a.prompt_attempt?
       '已写入提示词，等待 Agent 回复':'已写入提示词，等待继续';
   }
+  if(a.state==='attempted'&&d?.task.state==='done')return '已回复，节点在后续复验中通过';
   return ({applied:'已收到回复，等待节点复验',verified:'本次节点复验通过',attempted:'已回复，本次节点未通过'})[a.state]||label(a.state);
 }
 function actionRows(rows,d){
   return rows.slice().reverse().map(a=>`<div class="qa"><div class="between"><b>${e(a.actor)} · ${e(label(a.intent))}</b><small>${e(d?receiptState(a,d):label(a.state))} · ${date(a.created,'full')}</small></div><p class="prewrap">${e(a.payload.text)}</p>
-    ${d&&a.prompt_seq?`<div class="row"><small>${date(a.prompt_time,'time')} · ${e(attemptName(a.prompt_attempt))}</small>
+    ${d&&a.prompt_seq?`<div class="row"><small>${date(a.prompt_time,'time')} · ${e(attemptName(a.prompt_attempt))}${a.matched_text?' · 旧记录按原文匹配':''}</small>
     ${b('instructionPrompt','next','查看这次提示词','quiet small',`data-seq="${a.prompt_seq}" data-attempt="${e(a.prompt_attempt)}"`)}</div>`:''}</div>`).join('');
 }
 function receipts(actions,d){
@@ -719,7 +721,7 @@ function renderArtifacts(){
   const rows=r.nodes.map(fileSet).filter(n=>!s.artFilter||s.artFilter==='tests'&&n.checks||s.artFilter==='files'&&n.fileCount);
   const html=rows.map(n=>`<article class="assetrow">
     <header class="between"><button class="assetname" data-action="node" data-task="${e(n.id)}"><span class="symbol">${e(n.id)}</span><b>${e(n.title)}</b></button>${badge(n.hold?.state||n.state)}</header>
-    <div class="assetmeta"><span>${e(label(n.phase))} · ${n.count?'第 '+n.count+' 次尝试':'等待开始'}</span>${n.commit?`<code>${short(n.commit)}</code>`:''}</div>
+    <div class="assetmeta"><span>${e(label(n.phase))} · ${n.adopted?'采用第 '+n.adopted+' 次成果':n.count?'第 '+n.count+' 次尝试':'等待开始'}</span>${n.commit?`<code>${short(n.commit)}</code>`:''}</div>
     ${n.steps?.total?`<button class="unitjump" data-action="node" data-task="${e(n.id)}"><span>子任务 ${n.steps.checked} / ${n.steps.total}</span><b>${e(n.steps.current?n.steps.current+' · '+n.steps.title:'查看分步进度')} </b>${i('next',14)}</button>`:''}
     ${n.steps?.items?.length?`<div class="unitpills">${n.steps.items.map(x=>`<button data-action="node" data-task="${e(n.id)}" data-step="${e(x.id)}" class="${e(x.state)}" title="${e(x.title)}">${e(x.id)}</button>`).join('')}</div>`:''}
     <p>${e(smallText((n.state==='running'&&S.activity(n))||n.summary||S.activity(n)||n.completion_condition))}</p>

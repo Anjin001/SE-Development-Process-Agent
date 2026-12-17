@@ -1,6 +1,7 @@
 """Local HTTP projection of a run. Every read resolves project → run → task → attempt."""
 
 import difflib
+import json
 import shutil
 from base64 import b64encode
 from subprocess import TimeoutExpired
@@ -13,6 +14,7 @@ from .branches import changed, git
 from .changes import impact, temporary_tasks
 from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
 from .protocol import Blocked, project_path, redact
+from .reassignment import active_attempt, preview, withdraw
 from .recovery import guidance
 
 TEXT_LIMIT = 384 * 1024
@@ -59,6 +61,40 @@ def _task_actions(board, run, task, owner):
     ):
         if uid in by_id:
             by_id[uid].update(prompt_attempt=attempt, prompt_seq=seq, prompt_time=created)
+    # Older journals bound requests to an attempt, but had no per-prompt IDs.
+    # An exact, unambiguous instruction in that attempt is the only fallback.
+    legacy = {}
+    for action in actions:
+        text = action["payload"].get("text")
+        if (
+            "prompt_seq" not in action and action["attempt"] and isinstance(text, str) and text
+            and action["intent"] in ("note", "repair", "amend")
+        ):
+            legacy.setdefault((action["attempt"], text), []).append(action)
+    if legacy:
+        matches = {}
+        for attempt, seq, created, text in board.db.execute(
+            "SELECT attempt,seq,created,json_extract(body,'$.text') FROM outcome_journal "
+            "WHERE run=? AND task=? AND kind='prompt' AND json_type(body,'$.instruction_ids') IS NULL "
+            "AND json_extract(body,'$.action') IN ('implement','repair')",
+            (run, task),
+        ):
+            if not isinstance(text, str):
+                continue
+            try:
+                payload = json.loads(text.rstrip().rpartition("\n")[-1])
+            except ValueError:
+                continue
+            instructions = payload.get("instructions") if isinstance(payload, dict) else None
+            if isinstance(instructions, list):
+                for msg in instructions:
+                    if isinstance(msg, str) and (attempt, msg) in legacy:
+                        matches.setdefault((attempt, msg), []).append((seq, created))
+        for key, hits in matches.items():
+            if len(hits) == len(legacy[key]) == 1:
+                action, (seq, created) = legacy[key][0], hits[0]
+                if created >= action["created"]:
+                    action.update(prompt_attempt=key[0], prompt_seq=seq, prompt_time=created, matched_text=True)
     return actions
 
 
@@ -74,7 +110,7 @@ def overview(pipeline, pid, rid, owner, after=0):
         for spec in tasks:
             tid = spec["id"]
             task = state["tasks"][tid]
-            last = (task["attempts"] or [{}])[-1]
+            last = active_attempt(task)
             data = (board.get(last["id"]) or {}) if last else {}
             checks = data.get("last_results") or last.get("validation_checks") or []
             artifact = next((f for f in reversed(task["artifacts"]) if f["status"] == "approved"), {})
@@ -97,6 +133,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     steps=subtasks.progress(policy, tid, data, task["state"]),
                     check_plan=data.get("check_plan"),
                     count=len(task["attempts"]),
+                    adopted=last.get("number") if last and last is not task["attempts"][-1] else None,
                     commit=artifact.get("commit_sha") or data.get("candidate"),
                     error=last.get("error"),
                     issue=guidance(data.get("category")) if task["state"] == "failed" else None,
@@ -153,6 +190,7 @@ def overview(pipeline, pid, rid, owner, after=0):
             events=store.events(rid, after, 150),
             environment=(policy or {}).get("environment"),
             fallback=(policy or {}).get("fallback"),
+            repair_preview=preview(store, rid) if active and job["status"] == "paused" else None,
             fallback_ready=rid in pipeline.workspace.dispatch.spares,
             instructions=[_visible(x, owner) for x in board.entries(rid)],
             latest_journal=store.db.execute(
@@ -419,6 +457,8 @@ def handle(handler):
                 from .iterations import begin
 
                 result = begin(steward, pid, rid, body)
+            elif intent == "withdraw_repair":
+                result = withdraw(steward, pid, rid, body)
             elif intent == "budget":
                 result = adjust_budget(steward, pid, rid, body)
             elif intent == "rebuild":

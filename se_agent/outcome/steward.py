@@ -10,6 +10,7 @@ from ..contracts import InvalidState
 from .executors import for_run
 from .operations import _active, dispatch, identify, inspect_candidate, locate
 from .protocol import category, digest, dump, redact
+from .reassignment import active_attempt
 
 GUIDE = """# 项目主理人 · 运行对话
 按当前用户消息决定下一步。先看原始要求、已确认的取舍、共享进度和实测依据。
@@ -24,7 +25,7 @@ depends_on 指明新依赖，或用 repair 写出要先增加的临时修复任�
 
 
 def _stamp(board, run, tid, task):
-    latest = (task["attempts"] or [{}])[-1]
+    latest = active_attempt(task)
     entries = board.entries(run, tid)
     return (
         task["state"],
@@ -54,7 +55,7 @@ def _context(pipeline, row, message, question):
             for t in pipeline.db.plan_tasks(pid, state["plan_ref"]["id"], state["plan_ref"]["version"])
         }
         for tid, t in tasks.items():
-            attempt = (t["attempts"] or [{}])[-1]
+            attempt = active_attempt(t)
             data = (board.get(attempt.get("id")) or {}) if attempt else {}
             notes[tid] = dict(
                 attempt=attempt.get("id"),

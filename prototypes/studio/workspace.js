@@ -77,7 +77,7 @@ function updateMeter(){
 }
 function renderJobHeader(){
   const j=s.job,usage=j.resource_usage;
-  const actions=`${badge(j.status,statusLabel(j))}${j.status==='running'?b('pause','pause','暂停','small'):
+  const actions=`${badge(j.status,statusLabel(j))}${s.run?.repair_preview?b('undoRepair','history','撤回改派','small undo-repair'):''}${j.status==='running'?b('pause','pause','暂停','small'):
       j.status==='paused'?b('resume','play','继续','primary small'):''}${ib('jobMenu','more','更多项目操作')}`;
   const top=$('#topactions');if(top.dataset.status!==actions){top.innerHTML=actions;top.dataset.status=actions;}
   const rail=$('#railstatus');
@@ -143,6 +143,12 @@ function choiceCard(){
   if(j.status==='failed')return `<div class="decision fault"><h3>${e(j.failure?.title||'已暂停本轮执行')}</h3><p>${e(j.failure?.guidance||j.error)}</p>
     ${j.error&&j.failure?.guidance?`<details><summary>原始错误</summary><pre>${e(j.error)}</pre></details>`:''}
     <div class="row wrap">${s.run?jobLink('graph','查看受阻节点','graph'):''}${b('resume','repeat','从检查点继续','primary')}${b('budget','sliders','调整预算')}</div></div>`;
+  if(j.status==='paused'&&s.run?.repair_preview){
+    const x=s.run.repair_preview;
+    return `<div class="decision"><b>已暂停 · 任务改派给 ${e(x.root)}</b>
+      <p>这次改派让 ${x.approved.length} 个已通过的节点重新排队。如果需要处理的问题在 ${e(x.pending.join('、'))}，可以先查看原有成果，撤回这次改派。</p>
+      <div class="row wrap">${b('undoRepair','history','查看可恢复的成果','primary')}${b('resume','play','按当前安排继续')}</div></div>`;
+  }
   if(j.status==='paused')return `<div class="decision"><b>已暂停</b><p>已完成的节点保留。可以修改依赖或在节点中接管、排查后继续。</p>${b('resume','play','继续执行','primary')}</div>`;
   if(j.status==='gate')return `<div class="decision"><p>当前等待确认　${e(label(j.gate))}</p>${b('resume','check','确认并继续','primary')}</div>`;
   return '';
@@ -267,6 +273,25 @@ A.confirm=async()=>{
 };
 A.jobMenu=el=>S.popup(el,(['completed','cancelled'].includes(s.job.status)?'':b('budget','sliders','调整资源预算','menuitem'))+b('timeline','history','工作记录','menuitem')+
   b('prompts','terminal','完整提示词与回复','menuitem')+b('classic','panels','原版工作台','menuitem'));
+A.undoRepair=()=>{
+  const x=s.run?.repair_preview;
+  if(!x||s.job.status!=='paused')return toast('派发情况已变化，请刷新后再查看。');
+  const rows=x.approved.map(a=>`<li><b>${e(a.task)}</b><span>${e(s.run.nodes.find(n=>n.id===a.task)?.title)}</span>
+    <code title="${e(a.commit_sha)}">${e(a.commit_sha.slice(0,9))}</code></li>`).join('');
+  panel('撤回对 '+x.root+' 的改派',`<form data-form="undoRepair" class="dialogform">
+    <input type="hidden" name="token" value="${e(x.token)}"><div class="diabody undo-scope">
+    <h3>恢复 ${x.approved.length} 个节点的已通过版本</h3>
+    <p>工作台会核对原提交、依赖版本和实测记录。核对失败时保留当前安排。</p>
+    <ul>${rows}</ul>
+    <div class="planhint">${i('shield',18)}<span><b>仍需验证　${e(x.pending.join('、'))}</b><br>保留本次分支、对话和已产生的用量。撤回后仍暂停，点击「继续」才会执行。</span></div>
+    <details><summary>为什么会改派给 ${e(x.root)}？</summary><p class="prewrap">${e(x.reason)}</p></details>
+    </div>${foot('撤回并恢复已通过版本','','history')}</form>`,{symbol:'history',sub:'只影响当前项目的本轮编排'});
+};
+F.undoRepair=async d=>{
+  if(!d.token||d.token!==s.run?.repair_preview?.token)throw new Error('本轮已更新，请重新查看影响范围。');
+  const r=await operate('withdraw_repair',{token:d.token});
+  close();await refresh();toast(r.summary+'。'+r.detail);
+};
 A.budget=()=>{
   const u=s.job.resource_usage||s.job.settings;
   s.budgetAtOpen={phase:s.job.phase,run_id:s.job.run_id,previous:{max_calls:u.max_calls,max_seconds:u.max_seconds}};

@@ -1,6 +1,9 @@
 """Real Git, test commands, metering and prompt delivery, with the external model stubbed."""
 
+import json
+import sqlite3
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -8,8 +11,37 @@ import test_outcome_flow as flow
 
 from se_agent.outcome import execution
 from se_agent.outcome.operations import dispatch, manual
-from se_agent.outcome.portal import detail
+from se_agent.outcome.portal import _task_actions, detail
 from se_agent.studio.usage import UsageIndex
+
+
+class OlderReceipts(unittest.TestCase):
+    def test_link_only_unambiguous_delivered_text_in_the_correct_attempt(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE outcome_journal(run,task,attempt,seq,created,kind,body)")
+        entries = [
+            dict(request_id=str(i), attempt="T1.2", intent="note", task="T1", owner="w", state="attempted",
+                 payload=dict(text=text), created=2)
+            for i, text in enumerate(["核对重启", "同一句", "同一句", "仅作历史参考", "没发出", "有编号"])
+        ]
+        board = SimpleNamespace(entries=lambda *args: entries, db=db)
+
+        def add(n, attempt, notes, **extra):
+            prompt = "核对重启\n" + json.dumps(dict(instructions=notes, previous_instructions=["仅作历史参考"]))
+            body = json.dumps(dict(action="repair", text=prompt, **extra))
+            db.execute("INSERT INTO outcome_journal VALUES('r','T1',?,?,?,'prompt',?)", (attempt, n, n, body))
+
+        add(1, "T1.2", ["没发出"])
+        add(3, "T1.1", ["核对重启"])
+        add(4, "T1.2", ["核对重启", "同一句"])
+        add(5, "T1.2", [], instruction_ids=["5"])
+        links = _task_actions(board, "r", "T1", "w")
+        self.assertEqual([4, None, None, None, None, 5], [x.get("prompt_seq") for x in links])
+        self.assertTrue(links[0]["matched_text"])
+        self.assertNotIn("matched_text", links[-1])
+        add(6, "T1.2", ["核对重启"])
+        self.assertNotIn("prompt_seq", _task_actions(board, "r", "T1", "w")[0])
 
 
 class LiveInstructions(unittest.TestCase):

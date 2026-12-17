@@ -6,7 +6,7 @@ from time import sleep
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState
 from ..studio.briefing import Reading
-from . import references
+from . import assertions, references
 from .changes import amend, next_task_number
 from .diagnostics import failure_key, recent_failures, remedy_key
 from .protocol import (
@@ -22,6 +22,9 @@ from .protocol import (
 DIAGNOSE = """当前节点受阻。对照输入、失败输出和已尝试策略定位根因，提出不同且可执行的处理方式。
 每个执行者可使用自己的完整项目分支。文件变更清单由工作台自动核对，不能通过改写声明改变已提交的文件。
 可以自己接手、交给其他角色、派回责任节点、插入临时修复任务、修改依赖或内部约定。
+target 指的是实际工作的分支。派回已通过节点时，它和相关下游会重新排队，原分支可能没有后续实现。
+若只是继承的验收声明过期，当前节点可通过 test_change 说明等效替换并实测，通常保留当前 target 即可。
+请先考虑候选版本、受影响范围和验证成本。只有实测记录中已通过的项目可以算作通过。
 请返回 {"strategy":"诊断依据与具体操作","target":"节点编号"}，可选 role、repair（新增任务标题）、
 depends_on（目标节点的前置任务数组，或同时调整多处连接的节点到依赖数组映射）、agreement（内部约定）。
 临时任务（temporary）已无用时，withdraw 写要撤回的一个临时任务编号，target 写继续承接工作的原节点。
@@ -173,6 +176,22 @@ def _diagnose(pipeline, cli, run, task, error):
         history=recent_failures(board, rid, tid),
         actions=[r["payload"] for r in board.entries(rid, tid)[-6:]],
     )
+    if candidate.get("failed_checks"):
+        target = assertions.focus(candidate["failed_checks"], candidate.get("required", []), payload["evidence"])
+        if target:
+            payload["failed_assertion"] = target
+    proposed = (candidate.get("proposal") or {}).get("target")
+    if isinstance(proposed, str) and run["tasks"].get(proposed, {}).get("state") == "done":
+        from .changes import impact
+
+        with store._lock:
+            scope = impact(store, rid, proposed)
+        payload["reassignment_impact"] = dict(
+            target=proposed,
+            reopened=[t for t in scope["affected"] if run["tasks"].get(t, {}).get("state") == "done"],
+            current=tid,
+            candidate=candidate.get("candidate"),
+        )
     full = DIAGNOSE + "\n" + dump(redact(payload))
     payload["evidence"] = reading.checks("evidence", payload["evidence"])
     prompt = reading.guide(DIAGNOSE) + "\n" + dump(redact(payload))

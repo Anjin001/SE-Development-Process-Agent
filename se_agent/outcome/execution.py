@@ -10,7 +10,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from . import continuation, references, subtasks
+from . import assertions, continuation, references, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -831,6 +831,9 @@ class Attempt:
                 coordination=self.request.get("contract_amendments", []),
                 profile=self.request.get("profile"),
             )
+            assertion = assertions.focus(last_failed, required, self.attempt_checks or previous.get("last_results"))
+            if assertion:
+                context["failed_assertion"] = assertion
             proofs = []
             if adjusted and not self.board.pending(self.run, self.tid):
                 answer = adjusted
@@ -838,7 +841,7 @@ class Attempt:
                 reserved = None
                 try:
                     with collect_results() as proofs:
-                        guide = WORK
+                        guide = WORK + (assertions.GUIDE if assertion else "")
                         if self.steps:
                             guide += "\n" + subtasks.GUIDE
                         elif self.task["phase"] == "development":
@@ -859,6 +862,7 @@ class Attempt:
             try:
                 response = object_reply(answer)
                 specs = normalize_checks(response, proofs)
+                corrected = assertions.revise(response.get("test_change"), last_failed, required, assertion)
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")
                 continue
@@ -875,19 +879,19 @@ class Attempt:
                 self.save_candidate(sha, paths, proposal=response["repair"])
                 raise Blocked("reassign", str(response["repair"].get("reason") or summary))
             asking = bool(response.get("consult"))
-            if not specs and not asking:
+            if not specs and not corrected and not asking:
                 self.fail("请提供实际检查命令，也可先请求诊断或向其他节点咨询。", strategy=strategy)
                 continue
             sha, paths = branch.save(self.tid + " " + self.task["title"][:120])
             tree_id = self.save_candidate(sha, paths)
             self.log("change", dict(summary=summary, files=paths, commit=sha))
-            if asking and not specs:
+            if asking and not specs and not corrected:
                 self.consult(response, sha, strategy)
                 continue
-            exploring = all(s["kind"] in ("setup", "inspect") for s in specs)
+            exploring = not corrected and all(s["kind"] in ("setup", "inspect") for s in specs)
             changed = [] if exploring else changed_inputs(branch.path, self.test_inputs)
             reason, explicit = change_explanation(response, checked_summary, answer)
-            replacing = any(s["kind"] in ("test", "entry", "browser") for s in specs)
+            replacing = bool(corrected) or any(s["kind"] in ("test", "entry", "browser") for s in specs)
             if (changed or response.get("test_change")) and not (reason and replacing):
                 self.fail(
                     "验证文件有变动，请在摘要或 test_change 中解释修改依据并提供等效实测，不得降低原始要求。涉及 "
@@ -897,11 +901,12 @@ class Attempt:
                 )
                 continue
             if reason and (changed or explicit):
+                previous_specs = [s for s in required if digest(s) in corrected] if corrected else last_failed
                 revision = dict(
-                    reason=redact(reason),
+                    reason=redact(response["test_change"]["reason"] if corrected else reason),
                     files=changed,
-                    previous=last_failed,
-                    replacement=specs,
+                    previous=previous_specs,
+                    replacement=list(corrected.values()) if corrected else specs,
                     commit=sha,
                     explanation_source="test_change" if explicit else "reply",
                     patch=self.test_patch(changed, sha),
@@ -910,11 +915,14 @@ class Attempt:
                 revisions.append(revision)
                 # Re-run every other inherited check. Replacing one assertion
                 # cannot remove unrelated coverage.
-                if explicit:
+                if corrected:
+                    # Preserve the original ordering relative to builds and shared fixtures.
+                    required = [corrected.get(digest(s), s) for s in required]
+                elif explicit:
                     required = [s for s in required if s not in last_failed]
                 for name in changed:
                     self.test_inputs.pop(name, None)
-                self.record(test_inputs=self.test_inputs, test_revisions=revisions)
+                self.record(test_inputs=self.test_inputs, test_revisions=revisions, required=required)
             # A diagnostic request runs on its own and cannot complete the task.
             if not exploring:
                 try:
@@ -952,6 +960,9 @@ class Attempt:
             manifest = _unique(specs) if exploring else regression_checks(specs, required)
             manifest.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             focus = [] if exploring else last_failed
+            if corrected:
+                specs = _unique([*corrected.values(), *specs])
+                focus = list(corrected.values())
             if focus and not any(s in manifest for s in focus):
                 focus = [s for s in specs if s["kind"] not in ("setup", "inspect")]
             all_checks = selection(

@@ -1532,6 +1532,12 @@ class Store:
                     " based_on_version FROM artifacts WHERE run_id=? AND task_id=?"
                     " ORDER BY output_id, version", (run_id, row["task_id"]))],
             }
+        parked = self.board.parked(run_id)
+        if parked:
+            for node in tasks.values():
+                for attempt in node["attempts"]:
+                    if attempt["id"] in parked:
+                        attempt["parked"] = True
         for event in self.db.execute("SELECT task_id,payload FROM events WHERE run_id=? AND type='task.reused'", (run_id,)):
             task = tasks[event["task_id"]]
             if any(item["origin"] == "reused" and item["status"] == "approved" for item in task["artifacts"]):

@@ -126,3 +126,15 @@ textarea.doceditor{height:53vh;font-family:var(--mono);line-height:1.85}
 .docs .readmeter:hover{border-color:#8cb4f0}
 @media(max-width:940px){.docs .readmeter{display:none}}
 @media(max-height:570px){.railcost{display:none}}
+
+.undo-scope{display:grid;gap:14px;overflow-wrap:anywhere}
+.undo-scope h3,.undo-scope p{margin:0}
+.undo-scope ul{list-style:none;background:var(--surface,#fff);border:1px solid #dce6f4;border-radius:12px;padding:0 15px;margin:1px 0}
+.undo-scope li{display:grid;align-items:center;grid-template-columns:44px minmax(0,1fr) auto;padding:11px 0;gap:6px;font-size:14px}
+.undo-scope li+li{border-top:1px solid #e7eef8}
+.undo-scope li b{color:#155ad2}
+.undo-scope li code{font-size:12px;background:#f2f6fb;color:#415976;border-radius:6px;padding:4px 6px}
+.undo-scope p{line-height:1.75;color:#425b7d}
+.undo-scope summary{cursor:pointer;color:#195ac7}
+.undo-scope details p{margin-top:10px}
+@media(max-width:720px){#topactions .undo-repair svg{display:none}#topactions:has(.undo-repair) .badge{display:none}.undo-scope li{grid-template-columns:30px 1fr}.undo-scope li code{grid-column:2;justify-self:start}}

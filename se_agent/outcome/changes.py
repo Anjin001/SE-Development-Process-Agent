@@ -30,6 +30,13 @@ def reopen(store, run, task, reason, *, also=()):
         scope = impact(store, run, task, also=also)
         if scope["busy"]:
             raise InvalidState("影响范围内的节点还在写入，请在停稳后操作。", **scope)
+        approvals = {
+            task_id: [aid, version]
+            for task_id, aid, version in db.execute(
+                "SELECT task_id,id,version FROM artifacts WHERE run_id=? AND status='approved'", (run,)
+            )
+            if task_id in scope["affected"]
+        }
         for target in scope["affected"]:
             db.execute(
                 "UPDATE artifacts SET status='superseded' WHERE run_id=? AND task_id=? "
@@ -40,7 +47,7 @@ def reopen(store, run, task, reason, *, also=()):
                 "UPDATE run_tasks SET state='waiting',blockers='[]' WHERE run_id=? AND task_id=?",
                 (run, target),
             )
-        store._emit(db, run, "task.reopened", task, payload={**scope, "reason": reason})
+        store._emit(db, run, "task.reopened", task, payload={**scope, "reason": reason, "approvals": approvals})
         store._recompute(db, run)
         store._bump(db, run)
         return scope

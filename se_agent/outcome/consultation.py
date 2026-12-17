@@ -5,6 +5,7 @@ import json
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import cli_node
 from .branches import git
+from .reassignment import active_attempt
 from .protocol import Blocked, agent_task, digest, dump, redact, stable_problem
 
 ADVISE = """# 节点协商
@@ -54,7 +55,7 @@ def _peer(worker, tid):
         plan = store.plan_tasks(worker.project, ref["id"], ref["version"])
         spec = next(t for t in plan if t["id"] == tid)
         task = state["tasks"][tid]
-        latest = (task["attempts"] or [{}])[-1]
+        latest = active_attempt(task)
         current = worker.board.get(latest["id"]) or {} if latest else {}
         approved = next((a for a in reversed(task["artifacts"]) if a.get("status") == "approved"), None)
         # A peer may still be editing its branch. Never read half-written files,

@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
+from ..outcome.assertions import focus
+from ..outcome.board import parked_attempts
 from ..outcome.protocol import digest, redact
 from ..outcome.runtime_notes import failure_hint, spawn_denial
 from .activity import describe
@@ -229,7 +231,11 @@ def _result_context(store, run, node):
                 (run, run),
             )
         }
-    return states, rows, counts
+        events = store.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'"
+        ).fetchone()
+        parked = parked_attempts(store.db, run) if events else set()
+    return states, rows, counts, parked
 
 
 def _symptom(info):
@@ -264,11 +270,13 @@ def _cases(group):
 def task_issues(store, run, node=None):
     if not run:
         return []
-    states, rows, counts = _result_context(store, run, node)
+    states, rows, counts, parked = _result_context(store, run, node)
     groups, verified, latest, seeds, fixes = {}, {}, {}, {}, {}
     batches, signatures = {}, {}
     for seq, task, attempt, kind, stamp, body in rows:
         x = json.loads(body)
+        if attempt in parked:
+            continue  # The attempt remains available in its own branch and transcript.
         if kind == "verified":
             verified[task] = dict(seq=seq, at=stamp, attempt=attempt, **counts.get(attempt, {}))
             continue
@@ -292,6 +300,7 @@ def task_issues(store, run, node=None):
                 note=_compact(x.get("reason"), 400),
                 command=cmd,
                 empty=any(isinstance(s, dict) and s.get("argv") == [] for s in prior),
+                explicit=x.get("explanation_source") == "test_change",
             )
             signatures[seq] = {digest(s) for s in prior if isinstance(s, dict)}
             fixes.setdefault(seeds.get(attempt) or task, []).append(fix)
@@ -318,6 +327,7 @@ def task_issues(store, run, node=None):
             reason = raw[-780:]
             signatures[seq] = digest(spec)
             explanation = explain(x, raw)
+            assertion = focus([spec], [spec], [x])
             group["checks"].append(
                 dict(
                     seq=seq,
@@ -331,6 +341,7 @@ def task_issues(store, run, node=None):
                     detail=reason,
                     step=x.get("subtask_ids") or [],
                     check_id=x.get("check_id"),
+                    position=[assertion["step"], assertion["total"]] if assertion else None,
                     batch=x.get("batch") or (batches.get(attempt) if kind == "check" else None),
                     carried_from=x.get("carried_from"),
                     empty=spec.get("argv") == [],

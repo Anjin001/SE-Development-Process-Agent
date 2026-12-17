@@ -15,6 +15,7 @@ from ..studio.briefing import Reading
 from . import references, subtasks
 from .branches import changed, git
 from .protocol import POLICY, digest, dump, file_sha256, project_path, redact
+from .reassignment import active_attempt
 from .runner import run_check
 
 
@@ -43,7 +44,7 @@ def _active(state, policy, job):
 
 
 def target_step(store, state, policy, task, body):
-    latest = (state["tasks"][task]["attempts"] or [{}])[-1]
+    latest = active_attempt(state["tasks"][task])
     data = (store.board.get(latest["id"]) or {}) if latest else {}
     steps = subtasks.outline(policy, task, data)
     if body.get("subtasks"):
@@ -140,7 +141,8 @@ def locate(pipeline, project, run, task, attempt=None):
     with pipeline.db._lock:
         state, _, _ = identify(pipeline, project, run, task)
         attempts = state["tasks"][task]["attempts"]
-        item = next((t for t in reversed(attempts) if not attempt or t["id"] == attempt), None)
+        item = (next((t for t in attempts if t["id"] == attempt), None)
+                if attempt else active_attempt(state["tasks"][task]))
         if not item:
             if attempt:
                 raise NotFound("所选尝试不属于这个节点。")
@@ -368,7 +370,7 @@ def chat_action(pipeline, row, message, settings):
     pid, rid = row["project_id"], row["run_id"]
     with pipeline.db._lock:
         state, _, _ = identify(pipeline, pid, rid, tid)
-        latest = (state["tasks"][tid]["attempts"] or [{}])[-1]
+        latest = active_attempt(state["tasks"][tid])
     request_id = (settings or {}).get("request_id") if isinstance(settings, dict) else None
     result = dispatch(
         pipeline,
@@ -403,7 +405,7 @@ def repair(pipeline, row, body):
     target = body.get("target_task_id") or source
     with pipeline.db._lock:
         state, _, _ = identify(pipeline, pid, rid, source)
-        prior = (state["tasks"][source]["attempts"] or [{}])[-1]
+        prior = active_attempt(state["tasks"][source])
         if prior.get("id") != body["attempt_id"]:
             raise InvalidState("上次尝试已更新。请先核对最新结果。")
     result = dispatch(

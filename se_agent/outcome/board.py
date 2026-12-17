@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS outcome_attempts(
  attempt TEXT PRIMARY KEY REFERENCES attempts(id), run TEXT, task TEXT,
  stamp TEXT, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS outcome_attempt_lookup ON outcome_attempts(run,task);
+CREATE INDEX IF NOT EXISTS outcome_parked_by_run ON events(run_id) WHERE type='repair.withdrawn';
 CREATE TABLE IF NOT EXISTS outcome_commands(
  run TEXT,request_id TEXT,digest TEXT NOT NULL,result TEXT,PRIMARY KEY(run,request_id));
 CREATE TABLE IF NOT EXISTS outcome_actions(
@@ -39,6 +40,15 @@ CREATE TABLE IF NOT EXISTS outcome_journal(
 CREATE INDEX IF NOT EXISTS outcome_journal_lookup ON outcome_journal(run,task,seq);
 CREATE INDEX IF NOT EXISTS outcome_journal_by_attempt ON outcome_journal(attempt,kind);
 """
+
+
+def parked_attempts(db, run):
+    """Usable on the monitor's separate read-only connection as well."""
+    return {
+        attempt
+        for row in db.execute("SELECT payload FROM events WHERE run_id=? AND type='repair.withdrawn'", (run,))
+        for attempt in json.loads(row[0])["parked"]
+    }
 
 
 class Board:
@@ -188,15 +198,21 @@ class Board:
             row = self.db.execute("SELECT data FROM outcome_attempts WHERE attempt=?", (attempt,)).fetchone()
             return json.loads(row["data"]) if row else None
 
+    def parked(self, run):
+        with self.store._lock:
+            return parked_attempts(self.db, run)
+
     def previous(self, run, task, stamp, attempt):
         with self.store._lock:
-            row = self.db.execute(
+            parked = self.parked(run)
+            rows = self.db.execute(
                 "SELECT b.attempt,b.data FROM outcome_attempts b JOIN attempts a ON a.id=b.attempt "
                 "WHERE b.run=? AND b.task=? AND b.attempt<>? AND b.stamp=? AND a.state<>'running' "
                 "AND json_extract(b.data, '$.checkout') IS NOT NULL "
-                "ORDER BY a.number DESC LIMIT 1",
+                "ORDER BY a.number DESC",
                 (run, task, attempt, stamp),
-            ).fetchone()
+            )
+            row = next((r for r in rows if r["attempt"] not in parked), None)
             return {**json.loads(row["data"]), "attempt": row["attempt"]} if row else None
 
     def repair_seed(self, run, task, stamp):
@@ -329,10 +345,12 @@ class Board:
             if body.get("version") is not None and body["version"] != current["plan_version"]:
                 raise InvalidState("任务依赖已调整。请核对当前编排。")
             if body.get("attempt_id"):
-                latest = db.execute(
-                    "SELECT id FROM attempts WHERE run_id=? AND task_id=? ORDER BY number DESC LIMIT 1",
+                parked = self.parked(run)
+                attempts = db.execute(
+                    "SELECT id FROM attempts WHERE run_id=? AND task_id=? ORDER BY number DESC",
                     (run, task),
-                ).fetchone()
+                )
+                latest = next((a for a in attempts if a["id"] not in parked), None)
                 if not latest or latest["id"] != body["attempt_id"]:
                     raise InvalidState("这个节点已开始新的尝试，请刷新再操作。")
             held = self.hold(run, task)

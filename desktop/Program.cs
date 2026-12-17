@@ -27,7 +27,7 @@ namespace SeAgent
     {
         public static string Profile, LibraryHome;
         public static string SelectedDatabase;
-        public static bool Verify,Protect;
+        public static bool Verify,Protect,Watch;
         public static int ExitCode = 0;
         public static string Root { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string GetOption(string[] args, string name)
@@ -52,12 +52,18 @@ namespace SeAgent
                     throw new ArgumentException("启动自检需要独立测试目录。");
                 SelectedDatabase=GetOption(args,"--db");
                 Protect=Array.IndexOf(args,"--protect")>=0;
+                Watch=Array.IndexOf(args,"--monitor")>=0;
+                if(Watch) {
+                    if(SelectedDatabase!=null||Verify||Protect)
+                        throw new ArgumentException("进度总览独立于工作台运行。");
+                    Profile=Path.Combine(LibraryHome,"Overview");
+                }
                 if(Protect && SelectedDatabase==null) throw new ArgumentException("需要指定工作台文件。");
                 if (SelectedDatabase!=null && !File.Exists(SelectedDatabase))
                     throw new FileNotFoundException("找不到选择的工作台数据库。");
                 byte[] digest;
                 using (var alg = SHA256.Create())
-                    digest=alg.ComputeHash(Encoding.UTF8.GetBytes((SelectedDatabase ?? Path.Combine(Profile,"workbench.sqlite3")).ToUpperInvariant()));
+                    digest=alg.ComputeHash(Encoding.UTF8.GetBytes((Watch ? "progress:"+LibraryHome : SelectedDatabase ?? Path.Combine(Profile,"workbench.sqlite3")).ToUpperInvariant()));
                 string suffix=BitConverter.ToString(digest,0,12).Replace("-","");
                 if (Protect && GetOption(args,"--profile")==null) {
                     string standard=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SE-Agent");
@@ -103,7 +109,7 @@ namespace SeAgent
         public StudioWindow(EventWaitHandle wake)
         {
             signal=wake;
-            Text="SE-Agent  ·  "+(Program.SelectedDatabase==null?"研发工作台":
+            Text="SE-Agent  ·  "+(Program.Watch?"进度总览":Program.SelectedDatabase==null?"研发工作台":
                 new FileInfo(Program.SelectedDatabase).Directory.Name+"  ·  "+Path.GetFileName(Program.SelectedDatabase));
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font=new Font("Microsoft YaHei UI",9);
@@ -137,7 +143,7 @@ namespace SeAgent
             Controls.Add(view); Controls.Add(back); Controls.Add(loading);
             loading.BringToFront();
             tray.Icon=Icon;
-            tray.Text="SE-Agent 研发工作台";
+            tray.Text=Program.Watch?"SE-Agent 进度总览":"SE-Agent 研发工作台";
             tray.DoubleClick+=delegate { RestoreWindow(); };
             var menu=new ContextMenuStrip();
             menu.Items.Add("显示工作台",null,delegate { RestoreWindow(); });
@@ -178,6 +184,7 @@ namespace SeAgent
                 var psi=new ProcessStartInfo(python,"-I -B -u "+Quote(launch)+" --profile "+Quote(Program.Profile));
                 psi.Arguments+=" --library-home "+Quote(Program.LibraryHome);
                 if (Program.SelectedDatabase != null) psi.Arguments+=" --db "+Quote(Program.SelectedDatabase);
+                if (Program.Watch) psi.Arguments+=" --monitor";
                 if (Program.Protect) psi.Arguments+=" --protect";
                 if (Program.Verify) psi.Arguments+=" --verify-runtime";
                 psi.CreateNoWindow=true;psi.UseShellExecute=false;psi.WorkingDirectory=Program.Profile;
@@ -267,7 +274,10 @@ namespace SeAgent
             try {
                 var msg=json.Deserialize<Dictionary<string,string>>(e.WebMessageAsJson);
                 if(msg==null || !msg.ContainsKey("action"))return;
-                if(msg["action"]=="folder") {
+                if(Program.Watch && msg["action"]!="recentLibrary" && msg["action"]!="defaultLibrary") return;
+                if(msg["action"]=="monitor"&&!Program.Verify) {
+                    Launch("--monitor --library-home "+Quote(Program.LibraryHome));
+                } else if(msg["action"]=="folder") {
                     string field=msg["field"];
                     if(field!="directory" && field!="delivery")return;
                     using(var dialog=new FolderBrowserDialog()){
@@ -288,7 +298,7 @@ namespace SeAgent
                     if(!System.Text.RegularExpressions.Regex.IsMatch(uid,"^[a-f0-9]{24}$"))return;
                     var doc=await ReadService("/native/library/"+uid);
                     OpenLibrary((string)doc["database"]);
-                } else if (msg["action"]=="libraryTitle"&&Program.SelectedDatabase!=null) {
+                } else if (msg["action"]=="libraryTitle"&&!Program.Watch) {
                     string title=msg["name"].Replace("\r"," ").Replace("\n"," ").Trim();
                     if(title.Length>0) Text="SE-Agent  ·  "+title.Substring(0,Math.Min(title.Length,80));
                 } else if (msg["action"]=="data") {

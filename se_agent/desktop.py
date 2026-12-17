@@ -13,13 +13,14 @@ import sys
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from hmac import compare_digest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .cli_registry import Registry, discover
-from .workbench import Handler, make_server, source_database_lock
+from .workbench import PROTOTYPES, Handler, make_server, source_database_lock
 
 
 def busy(server):
@@ -50,13 +51,38 @@ class DesktopHandler(Handler):
             self.close_connection = True
             self.respond(403, {"message": "请从桌面应用访问此工作台。"})
             return
+        monitor = getattr(self.server, "monitor_only", False)
+        path = urlsplit(self.path).path
+        if monitor:
+            if self.command != "GET":
+                self.close_connection = True
+                return self.respond(405, {"message": "进度总览只读。"})
+            if path == "/desktop":
+                html = (PROTOTYPES / "studio" / "monitor.html").read_bytes()
+                return self.respond(200, html, "text/html; charset=utf-8")
+            if path == "/native/progress":
+                from .studio.monitor import overview
+
+                return self.respond(200, overview(self.server.catalog))
+            if not (
+                path
+                in {
+                    "/native/status",
+                    "/desktop/monitor.js",
+                    "/desktop/monitor.css",
+                    "/desktop/visual.js",
+                    "/desktop/skin.css",
+                    "/desktop/mark.svg",
+                }
+                or path.startswith("/native/library/")
+            ):
+                return self.respond(404, {"message": "请进入项目工作台操作。"})
         if self.command == "GET":
-            path = urlsplit(self.path).path
             if path == "/native/status":
-                return self.respond(200, {"busy": busy(self.server)})
+                return self.respond(200, {"busy": False if monitor else busy(self.server)})
             if path.startswith("/native/library/") and self.server.catalog:
                 try:
-                    location = self.server.catalog.location(path[len("/native/library/"):])
+                    location = self.server.catalog.location(path[len("/native/library/") :])
                 except ValueError as exc:
                     return self.respond(404, {"message": str(exc)})
                 return self.respond(200, {"database": location})
@@ -160,6 +186,19 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
             server.workspace.database.close()
 
 
+@contextmanager
+def monitor_server(home, ticket):
+    from .studio.libraries import Catalog
+
+    if not re.fullmatch(r"[0-9a-f]{64}", ticket):
+        raise ValueError("进度总览启动凭据无效。")
+    with ThreadingHTTPServer(("127.0.0.1", 0), DesktopHandler) as server:
+        server.desktop_key = ticket
+        server.monitor_only = True
+        server.catalog = Catalog(home, Path(home) / "workbench.sqlite3")
+        yield server
+
+
 def take_control_pipe():
     """Keep the desktop stop signal separate from stdin inherited by Git and build tools.
 
@@ -187,6 +226,7 @@ def main():
     parser.add_argument("--profile", required=True)
     parser.add_argument("--db")
     parser.add_argument("--library-home")
+    parser.add_argument("--monitor", action="store_true")
     parser.add_argument("--verify-runtime", action="store_true")
     parser.add_argument("--protect", action="store_true")
     args = parser.parse_args()
@@ -195,9 +235,15 @@ def main():
     os.environ.setdefault("SE_AGENT_CODEX_REASONING_EFFORT", "low")
     control = take_control_pipe()
     ticket = control.readline().decode("ascii").strip()
-    with desktop_server(
-        args.profile, ticket, db=args.db, protect=args.protect, library_home=args.library_home
-    ) as server:
+    if args.monitor:
+        if not args.library_home or args.db or args.protect or args.verify_runtime:
+            raise ValueError("进度总览不接受项目数据库参数。")
+        service = monitor_server(args.library_home, ticket)
+    else:
+        service = desktop_server(
+            args.profile, ticket, db=args.db, protect=args.protect, library_home=args.library_home
+        )
+    with service as server:
         if args.verify_runtime:
             import json
 

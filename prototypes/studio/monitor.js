@@ -1,0 +1,107 @@
+/* Read-only, independent from the active workspaces and their routing. */
+'use strict';
+(() => {
+  const {$,esc:e,icon:i,label}=window.Studio;
+  const groups=[['all','全部项目'],['active','执行中'],['attention','待处理'],['done','已交付'],['other','已结束']];
+  const bucket=v=>({running:'active',pausing:'active',gate:'attention',failed:'attention',paused:'attention',completed:'done'}[v]||'other');
+  const ranks=new Map(groups.map(([id],n)=>[id,n]));
+  const records=new Map();
+  let filter='all', data=null, pending=false;
+  const time=epoch=>{
+    if(!epoch)return '暂无记录';
+    const d=new Date(epoch*1000),today=new Date().toDateString()===d.toDateString();
+    return (today?'':(d.getMonth()+1)+'/'+d.getDate()+' ')+d.toTimeString().slice(0,8);
+  };
+  $('#sync').innerHTML=i('repeat',15)+'刷新';
+  $('#filters').innerHTML=groups.map(([id,title])=>`<button type="button" data-view="${id}" aria-pressed="${filter===id}">${title}<b>0</b></button>`).join('');
+  function summary(p) {
+    const active=p.tasks.filter(t=>['running','failed','input_required'].includes(t.state));
+    const head=active.map(t=>t.id+' · '+t.title).join('、')||label(p.gate||p.stage);
+    const caption=p.status==='completed'?'已生成交付版本':head||label(p.status);
+    const waiting=p.tasks.filter(t=>t.state==='blocked').length;
+    const sub=p.status==='completed'?'全部步骤已结束':p.activity||label(p.status);
+    const done=p.tasks.filter(t=>t.state==='done').length;
+    const nodes=p.tasks.map(t=>`<span class="part ${e(t.state)}" title="${e(t.id+' · '+t.title+' · '+label(t.state))}"></span>`).join('');
+    return `<div class="project">
+      <h2>${i('next',14)}<span title="${e(p.title)}">${e(p.title||'未命名项目')}</span></h2>
+      <div class="meta"><strong>${e(label(p.status))}</strong><span>${e(label(p.provider))}${p.rounds>1?' · 第 '+e(p.rounds)+' 轮':''}</span></div>
+    </div><div class="current"><h3 title="${e(caption)}">${e(caption)}</h3>
+      <p title="${e(sub)}"><time>${e(time(p.updated))}</time>${e(sub)}</p></div>
+    <div class="progress-cell"><div>${p.tasks.length?`<b>${done}</b> / ${p.tasks.length} <small>${waiting?waiting+' 项等待':'完成'}</small>`:'规划中'}</div>
+      <div class="segments">${nodes}</div></div>
+    <div class="calls" title="已用调用次数 / 本轮调用上限"><b>${e(p.calls??0)}</b> / ${e(p.limit??'—')}</div>`;
+  }
+  function render() {
+    if(!data)return;
+    const keys=new Set(), counts={all:data.projects.length};
+    const sorted=data.projects.slice().sort((x,y)=>ranks.get(bucket(x.status))-ranks.get(bucket(y.status)));
+    for(const p of sorted){
+      const key=p.library+'/'+p.id,group=bucket(p.status);
+      keys.add(key);counts[group]=(counts[group]||0)+1;
+      let row=records.get(key);
+      if(!row){
+        row=document.createElement('article');
+        row.className='watch-grid watch-row';
+        row.innerHTML=`<div class="facts"></div>
+          <button type="button" class="expand" aria-expanded="false"></button>
+          <button type="button" class="open-work">打开 ${i('arrow',15)}</button><ol class="node-list" hidden></ol>`;
+        const toggle=row.querySelector('.expand'),list=row.querySelector('.node-list');
+        toggle.addEventListener('click',()=>{
+          list.hidden=!list.hidden;toggle.setAttribute('aria-expanded',String(!list.hidden));
+        });
+        row.querySelector('.open-work').addEventListener('click',()=>{
+          window.chrome?.webview?.postMessage(p.library==='default'?{action:'defaultLibrary'}:{action:'recentLibrary',id:p.library});
+        });
+        records.set(key,row);$('#rows').append(row);
+      }
+      row.querySelector('.expand').setAttribute('aria-label','展开或收起 '+p.title+' 的任务列表');
+      row.querySelector('.open-work').setAttribute('aria-label','打开 '+p.title+' 所在工作台');
+      row.dataset.group=group;
+      row.hidden=filter!=='all'&&filter!==group;
+      const html=summary(p);
+      const change=JSON.stringify(p.tasks);
+      if(row.output!==html||row.snapshot!==change){
+        row.snapshot=change;
+        row.querySelector('.facts').innerHTML=html;
+        row.querySelector('.node-list').innerHTML=p.tasks.length?p.tasks.map(t=>
+          `<li><b>${e(t.id)}</b> <span>${e(t.title)}</span><em>${e(t.state==='blocked'?'等待前置':label(t.state))}</em></li>`
+        ).join(''):'<li>项目正在准备中，尚未建立任务。</li>';
+        row.output=html;
+      }
+    }
+    for(const [k,row] of records)if(!keys.has(k)){row.remove();records.delete(k);}
+    for(const button of $('#filters').children){
+      const id=button.dataset.view;
+      button.hidden=id==='other'&&!counts.other&&filter!==id;
+      button.setAttribute('aria-pressed',String(filter===id));
+      button.querySelector('b').textContent=counts[id]||0;
+    }
+    $('#blank').hidden=!!counts[filter];
+    $('#blank').textContent=counts.all?'此状态下暂无项目。':'暂无可展示的项目。可先在工作台的项目列表中打开已有项目库。';
+    $('#issues').innerHTML=data.issues.map(v=>`<p>${i('alert',15)} ${e(v.title)} · ${e(v.reason)}</p>`).join('');
+  }
+  $('#filters').addEventListener('click',event=>{
+    const b=event.target.closest('button');
+    if(b){filter=b.dataset.view;render();}
+  });
+  async function refresh(){
+    if(pending)return;
+    pending=true;
+    try{
+      const response=await fetch('/native/progress',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+      if(!response.ok)throw new Error();
+      data=await response.json();
+      render();
+      $('#stamp').textContent='更新于 '+time(data.checked);
+      $('#alert').textContent='';
+      document.body.classList.remove('stale');
+    }catch{
+      document.body.classList.add('stale');
+      $('#alert').textContent=data?'暂时无法刷新，仍显示上一次读取的记录。':'暂时无法读取本地记录，稍后会自动重试。';
+      if(!data)$('#blank').textContent='等待本地工作台响应…';
+    }finally{pending=false;}
+  }
+  $('#sync').addEventListener('click',refresh);
+  setInterval(refresh,4000);
+  refresh();
+})();

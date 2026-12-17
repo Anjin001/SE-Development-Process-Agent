@@ -123,7 +123,7 @@ function shell(){
     `${link('projects','项目')}${i('next',14)}<b title="${e(s.title)}">${e(s.title)}</b>${i('next',14)}<span>${e(title)}</span>`:
     `<span>本地工作台</span>${i('next',14)}<b>${e(title)}</b>`}</div>
     <div class="row gap12"><button class="quick" data-action="search">${i('search',15)}<span>搜索项目</span><kbd>Ctrl K</kbd></button>
-    <div id="topactions"></div>${ib('refresh','repeat','刷新数据')}</div>`;
+    <div id="topactions"></div>${s.catalog&&window.chrome?.webview?ib('monitor','pulse','进度总览 · 查看各项目库'):''}${ib('refresh','repeat','刷新数据')}</div>`;
   document.title=(sub?s.title+' · ':'')+title+' · SE-Agent';
 }
 function projectSummary(){
@@ -355,7 +355,7 @@ async function loadProjects(signal){
   }):null;
   if(signal?.aborted)return;
   s.library=data;s.projects=data.projects;s.catalog=catalog;
-  if(catalog?.external){
+  if(catalog&&(catalog.external||data.projects.length)){
     const name=data.projects.length===1?data.projects[0].title:catalog.path.split(/[\\/]/).slice(-2).join(' / ');
     window.chrome.webview.postMessage({action:'libraryTitle',name});
   }
@@ -427,6 +427,7 @@ Object.assign(A,{
     <div class="tip">新窗口会先在本机备份数据库与配套 CLI 记录，再继续读写原库。可以恢复的任务会自动接着运行，可能使用执行器额度。请先退出占用这个库的旧程序，只选可信的工作台文件。</div>
     <p class="muted">如果你要继续开发已有代码，请在新建项目时选择已有 Git 仓库。</p>
     </div><div class="diafoot">${b('chooseLibrary','folder','选择主数据库','primary')}</div>`,{symbol:'history'}),
+  monitor:()=>window.chrome?.webview?.postMessage({action:'monitor'}),
   currentFolder:()=>window.chrome?.webview?.postMessage({action:'currentFolder'}),
   defaultLibrary:()=>window.chrome?.webview?.postMessage({action:'defaultLibrary'}),
   copyLibrary:async el=>{

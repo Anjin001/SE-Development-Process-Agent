@@ -1,0 +1,151 @@
+"""Read saved workbench progress without constructing a dispatcher or recovering work."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from time import time
+
+from ..outcome.protocol import redact
+
+
+def _brief(value, limit=120):
+    return " ".join(redact(str(value or "")).split())[:limit]
+
+
+def _detail(conn, job):
+    run = job.get("run_id")
+    pid = job.get("project_id")
+    row = dict(
+        id=job["id"],
+        status=job["status"],
+        stage=job.get("stage"),
+        gate=job.get("gate"),
+        phase=job.get("phase", 1),
+        updated=job.get("activity_at") or job["created"],
+        activity=_brief(job.get("activity")),
+        provider=_brief(job.get("outcome_provider"), 36),
+        calls=job.get("planning_calls", 0),
+        limit=job["settings"].get("max_calls"),
+        tasks=[],
+    )
+    if not run:
+        return row
+    usage = conn.execute(
+        """SELECT calls,json_extract(settings,'$.max_calls'),json_extract(settings,'$.provider')
+           FROM outcome_runs WHERE run=?""",
+        (run,),
+    ).fetchone()
+    if usage:
+        row.update(calls=usage[0], limit=usage[1], provider=usage[2] or row["provider"])
+    row["tasks"] = [
+        dict(id=tid, state=state, title=_brief(title, 82))
+        for tid, state, title in conn.execute(
+            """SELECT t.task_id,t.state,p.title FROM runs r JOIN plan_tasks p
+               ON p.project_id=r.project_id AND p.plan_id=r.plan_id AND p.plan_version=r.plan_version
+               JOIN run_tasks t ON t.run_id=r.id AND t.task_id=p.id
+               WHERE r.id=? AND r.project_id=? AND t.state!='retired' ORDER BY p.position,p.id""",
+            (run, pid),
+        )
+    ]
+    if job["status"] not in ("running", "pausing"):
+        return row
+    event = conn.execute(
+        """SELECT created_at,task_id,type,substr(payload,1,1600) FROM events WHERE run_id=?
+           AND type IN ('worker.progress','worker.check_finished','task.succeeded','task.failed','node.verified',
+                       'node.prompt','node.reply','node.test_change','node.change','node.blocked')
+           ORDER BY seq DESC LIMIT 1""",
+        (run,),
+    ).fetchone()
+    if event:
+        created, tid, kind, body = event
+        when = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+        if when >= int(row["updated"]):
+            activity = {
+                "worker.check_finished": "已完成一次实测，正在核对结果",
+                "task.succeeded": "任务完成",
+                "node.verified": "已核实分支成果",
+                "node.prompt": "已发送任务，等待执行器回复",
+                "node.reply": "已收到回复，正在核对",
+                "node.test_change": "已记录检查方式的调整",
+                "node.change": "已保存本轮改动",
+                "node.blocked": "正在分析阻塞原因",
+                "task.failed": "正在核对失败原因",
+            }.get(kind)
+            if kind == "worker.progress":
+                try:
+                    activity = _brief(json.loads(body).get("message"))
+                except (TypeError, ValueError, AttributeError):
+                    activity = None
+                if not activity or activity.startswith("终端 ·"):
+                    activity = "正在执行项目命令"
+            row.update(updated=when, activity=(f"{tid} · " if tid else "") + activity)
+    return row
+
+
+def inspect_database(db):
+    path = Path(db)
+    if (
+        not path.is_absolute()
+        or path.drive.startswith("\\\\")
+        or not path.is_file()
+        or path.resolve() != path
+    ):
+        raise ValueError("请选择本机文件。")
+    # A short read transaction sees a consistent, committed WAL snapshot.
+    # No shared global connection, launcher, migration, or live repository access.
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA trusted_schema=OFF")
+        conn.execute("BEGIN")
+        groups = {}
+        for (body,) in conn.execute("SELECT payload FROM steward_jobs ORDER BY rowid DESC"):
+            job = json.loads(body)
+            groups.setdefault(job.get("project_id") or job["id"], []).append(job)
+        projects = []
+        for group in groups.values():
+            original = group[-1]
+            config = conn.execute(
+                "SELECT data FROM studio_preferences WHERE owner=?", ("project:" + original["id"],)
+            ).fetchone()
+            pref = json.loads(config[0]) if config else {}
+            if pref.get("archived"):
+                continue
+            chosen = next((x for x in group if x["status"] not in ("completed", "cancelled")), group[0])
+            projects.append(
+                dict(
+                    _detail(conn, chosen),
+                    title=_brief(pref.get("title") or original.get("title"), 135),
+                    rounds=len(group),
+                )
+            )
+        return projects
+
+
+def overview(catalog):
+    primary = dict(
+        id="default", path=str(catalog.default), name="默认项目库", available=catalog.default.is_file()
+    )
+    libraries = [primary, *catalog.listing()["recent"]]
+    projects = []
+    issues = []
+    for entry in libraries:
+        if entry["id"] == "default" and not entry["available"]:
+            continue
+        try:
+            if not entry["available"]:
+                raise ValueError("不可用")
+            items = inspect_database(entry["path"])
+            projects.extend(dict(item, library=entry["id"]) for item in items)
+        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, RuntimeError, AttributeError):
+            issues.append(
+                dict(
+                    library=entry["id"],
+                    title=entry["name"],
+                    reason="暂时无法读取，稍后会自动刷新。" if entry["available"] else "文件已移动或不可用。",
+                )
+            )
+    return dict(projects=projects, issues=issues, checked=time())

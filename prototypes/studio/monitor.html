@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>SE-Agent · 进度总览</title>
+<link rel="icon" href="/desktop/mark.svg">
+<link rel="stylesheet" href="/desktop/skin.css">
+<link rel="stylesheet" href="/desktop/monitor.css">
+<script defer src="/desktop/visual.js"></script>
+<script defer src="/desktop/monitor.js"></script>
+</head>
+<body>
+<main class="overview">
+  <header class="watch-head">
+    <img src="/desktop/mark.svg" width="42" height="42" alt="">
+    <div><h1>进度总览</h1><p>SE-Agent · 本机项目库</p></div>
+    <div class="sync"><span class="signal" aria-hidden="true"></span><span id="stamp">正在读取进度</span></div>
+    <button id="sync" type="button" class="btn">刷新</button>
+  </header>
+  <nav id="filters" aria-label="按状态筛选项目"></nav>
+  <div role="status" id="alert"></div>
+  <section class="watch-list" aria-label="项目进度">
+    <div class="table-head watch-grid"><span>项目与状态 · 点击展开</span><span>当前任务与最近活动</span><span>节点进度</span><span title="本轮已调用次数与上限，不代表实际费用">调用预算</span><span>操作</span></div>
+    <div id="rows"></div>
+    <div id="blank">正在读取已保存的项目进度…</div>
+  </section>
+  <div id="issues"></div>
+  <footer class="watch-foot">每 4 秒读取一次已保存的状态。仅查看不消耗额度。打开工作台后，未结束的项目可能按原设置恢复执行。</footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,138 @@
+"""The monitor must not recover, migrate or dispatch work in a watched library."""
+
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from se_agent.desktop import monitor_server
+from se_agent.studio.libraries import Catalog, identity
+from se_agent.studio.monitor import overview
+
+
+def seed(file, name):
+    file.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(file)) as db:
+        db.executescript("""
+        CREATE TABLE steward_jobs(payload TEXT);
+        CREATE TABLE studio_preferences(owner TEXT, data TEXT);
+        CREATE TABLE outcome_runs(run TEXT, calls INTEGER, settings TEXT);
+        CREATE TABLE runs(id TEXT, project_id TEXT, plan_id TEXT, plan_version INTEGER);
+        CREATE TABLE plan_tasks(id TEXT, project_id TEXT, plan_id TEXT, plan_version INTEGER, position INTEGER, title TEXT);
+        CREATE TABLE run_tasks(run_id TEXT, task_id TEXT, state TEXT);
+        CREATE TABLE events(seq INTEGER,run_id TEXT,created_at TEXT,task_id TEXT,type TEXT,payload TEXT);
+        INSERT INTO outcome_runs VALUES ('run',11,'{"max_calls":42,"provider":"codebuddy"}');
+        INSERT INTO runs VALUES ('run','p','plan',2);
+        INSERT INTO plan_tasks VALUES ('t','p','plan',1,1,'obsolete');
+        INSERT INTO plan_tasks VALUES ('t','p','plan',2,1,'verify result');
+        INSERT INTO run_tasks VALUES ('run','t','running');
+        INSERT INTO events VALUES (4,'run','2026-01-02T10:01:00Z','t','worker.progress','{"message":"confirmed"}');
+        INSERT INTO events VALUES (5,'run','2026-01-02T10:01:02Z','t','node.prompt','{"text":"secret prompt"}');
+        """)
+        job = dict(id="start", project_id="p", status="completed", created=1, settings={})
+        db.execute("INSERT INTO steward_jobs VALUES(?)", (json.dumps(job),))
+        db.execute(
+            "INSERT INTO studio_preferences VALUES(?,?)", ("project:start", json.dumps({"title": name}))
+        )
+        job.update(id="again", status="running", run_id="run")
+        db.execute("INSERT INTO steward_jobs VALUES(?)", (json.dumps(job),))
+        db.commit()
+
+
+class ReadOnlyMonitor(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.file = self.home / "workbench.sqlite3"
+        self.catalog = Catalog(self.home, self.file)
+        self.other = self.home / "子目录" / "workbench.sqlite3"
+        seed(self.other, "现场")
+        self.catalog.remember(self.other, "外部库")
+        self.token = "b" * 64
+
+    def test_across_libraries_no_full_logs_or_duplicate_revisions(self):
+        seed(self.file, "首页")
+        before = self.other.read_bytes()
+        view = overview(self.catalog)
+        self.assertEqual([], view["issues"])
+        self.assertEqual(["首页", "现场"], [x["title"] for x in view["projects"]])
+        row = view["projects"][1]
+        self.assertEqual(identity(self.other), row["library"])
+        self.assertEqual(2, row["rounds"])
+        self.assertEqual(11, row["calls"])
+        self.assertEqual(42, row["limit"])
+        self.assertEqual("codebuddy", row["provider"])
+        self.assertEqual([dict(id="t", title="verify result", state="running")], row["tasks"])
+        self.assertNotIn("secret prompt", str(view))
+        self.assertNotIn(str(self.home), str(view))
+        self.assertEqual(before, self.other.read_bytes())
+
+    def test_missing_and_invalid_libraries_do_not_break_the_rest(self):
+        bad = self.home / "bad.sqlite3"
+        bad.write_text("not sqlite", encoding="utf8")
+        self.catalog.remember(bad, "已损坏")
+        a = overview(self.catalog)
+        self.assertEqual(1, len(a["issues"]))
+        self.assertEqual("现场", a["projects"][0]["title"])
+        self.other.unlink()
+        self.assertEqual(2, len(overview(self.catalog)["issues"]))
+        self.assertFalse(self.other.exists())
+        self.assertFalse(self.file.exists())
+
+    def test_snapshot_tracks_only_committed_updates_and_archived_projects_are_hidden(self):
+        with closing(sqlite3.connect(self.other)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("UPDATE outcome_runs SET calls=12")
+            self.assertEqual(11, overview(self.catalog)["projects"][0]["calls"])
+            db.commit()
+            self.assertEqual(12, overview(self.catalog)["projects"][0]["calls"])
+            db.execute("UPDATE studio_preferences SET data=?", ('{"archived":true}',))
+            db.commit()
+            self.assertEqual([], overview(self.catalog)["projects"])
+
+    def test_monitor_handler_only_offers_protected_read_routes(self):
+        with (
+            patch("se_agent.desktop.make_server", side_effect=AssertionError("No worker")),
+            monitor_server(self.home, self.token) as http,
+        ):
+            serving = threading.Thread(target=http.serve_forever, daemon=True)
+            serving.start()
+            try:
+
+                def get(path, token=self.token, method="GET"):
+                    req = Request(
+                        f"http://127.0.0.1:{http.server_port}" + path,
+                        headers={"X-SE-Desktop": token},
+                        method=method,
+                    )
+                    with urlopen(req, timeout=4) as conn:
+                        return conn.read()
+
+                self.assertIn(b"monitor.js", get("/desktop"))
+                self.assertIn(b"/native/progress", get("/desktop/monitor.js"))
+                self.assertEqual(1, len(json.loads(get("/native/progress"))["projects"]))
+                self.assertFalse(json.loads(get("/native/status"))["busy"])
+                self.assertEqual(
+                    str(self.other), json.loads(get("/native/library/" + identity(self.other)))["database"]
+                )
+                for path, token, method, code in [
+                    ("/native/progress", "", "GET", 403),
+                    ("/workspace/studio", self.token, "GET", 404),
+                    ("/desktop/app.js", self.token, "GET", 404),
+                    ("/native/progress", self.token, "POST", 405),
+                    ("/native/release/anything", self.token, "GET", 404),
+                ]:
+                    with self.assertRaises(HTTPError) as err:
+                        get(path, token, method)
+                    self.assertEqual(code, err.exception.code)
+            finally:
+                http.shutdown()
+                serving.join(3)
+        self.assertFalse(self.file.exists())

@@ -10,6 +10,15 @@ from se_agent.studio.history import explain, grouped, task_issues
 
 
 class Explanation(unittest.TestCase):
+    def test_numeric_label_can_be_found_after_controls_without_guessing_which_row(self):
+        head = "Locator expected to contain text '可预约：8'\r\nActual value: 统计\r\n    日期\r\n"
+        tail = "\r\nCall log:\r\n可预约：8\r\nAria snapshot:\r\n可预约：4"
+        self.assertEqual("可预约：10", explain({}, head + "可预约：10" + tail)["actual"])
+        self.assertEqual("统计", explain({}, head + "可预约：1\n可预约：2" + tail)["actual"])
+        self.assertEqual("统计", explain({}, head + tail)["actual"])
+        empty = "Locator expected to have text '状态'\nActual value:\nCall log:\n状态"
+        self.assertEqual("未记录可见文字", explain({}, empty)["actual"])
+
     def test_rechecked_is_distinct_from_verified_paused_and_new_batches(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
@@ -43,12 +52,12 @@ class Explanation(unittest.TestCase):
         self.assertEqual("paused", case("paused")["paused"])
         put("T1.2", "check_plan", planned=2)
         put("T1.2", "check", status="passed")
-        self.assertEqual(dict(attempt="T1.2", planned=2, total=1, passed=1), case()["processing"])
+        self.assertEqual(dict(attempt="T1.2", batch=1, planned=2, total=1, passed=1), case()["processing"])
         put("T1.2", "check", status="failed", detail="wrong title", spec=spec)
         put("T1.2", "check_plan", planned=1)
         put("T1.2", "check", status="passed")
         for issue in task_issues(store, "r", job_status="running"):
-            self.assertEqual(dict(attempt="T1.2", planned=1, total=1, passed=1), issue["processing"])
+            self.assertEqual(dict(attempt="T1.2", batch=2, planned=1, total=1, passed=1), issue["processing"])
             self.assertNotIn("verified", issue)
         put("T1.2", "verified")
         db.execute("update run_tasks set state='done'")

@@ -14,7 +14,7 @@
     };
   }
   const groups=[['all','全部项目'],['active','执行中'],['attention','待处理'],['done','已交付'],['other','已结束']];
-  const bucket=v=>({running:'active',pausing:'active',gate:'attention',failed:'attention',paused:'attention',completed:'done'}[v]||'other');
+  const bucket=p=>p.choices?.length?'attention':({running:'active',pausing:'active',gate:'attention',failed:'attention',paused:'attention',completed:'done'}[p.status]||'other');
   const ranks=new Map(groups.map(([id],n)=>[id,n]));
   const records=new Map();
   let filter='all', data=null, pending=false;
@@ -28,7 +28,8 @@
   function summary(p) {
     const active=p.tasks.filter(t=>['running','failed','input_required'].includes(t.state));
     const head=active.map(t=>t.id+' · '+t.title).join('、')||label(p.gate||p.stage);
-    const caption=p.status==='completed'?'已生成交付版本':head||label(p.status);
+    const caption=p.choices?.length?'产品取舍待确认 · '+p.choices.join('、'):
+      p.status==='completed'?'已生成交付版本':head||label(p.status);
     const waiting=p.tasks.filter(t=>t.state==='blocked').length;
     const sub=p.status==='completed'?'全部步骤已结束':p.activity||label(p.status);
     const done=p.tasks.filter(t=>t.state==='done').length;
@@ -45,9 +46,9 @@
   function render() {
     if(!data)return;
     const keys=new Set(), counts={all:data.projects.length};
-    const sorted=data.projects.slice().sort((x,y)=>ranks.get(bucket(x.status))-ranks.get(bucket(y.status)));
+    const sorted=data.projects.slice().sort((x,y)=>ranks.get(bucket(x))-ranks.get(bucket(y)));
     for(const p of sorted){
-      const key=p.library+'/'+p.id,group=bucket(p.status);
+      const key=p.library+'/'+p.id,group=bucket(p);
       keys.add(key);counts[group]=(counts[group]||0)+1;
       let row=records.get(key);
       if(!row){
@@ -67,6 +68,7 @@
       }
       row.querySelector('.expand').setAttribute('aria-label','展开或收起 '+p.title+' 的任务列表');
       row.querySelector('.open-work').setAttribute('aria-label','打开 '+p.title+' 所在工作台');
+      row.querySelector('.open-work').title=p.choices?.length?'到工作台与主理人讨论产品取舍':'查看项目工作台';
       row.project=p;row.dataset.group=group;
       row.hidden=filter!=='all'&&filter!==group;
       const html=summary(p);

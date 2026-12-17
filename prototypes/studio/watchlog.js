@@ -64,8 +64,8 @@ S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow')=>{
     }
     if(action==='watchCopy'){
       const x=view.problems[+b.dataset.n];
-      const note=S.issueDraft(x,x.follow==='待跟进'&&!x.processing?'repair':'question',p.tasks);
-      try{await navigator.clipboard.writeText(note);b.textContent='已复制，可粘贴到 Agent 对话';}
+      const note=S.issueDraft(x,x.follow==='待跟进'&&!x.processing?'steward':'question',p.tasks);
+      try{await navigator.clipboard.writeText(note);b.textContent='已复制，可带到工作台';}
       catch{const area=document.createElement('textarea');area.value=note;area.readOnly=true;b.parentElement.append(area);area.select();}
     }
     if(action==='copy'){

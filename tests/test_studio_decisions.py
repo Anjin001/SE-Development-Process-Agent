@@ -8,7 +8,7 @@ import test_outcome_flow as flow
 import test_studio_documents as studio
 
 from se_agent.contracts import InvalidState
-from se_agent.studio import decisions, documents, portal
+from se_agent.studio import decisions, documents, monitor, portal
 
 
 class Decisions(unittest.TestCase):
@@ -85,6 +85,10 @@ class Decisions(unittest.TestCase):
         ctx.update(uid=case["uid"], token=case["token"])
         follow = portal.write(self.server, dict(ctx, action="decision_discuss", text=self.question))
         self.assertEqual(follow["messages"][0]["answer"], self.draft)
+        overview, = monitor.inspect_database(self.home / "isolated.sqlite3")
+        self.assertEqual(overview["choices"], ["T1"])
+        self.assertNotIn(self.draft, str(overview))
+        self.assertNotIn(self.question, str(overview))
         self.assertEqual(self.store.board.info(run)["documents"]["revisions"], before)
         self.assertFalse(self.store.board.pending(run,"T1"))
         with self.assertRaises(InvalidState):
@@ -109,6 +113,7 @@ class Decisions(unittest.TestCase):
             self.assertNotIn(detail, json.dumps(decisions.effective(self.store, run), ensure_ascii=False))
             self.assertFalse(any(detail in p for p in self.prompts), detail)
         self.assertFalse(done["decisions_waiting"])
+        self.assertFalse(monitor.inspect_database(self.home / "isolated.sqlite3")[0].get("choices"))
         for text in documents.read_pinned(self.store, self.store.board.info(run)).values():
             self.assertIn(self.answer, text)
             for detail in private:

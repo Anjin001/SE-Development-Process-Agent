@@ -51,6 +51,14 @@ def _detail(conn, job):
             (run, pid),
         )
     ]
+    # Expose only the affected entry points, never a proposal or the private discussion.
+    if job["status"] not in ("completed", "cancelled") and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_decisions'"
+    ).fetchone():
+        opened = {r[0] for r in conn.execute(
+            "SELECT task FROM studio_decisions WHERE run=? AND state='open'", (run,)
+        )}
+        row["choices"] = [t["id"] for t in row["tasks"] if t["id"] in opened]
     if job["status"] not in ("running", "pausing"):
         return row
     event = conn.execute(

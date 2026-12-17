@@ -6,8 +6,8 @@ const settled=x=>['节点已通过','后续已有回复'].includes(x.follow);
 // The local executor transcript and the workbench journal have independent sequence numbers.
 const issueOrigin=x=>x.scope==='task'&&!x.attempt?'cli':x.scope;
 const reviewing=x=>!!x.processing&&!settled(x);
-const totals=items=>({open:items.filter(x=>!settled(x)&&!reviewing(x)).length,working:items.filter(reviewing).length,history:items.filter(settled).length});
-const issueStats=c=>'待跟进 '+c.open+' 组'+(c.working?' · 系统处理中 '+c.working+' 组':'')+' · 历史 '+c.history+' 组';
+const totals=items=>({open:items.filter(x=>!settled(x)&&!reviewing(x)).length,working:new Set(items.filter(reviewing).map(x=>x.task)).size,history:items.filter(settled).length});
+const issueStats=c=>'待跟进 '+c.open+' 组'+(c.working?' · 系统处理中 '+c.working+' 个节点':'')+' · 历史 '+c.history+' 组';
 function issueCount(el,c){
   el.textContent=String(c.open);
   el.classList.toggle('quietcount',!c.open);
@@ -16,7 +16,7 @@ function issueCount(el,c){
 function progressText(x){
   const v=x.processing;
   if(!v)return '';
-  const round=v.attempt?attemptName(v.attempt)+' · ':'';
+  const round=(v.attempt?attemptName(v.attempt)+' · ':'')+(v.batch?'当前第 '+v.batch+' 批 · ':'');
   if(!v.planned)return round+'节点正在执行';
   const result=v.passed+' / '+v.planned+' 项实测通过';
   if(v.total>v.passed)return round+'本批已测 '+v.total+' 项，'+(v.total-v.passed)+' 项未通过';
@@ -34,8 +34,12 @@ function nextStep(x){
   if(x.verified)return '这个节点后来已通过复核，无需重开。若成品仍有问题，可附上复现步骤再跟进。';
   if(settled(x))return '同一节点后来已有回复。可以核对后续对话，确认原问题是否仍有影响。';
   if(x.paused)return x.paused==='pausing'?'正在保存进度。请等当前操作结束，再决定如何继续。':'项目已暂停。先核对中断原因和已有成果，处理后可在项目顶部点「继续」。';
-  if(reviewing(x))return '先等当前节点的结果。有新的复现线索时，发给正在处理的 Agent 即可。';
-  if(x.follow==='节点执行中')return '这个节点还在执行，先等下一次实测。有复现线索可发给 Agent，无需重新派发。';
+  if(reviewing(x)){
+    const batch=x.checks[0]?.batch,v=x.processing;
+    if(batch&&v.batch>batch&&v.attempt===x.attempt)return '第 '+batch+' 批留下的记录。当前正在复验，暂时不用介入。';
+    return '先等节点的处理结果。需要协调时可从工作台交给主理人。';
+  }
+  if(x.follow==='节点执行中')return '这个节点还在执行，无需重新派发。';
   if(x.follow==='已有后续尝试')return '已有后续尝试，先查看最新一次的实测和诊断。';
   return x.context.advice;
 }
@@ -49,7 +53,8 @@ function draft(x,mode,tasks){
   const facts=[info.title,info.expected?'预期为“'+info.expected+'”':'',info.actual?'实际为“'+info.actual+'”':'',
     info.impact,x.checks[0]?.command?'检查命令　'+x.checks[0].command:'',x.checks[0]?.check_id?'记录 '+x.checks[0].check_id:''].filter(Boolean).join('\n');
   const receipt=[x.follow,progressText(x),x.change?.empty&&x.change.command?'后续由 '+x.change.task+' 补上命令 '+x.change.command:'',proof(x)].filter(Boolean).join(' · ');
-  const ask=mode==='note'?'请在当前进度上核对这条记录，若已解决请沿用现有成果。':
+  const ask=mode==='steward'?'请主理人核对最近一次实测和已有改动。若问题仍在，协调受影响的节点并复验，保留已通过的成果。只有产品目标相互冲突时再发起讨论。':
+    mode==='note'?'请在当前进度上核对这条记录，若已解决请沿用现有成果。':
     mode==='question'?'请先解释哪里出了问题、影响哪些功能、是否已解决，并根据测试记录和当前代码说明下一步，不修改文件。':
     '请先检查当前分支和这条记录，确认问题仍存在再处理。'+info.advice+' 保留其他已通过的成果，报告实际运行的检查和结果。';
   return [evidence,facts,receipt,ask].join('\n');
@@ -63,10 +68,13 @@ function renderCase(x,n,tasks,canAct){
   const controls=inspect?`${jump('chat','查看本轮对话')}${jump('log','过程日志',x.seq)}`:x.attempt?'':jump('stream','相关对话');
   const action=(name,text,primary='')=>b('issueMessage',name==='question'?'chat':'send',text,'small '+primary,`data-n="${n}" data-mode="${name}"`);
   const canNote=target&&target.state!=='done';
+  const choice=canAct&&S.pendingChoice?.(x.task);
+  const primary=choice?b('decisions','people','讨论产品取舍','small primary',`data-uid="${e(choice.uid)}"`):
+    (!done&&canNote?action('steward','交给主理人',reviewing(x)?'':'primary'):'');
   const input=inspect&&S.state.run?.active?
-    `${action('question',done?'追问原因':'问 Agent 原因',!done?'primary':'')}${!done&&canNote?action('note','补充线索'):''}${done?'':action('repair','起草定向修复')}`:'';
+    `${primary}${action('question',done?'追问原因':'只读问原因')}${!done&&canNote?action('note','补充线索'):''}${done?'':action('repair','起草定向修复')}`:'';
   const tip=input?(done?'只读提问会消耗一次调用，不会重开任务。':'点击只生成草稿，发送后生效。只读提问会消耗一次调用。'):
-    (!canAct&&!done?'在工作台核对原记录后再决定是否发送消息。':'');
+    (!canAct&&!done?'在工作台可只读提问、交给主理人或参与产品讨论。':'');
   const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>
       <div><small>当时实际情况</small><p>${e(ctx.actual)}</p></div></div>`:'';
   const batches=[...new Set(x.checks.map(c=>c.batch).filter(Boolean))].sort((a,b)=>a-b);
@@ -87,7 +95,7 @@ function renderCase(x,n,tasks,canAct){
   const key=x.scope+'-'+x.seq;
   const state=done?x.follow:reviewing(x)?'系统处理中':x.paused?'暂停中':x.follow;
   const archived=canAct&&S.state.job?.status==='completed';
-  const next=archived&&x.verified?'后续复验已通过。若仍能复现，可从交付版本发起下一轮迭代。':nextStep(x);
+  const next=choice&&!done?'已有产品分歧待确认。讨论内容单独保存，只有确认后的决定会交给执行节点。':archived&&x.verified?'后续复验已通过。若仍能复现，可从交付版本发起下一轮迭代。':nextStep(x);
   const archiveLink=archived&&S.state.page!=='versions'?S.jobLink('versions','查看交付与迭代','branch','btn small'):'';
   const followLink=!canAct&&S.openFromOverview?b('watchIssue',done?'next':'chat',done?'在工作台查看':'到工作台跟进',done?'small':'small primary',`data-n="${n}"`):'';
   const callout=`<div class="issuenext ${done?'resolved':reviewing(x)?'processing':'attention'}">
@@ -97,9 +105,11 @@ function renderCase(x,n,tasks,canAct){
   const content=`<header><b>${e(titleOf(x,tasks))}</b> <small>${e(count)}</small>
     <span class="turnstate ${done?'success':reviewing(x)?'':'attention'}">${e(state)}</span></header>
     <h3>${e(ctx.title)}</h3>
+    ${context}
     ${callout}
-    <p class="impact">${e(ctx.impact)}</p>${context}
+    ${context?'':'<p class="impact">'+e(ctx.impact)+'</p>'}
     <dl class="receipt">
+      ${context?detail('具体情况',ctx.impact):''}
       ${detail('实测批次',where)}
       ${detail('停止位置',position(x.checks[0]))}
       ${x.adjustment?detail('后来怎么改','第 '+x.adjustment.step+' 步改为'+x.adjustment.action+'。这条检查的启动方式'+(x.adjustment.total>1?'和其余 '+(x.adjustment.total-1)+' 步':'')+'保持不变。'):''}
@@ -123,7 +133,16 @@ function panel(items,tasks,mode='all',canAct=false){
   const header=!showOpen?'':open.length?`<div class="neednow">${i('alert',16)} 待跟进 ${open.length} 组</div>`:
     showActive&&active.length?'':`<div class="allclear">${i('ok',18)}<div><b>${mode==='all'?'当前没有待跟进的异常':'这个分类暂无待跟进项'}</b>
     <small>${active.length?'仍有节点正在执行，可在「系统处理中」查看。':history.length?'历史记录已收起，后续状态以每组的复验结果为准。':'有新的失败或中断时，会在这里提示。'}</small></div></div>`;
-  const working=!showActive?'':active.length?`<div class="neednow inprogress">${i('pulse',17)}<div><b>系统处理中 · ${active.length} 组</b><small>下面的节点正在执行，暂时不用重派。你可以补充新的复现步骤。</small></div></div>${list(active)}`:
+  // Newest first. Folding earlier records never implies that those checks passed.
+  const tasksSeen=new Set(),visible=[],prior=[];
+  for(const row of active){
+    (tasksSeen.has(row.x.task)?prior:visible).push(row);
+    tasksSeen.add(row.x.task);
+  }
+  const earlier=prior.length?`<details data-fold="earlier-processing" class="olderissues">
+    <summary>这些节点的较早记录 · ${prior.length} 组<small>保留原始失败与修复说明，节点仍待复核。</small></summary>
+    <div class="journalitems">${list(prior)}</div></details>`:'';
+  const working=!showActive?'':active.length?`<div class="neednow inprogress">${i('pulse',17)}<div><b>系统处理中 · ${visible.length} 个节点</b><small>每个节点先显示最近一次异常。技术问题由团队处理，产品取舍才需要你确认。</small></div></div>${list(visible)}${earlier}`:
     mode==='processing'?'<div class="allclear">当前没有正在处理的异常</div>':'';
   const older=!history.length||!['all','checks','cli'].includes(mode)?'':`<details data-fold="older-issues" class="olderissues">
     <summary>查看历史问题 · ${history.length} 组<small>最近　${e(history[0].x.task)}　${e(history[0].x.context.title)} · ${e(history[0].x.follow)}</small></summary>

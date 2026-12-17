@@ -60,13 +60,30 @@ def _missing_element(spec, detail):
     )
 
 
+def _observed_text(text, expected):
+    """Choose the uniquely corresponding line in a multi-line assertion, never a locator log."""
+    body = re.split(r"(?m)^(?:Call log|Aria snapshot):", text, maxsplit=1)[0]
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    if not lines:
+        return "未记录可见文字"
+    if len(lines) > 1 and re.search(r"\d", expected) and re.search(r"[^\W\d_]", expected):
+        def shape(line):
+            return re.sub(r"\d+", "#", "".join(line.split()))
+
+        target = shape(expected)
+        candidates = [line for line in lines if shape(line) == target]
+        if len(candidates) == 1:
+            return _compact(candidates[0], 130)
+    return _compact(lines[0], 130)
+
+
 def explain(check, detail):
     """Short labels derived from the recorded execution stage, expected value and actual value."""
     detail = str(detail or "").strip()
     status = check.get("exit_code")
     spec = check.get("spec") or {}
     kind = check.get("failure_stage")
-    actual = re.search(r"^Actual value:\s*([^\n]+)", detail, re.M)
+    actual = re.search(r"^Actual value:", detail, re.M)
     expected = re.search(r"^Locator expected to (?:contain|have) text (.+)$", detail, re.M)
     if advice := locator_hint(check.get("browser")):
         trace = check["browser"]
@@ -118,12 +135,13 @@ def explain(check, detail):
         if missing_element:
             return missing_element
     if expected and actual:
+        goal = _compact(expected[1], 130).strip("'\"")
         return dict(
             title="页面显示的文字与测试预期不同",
             distinguish_actual=True,
             impact="浏览器已打开页面，核对文字时没有通过。",
-            expected=_compact(expected[1], 130).strip("'\""),
-            actual=_compact(actual[1], 130),
+            expected=goal,
+            actual=_observed_text(detail[actual.end():], goal),
             advice="对照需求核对页面文字，再用独立的测试数据复现，排查前一次操作是否改变了数据。",
         )
     if kind == "expectation" or status == 0 and "输出未包含预期内容" in detail:
@@ -439,7 +457,7 @@ def task_issues(store, run, node=None, *, job_status=None):
             active = latest.get(key)
             live = dict(attempt=active)
             if active in plans:
-                live.update(planned=plans[active], **counts.get(active, dict(total=0, passed=0)))
+                live.update(batch=batches[active], planned=plans[active], **counts.get(active, dict(total=0, passed=0)))
             item["processing"] = live
         elif not item.get("verified") and job_status in {"paused", "pausing"}:
             item["paused"] = job_status

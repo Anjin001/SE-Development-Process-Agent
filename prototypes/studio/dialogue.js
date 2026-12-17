@@ -171,7 +171,12 @@ function round(group,prefix,first,task,expanded){
   const x=row.body||{},id=prefix+'-round-'+row.seq;
   const intent=Object.hasOwn(known,info.action)?known[info.action]:row.kind==='human'?'我的补充':row.node?label(row.node):label(info.action||row.kind);
   const steps=Array.isArray(x.subtask_ids)?x.subtask_ids.filter(v=>typeof v==='string').join('、'):clean(info.step);
-  const heading=one([row.kind==='human'?raw(row):'',info.title,info.note,info.lead,group.report]);
+  // Older masked packets may no longer decode. Prefer the actual work summary
+  // over an identical first line from the operating instructions.
+  const answer=parts.find(r=>r.kind==='reply');
+  const excerpt=answer&&(!info.title||info.action==='repair')?answerText(raw(answer)):'';
+  const summary=one([group.report,excerpt.startsWith('{')||excerpt.startsWith('[')?'':excerpt]);
+  const heading=one([row.kind==='human'?raw(row):'',info.action==='repair'?summary:'',info.title,info.note,summary,info.lead]);
   const sub=[steps,row.attempt?attemptName(row.attempt):'',row.node&&label(row.node)!==intent?label(row.node):''].filter(Boolean);
   const result=readout(group,task);
   const reply=parts.some(r=>r.kind==='reply'),error=parts.some(r=>r.kind==='error');

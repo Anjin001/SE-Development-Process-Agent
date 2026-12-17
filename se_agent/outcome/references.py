@@ -91,7 +91,8 @@ def read(sources, args):
     if query and (not key or mode in ("literal", "hybrid", "terms")):
         from ..studio.retrieval import search
 
-        return search({key: sources[key]} if key else sources, query, mode=mode, skip=skip)
+        return search({key: sources[key]} if key else sources, query, mode=mode, skip=skip,
+                      vocabulary=sources.get("concepts"))
     if not key:
         return dict(sources=[dict(source=name, characters=len(value)) for name, value in sources.items()])
     body = sources[key]

@@ -7,6 +7,7 @@ concept. No cloud index, fixed taxonomy, or cross-project training data.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import Counter
@@ -66,6 +67,37 @@ def outline(source, text, offset=0, limit=60):
     return dict(source=source, sections=rows, next_start=None)
 
 
+def concepts(raw):
+    """Optional vocabulary provided by the planning team for this project only."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if isinstance(raw, dict):
+        raw = [[k, *(v if isinstance(v, list) else [v])] for k, v in raw.items()]
+    groups = []
+    if isinstance(raw, list):
+        for values in raw[:100]:
+            if not isinstance(values, list):
+                continue
+            names = list(dict.fromkeys(
+                name.strip() for name in values if isinstance(name, str) and 1 < len(name.strip()) <= 64
+            ))
+            if len(names) > 1:
+                groups.append(names[:12])
+    return groups
+
+
+def aliases(query, raw):
+    needle = query.casefold()
+    result = []
+    for group in concepts(raw):
+        if any(term.casefold() in needle for term in group):
+            result.extend(term for term in group if term.casefold() not in needle)
+    return list(dict.fromkeys(result))[:20]
+
+
 def scores(query, texts, *, expand=True):
     """Return direct similarity, local contextual similarity and bridge terms."""
     words = [terms(item) for item in texts]
@@ -96,24 +128,29 @@ def scores(query, texts, *, expand=True):
     return result
 
 
-def search(sources, query, *, limit=8, skip=0, mode="hybrid", preview=220):
+def search(sources, query, *, limit=8, skip=0, mode="hybrid", preview=220, vocabulary=None):
     """Rank sections, never auto-select text from a different snapshot."""
     rows = [(name, *block) for name, raw in sources.items() for block in blocks(raw)]
     needle = query.strip().casefold()
     if not needle:
         return dict(hits=[], total=0, next_skip=None)
+    equivalents = aliases(needle, vocabulary) if mode == "hybrid" else []
     if mode == "literal":
         ranked = [(0, 0, [])] * len(rows)
     else:
         ranked = scores(needle, [title + "\n" + body for _, _, title, body in rows], expand=mode == "hybrid")
     found = []
     for (name, start, title, body), (direct, related, clues) in zip(rows, ranked):
-        pos = body.casefold().find(needle)
-        exact = pos >= 0
-        if not exact and not direct and (not clues or related < 0.075):
+        # Look across an arbitrary paragraph cut, once per occurrence.
+        head = sources[name][start:start + len(body) + max(len(query), 64) - 1]
+        hit = re.search(re.escape(query.strip()), head, flags=re.I)
+        exact = hit is not None and hit.start() < len(body)
+        via = [word for word in equivalents if word.casefold() in body.casefold()]
+        if not exact and not direct and not via and (not clues or related < 0.075):
             continue
-        strength = int(exact) * 2 + direct + related * 0.26 + 0.25 * (needle in title.casefold())
-        offset = max(0, min(pos - preview // 4, len(body) - preview))
+        pos = hit.start() if exact else (body.casefold().find(via[0].casefold()) if via else 0)
+        strength = int(exact) * 2 + direct + related * 0.26 + 0.25 * (needle in title.casefold()) + 0.6 * bool(via)
+        offset = max(0, min(pos - preview // 4, len(head) - preview))
         found.append(
             dict(
                 source=name,
@@ -121,9 +158,9 @@ def search(sources, query, *, limit=8, skip=0, mode="hybrid", preview=220):
                 start=start,
                 length=len(body),
                 excerpt_start=start + offset,
-                text=body[offset : offset + preview],
-                reason="literal" if exact else "terms" if direct else "related",
-                via=clues if not exact and not direct else [],
+                text=head[offset : offset + preview],
+                reason="literal" if exact else "concept" if via else "terms" if direct else "related",
+                via=[] if exact else via[:3] or (clues if not direct else []),
                 score=round(strength, 6),
             )
         )

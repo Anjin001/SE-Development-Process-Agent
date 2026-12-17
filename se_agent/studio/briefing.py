@@ -7,7 +7,7 @@ from collections import Counter
 from ..outcome.protocol import dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
-from .retrieval import blocks as _blocks, terms as _terms
+from .retrieval import aliases, blocks as _blocks, terms as _terms
 
 
 def extract(text, topic, budget):
@@ -144,6 +144,9 @@ class Reading:
         self.board = board
         self.run, self.task_id = run, task
         self.catalog, self.versions = knowledge.snapshot(board.store, run, task, pinned=pinned)
+        self.equivalents = aliases(self.topic, self.catalog.get("concepts"))
+        if self.equivalents:
+            self.topic += " " + " ".join(self.equivalents)
         if self.enabled:
             self.sources.update(self.catalog)
         return self
@@ -362,7 +365,7 @@ class Reading:
             reason="上次上下文不足，优先保留当前问题" if self.compact else
                    "历史实测与回归清单较长，优先保留失败和当前步骤" if self.pressure else
                    "按当前任务、用户跟进和验收目标选择资料",
-            target=target, original_chars=before, action=role, focus=details.get("current_subtask"),
+            aliases=getattr(self, "equivalents", []), target=target, original_chars=before, action=role, focus=details.get("current_subtask"),
             parts={k: len(dump(redact(v))) for k, v in {**common, **material}.items() if v},
             excerpts={k: [p["start"] for p in v["excerpts"]] for k, v in material.items()
                       if isinstance(v, dict) and v.get("excerpts") and v.get("reference")},

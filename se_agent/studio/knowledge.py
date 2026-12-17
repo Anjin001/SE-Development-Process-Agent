@@ -12,7 +12,7 @@ from ..outcome.protocol import agent_task, dump, redact
 from . import documents, retrieval
 
 LABELS = {
-    "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
+    "concepts": "项目别名", "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
     "technology": "技术规划", "workflow": "编排与验收", "agreements": "决定与开放问题",
     "coordination": "协作变更", "handoffs": "上游结论", "instructions": "用户跟进",
     "prior_version": "上一轮交付", "recent_failures": "最近的失败与诊断",
@@ -74,6 +74,8 @@ def snapshot(store, run, task=None, *, project=None, pinned=None):
             ),
             handoffs=_series(_artifacts(db, run, project)),
         )
+        if info.get("concepts"):
+            sources["concepts"] = dump(info["concepts"])
         actions = store.board.entries(run)
         sources["coordination"] = _series([r["payload"] for r in actions if r["intent"] == "amend"])
         sources["instructions"] = _series([
@@ -146,7 +148,7 @@ def archived(store, run, seq, project):
     body = json.loads(row["body"])
     return sources, body.get("versions", {}), dict(
         seq=seq, task=row["task"], reads=json.loads(row["reads"]), action=body.get("action"),
-        prompt=body.get("text", body.get("prompt")), strategy=body.get("selection"),
+        prompt=body.get("text", body.get("prompt")), strategy=body.get("selection"), access=body.get("access"),
         full_chars=body.get("full_chars"), inline_chars=body.get("inline_chars"),
         lessons=body.get("recalled", []), transfer=body.get("transfer")
     )

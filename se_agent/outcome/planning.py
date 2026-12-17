@@ -7,6 +7,7 @@ from ..agent_client import inspection_snapshot
 from ..contracts import InvalidState
 from ..schedule import _topological
 from ..studio.briefing import Reading
+from ..studio.retrieval import concepts
 from . import references
 from .branches import git
 from .capabilities import require_tools
@@ -33,6 +34,7 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 如果一项工作必须从其他分支的实现才能开始，明确前置关系。避免多个分支从空目录各自重做整个产品。
 从第一个可运行的用户流程着手，优先验证会影响后续模块的假设，尽早在真实环境试用。
 多个模块存在关键衔接风险时，可按需安排阶段联调任务，role 取 integrate，依赖需要接入的分支。后续工作可直接依赖联调结果，其他分支继续并行。
+若用户和工程团队对同一概念有不同叫法，可附 concepts（每组为同义表达数组）帮助检索，避免将相关但有区别的概念混为一谈。
 按需给出 agreements 说明共享约定、变更影响和回退办法。开放问题写清在哪项工作中验证，不用等待内部决定。
 任务可用 requirement_ids、decision_ids、open_item_ids 关联实际涉及的条目，引用提供的编号；不确定可省略。
 补齐打包、使用说明和全产品操作验证可交由集成、验收承担。迭代时尽量复用既有实现，保留未改变的行为。
@@ -368,6 +370,7 @@ def plan_job(pipeline, row, cli):
         settings = dict(
             policy=POLICY,
             agreements=redact(proposal.get("agreements") or []),
+            concepts=concepts(redact(proposal.get("concepts"))),
             subtasks={t["id"]: t["subtasks"] for t in tasks if t.get("subtasks")},
             provider=cli.execution_backend,
             job=key,

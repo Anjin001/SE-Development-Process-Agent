@@ -97,6 +97,17 @@ class Knowledge(unittest.TestCase):
             with self.assertRaises(ValueError):
                 references.read(values, kwargs)
 
+    def test_project_terminology_is_optional_local_and_handles_paragraph_boundaries(self):
+        data = {"concepts": dump([["设备维护", "maintenance"]]), "product": "## 窗口\nmaintenance", "test": "a"*778+"跨段落边界"+"b"*500}
+        hit = references.read(data, dict(source="product", query="设备维护", mode="hybrid"))["hits"][0]
+        self.assertEqual(hit["reason"], "concept")
+        self.assertIn("maintenance", hit["via"])
+        self.assertFalse(references.read(data, dict(source="product", query="设备维护", mode="literal"))["hits"])
+        self.assertFalse(references.read({"product": data["product"]}, dict(query="设备维护"))["hits"])
+        self.assertEqual(references.read(data, dict(query="跨段落边界", mode="literal"))["total"], 1)
+        for invalid in (None, 3, "not json", [dict(action="command")]):
+            self.assertFalse(retrieval.aliases("设备维护", invalid))
+
     def test_no_tool_client_still_sees_exact_spec_and_current_obligations(self):
         client = Reading(SimpleNamespace(), topic="预约").bind(self.board, "R", "T1")
         common = dict(action="implement", instructions=["必须留下原预约"])

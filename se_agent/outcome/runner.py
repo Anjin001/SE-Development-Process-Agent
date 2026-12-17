@@ -357,6 +357,19 @@ def browser_check(root, spec, env, folder, output, progress, trace):
         return result
 
 
+def verify_output(log, expected):
+    """Each literal is required, regardless of the order in which commands printed it."""
+    if expected is None or expected == "" or expected == []:
+        return
+    literals = [expected] if isinstance(expected, str) else expected
+    if not isinstance(literals, list) or not all(isinstance(value, str) and value for value in literals):
+        raise ValueError("expect 需要一段文字或多段非空文字组成的数组，每一项都必须出现在命令输出里。")
+    output = log.read_text("utf-8", errors="replace")
+    missing = [value for value in literals if value not in output]
+    if missing:
+        raise ValueError("输出未包含预期内容 " + "、".join(repr(value) for value in missing))
+
+
 def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_repo=None, baseline=None):
     """Run only a supplied action. Keep full redacted output outside the source tree."""
     root = Path(root).resolve()
@@ -439,8 +452,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
                         result["exit_code"] = proc.returncode
         if result["exit_code"] != 0:
             raise ValueError("命令退出码 " + str(result["exit_code"]))
-        if spec.get("expect") and str(spec["expect"]) not in log.read_text("utf-8", errors="replace"):
-            raise ValueError("输出未包含预期内容 " + str(spec["expect"]))
+        verify_output(log, spec.get("expect"))
         for name in outputs:
             if kind == "browser" and name in result.get("downloads", []):
                 # Playwright saved the observed download directly in evidence.

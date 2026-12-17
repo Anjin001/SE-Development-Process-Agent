@@ -69,7 +69,7 @@ def snapshot(store, run, task=None, *, project=None, pinned=None):
             ),
             agreements="\n".join(
                 "## " + name + "\n" + dump(info[key])
-                for key, name in (("decisions", "决定"), ("answers", "开放问题"), ("clarification", "反问答复"))
+                for key, name in (("decisions", "决定"), ("answers", "开放问题"), ("clarification", "反问答复"), ("agreements", "可调整的协作约定"))
                 if info.get(key)
             ),
             handoffs=_series(_artifacts(db, run, project)),

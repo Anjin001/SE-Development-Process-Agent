@@ -31,6 +31,10 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 先做可独立验证的小功能，联调再走跨模块流程。按可定位的失败点来切分，不按文件或按钮逐项分支。
 并行分支应有可单独开发和验证的工作，说明如何汇合，共享接口给出简短的初始协作约定。
 如果一项工作必须从其他分支的实现才能开始，明确前置关系。避免多个分支从空目录各自重做整个产品。
+从第一个可运行的用户流程着手，优先验证会影响后续模块的假设，尽早在真实环境试用。
+多个模块存在关键衔接风险时，可按需安排阶段联调任务，role 取 integrate，依赖需要接入的分支。后续工作可直接依赖联调结果，其他分支继续并行。
+按需给出 agreements 说明共享约定、变更影响和回退办法。开放问题写清在哪项工作中验证，不用等待内部决定。
+任务可用 requirement_ids、decision_ids、open_item_ids 关联实际涉及的条目，引用提供的编号；不确定可省略。
 补齐打包、使用说明和全产品操作验证可交由集成、验收承担。迭代时尽量复用既有实现，保留未改变的行为。
 返回简短对象 {"tasks":[{"id":"a","title":"具体功能","acceptance":"可观察结果","tests":"怎么验证","depends_on":[],
 "subtasks":[{"title":"一个具体行为","acceptance":"成功和边界结果","tests":"最小验证方法"}]}],
@@ -39,6 +43,7 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 PLAN_REVIEW = """你是独立可行性审查人。对照确认结果、仓库、依赖，判断能否开工。
 只阻止确实缺少的用户行为、真实依赖错误或不可实施的任务，允许不同的实现和测试办法。
 检查前置任务是否过大导致多人空等、可否抽出最小依赖，同一分支的不同功能能否分别测试和修复。
+核对多团队能否尽早跑通主要流程、验证彼此约定，指出会拖到最终交付才暴露的实质风险。
 可对照原始需求提出调整。不强制固定数量、文件结构或测试框架。核对是否有分支依赖尚不存在的产品却从空目录开始。
 可行时只答 OK，不需要再论证。否则说清必须怎样调整，可直接给修订的 tasks。"""
 
@@ -100,12 +105,23 @@ def normalize(proposal, requirement, spec):
                 list(dict.fromkeys(ids[str(d)] for d in deps)),
                 requirement,
                 spec,
+                role="integrate" if unit.get("role") == "integrate" or unit.get("phase") == "integration" else None,
                 acceptance=_text(
                     unit.get("acceptance") or unit.get("completion_condition") or unit.get("goal")
                 ),
                 tests=_text(unit.get("tests") or unit.get("test_cases")),
             )
         )
+        # Optional trace links are hints for discovery, never a validation gate.
+        for field, source in (
+            ("requirement_ids", requirement["items"]),
+            ("decision_ids", spec.get("decisions", [])),
+            ("open_item_ids", spec.get("open_items", [])),
+        ):
+            proposed = _list(unit.get(field))
+            relevant = [item["id"] for item in source if item["id"] in proposed]
+            if relevant:
+                tasks[-1][field] = relevant
         steps = definitions(tasks[-1]["id"], unit.get("subtasks") or unit.get("milestones"))
         if steps:
             tasks[-1]["subtasks"] = steps
@@ -148,7 +164,8 @@ def render(plan):
             [
                 "## " + t["title"],
                 "",
-                "- **阶段**  " + phases.get(t["phase"], t["phase"]),
+                "- **阶段**  " + ("阶段联调" if t["phase"] == "development" and t.get("role") == "integrate" else phases.get(t["phase"], t["phase"])),
+                "- **前置**  " + ("、".join(t["depends_on"]) or "可独立开始"),
                 "- **需求**  " + t["title"],
                 "- **验收条件**  " + acceptance,
                 "- **测试用例**  " + tests,
@@ -260,6 +277,7 @@ def plan_job(pipeline, row, cli):
             ),
         },
         requirement=requirement["markdown"],
+        requirements=[dict(id=r["id"], title=r.get("title")) for r in requirement["items"]],
         decisions=spec["decisions"],
         plan=spec.get("markdown"),
         answers=spec["open_items"],
@@ -349,6 +367,7 @@ def plan_job(pipeline, row, cli):
         store._insert_plan(db, pid, plan)
         settings = dict(
             policy=POLICY,
+            agreements=redact(proposal.get("agreements") or []),
             subtasks={t["id"]: t["subtasks"] for t in tasks if t.get("subtasks")},
             provider=cli.execution_backend,
             job=key,

@@ -364,6 +364,10 @@ def read(server, q):
     key = q.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if view == "transfers" and row.get("run_id"):
+        from .transfer import listing
+
+        return listing(store, row["run_id"], q.get("task") or None, int(q["before"]) if q.get("before") else None)
     if view in ("lessons", "lesson") and row.get("project_id"):
         from . import lessons
 

@@ -10,6 +10,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
+from ..studio import transfer
 from . import assertions, continuation, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
@@ -51,6 +52,9 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 解决实际故障后，可在回复中附上 lesson 简述适用条件、先前误区、处理与例外，沿用原检查复验。无需填写模板。
 遵守已确认的用户行为。实现方法由你决定。不要改 Git、密钥、项目外文件或系统配置。
 开发仅为本任务自测，集成负责合并、补联调与复验，验收从真实入口验证全部用户要求。
+先看当前提交与 handoff，沿用已验证的成果。给下游说明使用方法、接口变更、未决风险和复现路径。
+以用户的正常路径尽早试用最小版本。按变更影响选择单元、组件或跨模块验证，有问题先定位到具体行为。
+交付前按真实使用环境检查首次启动、数据保留、更新和故障恢复中适用的部分，并记录已知限制。
 结合黑板核对本分支的职责与前置成果，不替并行同伴从零重做相同模块。若只有一项开发任务，可直接实现完整成品。
 集成可补充交付所需说明和打包入口，处理跨模块问题。单个分支已经完成时可以直接运行合并后的实测。
 以实际运行结果为依据，文档示例仅用于参考。上一轮提出的开放问题不能替代用户当前的明确决定。
@@ -370,6 +374,7 @@ class Attempt:
         self.steps = []
         self.current = None
         self.scope = []
+        self.previous, self.restored = None, []
 
     def log(self, kind, value):
         if self.scope and isinstance(value, dict):
@@ -430,6 +435,9 @@ class Attempt:
             ],
             previous_instructions=previous,
         )
+        if self.policy.get("agreements"):
+            details = dict(details, initial_agreements=self.policy["agreements"])
+            guide += "\ninitial_agreements 是编排时的约定，以已确认产品目标和后续有效协作变更为准。"
         runtime = (self.policy.get("environment") or {}).get("node_runtime") or {}
         if write and runtime.get("guidance"):
             common["runtime_note"] = "本机 Node.js 自检 " + runtime["guidance"]
@@ -439,6 +447,9 @@ class Attempt:
                         details.get("failed_assertion"), details.get("summary")]),
             compact=(self.previous or {}).get("category") == "context",
         ).bind(self.board, self.run, self.tid, pinned=docs)
+        transfer.for_call(self, reading)
+        if self.task["phase"] == "development" and self.task["role"] == "integrate":
+            guide += "\n这是阶段联调。针对已合入的上游，尽早跑通关键链路、处理契约偏差并留下可复验入口，后续分支从此版本继续。"
         prompt, metadata = reading.task_prompt(
             guide,
             common,
@@ -627,6 +638,8 @@ class Attempt:
         # A failed fetch or restore must not shadow the last recoverable workspace.
         self.record(checkout=branch.checkout, merging=None)
         self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
+        if old:
+            transfer.record(self, "restored")
         self.guard()
 
     def save_candidate(self, sha, paths, **values):
@@ -1066,6 +1079,7 @@ class Attempt:
                         checks=group[0]["check_ids"],
                     ),
                 )
+                transfer.record(self, "step", problem or None)
                 if not problem:
                     step_base = sha
             if asking:
@@ -1170,6 +1184,7 @@ class Attempt:
                 review=str(verdict),
             )
             self.log("verified", dict(commit=sha, paths=paths, summary=summary))
+            transfer.record(self, "verified")
             return [
                 dict(
                     output_id=self.task["outputs"][0]["id"],
@@ -1209,6 +1224,7 @@ def execute(worker, req, session, progress, started_at):
             attempt.record(
                 failure=message, category=kind, **({"unfinished_checks": pending} if pending else {})
             )
+            transfer.record(attempt, "blocked", message)
             if kind in ("login", "permission", "quota", "budget", "capability"):
                 attempt.board.suspend(attempt.run, message)
         return worker._result(

@@ -1,0 +1,135 @@
+"""A readable handover distilled from the durable attempt, never an approval."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+
+from ..outcome.protocol import dump, redact
+
+
+def _brief(text, limit=420):
+    text = str(text or "").strip()
+    return text if len(text) <= limit else text[:limit // 2] + " … " + text[-limit // 2:]
+
+
+def build(attempt, *, event="progress", problem=None):
+    board, task = attempt.board, attempt.task
+    data = board.get(attempt.aid) or {}
+    prev = attempt.previous or {}
+    steps = attempt.steps or []
+    active = attempt.current
+    waiting = [step for step in steps if step.get("state") != "checked"]
+    if not active or active.get("state") == "checked":
+        active = waiting[0] if waiting else None
+    checks = data.get("last_results") or []
+    failed = [c for c in checks if c.get("status") != "passed"]
+    if event == "verified":
+        checks = data.get("verified_checks") or checks
+        failed = []
+    checks_by_status = Counter(str(c.get("status", "unknown")) for c in checks)
+    done = [
+        dict(id=s["id"], title=s["title"], commit=s.get("commit"), passed=s.get("passed"), checks=s.get("checks"),
+             summary=_brief(s.get("summary"), 220), paths=s.get("paths", []), receipts=s.get("check_ids", []))
+        for s in steps if s.get("state") == "checked"
+    ]
+    latest = data.get("candidate") or prev.get("candidate")
+    revisions = data.get("test_revisions", [])
+    with board.store._lock:
+        actions = board.entries(attempt.run, attempt.tid)
+        evidence = board.db.execute(
+            "SELECT seq,kind,body FROM outcome_journal WHERE run=? AND task=? AND kind IN "
+            "('diagnosis','blocked','correction','consultation') ORDER BY seq DESC LIMIT 5",
+            (attempt.run, attempt.tid)
+        ).fetchall()
+    tried = []
+    consultations = []
+    for row in evidence:
+        note = json.loads(row["body"])
+        if row["kind"] == "consultation":
+            consultations.append(dict(seq=row["seq"], target=note.get("target"), answer=_brief(note.get("answer"))))
+            continue
+        item = dict(seq=row["seq"], issue=_brief(note.get("problem") or note.get("reason"), 240),
+                    strategy=_brief(note.get("strategy"), 180))
+        tried.append(item)
+    instructions = [
+        dict(request=r["request_id"], state=r["state"], step=r["payload"].get("subtask"),
+             text=r["payload"]["text"])
+        for r in actions if r["payload"].get("text") and r["intent"] in ("note", "amend")
+    ]
+    if problem and event == "blocked":
+        next_action = "先核对中断现场、未保存的改动与最近实测，沿用有效成果"
+    elif event == "verified":
+        next_action = "提交与实测已送交工作台，最终状态以调度记录为准"
+    elif failed or problem:
+        next_action = "优先定位上次未通过的一项，确认改动或新证据后复验"
+    elif active:
+        next_action = active["id"] + " · " + active["title"]
+    elif steps:
+        next_action = "核对各子任务的衔接和剩余验收项"
+    else:
+        next_action = task["completion_condition"]
+    return redact(dict(
+        event=event, task=attempt.tid, title=task["title"], goal=task["completion_condition"],
+        attempt=attempt.aid, restored_from=prev.get("attempt"), base=attempt.request["base_commit"],
+        checkout=attempt.branch.checkout, candidate=latest, inputs=attempt.inputs, completed=done,
+        remaining=[dict(id=s["id"], title=s["title"]) for s in waiting],
+        focus=active and {k: active.get(k) for k in ("id", "title", "acceptance", "tests")},
+        summary=_brief(data.get("summary") or prev.get("summary")), files=data.get("paths") or attempt.restored or [],
+        checks=dict(status=dict(checks_by_status), receipts=[c.get("check_id") for c in checks],
+                    commits=list(dict.fromkeys(c.get("commit_sha") for c in checks if c.get("commit_sha"))),
+                    deferred=(data.get("check_plan") or {}).get("deferred", 0)),
+        open_failures=[dict(check=c.get("check_id"), problem=_brief(c.get("hint") or c.get("detail"), 620),
+                            commit=c.get("commit_sha")) for c in failed],
+        interrupted=_brief(problem) if event == "blocked" else "", earlier=tried, consultations=consultations,
+        revised_checks=[_brief(r.get("reason")) for r in revisions], instructions=instructions,
+        next=_brief(next_action), warning="只继承工作进度。候选、历史复测和曾经的失败不代表当前版本的验收结论。",
+    ))
+
+
+def brief(snapshot):
+    """Do not re-inject the full attempt or the previous response."""
+    if not snapshot:
+        return {}
+    result = {k: v for k, v in snapshot.items() if v and k in (
+        "restored_from", "candidate", "summary", "open_failures", "interrupted", "next", "warning"
+    )}
+    result["completed"] = [s["id"] for s in snapshot["completed"]]
+    result["last_steps"] = [
+        {k: s[k] for k in ("id", "commit", "summary", "passed")} for s in snapshot["completed"][-2:]
+    ]
+    result["changed"] = snapshot["files"][:10]
+    result["last_checks"] = {k: snapshot["checks"][k] for k in ("status", "deferred", "commits")}
+    if snapshot["earlier"] and (snapshot["open_failures"] or snapshot["restored_from"]):
+        result["earlier_attempts"] = snapshot["earlier"][:2]
+    return result
+
+
+def record(attempt, event, problem=None):
+    recap = build(attempt, event=event, problem=problem)
+    attempt.record(handoff=recap)
+    attempt.log("handoff", recap)
+    return recap
+
+
+def for_call(attempt, reading):
+    data = attempt.board.get(attempt.aid) or {}
+    if not (data.get("candidate") or attempt.previous or data.get("last_results") or
+            any(s.get("state") == "checked" for s in attempt.steps)):
+        return
+    snapshot = build(attempt)
+    reading.transfer = brief(snapshot)
+    reading.catalog["transfer"] = dump(snapshot)
+    if reading.enabled:
+        reading.sources["transfer"] = reading.catalog["transfer"]
+
+
+def listing(store, run, task, before=None):
+    with store._lock:
+        rows = store.db.execute(
+            "SELECT seq,body,created FROM outcome_journal WHERE run=? AND kind='handoff' "
+            "AND (? IS NULL OR task=?) AND (? IS NULL OR seq<?) ORDER BY seq DESC LIMIT 21",
+            (run, task, task, before, before)
+        ).fetchall()
+    entries = [dict(seq=r["seq"], created=r["created"], **json.loads(r["body"])) for r in rows[:20]]
+    return dict(transfers=entries, before=entries[-1]["seq"] if len(rows) > 20 else None)

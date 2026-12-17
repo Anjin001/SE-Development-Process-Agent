@@ -7,7 +7,6 @@ import threading
 
 from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidReference, InvalidState, NotFound
-from ..outcome import references
 from ..outcome.changes import amend, impact
 from ..outcome.executors import for_run
 from ..outcome.operations import _active, dispatch, identify
@@ -150,15 +149,14 @@ def _ask(pipeline, item, role, guide, context):
         board.reserve(run)
     started = board.begin(run)
     try:
-        reading = Reading(cli, topic=dump([context["question"], context["observed_error"]]))
-        material = dict(
-            context,
-            technology=reading.document("technology", context.get("technology")),
-            evidence=reading.checks("checks", context.get("evidence")),
-        )
-        prompt = reading.guide(guide) + "\n" + dump(material)
+        reading = Reading(cli, topic=dump([context["question"], context["observed_error"]])).bind(board, run, task)
+        material = dict(context, technology=reading.document("technology", context.get("technology")))
+        prompt, meta = reading.task_prompt(guide, dict(action="design", role=role), material, {})
+        current = (state["tasks"][task]["attempts"] or [{}])[-1]
+        seq = board.put(run, task, current.get("id"), "design_prompt",
+                        dict(action="design", role=role, text=prompt, **reading.trace(meta)))
         with (
-            references.attached(reading.sources),
+            reading.attached(seq),
             cli_node(
                 "task",
                 run,

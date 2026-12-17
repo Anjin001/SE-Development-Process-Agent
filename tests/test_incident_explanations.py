@@ -107,6 +107,41 @@ class Explanation(unittest.TestCase):
         self.assertEqual(["T1.2"], cards[0]["checks"][0]["step"])
         self.assertTrue(all("verified" not in x for x in cards))
 
+    def test_a_missing_command_and_a_child_process_denial_are_separate_incidents(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE run_tasks(run_id,task_id,state);
+            INSERT INTO run_tasks VALUES ('r','T6','running');
+            CREATE TABLE outcome_journal(seq integer primary key,run,task,attempt,kind,created,body);
+        """)
+        for n, item in enumerate(
+            (
+                dict(
+                    status="failed",
+                    failure_stage="command",
+                    detail="spawnSync git EPERM",
+                    command=["node", "run.js"],
+                ),
+                dict(
+                    status="blocked",
+                    failure_stage="environment",
+                    detail="找不到指定工具 local.cmd",
+                    command=["local.cmd"],
+                ),
+            )
+        ):
+            db.execute(
+                "INSERT INTO outcome_journal(run,task,attempt,kind,created,body) VALUES ('r','T6','T6.1','check',?,?)",
+                (n, json.dumps(item)),
+            )
+        first, second = grouped(task_issues(SimpleNamespace(db=db, _lock=RLock()), "r"))
+        self.assertEqual("执行受阻", first["category"])
+        self.assertEqual("local.cmd", first["context"]["expected"])
+        self.assertIn("没开始检查产品", first["context"]["impact"])
+        self.assertIn("子进程", second["context"]["title"])
+        self.assertIn("git", second["context"]["actual"])
+
     def test_locator_miss_separates_the_old_expectation_from_observed_headings(self):
         spec = dict(
             steps=[
@@ -151,6 +186,7 @@ class Explanation(unittest.TestCase):
             )
         (issue,) = grouped(task_issues(SimpleNamespace(db=db, _lock=RLock()), "r"))
         self.assertEqual(1, issue["failed_count"])
+        self.assertEqual(1, issue["checks"][0]["batch"])
         self.assertEqual("节点已通过", issue["follow"])
         self.assertEqual(2, issue["verified"]["passed"])
         self.assertEqual(2, issue["verified"]["total"])

@@ -9,6 +9,7 @@ from threading import Lock
 from .project_tools import collect_results
 from .protocol import Blocked, category, redact
 from .runner import run_check
+from .runtime_notes import node_info
 
 _lock = Lock()
 
@@ -143,6 +144,7 @@ def probe(cli, *, refresh=False, browser=True, progress=lambda *_: None):
                         raise Blocked(
                             "isolation", "项目命令没有通过相邻目录隔离检查。请在专用的本地用户目录中运行。"
                         )
+                    result["node_runtime"] = node_info(temp)
                 result["ready"] = True
                 if browser:
                     progress("用本机浏览器访问一次性测试页面并核对随机内容")

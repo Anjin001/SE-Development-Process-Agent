@@ -122,11 +122,16 @@ class LiveInstructions(unittest.TestCase):
         if node == "T3":
             # The integration step may defer independent coverage to its downstream acceptance.
             self.assertEqual([["python", "flow.py"]], after)
-        final = [
-            x["body"]["command"]
+        batch = [
+            x["body"]
             for x in f.store.board.journal(rid, "T4", limit=200)
             if x["kind"] == "check" and x["seq"] > sent["prompt_seq"]
         ]
+        final = [c["command"] for c in batch]
+        extra = next(c for c in batch if c["command"] == ["python", "extra.py"])
+        self.assertEqual(1 if node == "T3" else 2, extra["batch"])
+        self.assertEqual("上游节点 T3" if node == "T3" else "本次尝试的第 1 批", extra["carried_from"])
+        self.assertNotIn("carried_from", next(c for c in batch if c["command"] == ["python", "accept"]))
         for name in ("extra.py", "flow.py", "accept"):
             self.assertEqual(1, final.count(["python", name]), final)
         self.assertEqual(1, len([x for x in rows if x["kind"] == "verified"]))

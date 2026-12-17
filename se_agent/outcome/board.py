@@ -125,6 +125,8 @@ class Board:
                     "command",
                     "detail",
                     "check_id",
+                    "batch",
+                    "carried_from",
                     "commit_sha",
                 ),
                 "change": ("commit", "summary", "files"),

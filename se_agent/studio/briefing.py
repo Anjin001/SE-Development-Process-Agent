@@ -131,7 +131,7 @@ def _check(item):
             and s.get("action") in ("contains", "value", "visible", "hidden", "download")
         ]
         summary["assertions"] = assertions if len(dump(assertions)) < 630 else _clip(dump(assertions), 580)
-    for k in ("kind", "status", "exit_code", "commit_sha", "downloads", "check_id", "tool"):
+    for k in ("kind", "status", "exit_code", "commit_sha", "downloads", "check_id", "tool", "hint", "batch", "carried_from"):
         if k in item:
             summary[k] = item[k]
     if isinstance(item.get("browser"), dict):

@@ -11,6 +11,7 @@ from ..outcome.branches import git
 from ..outcome.capabilities import check_boundary
 from ..outcome.protocol import redact
 from ..outcome.runner import run_check
+from ..outcome.runtime_notes import node_info
 
 _busy = Lock()
 
@@ -91,9 +92,5 @@ def inspect(base):
     if sys.platform == "win32":
         step("相邻目录隔离", lambda: "临时项目外的读取、写入均被拒绝" if check_boundary(base, root) else None)
     step("本地服务与浏览器", browser)
-    step(
-        "Node.js",
-        lambda: run("node", dict(kind="inspect", argv=["node", "--version"]))["detail"].strip(),
-        True,
-    )
+    results.append(node_info(base))
     return dict(ready=all(x["ok"] or x["optional"] for x in results), items=results)

@@ -6,7 +6,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-from ..outcome.protocol import redact
+from ..outcome.protocol import digest, redact
+from ..outcome.runtime_notes import failure_hint, spawn_denial
 from .activity import describe
 from .usage import provider_name
 
@@ -72,6 +73,32 @@ def explain(check, detail):
             expected="提供可执行的测试命令",
             actual="没有提供命令或参数",
             advice="核对这项检查原本要验证的功能。补上等效命令并实际运行，保留原来的验收要求。",
+        )
+    if check.get("status") == "blocked" and kind == "environment":
+        command = _cmd(spec) or _cmd(dict(argv=check.get("command")))
+        if detail.startswith("找不到指定工具"):
+            return dict(
+                title="找不到指定的启动命令",
+                impact="这次还没开始检查产品，工作台没有找到要运行的程序或脚本。",
+                expected=command or "启动项目命令",
+                actual=_compact(detail, 130),
+                advice="先看分支文件，确认脚本已保存到当前版本。项目内可用 ./ 加相对路径启动。若是外部工具，请在执行器设置里核对环境。",
+            )
+        return dict(
+            title="运行环境缺少执行条件",
+            impact="这项检查未能完成，暂时无法判断目标功能。",
+            expected=command or "完成环境准备并执行检查",
+            actual=_compact(detail[-180:]),
+            advice="对照原始记录确认程序、依赖和路径，补齐项目环境后复测。",
+        )
+    denied = spawn_denial(detail)
+    if denied:
+        return dict(
+            title="测试脚本启动子进程时被拒绝",
+            impact="脚本已运行，其中一条命令未能启动。需要单独验证这一步。",
+            expected=_compact(denied[1], 120) or "允许子进程正常启动",
+            actual=_compact(denied[0], 180),
+            advice=failure_hint(detail),
         )
     if kind == "browser" or check.get("kind") == "browser":
         missing_element = _missing_element(spec, detail)
@@ -182,8 +209,8 @@ def _result_context(store, run, node):
         rows = store.db.execute(
             """SELECT seq,task,attempt,kind,created,body FROM outcome_journal
              WHERE run=? AND (kind IN ('verified','test_change','repair_seed') OR ((? IS NULL OR task=?) AND
-             (kind IN ('diagnosis','blocked','failed','problem','checkout')
-               OR (kind IN ('check','manual') AND json_extract(body,'$.status')='failed'))))
+             (kind IN ('diagnosis','blocked','failed','problem','checkout','check_plan')
+               OR (kind IN ('check','manual') AND json_extract(body,'$.status') IN ('failed','blocked')))))
              ORDER BY seq""",
             (run, node, node),
         ).fetchall()
@@ -239,10 +266,14 @@ def task_issues(store, run, node=None):
         return []
     states, rows, counts = _result_context(store, run, node)
     groups, verified, latest, seeds, fixes = {}, {}, {}, {}, {}
+    batches, signatures = {}, {}
     for seq, task, attempt, kind, stamp, body in rows:
         x = json.loads(body)
         if kind == "verified":
             verified[task] = dict(seq=seq, at=stamp, attempt=attempt, **counts.get(attempt, {}))
+            continue
+        if kind == "check_plan":
+            batches[attempt] = batches.get(attempt, 0) + 1
             continue
         if kind == "checkout":
             latest[task] = attempt
@@ -262,6 +293,7 @@ def task_issues(store, run, node=None):
                 command=cmd,
                 empty=any(isinstance(s, dict) and s.get("argv") == [] for s in prior),
             )
+            signatures[seq] = {digest(s) for s in prior if isinstance(s, dict)}
             fixes.setdefault(seeds.get(attempt) or task, []).append(fix)
             continue
         if x.get("category") in ("suspended", "paused", "takeover", "cancelled"):
@@ -284,16 +316,24 @@ def task_issues(store, run, node=None):
             cmd = _cmd(spec) or _cmd(dict(argv=x.get("command")))
             raw = _compact(x.get("detail") or x.get("error"), 20000)
             reason = raw[-780:]
+            signatures[seq] = digest(spec)
             explanation = explain(x, raw)
             group["checks"].append(
                 dict(
                     seq=seq,
                     created=stamp,
-                    category="实测失败" if kind == "check" else "手动命令失败",
+                    category="执行受阻"
+                    if x.get("status") == "blocked"
+                    else "实测失败"
+                    if kind == "check"
+                    else "手动命令失败",
                     command=cmd,
                     detail=reason,
                     step=x.get("subtask_ids") or [],
                     check_id=x.get("check_id"),
+                    batch=x.get("batch") or (batches.get(attempt) if kind == "check" else None),
+                    carried_from=x.get("carried_from"),
+                    empty=spec.get("argv") == [],
                     context=explanation,
                 )
             )
@@ -325,11 +365,16 @@ def task_issues(store, run, node=None):
             item["follow"] = "节点执行中"
         else:
             item["follow"] = "待跟进"
-        choices = [
-            f for f in fixes.get(key, []) if f["seq"] > item["seq"] and (not proof or f["seq"] < proof["seq"])
-        ]
-        if choices:
-            item["change"] = choices[-1]
+        # A later edit to an unrelated test is not the resolution of this incident.
+        for fix in fixes.get(key, []):
+            if fix["seq"] <= item["seq"] or (proof and fix["seq"] >= proof["seq"]):
+                continue
+            if any(
+                signatures[check["seq"]] in signatures[fix["seq"]] or (fix["empty"] and check["empty"])
+                for check in item["checks"]
+            ):
+                item["change"] = fix
+                break
     return cases
 
 

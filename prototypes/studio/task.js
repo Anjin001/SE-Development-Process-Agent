@@ -370,6 +370,7 @@ function browserFacts(r){
     ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
 }
 function checkNote(c){
+  if(c.hint)return c.hint;
   const found={expectation:'检查预期未满足。程序已正常退出，需对照实际输出、页面和原需求核实断言。',browser:'浏览器操作或页面检查未完成。请对照失败步骤、实测截图和启动日志。',command:'项目命令未完成。核对退出码、测试失败信息和执行环境。',artifact:'产物检查未通过。请核对构建输出和准备交付的文件。',environment:'运行环境缺少所需的程序或依赖。',evidence:'本次调用没有提供有效的功能验证。',log:'日志超过本次记录上限。'}[c.failure_stage];
   if(found)return found;
   if(c.status==='failed'&&c.exit_code===0&&c.detail?.includes('输出未包含预期内容'))return '历史检查的输出与断言不符。请核实实际页面、控制台输出和期望值。';
@@ -379,6 +380,7 @@ function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard" data-check-seq="${r.seq}">
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
+    ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'沿用'+e(c.carried_from):'本批提出'}</p>`:''}
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
     ${c.workspace_mode==='isolated'?'<p class="smallmeta">使用独立副本，保留构建结果，隔离场景写入。</p>':''}
     ${browserFacts(r)}${cmd?`<pre>${e(cmd)}</pre>`:''}<p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
@@ -535,7 +537,7 @@ async function renderTab(t,reset,force=false,older=false){
     const lead=chat?`<div class="between chatheader"><small>${t.step?e(t.step):'本节点'} 沟通记录 · ${rows.length} 条 · 新记录在前</small>
       ${b('nodeTools','terminal','工具调用','small')}</div>
       ${receipts(actions,t.detail)}`:'';
-    const problems=rows.filter(r=>['blocked','failed','diagnosis','problem','error'].includes(r.kind)||r.body?.status==='failed');
+    const problems=rows.filter(r=>['blocked','failed','diagnosis','problem','error'].includes(r.kind)||['failed','blocked'].includes(r.body?.status));
     const showProblems=t.filter?.[tab]===true;
     const categories=chat?'':`<div class="recordtypes">
       <button data-action="filterRows" data-kind="all" aria-pressed="${!showProblems}">全部记录</button>

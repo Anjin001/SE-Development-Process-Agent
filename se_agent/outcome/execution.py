@@ -61,7 +61,7 @@ produces 仅列本条命令实际新建或重新生成、需另行打包的文�
 源码、测试脚本、说明文件会由版本库自动交付，不要把仅读取或验证、没有生成的已有文件填入 produces。
 不要为满足协议而临时改时间戳、复制旧产物或弱化检查。CLI 内部命令受限时直接交给工作台实跑。
 可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
-每轮复验从本次提交的干净副本开始，终端里生成但未提交的文件不会自动出现。构建、命令和后续检查按顺序共享准备好的文件。
+每轮复验在本次提交的 git archive 解压副本中开始，副本没有 .git。可直接实测其中的交付入口。要查询版本，请将 Git 查询单独交给工作台。终端里生成但未提交的文件不会自动出现。构建、命令和后续检查按顺序共享准备好的文件。
 浏览器独立启动服务时，默认在当前文件的独立副本中运行，各场景的写入不会影响其他检查。
 若要验证跨重启持久化，可在关联的检查中都写 workspace:"shared"。其他命令也可用 workspace:"isolated" 要求隔离副本。
 如需生成安装包或成品，先在 checks 中给出构建命令并用 produces 标明用户要拿到的文件，再执行依赖它的检查。
@@ -363,6 +363,9 @@ class Attempt:
         self.history = []
         self.role = self.task["role"]
         self.unfinished = None
+        self.batch = 0
+        self.check_sources = {}
+        self.requested = set()
         self.steps = []
         self.current = None
         self.scope = []
@@ -426,6 +429,9 @@ class Attempt:
             ],
             previous_instructions=previous,
         )
+        runtime = (self.policy.get("environment") or {}).get("node_runtime") or {}
+        if write and runtime.get("guidance"):
+            common["runtime_note"] = "本机 Node.js 自检 " + runtime["guidance"]
         reading = Reading(
             self.cli,
             topic=dump([common["task"], common["instructions"], details.get("feedback")]),
@@ -518,6 +524,13 @@ class Attempt:
 
     def inherited(self):
         specs = []
+
+        def add(items, source):
+            for spec in items:
+                if spec["kind"] != "inspect":
+                    self.check_sources.setdefault(digest(spec), source)
+                    specs.append(spec)
+
         with self.board.store._lock:
             for item in self.request["inputs"]:
                 checks = self.board.store.validation_checks(
@@ -528,13 +541,9 @@ class Attempt:
                 manifest, tracked = approved_manifest(self.board.store, self.run, item, checks)
                 if manifest is not None:
                     self.test_inputs.update(tracked)
-                    specs.extend(s for s in manifest if s["kind"] != "inspect")
-                    continue
-                specs.extend(
-                    c["spec"]
-                    for c in checks
-                    if c.get("spec") and c["kind"] != "inspect" and c["status"] == "passed"
-                )
+                else:
+                    manifest = [c["spec"] for c in checks if c.get("spec") and c["status"] == "passed"]
+                add(manifest, "上游节点 " + item["task_id"])
             parent = self.policy.get("parent_run")
             if parent and self.task["phase"] == "verification" and self.board.info(parent):
                 store = self.board.store
@@ -553,7 +562,7 @@ class Attempt:
                             if c.get("spec") and c["kind"] != "inspect" and c["status"] == "passed"
                         ]
                         self.log("regression", dict(run=parent, checks=previous))
-                        specs.extend(previous)
+                        add(previous, "上一版本的 " + node["id"] + " 验收")
         return _unique(specs)
 
     def prepare(self):
@@ -664,6 +673,10 @@ class Attempt:
             finally:
                 self.board.charge(self.run, started)
             item.update(commit_sha=sha, tool="workbench", folder=folder.name, inputs=self.inputs)
+            item["batch"] = self.batch
+            fingerprint = digest(spec)
+            if fingerprint not in self.requested:
+                item["carried_from"] = self.check_sources.get(fingerprint, "之前保留的验收清单")
             self.log("check", item)
             self.attempt_checks.append(item)
             checks.append(item)
@@ -949,6 +962,10 @@ class Attempt:
             )
             if exploring:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
+            self.batch += 1
+            self.requested = {digest(spec) for spec in specs}
+            for fingerprint in self.requested:
+                self.check_sources[fingerprint] = f"本次尝试的第 {self.batch} 批"
             self.log("check_plan", plan)
             self.record(check_plan=plan)
             # Snapshot the queue before reserving a verification. A later arrival
@@ -1041,7 +1058,16 @@ class Attempt:
                 continue
             if problem:
                 self.unfinished = None
-                detail = next((c["detail"] for c in records if c["status"] != "passed"), "")
+                failed_check = next((c for c in records if c["status"] != "passed"), {})
+                detail = failed_check.get("detail", "")
+                if failed_check.get("hint"):
+                    detail = failed_check["hint"] + "\n" + detail
+                if failed_check.get("carried_from"):
+                    detail = (
+                        "这项检查继承自" + failed_check["carried_from"] + "，本批没有主动提出。"
+                        "新增其他检查不会自动撤掉旧要求。如果原方法已经失效，可用 test_change 说明本项如何被等效替换，"
+                        "提供能运行的替代检查并保留原需求与其他断言。\n" + detail
+                    )
                 self.fail(problem + "\n" + detail, sha=sha, strategy=strategy, records=records)
                 failed = next((c for c in records if c.get("unchanged_output")), None)
                 if failed and not self.board.pending(self.run, self.tid):

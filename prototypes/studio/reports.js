@@ -305,7 +305,7 @@ A.connectTest=async el=>{
   catch(error){report.textContent=error.message;}
 };
 function runtimeCard(report){
-  return `<div class="caplist">${report.items.map(r=>`<div class="healthitem"><div class="between"><strong>${e(r.label)}</strong>${r.ok?badge('done','通过'):r.optional?badge('waiting','可选'):badge('failed','未通过')}</div><small>${e(r.detail)}</small></div>`).join('')}</div>`;
+  return `<div class="caplist">${report.items.map(r=>`<div class="healthitem"><div class="between"><strong>${e(r.label)}</strong>${r.limited?badge('waiting','部分可用'):r.ok?badge('done','通过'):r.optional?badge('waiting','可选'):badge('failed','未通过')}</div><small>${e(r.detail)}</small></div>`).join('')}</div>`;
 }
 A.localCheck=async()=>{
   const box=$('#runtimeHealth');

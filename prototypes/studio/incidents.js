@@ -18,9 +18,12 @@ function nextStep(x){
   if(x.follow==='已有后续尝试')return '已有后续尝试，先查看最新一次的实测和诊断。';
   return x.context.advice;
 }
+function origin(c){
+  return c?.batch?'第 '+c.batch+' 批'+(c.carried_from?' · 沿用'+c.carried_from:''):'';
+}
 function draft(x,mode,tasks){
   const info=x.context;
-  const evidence=[titleOf(x,tasks),attemptName(x.attempt),date(x.created,'full'),x.checks[0]?.step?.join('、')].filter(Boolean).join(' · ');
+  const evidence=[titleOf(x,tasks),attemptName(x.attempt),origin(x.checks[0]),date(x.created,'full'),x.checks[0]?.step?.join('、')].filter(Boolean).join(' · ');
   const facts=[info.title,info.expected?'预期为“'+info.expected+'”':'',info.actual?'实际为“'+info.actual+'”':'',
     info.impact,x.checks[0]?.command?'检查命令　'+x.checks[0].command:'',x.checks[0]?.check_id?'记录 '+x.checks[0].check_id:''].filter(Boolean).join('\n');
   const receipt=[x.follow,x.change?.empty&&x.change.command?'后续由 '+x.change.task+' 补上命令 '+x.change.command:'',proof(x)].filter(Boolean).join(' · ');
@@ -44,6 +47,8 @@ function renderCase(x,n,tasks,canAct){
     (!canAct&&x.attempt?'如需跟进，打开主工作台的「问题与异常」，找到 '+x.task+' 并选择跟进方式。':'');
   const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>
       <div><small>当时实际情况</small><p>${e(ctx.actual)}</p></div></div>`:'';
+  const batches=[...new Set(x.checks.map(c=>c.batch).filter(Boolean))].sort((a,b)=>a-b);
+  const where=batches.length>1?'第 '+batches.join('、')+' 批出现同一问题':origin(x.checks[0]);
   const count=[x.checks[0]?.step?.join('、'),x.occurrences.length>1?x.occurrences.length+(x.attempt?' 次尝试':' 条记录'):attemptName(x.attempt),x.failed_count?x.failed_count+' 项未通过':''].filter(Boolean).join(' · ');
   const solution=fix?.empty&&fix.command?`${e(fix.task)} 把空白检查换成了可执行的测试命令 <code>${e(fix.command)}</code>。`:'';
   const records=x.occurrences.map((r,m)=>{
@@ -53,7 +58,7 @@ function renderCase(x,n,tasks,canAct){
     return `<div class="erroroccurrence"><div class="between">
       <b>${e(attemptName(r.attempt))}　${date(r.created,'full')}</b>
       ${inspect?jump('log','原始日志',r.seq,m):''}</div>
-      ${details.map((c,k)=>`<div class="brokencheck"><span>${e(c.step?.join('、')||'检查 '+(k+1))}　<code>${e(c.command||'未提供可执行命令')}</code></span>
+      ${details.map((c,k)=>`<div class="brokencheck"><span>${e([c.step?.join('、')||'检查 '+(k+1),origin(c)].filter(Boolean).join(' · '))}　<code>${e(c.command||'未提供可执行命令')}</code></span>
         ${inspect?jump('tests','定位实测',c.seq,m):''}</div>`).join('')}
       <pre>${e(unique)}</pre></div>`;
   }).join('');
@@ -62,6 +67,7 @@ function renderCase(x,n,tasks,canAct){
     <span class="turnstate ${done?'success':'attention'}">${e(x.follow)}</span></header>
     <h3>${e(ctx.title)}</h3><p class="impact">${e(ctx.impact)}</p>${context}
     <dl class="receipt">
+      ${detail('实测批次',where)}
       ${solution?`<div><dt>处理经过</dt><dd>${solution}</dd></div>`:''}
       ${x.verified?`<div><dt>复核结果</dt><dd class="resolved">${proof(x)}</dd></div>`:''}
       ${detail('现在怎么做',nextStep(x))}

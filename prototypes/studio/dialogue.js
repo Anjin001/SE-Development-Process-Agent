@@ -107,7 +107,7 @@ function collect(rows){
       const group=executing.get(key);
       if(!group)continue;
       if(kind==='check'){
-        if(!group.firstCheck||x.status==='failed')group.firstCheck=row.seq;
+        if(!group.firstCheck||['failed','blocked'].includes(x.status))group.firstCheck=row.seq;
         group.checks.push(x);
       }
       if(kind==='check_plan')group.plan=x;
@@ -126,12 +126,13 @@ function collect(rows){
 function readout(group,task){
   const {checks,files,plan,step,sha,problem}=group;
   const passed=checks.filter(c=>c.status==='passed').length;
-  const failed=checks.find(c=>c.status==='failed');
-  const other=checks.length-passed-checks.filter(c=>c.status==='failed').length;
+  const failures=checks.filter(c=>['failed','blocked'].includes(c.status));
+  const failed=failures[0];
+  const other=checks.length-passed-failures.length;
   const total=Math.max(checks.length,Number(plan?.planned)||0);
   const complete=total&&passed===total;
   const label=total?`${passed} / ${total} 通过`:'';
-  const reason=one([failed?.detail,problem,failed?.failure_stage]);
+  const reason=one([failed?.hint,failed?.detail,problem,failed?.failure_stage]);
   const status=reason||failed?'attention':complete?'success':'';
   const work=Array.isArray(files)?files.filter(x=>typeof x==='string'):[];
   const fileList=work.slice(0,3).map(x=>`<code title="${e(x)}">${e(x.split('/').at(-1))}</code>`).join('');

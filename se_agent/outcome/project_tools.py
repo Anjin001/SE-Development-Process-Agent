@@ -193,7 +193,7 @@ def call(root, parent, deadline, params):
         spec["timeout_seconds"] = min(float(spec.get("timeout_seconds", 120)), left, 3600)
     out = parent / uuid4().hex
     result = run_check(root, spec, out)
-    reply = {k: result[k] for k in ("status", "exit_code", "detail", "downloads", "browser") if k in result}
+    reply = {k: result[k] for k in ("status", "exit_code", "detail", "hint", "downloads", "browser") if k in result}
     saved = remember(request, result)
     if saved:
         reply = {"replay": saved["replay"], **reply}

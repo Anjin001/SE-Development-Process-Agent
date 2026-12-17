@@ -21,6 +21,7 @@ from uuid import uuid4
 from .branches import is_git_command, read_git
 from .protocol import Blocked, file_sha256, project_path, redact
 from .resources import active_window
+from .runtime_notes import failure_hint
 
 
 def clean_env(root):
@@ -87,6 +88,7 @@ def command(root, argv):
     if not isinstance(argv, list) or not argv or any(not isinstance(a, str) or "\0" in a for a in argv):
         raise ValueError("命令请传非空参数数组，工作目录默认为当前项目")
     name, *args = argv
+    launcher = os.name == "nt" and Path(name).suffix.lower() in (".cmd", ".bat", ".exe", ".com")
     for arg in args:
         path = arg.split("=", 1)[-1]
         if (
@@ -99,7 +101,7 @@ def command(root, argv):
         exe = sys.executable
         if name in ("pip", "pip3"):
             args = ["-m", "pip", *args]
-    elif "/" in name or "\\" in name:
+    elif "/" in name or "\\" in name or (launcher and " " in name):
         exe = str(project_path(root, name.replace("\\", "/").removeprefix("./"), allow_cache=True))
     else:
         if Path(name).stem.lower() in {
@@ -124,6 +126,12 @@ def command(root, argv):
         }:
             raise Blocked("isolation", "请直接请求项目工具，Git 和系统管理由工作台负责")
         exe = shutil.which(name)
+        # The desktop and the tested project have different working directories.
+        # An explicitly named local launcher can also be written without "./".
+        if not exe and launcher:
+            local = project_path(root, name, allow_cache=True)
+            if local.is_file():
+                exe = str(local)
         if not exe:
             raise FileNotFoundError("找不到指定工具 " + name)
     if Path(exe).suffix.lower() in (".cmd", ".bat") and any(
@@ -162,6 +170,11 @@ def process(root, argv, env, output):
         if Path(args[0]).suffix.lower() in (".cmd", ".bat"):
             # command() validates batch metacharacters before selecting cmd.
             system = Path(os.environ["SYSTEMROOT"]) / "System32" / "cmd.exe"
+            # Keep the temporary project's absolute path (which can contain
+            # cmd metacharacters) out of the command string.
+            entry = Path(args[0])
+            if entry.is_relative_to(root):
+                args[0] = ".\\" + str(entry.relative_to(root))
             args = [str(system), "/d", "/c", *args]
         args = [sys.executable, "-I", "-S", "-B", str(package), str(base), *args]
     proc = subprocess.Popen(
@@ -535,6 +548,10 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_
         result["status"] = "failed"
         result["failure_stage"] = "evidence"
         output += "\n环境探测不能作为功能验证。"
+    if result["status"] != "passed":
+        hint = failure_hint(output)
+        if hint:
+            result["hint"] = hint
     log.write_text(output, "utf-8")
     result.update(detail=output[-6000:] or "命令正常退出，无控制台输出", finished=time.time())
     for file in folder.rglob("*"):

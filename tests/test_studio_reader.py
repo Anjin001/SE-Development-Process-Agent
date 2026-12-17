@@ -330,7 +330,13 @@ class InspectUI(unittest.TestCase):
         expect(p.locator("#streamstatus")).to_contain_text("152 / 152")
         self.assertEqual(76, box.locator(".conversation").count())
         self.assertFalse(p.locator("#prevstream").is_visible())
+        activity = dict(type="tool_use", name="Read", input=dict(file_path="src/booking.py"))
+        wire._record(target, "cli", dict(type="assistant", message=dict(content=[activity])))
+        self.tap("refreshEvents")
+        expect(p.locator("#streamstatus")).to_contain_text("读取文件 · booking.py")
         p.locator('[data-stream="issues"]').click()
+        expect(p.locator("#streamstatus")).to_contain_text("最近问题")
+        expect(p.locator("#streamstatus")).to_contain_text("读取文件 · booking.py")
         expect(p.locator(".allclear")).to_contain_text("当前没有待跟进的异常")
         p.locator(".olderissues > summary").click()
         case = p.locator(".casefile").filter(has_text="route mismatch").first
@@ -389,8 +395,8 @@ class InspectUI(unittest.TestCase):
         )
         try:
             self.visit("w/" + key + "/home")
-            self.tap("prompts")
-            p.locator('[data-stream="issues"]').click()
+            expect(p.locator('.conversation .cardhead [data-action="issues"]')).to_be_visible()
+            self.tap("issues")
             case = p.locator(".casefile").filter(has_text="预约成功").first
             expect(case).to_be_visible()
             self.capture("active")

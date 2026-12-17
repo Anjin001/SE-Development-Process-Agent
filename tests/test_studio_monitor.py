@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 
 from se_agent.desktop import monitor_server
 from se_agent.studio.libraries import Catalog, identity
-from se_agent.studio.monitor import overview
+from se_agent.studio.monitor import live_history, overview
 
 
 def seed(file, name):
@@ -56,6 +56,38 @@ class ReadOnlyMonitor(unittest.TestCase):
         seed(self.other, "现场")
         self.catalog.remember(self.other, "外部库")
         self.token = "b" * 64
+
+    def test_reader_reports_new_tools_during_an_unfinished_call_without_sending_or_writing(self):
+        from se_agent.cli_registry import event_paths
+        from se_agent.codebuddy_runtime import CodeBuddy
+
+        with closing(sqlite3.connect(self.other)) as db:
+            db.executescript("""
+                ALTER TABLE steward_jobs ADD COLUMN id TEXT;
+                UPDATE steward_jobs SET id=json_extract(payload,'$.id');
+                CREATE TABLE outcome_journal(seq integer primary key,run,task,attempt,kind,created,body);
+            """)
+        path = event_paths(self.other)["codebuddy"]
+        wire = CodeBuddy(path, executable=self.home / "no-executable")
+        scene = ("task", "run", "t")
+        wire._record(scene, "failure", "先前中断")
+        wire._record(scene, "prompt", "保留分支")
+        act = dict(type="tool_use", name="Read", input=dict(file_path="src/view.js"))
+        wire._record(scene, "cli", dict(type="assistant", message=dict(content=[act])))
+        q = dict(library=identity(self.other), job="again", scope="task")
+        before = self.other.read_bytes(), path.read_bytes()
+        report = live_history(self.catalog, dict(q, stream="issues"))
+        self.assertEqual("读取文件 · view.js", report["tools"]["task"]["title"])
+        self.assertEqual("先前中断", report["issues"][0]["reason"])
+        self.assertEqual("待跟进", report["issues"][0]["follow"])
+        self.assertEqual(2, report["scopes"]["task"]["count"])
+        self.assertEqual([], report["events"])
+        self.assertEqual(["error", "prompt"], [x["kind"] for x in live_history(self.catalog, q)["events"]])
+        self.assertEqual(before, (self.other.read_bytes(), path.read_bytes()))
+        wire._record(scene, "cli", dict(type="result", result="已经完成"))
+        latest = live_history(self.catalog, q)
+        self.assertFalse(latest.get("tools"))
+        self.assertEqual("后续已有回复", latest["issues"][0]["follow"])
 
     def test_across_libraries_no_full_logs_or_duplicate_revisions(self):
         seed(self.file, "首页")

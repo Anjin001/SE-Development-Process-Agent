@@ -33,7 +33,8 @@ async function update(v,older=false){
     }
     const stamp=all?data.issues[0]?.created:v.rows.at(-1)?.stamp;
     $('#watchstatus').textContent=label(data.provider)+' · '+(all?'仍需关注 '+counts.open+' 组 · 历史 '+counts.history+' 组':'已显示 '+v.rows.length+' 条')+
-      (stamp?' · 最新 '+date(stamp,'full'):'');
+      (stamp?' · '+(all?'最近问题 ':v.stream==='tools'?'最近调用 ':'最近对话 ')+date(stamp,'full'):'')+
+      (v.stream==='tools'?'':S.activityHint(data,all?null:v.scope));
     if(data.more&&!older)setTimeout(()=>update(v),0);
   }catch{if(view===v&&panel().open)$('#watchstatus').textContent='暂时无法刷新，保留上次读取的结果。';}
   finally{v.busy=false;}

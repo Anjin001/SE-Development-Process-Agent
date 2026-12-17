@@ -4,8 +4,10 @@ import json
 import re
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 
 from ..outcome.protocol import redact
+from .activity import describe
 from .usage import provider_name
 
 
@@ -39,6 +41,7 @@ def explain(check, detail):
     if expected and actual:
         return dict(
             title="页面显示的文字与测试预期不同",
+            distinguish_actual=True,
             impact="浏览器已打开页面，核对文字时没有通过。",
             expected=_compact(expected[1], 130).strip("'\""),
             actual=_compact(actual[1], 130),
@@ -46,7 +49,22 @@ def explain(check, detail):
         )
     if kind == "expectation" or status == 0 and "输出未包含预期内容" in detail:
         marker = detail.partition("输出未包含预期内容")
-        wanted = marker[2].strip() or spec.get("expect") or "包含预期内容"
+        required = spec.get("expect")
+        if (
+            status == 0
+            and marker[1]
+            and isinstance(required, list)
+            and required
+            and all(isinstance(s, str) and s and s in marker[0] for s in required)
+        ):
+            return dict(
+                title="输出里能看到全部预期文字，但当时核对未通过",
+                impact="命令已正常退出，记录里的文字与当时的判定有冲突。需要复核检查方式。",
+                expected=_compact("、".join(required), 180),
+                actual=_compact(marker[0].strip()[-180:], 180),
+                advice="逐项核对原始输出和断言，保留全部预期项，在同一份代码上重新实测。",
+            )
+        wanted = marker[2].strip() or required or "包含预期内容"
         return dict(
             title="程序运行结束，输出与测试要求没有匹配",
             impact="程序正常退出，工作台按文字核对结果时未通过。"
@@ -55,6 +73,14 @@ def explain(check, detail):
             expected=_compact(wanted, 140),
             actual=_compact(marker[0].strip()[-140:], 140) or "没有收到可核对的输出",
             advice="核对真实结果与原需求，检查空格、换行和输出格式。修正有误的断言后重测，不降低标准。",
+        )
+    missing = re.search(r"""(?:Cannot find (?:module|package)|No module named) ['"]([^'"\n]+)['"]""", detail)
+    if missing and status not in (0, None):
+        name = PurePosixPath(missing[1].replace("\\", "/")).name
+        return dict(
+            title="运行时找不到所需模块",
+            impact="执行命令时无法加载 " + _compact(name, 120) + "，这次结果不能验证目标行为。",
+            advice="确认模块在测试副本中可用，检查文件是否已纳入提交、路径是否正确，或补齐项目依赖再重试。",
         )
     if kind == "browser" or check.get("kind") == "browser":
         return dict(
@@ -133,6 +159,35 @@ def _result_context(store, run, node):
     return states, rows, counts
 
 
+def _symptom(info):
+    return (
+        info["title"],
+        info.get("expected", info.get("impact")),
+        info.get("actual") if info.get("distinguish_actual") else "",
+    )
+
+
+def _cases(group):
+    """One attempt can contain several independent symptoms and several subtask targets."""
+    if not group["checks"]:
+        yield group
+        return
+    failures = {}
+    for check in reversed(group["checks"]):
+        key = check["category"], tuple(check["step"]), _symptom(check["context"])
+        failures.setdefault(key, []).append(check)
+    for i, checks in enumerate(failures.values()):
+        head = checks[0]
+        item = dict(
+            group, checks=checks, context=head["context"], category=head["category"], reason=head["detail"]
+        )
+        if i:
+            # Keep the attempt's final diagnosis only with the last issue.
+            item.update(seq=head["seq"], created=head["created"], analysis="")
+            item.pop("block", None)
+        yield item
+
+
 def task_issues(store, run, node=None):
     if not run:
         return []
@@ -187,19 +242,15 @@ def task_issues(store, run, node=None):
             group["checks"].append(
                 dict(
                     seq=seq,
+                    created=stamp,
+                    category="实测失败" if kind == "check" else "手动命令失败",
                     command=cmd,
                     detail=reason,
-                    step=x.get("subtask_ids", []),
+                    step=x.get("subtask_ids") or [],
                     check_id=x.get("check_id"),
                     context=explanation,
                 )
             )
-            if len(group["checks"]) == 1:
-                group.update(
-                    category="实测失败" if kind == "check" else "手动命令失败",
-                    reason=reason,
-                    context=explanation,
-                )
         elif kind == "diagnosis":
             group["analysis"] = _compact(x.get("problem") or x.get("summary"))
         else:
@@ -213,7 +264,8 @@ def task_issues(store, run, node=None):
                     "runtime": "执行中断",
                 }.get(x.get("category"), "执行受阻")
                 group["context"] = explain(x, group["block"])
-    for item in groups.values():
+    cases = [item for group in groups.values() for item in _cases(group)]
+    for item in cases:
         key = item["task"]
         item["reason"] = item["reason"] or item["analysis"] or item.get("block") or "需查看当时的过程日志。"
         if "context" not in item:
@@ -232,7 +284,7 @@ def task_issues(store, run, node=None):
         ]
         if choices:
             item["change"] = choices[-1]
-    return list(groups.values())
+    return cases
 
 
 def grouped(records):
@@ -247,9 +299,8 @@ def grouped(records):
             x["task"],
             x["follow"],
             x["category"],
-            info["title"],
-            info.get("expected", info.get("impact")),
-            info.get("actual") if "页面" in info["title"] else "",
+            _symptom(info),
+            tuple(x["checks"][0]["step"]) if x["checks"] else (),
         )
         if key not in cards:
             cards[key] = dict(x, occurrences=[], failed_count=0)
@@ -267,6 +318,25 @@ def grouped(records):
 
 def _time(value):
     return datetime.fromisoformat(value).replace(tzinfo=timezone.utc).timestamp()
+
+
+def _last_tool(con, where, params, since):
+    """A running invocation can spend minutes working between its prompt and reply."""
+    row = con.execute(
+        "SELECT node,stamp,json_extract(body,'$.message.content[0]'),json_extract(body,'$.item.type')"
+        " FROM node_events WHERE "
+        + where
+        + " AND seq>? AND kind='cli' AND (json_extract(body,'$.message.content[0].type')='tool_use' "
+        " OR (json_extract(body,'$.type') IN ('item.started','item.completed') "
+        " AND json_extract(body,'$.item.type') IN ('command_execution','file_change','mcp_tool_call')))"
+        " ORDER BY seq DESC LIMIT 1",
+        (*params, since),
+    ).fetchone()
+    if not row:
+        return None
+    node, stamp, raw, item_type = row
+    action = dict(name=item_type) if item_type else json.loads(raw)
+    return dict(node=node, stamp=stamp, title=describe(action)[:54])
 
 
 def summary(server, job, q):
@@ -296,11 +366,16 @@ def summary(server, job, q):
                 ).fetchall()
                 if entries:
                     result["scopes"][scope] = dict(count=len(entries), stamp=entries[0][3], seq=entries[0][0])
+                action = _last_tool(con, where, params, entries[0][0] if entries else 0)
+                if action:
+                    result.setdefault("tools", {})[scope] = action
                 completed = set()
                 for seq, name, kind, stamp, failed in entries:
                     if failed:
                         body = json.loads(failed)
-                        reason = body.get("message") or body.get("result") or body.get("errors")
+                        reason = body
+                        if isinstance(body, dict):
+                            reason = body.get("message") or body.get("result") or body.get("errors")
                         result["issues"].append(
                             dict(
                                 scope=scope,

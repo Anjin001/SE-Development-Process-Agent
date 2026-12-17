@@ -209,7 +209,7 @@ V.home=()=>{
   const j=s.job;
   $('#content').innerHTML=`<div class="deskgrid">
    <div class="card conversation"><div class="cardhead"><div class="row"><span class="symbol">${i('chat',19)}</span><div><h2>主理人对话</h2><small>${e(label(j.bound_provider||j.execution_backend))} · 第 ${j.phase} 轮</small></div></div>
-   <div class="row">${b('prompts','terminal','提示词与日志','small')}${ib('timeline','history','工作记录')}</div></div>
+   <div class="row wrap">${b('issues','alert','问题与异常','small')}${b('prompts','terminal','提示词与日志','small')}${ib('timeline','history','工作记录')}</div></div>
    <div class="now" id="now"></div>
    <div id="thread" tabindex="0" role="log" aria-label="主理人消息"></div>
    <button class="btn small" id="toLatest" data-action="latest" hidden>${i('down',13)} 查看新消息</button>

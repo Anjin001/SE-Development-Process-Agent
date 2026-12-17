@@ -59,6 +59,54 @@ class Explanation(unittest.TestCase):
         self.assertEqual([], task_issues(store, "another-run"))
         self.assertEqual([], task_issues(store, "r", "T3"))
 
+    def test_errors_from_one_attempt_keep_distinct_causes_and_subtask_targets(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE run_tasks(run_id,task_id,state);
+            INSERT INTO run_tasks VALUES ('r','T1','running');
+            CREATE TABLE outcome_journal(seq integer primary key,run,task,attempt,kind,created,body);
+        """)
+        store = SimpleNamespace(db=db, _lock=RLock())
+
+        def event(when, step, detail, code, stage):
+            data = dict(
+                status="failed",
+                subtask_ids=[step],
+                failure_stage=stage,
+                exit_code=code,
+                spec=dict(argv=["node", "report.js"], expect=["pass 3", "fail 0"]),
+                detail=detail,
+            )
+            db.execute(
+                "INSERT INTO outcome_journal(run,task,attempt,kind,created,body) VALUES ('r','T1','T1.2','check',?,?)",
+                (when, json.dumps(data)),
+            )
+
+        for n in range(2):
+            event(
+                10 + n,
+                "T1.1",
+                f"Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'tmp/{n}/report.js'",
+                1,
+                "command",
+            )
+        event(13, "T1.1", "pass 3\nfail 0\n输出未包含预期内容 ['pass 3', 'fail 0']", 0, "expectation")
+        event(
+            14, "T1.2", "Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'tmp/new/report.js'", 1, "command"
+        )
+        cards = grouped(task_issues(store, "r"))
+        self.assertEqual(3, len(cards))
+        self.assertEqual(4, sum(x["failed_count"] for x in cards))
+        self.assertEqual(3, len({x["seq"] for x in cards}))
+        self.assertIn("report.js", cards[0]["context"]["impact"])
+        self.assertNotIn("tmp/", cards[0]["context"]["impact"])
+        self.assertIn("有冲突", cards[1]["context"]["impact"])
+        self.assertEqual(2, cards[2]["failed_count"])
+        self.assertEqual([2, 1], [c["seq"] for c in cards[2]["checks"]])
+        self.assertEqual(["T1.2"], cards[0]["checks"][0]["step"])
+        self.assertTrue(all("verified" not in x for x in cards))
+
     def test_expected_and_actual_are_separate_and_never_inferred_from_a_pass_claim(self):
         check = explain(dict(kind="browser"), "Locator expected to contain text 'old'\nActual value: new\n")
         self.assertEqual("old", check["expected"])

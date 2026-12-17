@@ -13,7 +13,7 @@ const ref=t=>({task:t.id,attempt:t.detail?.attempt?.id});
 const subject=t=>({task:t.id,attempt_id:t.detail?.attempt?.id,version:s.run.plan_ref.version,...(t.step?{subtask:t.step}:{})});
 const short=x=>e(String(x||'').slice(0,9));
 const smallText=x=>String(x??'').replace(/\s+/g,' ').slice(0,120);
-const kinds={subtask:'开始子任务',subtask_result:'子任务实测',check_plan:'本轮要测什么',checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
+const kinds={continue_checks:'恢复实测',subtask:'开始子任务',subtask_result:'子任务实测',check_plan:'本轮要测什么',checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
 function block(title,text,id,open=false,extra=''){
   return `<details class="traceblock" ${open?'open':''}><summary>${e(title)}</summary>
   <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;
@@ -104,7 +104,9 @@ function counter(t,unseen=0){
   const stats=issue?`仍需关注 ${counts.open} 组 · 历史 ${counts.history} 组`:tools?`已载入 ${t.entries.length} 条工具记录`:`当前 ${t.entries.length} / ${info?.count||t.entries.length} 条`;
   $('#issuecount').textContent=String(counts.open);
   const alt=peek&&!issue?b('switchScope','',`${other==='task'?'开发':'讨论'} · ${date(peek.stamp,'time')}${t.alternate?' 有更新':''}`,'small quiet',`data-scope="${other}"`):'';
-  box.innerHTML=`<span>${stats}${stamp?'　最近 '+date(stamp,'full'):''}</span>${alt}`;
+  const stampName=issue?'最近问题':tools?'最近调用':'最近对话';
+  const activity=tools?'':S.activityHint(t.summary,issue?null:t.scope);
+  box.innerHTML=`<span>${stats}${stamp?'　'+stampName+' '+date(stamp,'full'):''}${e(activity)}</span>${alt}`;
   if(unseen>0)t.unseen+=unseen;
   const alert=$('#newentries');
   alert.hidden=!t.unseen;
@@ -184,6 +186,7 @@ async function prompts({scope=readScope(),node='',provider=defaultProvider(),str
 F.stream=data=>prompts({...data,node:data.node?.trim()||''});
 A.streamTab=el=>pickStream(s.stream,{stream:el.dataset.stream,issue:'all'});
 A.prompts=()=>prompts();S.prompts=prompts;
+A.issues=()=>prompts({stream:'issues'});
 A.refreshEvents=A.moreEvents=()=>loadEvents(s.stream);
 A.olderEvents=()=>loadEvents(s.stream,null,true);
 const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};

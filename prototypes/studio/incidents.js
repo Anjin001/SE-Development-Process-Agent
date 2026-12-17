@@ -24,7 +24,7 @@ function draft(x,mode,tasks){
   const facts=[info.title,info.expected?'预期为“'+info.expected+'”':'',info.actual?'实际为“'+info.actual+'”':'',
     info.impact,x.checks[0]?.command?'检查命令　'+x.checks[0].command:'',x.checks[0]?.check_id?'记录 '+x.checks[0].check_id:''].filter(Boolean).join('\n');
   const receipt=[x.follow,x.change?.empty&&x.change.command?'后续由 '+x.change.task+' 补上命令 '+x.change.command:'',proof(x)].filter(Boolean).join(' · ');
-  const ask=mode==='note'?'请在当前进度上核对这条记录，若已解决请沿用现有成果。我还观察到 ':
+  const ask=mode==='note'?'请在当前进度上核对这条记录，若已解决请沿用现有成果。':
     mode==='question'?'请先解释哪里出了问题、影响哪些功能、是否已解决，并根据测试记录和当前代码说明下一步，不修改文件。':
     '请先检查当前分支和这条记录，确认问题仍存在再处理。'+info.advice+' 保留其他已通过的成果，报告实际运行的检查和结果。';
   return [evidence,facts,receipt,ask].join('\n');
@@ -44,7 +44,7 @@ function renderCase(x,n,tasks,canAct){
     (!canAct&&x.attempt?'如需跟进，打开主工作台的「问题与异常」，找到 '+x.task+' 并选择跟进方式。':'');
   const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>
       <div><small>当时实际情况</small><p>${e(ctx.actual)}</p></div></div>`:'';
-  const count=[x.occurrences.length>1?x.occurrences.length+(x.attempt?' 次尝试':' 条记录'):attemptName(x.attempt),x.failed_count?x.failed_count+' 项未通过':''].filter(Boolean).join(' · ');
+  const count=[x.checks[0]?.step?.join('、'),x.occurrences.length>1?x.occurrences.length+(x.attempt?' 次尝试':' 条记录'):attemptName(x.attempt),x.failed_count?x.failed_count+' 项未通过':''].filter(Boolean).join(' · ');
   const solution=fix?.empty&&fix.command?`${e(fix.task)} 把空白检查换成了可执行的测试命令 <code>${e(fix.command)}</code>。`:'';
   const records=x.occurrences.map((r,m)=>{
     const details=r.checks||[];
@@ -86,5 +86,10 @@ function panel(items,tasks,mode='all',canAct=false){
     <div class="journalitems">${list(history)}</div></details>`;
   return header+list(open)+older;
 }
-Object.assign(S,{issuePanel:panel,issueCounts:totals,issueDraft:draft});
+function activityHint(summary,scope){
+  const tools=summary.tools||{};
+  const latest=scope?tools[scope]:Object.values(tools).sort((a,b)=>b.stamp.localeCompare(a.stamp))[0];
+  return latest?'　最近动作 '+date(latest.stamp,'time')+'　'+label(latest.node)+' · '+latest.title:'';
+}
+Object.assign(S,{issuePanel:panel,issueCounts:totals,issueDraft:draft,activityHint});
 })(Studio);

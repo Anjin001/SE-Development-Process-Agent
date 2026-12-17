@@ -67,6 +67,19 @@ class Interview(unittest.TestCase):
         self.assertEqual(self.reviews[-1]["answers"][0]["answer"], answer)
         self.assertEqual(current["boundary_answers"][0]["answer"], answer)
 
+    def test_open_implementation_question_never_asks_for_an_unneeded_manual_gate(self):
+        from se_agent.synthesis import render_spec_markdown
+
+        item = dict(id="OPEN-01", question="列表在小屏怎样排版？", affected_requirement_ids=["REQ-01"],
+                    blocking=False, resolution=None)
+        def show(**changes):
+            return render_spec_markdown({"markdown": "做一个预约页面"}, [], [dict(item, **changes)])
+
+        self.assertIn("可继续开发", show())
+        self.assertNotIn("人工决定", show())
+        self.assertIn("需要先解决", show(blocking=True))
+        self.assertNotIn("需要先解决", show(blocking=True, resolution="只读"))
+
     def test_optional_list_is_deduplicated_and_bad_outputs_still_need_clarification(self):
         row = dict(groups=[{"id": "A"}, {"id": "B"}])
         parsed = questions.boundary_reply('{"questions":["谁能改派？", "能否撤销？", "谁能改派"]}')

@@ -43,10 +43,10 @@ def _records(project, spec, action, actor="human"):
                 if spec["selection"] not in ("merge", draft["id"]):
                     disposition, reason = "舍弃", "未作为本轮方案起点；不表示该建议已被永久否决。"
                 elif deferred or not related:
-                    disposition, reason = "延期", "尚待人工决定或补齐，查看相关未决事项。"
+                    disposition, reason = "延期", "本轮尚未采纳这项建议，可查看关联的待处理事项。"
                 else:
                     disposition = "组合" if any(len(d["draft_ids"]) > 1 for d in related) else "保留"
-                    reason = "依据需求和草案编号关联到候选决策，具体语义须人工复查。"
+                    reason = "候选决策引用了对应需求和草案，可在企划中核对具体含义。"
                 records.append({"version": spec["version"], "action": disposition,
                                 "source_refs": [draft["id"], claim["id"], *claim["requirement_ids"]], "reason": reason})
     elif action == "publish-goal":

@@ -233,13 +233,18 @@ def render_spec_markdown(requirement, decisions, open_items, notes=""):
                              + "、".join(row["requirement_ids"] + row["draft_ids"]))
     parts.append("## 待处理事项")
     for row in open_items:
-        parts.append(f"- {row['id']} · {row['question']}\n  影响：{'、'.join(row['affected_requirement_ids'])}；"
-                     + ("阻塞相关任务" if row["blocking"] else "非阻塞")
-                     + "；处理结果：" + (row["resolution"] or "待人工决定"))
+        if row["resolution"]:
+            status = "已确定 · " + row["resolution"]
+        elif row["blocking"]:
+            status = "相关任务需要先解决这个分歧。"
+        else:
+            status = "可继续开发，实施时结合实测再核实。"
+        affected = "、".join(row["affected_requirement_ids"])
+        parts.append(f"- {row['id']} · {row['question']}\n  影响 {affected}　{status}")
         if row["resolution"] is None:
             parts.extend(f"  - {option['claim_id']} · {option['text']}" for option in row.get("options", []))
     if not open_items:
-        parts.append("无已登记的未决事项，仍需人工复查业务语义。")
+        parts.append("当前没有待决定的事项。")
     if notes.strip():
         parts.extend(["## 人工补充说明", notes.strip()])
     return "\n\n".join(parts)

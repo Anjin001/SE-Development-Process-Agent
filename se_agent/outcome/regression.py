@@ -42,7 +42,7 @@ def independent(spec):
     if linked(spec) or spec.get("workspace") == "shared" or spec.get("produces") or spec["kind"] in ("setup", "inspect"):
         return False
     # Static browser scenes run in a fresh context, with downloads outside the project.
-    return spec["kind"] == "browser" or spec.get("workspace") == "isolated"
+    return spec["kind"] == "browser" or spec.get("workspace") in ("isolated", "clean")
 
 
 def priority(specs, failed):
@@ -127,7 +127,7 @@ def recheck_tail(specs, sha, checks, requested):
     if not sha:
         return set()
     status = {digest(item["spec"]): item.get("status") for item in checks
-              if item.get("workspace_mode") == "isolated" and item.get("commit_sha") == sha
+              if item.get("workspace_mode") in ("isolated", "clean") and item.get("commit_sha") == sha
               and item.get("tool") == "workbench" and item.get("spec")}
     passed = {key for key, state in status.items() if state == "passed"} - requested
     return {i for i, spec in enumerate(specs) if independent(spec) and digest(spec) in passed}

@@ -123,8 +123,31 @@ def expand_replacement(answer, failed, results):
     return dict(answer, checks=checks, test_change=reason.strip())
 
 
+def _clean(change, failed, required, results):
+    """Change only where a measured independent check starts, never its assertions."""
+    reason = change.get("reason")
+    current = next((item for item in reversed(results or []) if failed == [item.get("spec")]), {})
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("请说明为何要从提交重新验证，以及原场景为何不依赖本批生成的文件。")
+    if (
+        len(failed) != 1 or failed[0] not in required or failed[0].get("produces")
+        or failed[0].get("kind") not in ("browser", "test", "entry")
+        or failed[0].get("workspace", "isolated") != "isolated"
+        or current.get("status") != "failed" or current.get("workspace_mode") != "isolated"
+        or current.get("tool") != "workbench" or not current.get("commit_sha")
+        or not current.get("check_id") or change.get("check_id", current["check_id"]) != current["check_id"]
+        or "assertion" in change or "continue_from" in change
+    ):
+        raise ValueError("只可对当前失败的独立检查原样复测。修改步骤或连续操作时，请说明并提供完整的替代检查。")
+    amended = {}
+    return {digest(s): amended.setdefault(digest(normalized(s)), dict(s, workspace="clean"))
+            for s in replaced(required, failed)}
+
+
 def revise(change, failed, required, target, results=()):
     """Return a replacement map, never mutate the original evidence or unrelated assertions."""
+    if isinstance(change, dict) and change.get("workspace") == "clean":
+        return _clean(change, failed, required, results)
     if isinstance(change, dict) and "continue_from" in change:
         return _link(change, failed, required, results)
     if not isinstance(change, dict) or "assertion" not in change:

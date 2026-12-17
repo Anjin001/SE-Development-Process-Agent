@@ -400,7 +400,9 @@ function checkCard(r){
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
     ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'沿用'+e(c.carried_from):'本批提出'}</p>`:''}
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
+    ${c.shared_predecessors?`<div class="warningbox"><b>请核对开始时应有哪些数据</b><p>本场景单独运行，启动前复制了本批工作区。此前 ${num(c.shared_predecessors)} 项共享检查留下的文件也会带入。若要验证首次启动，可以由执行者按当前提交原样复测。</p></div>`:''}
     ${c.workspace_note?`<div class="warningbox"><b>请核对前后两次是否使用同一份数据</b><p>${e(c.workspace_note)}</p></div>`:
+      c.workspace_mode==='clean'?'<p class="smallmeta">从当前提交重新验证 · 本场景只读取已提交的初始文件，未带入此前生成的文件。</p>':
       c.workspace_mode==='isolated'?'<p class="smallmeta">本场景使用独立副本，保留构建结果，场景产生的数据不会传到下一项。</p>':
       c.workspace_mode==='linked'?'<p class="smallmeta">连续复测 · 这一组沿用同一份临时文件，服务和浏览器重新启动，其他场景独立运行。</p>':
       c.workspace_mode==='shared'&&c.kind==='browser'?'<p class="smallmeta">沿用本批工作区的文件。浏览器会话重新打开。</p>':''}

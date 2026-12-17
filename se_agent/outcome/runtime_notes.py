@@ -126,14 +126,21 @@ def _workspace_history(notes, task, result):
     if not key:
         return
     key = "workspace-" + key
-    if result.get("status") == "failed" and result.get("workspace_previous") and result.get("workspace_note"):
-        notes[key] = dict(key=key, program="project_browser", task=task, tried="独立副本间的数据衔接",
-                          hint=result["workspace_note"], check=result["check_id"], passed=[])
+    if result.get("status") == "failed":
+        hint = result.get("workspace_note", "") if result.get("workspace_previous") else ""
+        if (result.get("workspace_mode") == "isolated" and result["spec"].get("kind") == "browser"
+                and result.get("shared_predecessors")):
+            hint += "本次启动副本也可能带入同批共享检查的文件。核对该场景实际需要的初始数据。"
+        if hint:
+            notes[key] = dict(key=key, program="project_browser", task=task, tried="独立副本的初始数据",
+                              hint=hint, check=result["check_id"], passed=[])
     elif key in notes and result.get("status") == "passed":
         if result.get("workspace_mode") == "isolated":
             notes.pop(key)
-        elif result.get("workspace_mode") in ("shared", "linked"):
-            label = "专用连续副本" if result["workspace_mode"] == "linked" else "共享工作区"
+        elif result.get("workspace_mode") in ("shared", "linked", "clean"):
+            label = {"linked": "专用连续副本", "shared": "共享工作区", "clean": "当前提交的新副本"}[
+                result["workspace_mode"]
+            ]
             notes[key]["passed"] = [dict(command=f"相同步骤与断言在{label}复测通过，未证实因果关系",
                                          task=task, commit=result["commit_sha"][:10], check=result["check_id"])]
 

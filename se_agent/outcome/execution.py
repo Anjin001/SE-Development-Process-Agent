@@ -71,6 +71,7 @@ produces 仅列本条命令实际新建或重新生成、需另行打包的文�
 每轮复验在本次提交的 git archive 解压副本中开始，副本没有 .git。可直接实测其中的交付入口。要查询版本，请将 Git 查询单独交给工作台。终端里生成但未提交的文件不会自动出现。构建、命令和后续检查按顺序共享准备好的文件。
 浏览器独立启动服务时，默认在当前文件的独立副本中运行，各场景的写入不会影响其他检查。
 若要验证跨重启持久化，可在关联的检查中都写 workspace:"shared"。其他命令也可用 workspace:"isolated" 要求隔离副本。
+首次运行若只需要已提交的文件，可选 workspace:"clean"。每次重新导出当前提交，不含本批生成的依赖、构建结果和运行数据。
 如需生成安装包或成品，先在 checks 中给出构建命令并用 produces 标明用户要拿到的文件，再执行依赖它的检查。
 每次只提出本次改动相关的验证和必要准备。优先运行能单独复现问题的单元或小范围测试，再验证受影响的交互。
 上次失败的检查和依赖由工作台优先复验。不要反复提交相同场景的微调版本。无需改动的检查会在最终集成版本上完整执行。
@@ -199,12 +200,16 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("命令请按 argv 数组提供")
         if any(k in spec and not isinstance(spec[k], list) for k in ("steps", "produces")):
             raise ValueError("steps 和 produces 需要数组")
-        if "workspace" in spec and spec["workspace"] not in ("isolated", "shared") and not linked(spec):
-            raise ValueError("workspace 可省略，或选择 isolated（独立）与 shared（连续验证）。")
+        if "workspace" in spec and spec["workspace"] not in ("isolated", "shared", "clean") and not linked(spec):
+            raise ValueError("workspace 可省略，或选择 isolated（当前文件副本）、shared（共享文件）、clean（仅当前提交）。")
         if not spec["argv"] and spec["kind"] != "browser":
             raise ValueError("请提供本项可执行的 argv 或已有工具调用的 replay，文字结果不能代替实测。")
         if is_git_command(spec["argv"]) and spec["kind"] != "browser":
             spec["kind"] = "inspect"
+        if spec.get("workspace") == "clean" and (
+            spec["kind"] not in ("test", "entry", "browser") or spec.get("produces")
+        ):
+            raise ValueError("仅当前提交的临时副本适合独立验证。需要建立环境或交付文件时，请在本批工作区执行。")
         specs.append(spec)
     return specs
 
@@ -329,17 +334,26 @@ def regression_checks(requested, inherited, *, priority=()):
 
 def isolated_check(spec):
     if "workspace" in spec:
-        return spec["workspace"] == "isolated"
+        return spec["workspace"] in ("isolated", "clean")
     return spec["kind"] == "browser" and bool(spec.get("argv"))
 
 
 @contextmanager
-def check_tree(tree, spec):
+def check_tree(tree, spec, *, repo=None, commit=None):
     """Run independent services with the setup, build and fixtures already present.
 
     A fresh browser context does not reset the server's files. Keep the input
     tree intact between such scenarios. Explicit chains can still share state.
     """
+    if spec.get("workspace") == "clean":
+        # Do not use the mutable branch or a copy of the current batch.
+        if not repo or not commit:
+            raise ValueError("从版本重新验证时需要原始提交。")
+        with inspection_snapshot(repo, commit) as original:
+            if original is None:
+                raise ValueError("无法重新导出本次验证的提交。")
+            yield original
+        return
     if not isolated_check(spec):
         yield tree
         return
@@ -691,6 +705,7 @@ class Attempt:
         # Fingerprint the original candidate before executing any tool. An earlier
         # command can legitimately generate a fixture or report for a later one.
         originals = [test_inputs(tree, spec) for spec in specs]
+        shared = set()
         for index, prepared in order:
             spec, tracked = specs[index], originals[index]
             self.guard()
@@ -703,8 +718,8 @@ class Attempt:
             folder = self.branch.home / "evidence" / uuid4().hex
             started = self.board.begin(self.run)
             try:
-                observed = test_inputs(prepared, spec)
-                with check_tree(prepared, spec) as workspace:
+                with check_tree(prepared, spec, repo=self.branch.path, commit=sha) as workspace:
+                    observed = test_inputs(workspace, spec)
                     item = run_check(
                         workspace,
                         spec,
@@ -713,9 +728,20 @@ class Attempt:
                         git_repo=self.branch.path,
                         baseline=self.branch.checkout,
                     )
-                    item["workspace_mode"] = "linked" if linked(spec) else (
-                        "isolated" if workspace != prepared else "shared"
-                    )
+                    if spec.get("workspace") == "clean":
+                        item["workspace_mode"] = "clean"
+                    elif linked(spec):
+                        item["workspace_mode"] = "linked"
+                    elif workspace != prepared:
+                        item["workspace_mode"] = "isolated"
+                        # A deferred scene may read an older snapshot. Count only shared
+                        # checks preceding that snapshot in the original manifest.
+                        count = sum(i < index for i in shared)
+                        if count and item["status"] == "failed":
+                            item["shared_predecessors"] = count
+                    else:
+                        item["workspace_mode"] = "shared"
+                        shared.add(index)
                 if observed != tracked:
                     item["runtime_inputs"] = observed
                 if tracked:
@@ -1151,6 +1177,15 @@ class Attempt:
                             + " 并填写实际依据。工作台会在专用副本中按原步骤实测两次启动，无需重写检查。"
                             "请用这次新建的数据核对重启恢复，预置样例不能证明数据保留。\n" + detail
                         )
+                if failed_check.get("shared_predecessors") and not failed_check["spec"].get("produces"):
+                    count = failed_check["shared_predecessors"]
+                    detail = (
+                        f"独立副本取自本批工作区，含此前 {count} 项共享检查留下的文件（若有）。"
+                        '若核对后发现该场景要测首次运行且不依赖准备步骤，可回复 '
+                        '{"test_change":{"workspace":"clean","reason":"说明依据"}}，'
+                        "从本次提交重新运行原检查，保留全部步骤和断言。需要连续操作时不要重置。"
+                        "若数据可变，请对照实际数据验证结果，避免只检查标签。\n" + detail
+                    )
                 if failed_check.get("carried_from"):
                     detail = (
                         "这项检查继承自" + failed_check["carried_from"] + "，本批没有主动提出。"

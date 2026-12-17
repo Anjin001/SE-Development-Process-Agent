@@ -35,6 +35,90 @@ HTTPServer(("127.0.0.1",int(os.environ["PORT"])),Demo).serve_forever()
 
 
 class ScenarioContext(unittest.TestCase):
+    def test_starting_from_a_commit_never_changes_the_scene_or_a_second_check(self):
+        spec = dict(kind="browser", argv=["run"], path="/read", expect_no_external=True,
+                    steps=[dict(action="contains", selector="main", value="empty")])
+        other = dict(spec, path="/publish")
+        prior = dict(spec=spec, tool="workbench", workspace_mode="isolated", status="failed",
+                     check_id="trial", commit_sha="abc", shared_predecessors=2)
+        change = dict(workspace="clean", reason="核对新安装后的初始值", check_id="trial")
+        required = [other, spec, dict(spec, cwd=".")]
+        fixed = revise(change, [spec], required, None, [prior])
+        self.assertEqual(list(fixed.values()), [dict(spec, workspace="clean")] * 2)
+        self.assertNotIn(digest(other), fixed)
+        self.assertNotIn("workspace", spec)
+        self.assertEqual(_check(prior)["shared_predecessors"], 2)
+        noteset = notes.update([], "A", [], [prior])
+        self.assertIn("初始数据", noteset[0]["hint"])
+        clean_result = dict(prior, check_id="fresh", status="passed", workspace_mode="clean", spec=fixed[digest(spec)])
+        noteset = notes.update(noteset, "A", [], [clean_result])
+        self.assertEqual(noteset[0]["passed"][0]["check"], "fresh")
+        self.assertIn("提交的新副本", noteset[0]["passed"][0]["command"])
+        self.assertNotIn("empty", str(noteset))
+        for wrong in (dict(change, reason=""), dict(change, check_id="different"),
+                      dict(change, assertion={"step": 1}), dict(change, continue_from="earlier")):
+            with self.assertRaises(ValueError):
+                revise(wrong, [spec], required, None, [prior])
+        for status in (dict(prior, status="passed"), dict(prior, workspace_mode="linked"),
+                       dict(prior, tool="cli"), dict(prior, workspace_mode="shared")):
+            with self.assertRaises(ValueError):
+                revise(change, [spec], required, None, [status])
+
+    def test_clean_scenarios_need_a_commit_and_cannot_publish_ephemeral_files(self):
+        spec = dict(kind="test", argv=["run"], workspace="clean")
+        self.assertEqual(normalize_checks(dict(checks=[spec])), [spec])
+        for invalid in (dict(spec, produces=["report"]), dict(spec, kind="setup"), dict(spec, kind="inspect")):
+            with self.assertRaises(ValueError):
+                normalize_checks(dict(checks=[invalid]))
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                with check_tree(Path(tmp), spec):
+                    self.fail("The mutable copy is not a fallback for a missing commit")
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST") == "1", "real browser opt-in")
+    def test_clean_replay_preserves_shared_writes_and_checks_the_original_expected_value(self):
+        import test_outcome_flow as flow
+
+        f = flow.RealFlow()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        write = dict(kind="browser", argv=["python", "site.py"], path="/create", workspace="shared",
+                     steps=[dict(action="contains", selector="main", value="from-user")])
+        read = dict(kind="browser", argv=write["argv"], path="/read", expect_no_external=True,
+                    steps=[dict(action="contains", selector="main", value="empty")])
+        verify = dict(kind="test", argv=["python", "retained.py"])
+        actions = []
+
+        def work(tid, folder, payload):
+            if tid != "T4":
+                return
+            if payload["action"] == "implement":
+                (folder / "site.py").write_text(SERVER, "utf8")
+                (folder / "retained.py").write_text(
+                    "from pathlib import Path\nassert Path('state.txt').read_text() == 'from-user'", "utf8")
+                return dict(summary="分别验证老数据和首次运行", checks=[write, read, verify])
+            if payload["action"] == "repair":
+                actions.append(payload)
+                return dict(summary="首次启动用原始文件，保留上一步的数据给后续检查",
+                            test_change=dict(workspace="clean", reason="这项检查专门验证全新安装时初始列表为空"))
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed", seconds=180)
+        self.assertEqual(len(actions), 1)
+        self.assertIn("首次运行", str(actions[0]["recent"]))
+        rows = f.store.board.journal(job["run_id"], "T4", limit=300)
+        checks = [m["body"] for m in rows if m["kind"] == "check"]
+        reads = [r for r in checks if r["spec"].get("path") == "/read"]
+        self.assertEqual([(r["workspace_mode"], r["status"]) for r in reads],
+                         [("isolated", "failed"), ("clean", "passed")])
+        self.assertGreaterEqual(reads[0]["shared_predecessors"], 1)
+        self.assertEqual(reads[1]["spec"], dict(read, workspace="clean"))
+        self.assertEqual({job["delivery"]["git_commit"]}, {r["commit_sha"] for r in reads})
+        self.assertTrue(any(c["spec"] == verify and c["status"] == "passed" for c in checks))
+        revision, = [r["body"] for r in rows if r["kind"] == "test_change"]
+        self.assertEqual(revision["previous"], [read])
+        self.assertEqual(revision["replacement"], [dict(read, workspace="clean")])
+
     def test_only_the_recorded_pair_can_be_replayed_without_rewriting_assertions(self):
         first = dict(kind="browser", argv=["run"], path="/write", steps=[{"action": "visible", "selector": "p"}])
         second = dict(first, path="/read", expect_no_external=True)

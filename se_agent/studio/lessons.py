@@ -90,9 +90,82 @@ def _change(db, row, action, *, state=None, guidance=None):
 def _mapping(text):
     try:
         data = json.loads(text)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def explanation(value):
+    """A short description for the reader. Keep the complete change in the journal."""
+    if isinstance(value, str) and value.lstrip().startswith("{"):
+        value = _mapping(value)
+    if isinstance(value, dict):
+        value = value.get("reason") or value.get("action") or value.get("summary")
+    return clean(value) if isinstance(value, str) else ""
+
+
+def step_repair(step, response, sha):
+    """Pass only the repaired sibling's experience, never its verdict or transcript."""
+    if not step.get("failed_checks") or not step.get("problem"):
+        return None
+    action = next((s for k in ("test_change", "strategy", "reason", "summary")
+                   if (s := explanation(response.get(k)))), "")
+    if not action:
+        return None
+    return dict(subtask=step["id"], commit=sha, symptom=clean(step["problem"], 1000)[-180:],
+                action=action[:270], use="上一步自测后留下的线索。核对当前输入和原需求，保留有效断言，重新实测。")
+
+
+def _headline(db, row, proof):
+    """Use the same diagnosis as the incident panel, keeping raw output out of list titles."""
+    if (row["version"] != 1 or proof.get("basis") != "change"
+            or type(proof.get("failed_seq")) is not int or not 0 < proof["failed_seq"] < 2**63
+            or not all(isinstance(proof.get(k), str) for k in ("run", "task", "failed_id"))):
+        return ""
+    failure = db.execute(
+        "SELECT j.body FROM outcome_journal j JOIN runs r ON r.id=j.run "
+        "WHERE j.seq=? AND j.kind='check' AND r.project_id=? AND j.run=? AND j.task=?",
+        (proof["failed_seq"], row["project"], proof["run"], proof["task"])
+    ).fetchone()
+    if not failure:
+        return ""
+    data = _mapping(failure["body"])
+    if data.get("check_id") != proof["failed_id"] or data.get("status") != "failed":
+        return ""
+    from .history import explain
+
+    try:
+        info = explain(data, data.get("detail"))
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return ""
+    expected = clean(info.get("expected"), 80)
+    return clean(info["title"] + " · 预期 " + expected, 125) if expected else ""
+
+
+def _display_advice(db, row, proof):
+    """Old candidates may contain a clipped dict repr. Read the original rather than parsing it."""
+    advice = _mapping(row["guidance"])
+    action = advice.get("action")
+    if (row["state"] != "candidate" or row["version"] != 1 or proof.get("basis") != "change"
+            or not isinstance(action, str) or not action.startswith("{") or not proof.get("fix")
+            or type(proof.get("change_seq")) is not int or not 0 < proof["change_seq"] < 2**63):
+        return advice
+    if not all(isinstance(proof.get(k), str) for k in ("run", "task")):
+        return advice
+    events = db.execute(
+        "SELECT j.seq,j.attempt,j.kind,j.body FROM outcome_journal j JOIN runs r ON r.id=j.run "
+        "WHERE r.project_id=? AND j.run=? AND j.task=? AND j.seq>=? ORDER BY j.seq LIMIT 2",
+        (row["project"], proof["run"], proof["task"], proof["change_seq"])
+    ).fetchall()
+    if (len(events) != 2 or events[0]["seq"] != proof["change_seq"] or events[0]["kind"] != "change"
+            or events[1]["kind"] != "test_change" or events[0]["attempt"] != events[1]["attempt"]):
+        return advice
+    change, revision = (_mapping(e["body"]) for e in events)
+    if (change.get("commit") != proof["fix"] or revision.get("commit") != proof["fix"]
+            or clean(change.get("strategy")) != action):
+        return advice
+    reason = explanation(revision.get("reason"))
+    return dict(advice, action=reason) if reason else advice
 
 
 def _trusted(db, row):
@@ -300,7 +373,8 @@ def learn(db, run, task, attempt):
             changed = before["commit_sha"] not in (commit, first_pass.get("commit_sha"))
             comparable = bool(not trial and changed and not different)
             proposal = _proposal(fix.get("lesson"))
-            action = proposal.get("action") or clean(fix.get("strategy")) or clean(fix.get("summary"))
+            action = (proposal.get("action") or explanation(fix.get("strategy"))
+                      or explanation(fix.get("summary")))
             if not action:
                 continue
             symptom = _problem(before)
@@ -489,9 +563,10 @@ def listing(store, project, *, include_shared=True):
         rows = []
         for row in db.execute("SELECT * FROM studio_lessons WHERE project=? ORDER BY updated DESC", (project,)):
             published = db.execute("SELECT guidance FROM studio_shared_lessons WHERE id=?", (row["id"],)).fetchone()
+            proof = _mapping(row["evidence"])
             rows.append(dict(
                 id=row["id"], origin="private", version=row["version"], state=_status(db, row),
-                guidance=_mapping(row["guidance"]), evidence=_mapping(row["evidence"]),
+                guidance=_display_advice(db, row, proof), evidence=proof, headline=_headline(db, row, proof),
                 updated=row["updated"], tested=row["tested"], stats=_stats(db, row["id"]),
                 published=_mapping(published[0]) if published else None
             ))

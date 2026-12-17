@@ -957,7 +957,7 @@ class Attempt:
             group = subtasks.related(self.steps, self.current, response)
             self.scope = [s["id"] for s in group]
             summary = str(response.get("summary") or response.get("reason") or self.task["title"])
-            strategy = str(response.get("strategy") or response.get("test_change") or "")
+            strategy = rationale(redact(response.get("strategy"))) or rationale(redact(response.get("test_change")))
             self.record(summary=summary, strategy=strategy)
             if response.get("decision_request"):
                 sha, paths = branch.save("Preserve work before product discussion " + self.tid)
@@ -1169,10 +1169,17 @@ class Attempt:
             if group and not asking:
                 files = sorted(names(branch.path, "diff", "--name-only", "--no-renames", step_base, sha))
                 for step in group:
+                    step.pop("repair_note", None)
+                    if not problem and not source:
+                        note = lessons.step_repair(step, response, sha)
+                        if note:
+                            step["repair_note"] = note
                     step["failed_checks"] = last_failed
                 failure = next((c.get("detail", "") for c in records if c["status"] != "passed"), "")
-                subtasks.receipt(group, records, sha, files, self.aid, summary, (failure or problem)[:1000],
-                                 source=source)
+                symptom = failure or problem
+                if len(symptom) > 1000:
+                    symptom = symptom[:395] + " … " + symptom[-600:]
+                subtasks.receipt(group, records, sha, files, self.aid, summary, symptom, source=source)
                 self.record(subtasks=self.steps)
                 self.log(
                     "subtask_result",

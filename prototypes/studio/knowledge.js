@@ -12,7 +12,7 @@ const outcome={presented:'已送入提示词',approved:'所在尝试通过',inte
 const reasons={literal:'原文匹配',terms:'关键词',related:'上下文关联',concept:'项目同义词'};
 const fields={symptom:'遇到的问题',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
 const sections={task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
-  blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
+  blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',previous_repair:'上一步修复线索',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
   subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
   priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言'};
 const stamp=t=>date(t,'full'),short=x=>String(x||'').slice(0,9);
@@ -162,7 +162,7 @@ function list(){
       icon=r.event==='blocked'?'alert':'branch';head=(r.subtask_ids?.join('、')||r.task)+' · '+events[r.event];
       sub=date(r.created,'time')+' · '+ell(r.title,32);tag=r.candidate?short(r.candidate).slice(0,7):'';
     }else{
-      icon=r.state==='active'?'ok':r.state==='conflict'?'alert':'history';head=ell(r.guidance.symptom,44);
+      icon=r.state==='active'?'ok':r.state==='conflict'?'alert':'history';head=ell(r.headline||r.guidance.symptom,44);
       sub=(r.origin==='shared'?'共享摘要':r.evidence.task+' · '+date(r.tested,'day'))+' · '+ell(r.guidance.when,25);
       tag=states[r.state];
     }
@@ -312,7 +312,7 @@ function lesson(row,data){
   const g=row.guidance,p=row.evidence||{},isShared=row.origin==='shared';
   const active=row.state==='active',stat=row.stats||{},used=Object.values(stat).reduce((sum,n)=>sum+n,0);
   const line=`<div class="k-cap">${group('focus',isShared?'其他项目主动共享的摘要':p.task+' · '+p.run+' · '+stamp(row.tested))}
-    <div class="k-line"><h2>${e(g.symptom)}</h2>${pill(states[row.state],active?'yes':'warn')}</div>
+    <div class="k-line"><h2>${e(row.headline||g.symptom)}</h2>${pill(states[row.state],active?'yes':'warn')}</div>
     <div class="k-facts">${isShared?'不含原项目的对话与文件':`版本 v${row.version} · ${row.published?'已分享脱敏摘要':'仅本项目可见'}`}</div></div>`;
   const advice=`<div class="k-advice"><h3>${i('focus',17)} ${p.trial?'本轮处理记录':'处理办法'}</h3><p>${e(g.action)}</p>${simple('适用条件',g.when)}${simple('避免重复',g.avoid)}${simple('不适用于',g.exception)}${simple('检索词',g.tags)}</div>`;
   if(isShared)return line+advice+note('只作为排查参考。是否适用需要结合本项目重新验证。')+b('kManage','minus','不再显示这条摘要','small','data-op="dismiss"');
@@ -334,6 +334,7 @@ function lesson(row,data){
   const uses=(data.uses||[]).map(r=>`<div class="k-line k-use"><span>${e(r.task)} · ${e(r.reason)}<small>${e(outcome[r.outcome])} · ${stamp(r.created)}</small></span>
     ${r.run===s.run?.id?b('kCall','next','调用 #'+r.seq,'flat small',`data-task="${e(r.task)}" data-seq="${r.seq}"`):''}</div>`).join('');
   return line+(notes[row.state]?note(notes[row.state]):'')+advice+actions+
+    (row.headline?fold('当时的问题摘要',`<p>${e(g.symptom)}</p>`):'')+
     (row.published?fold('已共享的脱敏摘要',Object.entries(fields).map(([k,name])=>simple(name,row.published[k])).join('')):'')+
     wrap('依据与复测',`<p>${e(p.note)}</p>${simple('变更说明',p.reason)}${simple('曾尝试',p.tried?.join(' · '))}${proof}`)+
     wrap('后续使用',`<div class="k-tags">${pill('提示词引用 '+used)}${pill('随后节点通过 '+(stat.approved||0))}${pill('同项再失败 '+(stat.recurred||0))}</div>

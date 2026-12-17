@@ -271,6 +271,47 @@ class ScopedRun(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         self.work = configure(f.cli)
 
+    def test_a_reopened_or_replaced_step_cannot_supply_its_previous_repair(self):
+        note = dict(subtask="T1.1", commit="v1", action="check the input")
+        earlier = dict(id="T1.1", state="checked", commit="v1", repair_note=note)
+        current = dict(id="T1.2")
+        steps = [earlier, current]
+        self.assertEqual(note, subtasks.context(steps, current)["previous_repair"])
+        self.assertNotIn("previous_repair", subtasks.context(steps, earlier))
+        self.assertNotIn("previous_repair", subtasks.context(steps, None))
+        for update in [dict(state="pending"), dict(commit="v2"), dict(id="T2.1")]:
+            self.assertNotIn("previous_repair", subtasks.context([dict(earlier, **update), current], current))
+        self.assertNotIn("repair_note", subtasks.brief(steps)[0])
+
+    def test_next_sibling_receives_only_a_short_local_note_after_a_real_repair(self):
+        f = self.fixture
+        work = configure(f.cli, third=True)
+        calls = []
+        reason = "改用已核实的整数计算，保留原精度断言。"
+
+        def task(tid, folder, payload):
+            calls.append((tid, payload.get("current_subtask"), payload.get("previous_repair")))
+            answer = work(tid, folder, payload)
+            if tid == "T1" and payload["action"] == "repair":
+                answer.update(strategy=dict(reason=reason, private="不要传递原始上下文"))
+            return answer
+
+        f.cli.fail = task
+        job = f.wait(f.begin(), "completed")
+        notes = [(node, step, info) for node, step, info in calls if info]
+        self.assertEqual(len(notes), 1, [(n, k, bool(v)) for n, k, v in calls])
+        node, step, advice = notes[0]
+        self.assertEqual((node, step), ("T1", "T1.3"))
+        self.assertEqual(advice["subtask"], "T1.2")
+        self.assertIn(reason, advice["action"])
+        self.assertNotIn("不要传递原始上下文", str(advice))
+        self.assertTrue(advice["symptom"])
+        self.assertLess(len(json.dumps(advice, ensure_ascii=False)), 700)
+        journal = f.store.board.journal(job["run_id"], "T1")
+        self.assertTrue(any(e["kind"] == "check" and e["body"]["status"] == "passed"
+                            and e["body"]["commit_sha"] == advice["commit"] for e in journal))
+        self.assertTrue(any(e["kind"] == "check" and e["body"]["status"] == "failed" for e in journal))
+
     def test_two_steps_cite_one_real_batch_then_retest_integration_and_delivery(self):
         f = self.fixture
         calls = share_cases(f, self.work)

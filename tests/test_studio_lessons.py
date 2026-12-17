@@ -81,6 +81,44 @@ class Lessons(unittest.TestCase):
         return lessons.manage(self.store, project,
                               dict(operation=op, id=row and row["id"], version=row and row["version"], **kwargs))
 
+    def test_legacy_repair_advice_reads_verified_explanation_without_editing_the_candidate(self):
+        self.learn(changed=True, proposal=False)
+        row, = self.rows()
+        proof = row["evidence"]
+        self.assertEqual(row["state"], "candidate")
+        reason = "增加输入以后要复核每组断言，不能只看累计数。"
+        change = dict(reason=reason, other="过往证据" * 190)
+        raw = str(change)
+        # Older versions stored a clipped Python display string, not necessarily valid JSON.
+        lost = dict(row["guidance"], action=lessons.clean(raw))
+        self.db.execute("UPDATE studio_lessons SET guidance=? WHERE id=?", (dump(lost), row["id"]))
+        def event(offset, item):
+            self.db.execute("UPDATE outcome_journal SET body=? WHERE seq=?", (dump(item), proof["change_seq"] + offset))
+
+        event(proof["failed_seq"] - proof["change_seq"], dict(
+            kind="test", check_id=proof["failed_id"], status="failed", exit_code=0, spec=self.spec,
+            failure_stage="expectation", detail="setup finished\n输出未包含预期内容 'one'"
+        ))
+        event(0, dict(strategy=raw, commit=proof["fix"]))
+        event(1, dict(reason=dump(change), commit=proof["fix"]))
+        loaded, = self.rows()
+        self.assertEqual(loaded["guidance"]["action"], reason)
+        self.assertIn("预期", loaded["headline"])
+        self.assertIn("one", loaded["headline"])
+        self.assertEqual((loaded["state"], loaded["version"]), ("candidate", 1))
+        self.assertEqual(self.db.execute("SELECT guidance FROM studio_lessons WHERE id=?",
+                                         (row["id"],)).fetchone()[0], dump(lost))
+        event(1, dict(reason="其他提交", commit="elsewhere"))
+        self.assertEqual(self.rows()[0]["guidance"], lost)
+        event(1, dict(reason=reason, commit=proof["fix"]))
+        self.assertEqual(self.rows()[0]["guidance"]["action"], reason)
+        # An edited lesson or a different project must not be replaced from the original entry.
+        self.db.execute("UPDATE studio_lessons SET version=2 WHERE id=?", (row["id"],))
+        self.assertEqual(self.rows()[0]["guidance"], lost)
+        self.db.execute("UPDATE studio_lessons SET project='other', version=1 WHERE id=?", (row["id"],))
+        self.assertEqual(self.rows("other")[0]["guidance"], lost)
+        self.assertFalse(self.rows("other")[0]["headline"])
+
     def test_two_distinct_receipts_and_the_first_fix_are_visible_and_recall_is_measured(self):
         failed = self.learn(first=True)
         row = self.rows()[0]

@@ -165,7 +165,15 @@ def receipt(group, records, sha, paths, attempt, summary, problem, *, source=Non
 def context(steps, current):
     if not steps:
         return {}
-    return dict(subtasks=brief(steps), current_subtask=current and current["id"])
+    context = dict(subtasks=brief(steps), current_subtask=current and current["id"])
+    for before, active in zip(steps, steps[1:]):
+        if active is current and before.get("state") == "checked":
+            note = before.get("repair_note")
+            if (isinstance(note, dict) and note.get("subtask") == before["id"]
+                    and note.get("commit") and note["commit"] == before.get("commit")):
+                context["previous_repair"] = note
+            break
+    return context
 
 
 GUIDE = """子任务属于同一分支。沿用已有改动，优先完成 current_subtask 并给出该项最小、可复现的验证。

@@ -1,3 +1,5 @@
+import os
+import subprocess
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -9,6 +11,7 @@ from unittest.mock import patch
 from se_agent.codebuddy_runtime import (
     CodeBuddy,
     CodeBuddyRecoveryRequired,
+    _call_stopper,
     _cli_scratch,
     cli_node,
 )
@@ -121,6 +124,47 @@ class ExecutionWindows(unittest.TestCase):
             self.assertLess(sum(times), 6.9, times)
             self.assertFalse(runtime.active)
             self.assertEqual(meter.elapsed("RUN"), 0)
+
+    def test_expired_stop_callback_cannot_address_a_different_call(self):
+        process = object()
+        with patch("se_agent.codebuddy_runtime._stop_owned_cli") as fallback:
+            with _call_stopper(process, sys.executable) as stop:
+                stop()
+            stop()
+            fallback.assert_called_once_with(process, sys.executable)
+
+    @unittest.skipUnless(os.name == "nt", "Windows process groups")
+    def test_stop_after_launcher_exits_closes_descendant_pipe_and_keeps_peer(self):
+        # Spawn the child only after the caller has attached the group. The
+        # launcher exits but the child keeps the CLI's output handle open.
+        launch = (
+            "import subprocess, sys\n"
+            "sys.stdin.readline()\n"
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(12)'], "
+            "stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stdout)\n"
+            "print('launched', p.pid, flush=True)\n"
+        )
+        wait = "import sys; sys.stdin.readline(); print('peer completed')"
+        options = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       creationflags=subprocess.CREATE_NO_WINDOW, encoding="utf-8")
+        with subprocess.Popen([sys.executable, "-u", "-c", wait], **options) as peer:
+            try:
+                with _call_stopper(peer, sys.executable) as expired:
+                    pass
+                with subprocess.Popen([sys.executable, "-u", "-c", launch], **options) as launcher:
+                    with _call_stopper(launcher, sys.executable) as stop:
+                        launcher.stdin.write("go\n")
+                        launcher.stdin.flush()
+                        self.assertEqual(launcher.wait(timeout=6), 0)
+                        expired()
+                        stop()
+                        stop()
+                        self.assertIn("launched", launcher.communicate(timeout=3)[0])
+                self.assertIsNone(peer.poll())
+                self.assertEqual(peer.communicate("go\n", timeout=4)[0].strip(), "peer completed")
+            finally:
+                if peer.poll() is None:
+                    peer.kill()
 
     def test_late_temp_handle_does_not_mask_primary_error(self):
         with (

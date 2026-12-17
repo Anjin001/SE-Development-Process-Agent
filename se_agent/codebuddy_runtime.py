@@ -9,7 +9,7 @@ from shutil import which
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Condition, Event, Thread
+from threading import Condition, Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -84,6 +84,36 @@ def _stop_owned_cli(process, executable):
         except ProcessLookupError:
             pass
 
+
+
+@contextmanager
+def _call_stopper(process, executable):
+    """Stop only a CLI owned by this call; a late watchdog cannot hit a reused handle."""
+    job = None
+    if os.name == "nt":
+        from .outcome.windows_child import K, cli_job
+
+        job = cli_job(process)
+    guard = Lock()
+    released = False
+
+    def stop():
+        nonlocal released
+        with guard:
+            if released:
+                return
+            if job and K.TerminateJobObject(job, 1):
+                released = True
+                return
+            _stop_owned_cli(process, executable)
+
+    try:
+        yield stop
+    finally:
+        with guard:
+            released = True
+            if job:
+                K.CloseHandle(job)
 
 
 @contextmanager
@@ -457,12 +487,13 @@ class CodeBuddy:
         launcher_failed = False
         env = self._environment(executable)
         try:
-            with subprocess.Popen(command, executable=executable, cwd=workdir, stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                                  encoding="utf-8", errors="replace") as process:
+            with (
+                subprocess.Popen(command, executable=executable, cwd=workdir, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                 encoding="utf-8", errors="replace") as process,
+                _call_stopper(process, executable) as stop_only_this_call,
+            ):
                 expired = Event()
-                def stop_only_this_call():
-                    _stop_owned_cli(process, executable)
 
                 if target:
                     with self.condition:
@@ -500,7 +531,8 @@ class CodeBuddy:
                         if delay > 0:
                             done.wait(delay)
                             continue
-                        if not done.is_set() and process.poll() is None:
+                        # A launcher can exit before a child releases the output pipe.
+                        if not done.is_set():
                             expired.set()
                             stop_only_this_call()
                         return

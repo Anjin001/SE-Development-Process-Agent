@@ -211,8 +211,27 @@ K.CreateJobObjectW.restype = P
 K.CreateJobObjectW.argtypes = [P, W.LPCWSTR]
 K.SetInformationJobObject.argtypes = [P, C.c_int, P, W.DWORD]
 K.AssignProcessToJobObject.argtypes = [P, P]
+K.TerminateJobObject.argtypes = [P, W.UINT]
 K.ResumeThread.argtypes = [P]
 K.TerminateProcess.argtypes = [P, W.DWORD]
+
+
+def cli_job(process):
+    """Attach a single CLI before sending its prompt; leave normal exits alone.
+
+    A CLI may start a resident helper. Unlike sandboxed commands below, we
+    never set kill-on-close for a successful CLI. Only an explicit stop or a
+    deadline asks Windows to terminate this group. A parent job can prohibit
+    nested assignment; in that case the caller keeps the PID-based fallback.
+    """
+    handle = getattr(process, "_handle", None)
+    if not isinstance(handle, int):
+        return None
+    job = K.CreateJobObjectW(None, None)
+    if job and not K.AssignProcessToJobObject(job, handle):
+        K.CloseHandle(job)
+        return None
+    return job
 
 
 def job_object():

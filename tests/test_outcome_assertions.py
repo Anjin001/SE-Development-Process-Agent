@@ -67,6 +67,24 @@ class AssertionChange(unittest.TestCase):
             self.assertEqual(expected, mapped[digest(s)])
         self.assertEqual(before, self.required)
 
+    def test_implicit_defaults_of_a_replaced_check_remain_in_the_revision_history(self):
+        from se_agent.outcome.assertions import replaced
+        from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+
+        original = dict(kind="test", argv=["local", "report"], expect="initial")
+        twin = dict(original, cwd=".", timeout_seconds=DEFAULT_CHECK_TIMEOUT)
+        others = [dict(twin, timeout_seconds=30), dict(original, expect="different"),
+                  dict(original, produces=["summary"]), dict(twin, workspace="isolated")]
+        self.assertEqual(replaced([original, twin, *others], [original]), [original, twin])
+        self.assertEqual(replaced(others, [original]), [original])
+        self.assertEqual(replaced(others, []), [])
+        old = self.failed[0]
+        variant = dict(old, timeout_seconds=DEFAULT_CHECK_TIMEOUT)
+        self.required.extend([variant, dict(old, cwd="sub")])
+        amended = self.change(proposal())
+        self.assertEqual(set(amended), {digest(old), digest(variant)})
+        self.assertEqual(amended[digest(old)]["steps"], amended[digest(variant)]["steps"])
+
     def test_unknown_steps_or_actions_never_relax_the_receipt(self):
         self.assertEqual({}, self.change("普通修改理由"))
         for item in (
@@ -88,6 +106,38 @@ class AssertionChange(unittest.TestCase):
             self.assertIsNone(focus(self.failed, self.required, [{**self.results[0], key: val}]))
         self.assertIsNone(focus([], self.required, []))
         self.assertIsNone(focus(self.failed, [], self.results))
+
+    def test_explicit_amendment_cannot_be_undone_by_a_cached_alias(self):
+        from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+
+        f = flow.RealFlow()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        initial = dict(kind="entry", argv=["python", "verify.py"], expect="before")
+        alias = dict(initial, timeout_seconds=DEFAULT_CHECK_TIMEOUT, cwd=".")
+        additional = dict(initial, expect="source is intact")
+        corrections = []
+
+        def work(tid, folder, payload):
+            if tid != "T4":
+                return
+            if payload["action"] == "implement":
+                (folder / "verify.py").write_text("print('after, source is intact')", "utf8")
+                return dict(summary="检查真实输出", checks=[initial, alias, additional])
+            if payload["action"] == "repair":
+                corrections.append(payload["priority_checks"])
+                return dict(summary="保留其余断言", test_change="本项目已更新为 after，其他行为不变",
+                            checks=[dict(initial, expect="after")])
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed", seconds=145)
+        self.assertEqual(len(corrections), 1)
+        rows = f.store.board.journal(job["run_id"], "T4", limit=300)
+        revision, = [r["body"] for r in rows if r["kind"] == "test_change"]
+        self.assertEqual(revision["previous"], [initial, alias])
+        checks = [r["body"] for r in rows if r["kind"] == "check" and r["body"]["spec"]["argv"] == initial["argv"]]
+        self.assertEqual([(c["status"], c["spec"]["expect"]) for c in checks],
+                         [("failed", "before"), ("passed", "after"), ("passed", "source is intact")])
 
     @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires local Playwright")
     def test_variants_are_both_measured_again_before_actual_delivery(self):

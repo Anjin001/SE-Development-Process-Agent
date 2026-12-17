@@ -95,6 +95,48 @@ def locator_hint(trace):
     return ""
 
 
+def explain_isolation(item, earlier):
+    """Explain an observed filesystem boundary, without assuming it caused a failure."""
+    spec = item.get("spec") or {}
+    if (item.get("status") != "failed" or item.get("workspace_mode") != "isolated"
+            or spec.get("kind") != "browser" or not spec.get("argv")):
+        return
+    for previous in reversed(earlier):
+        prior = previous.get("spec") or {}
+        if (previous.get("status") == "passed" and previous.get("workspace_mode") == "isolated"
+                and previous.get("commit_sha") == item.get("commit_sha")
+                and previous.get("batch") == item.get("batch") and previous.get("check_id")
+                and prior.get("kind") == "browser" and prior.get("argv") == spec["argv"]
+                and (prior.get("cwd") or ".") == (spec.get("cwd") or ".")):
+            item["workspace_previous"] = previous["check_id"]
+            item["workspace_note"] = (
+                "同批中相同启动命令的两次检查用的是独立副本。上一场景在副本里写的文件没有带入本次。"
+                '若要验证连续操作或重启，请按顺序给关联检查都标 workspace:"shared"，保留原断言，'
+                "核对读到的确实是本次新建的记录。若场景无关，继续排查当前失败。"
+            )
+            return
+
+
+def _workspace_history(notes, task, result):
+    from .replay import operation
+
+    if not (result.get("tool") == "workbench" and result.get("commit_sha") and result.get("check_id")):
+        return
+    key = operation({k: v for k, v in result["spec"].items() if k != "workspace"})
+    if not key:
+        return
+    key = "workspace-" + key
+    if result.get("status") == "failed" and result.get("workspace_previous") and result.get("workspace_note"):
+        notes[key] = dict(key=key, program="project_browser", task=task, tried="独立副本间的数据衔接",
+                          hint=result["workspace_note"], check=result["check_id"], passed=[])
+    elif key in notes and result.get("status") == "passed":
+        if result.get("workspace_mode") == "isolated":
+            notes.pop(key)
+        elif result.get("workspace_mode") == "shared":
+            notes[key]["passed"] = [dict(command="相同步骤与断言在共享工作区复测通过，未证实因果关系",
+                                         task=task, commit=result["commit_sha"][:10], check=result["check_id"])]
+
+
 def inherit(board, run, inputs, prior):
     """Only the current attempt and its approved input commits can supply tool history."""
     seen = {}
@@ -137,6 +179,7 @@ def update(history, task, probes, receipts):
     for result in [*sorted(probes, key=lambda p: p["finished"]), *receipts]:
         spec = result.get("spec")
         if isinstance(spec, dict) and spec.get("kind") == "browser":
+            _workspace_history(notes, task, result)
             key = result.get("operation") or operation(spec)
             if isinstance(key, str):
                 if result.get("status") == "passed":
@@ -192,5 +235,9 @@ def briefing(history):
     for note in history:
         item = dict(task=note["task"], tried=note["tried"], observed=note["hint"],
                     passed_examples=[v["command"] for v in note.get("passed") or []])
-        result[(item["tried"], item["observed"])] = item
+        # A later branch can encounter the same environment without having
+        # retested it yet. Do not lose the earlier branch's measured comparison.
+        key = (item["task"], item["tried"], item["observed"])
+        if key not in result or item["passed_examples"]:
+            result[key] = item
     return list(result.values())

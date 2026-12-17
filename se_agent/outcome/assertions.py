@@ -1,6 +1,7 @@
 """Compact, explicit edits to long browser scenarios. Re-run each variant on its own inputs."""
 
 from .protocol import digest
+from .runner import DEFAULT_CHECK_TIMEOUT
 
 GUIDE = """
 当前分支可直接调整继承的验收声明，原开发分支未必含后来的实现。先对照需求、源码和页面实测。
@@ -8,6 +9,24 @@ GUIDE = """
 例如 {"summary":"保留其他步骤","test_change":{"reason":"改动依据和等效性","assertion":{"step":3,"selector":"新定位","value":"新预期"}}}。
 这会重新执行完整场景，无需抄写 checks。如确认相同操作的不同启动命令都需同一修改，可在 assertion 中加 "include_variants":true。
 只会更改指定位置的定位或预期。其余操作、启动命令与外部访问限制保持不变。也可给出完整验证方案。"""
+
+
+def normalized(spec):
+    """Keep the scheduler and a later amendment aligned on explicit defaults."""
+    key = dict(spec)
+    if key.get("timeout_seconds") == DEFAULT_CHECK_TIMEOUT:
+        key.pop("timeout_seconds")
+    if key.get("cwd") == ".":
+        key.pop("cwd")
+    return key
+
+
+def replaced(required, selected):
+    """Retain every equivalent original in the audit, including before resumption."""
+    if not selected:
+        return []
+    keys = {digest(normalized(c)) for c in selected}
+    return [c for c in required if digest(normalized(c)) in keys] + [c for c in selected if c not in required]
 
 
 def _variants(spec, required):
@@ -77,12 +96,12 @@ def revise(change, failed, required, target):
     if new == old:
         raise ValueError("断言没有变化。请核对页面或提供新的修复。")
     selected = _variants(failed[0], required) if edit.get("include_variants") else failed
-    corrected = {}
-    for spec in selected:
+    corrected, amended = {}, {}
+    for spec in replaced(required, selected):
         steps = list(spec["steps"])
         pos = target["step"] - 1
         if steps[pos] != old:
             raise ValueError("验收场景已变化，请查看当前检查。")
         steps[pos] = new
-        corrected[digest(spec)] = dict(spec, steps=steps)
+        corrected[digest(spec)] = amended.setdefault(digest(normalized(spec)), dict(spec, steps=steps))
     return corrected

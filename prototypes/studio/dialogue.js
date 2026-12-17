@@ -159,7 +159,8 @@ function readout(group,task){
   const remaining=group.yielded?' · 已转交下一轮':total>checks.length?' · 还有 '+num(total-checks.length)+' 项待测':'';
   const metrics=total?`<div><dt>工作台实测</dt><dd class="${status}"><b>${label}</b>${detail}${remaining}${deferred}
     ${task&&checks.length?b('jumpCheck','next','看实测','quiet small',`data-seq="${group.firstCheck}"`):''}</dd></div>`:'';
-  const issue=reason?`<div><dt>当时问题</dt><dd class="attention">${e(clip(reason,220))}</dd></div>`:'';
+  const scope=failed?.workspace_note?'<div><dt>排查线索</dt><dd>同一服务前后两次使用了独立副本。若要接续上次操作，请先核对两次读写的数据。</dd></div>':'';
+  const issue=reason?`<div><dt>当时问题</dt><dd class="attention">${e(clip(reason,220))}</dd></div>${scope}`:'';
   const history=previous?`<div><dt>早先实测</dt><dd>${num(previous.count)} 项检查${previous.failed?'，'+num(previous.failed)+' 项未通过':''}
     ${task?b('jumpCheck','next',previous.failed?'看早先失败':'看早先实测','quiet small',`data-seq="${previous.seq}"`):''}</dd></div>`:'';
   const html=changes||metrics||issue||history?`<dl class="receipt">${changes}${metrics}${issue}${history}</dl>`:'';

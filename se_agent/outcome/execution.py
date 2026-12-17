@@ -45,7 +45,7 @@ from .regression import (
     selection,
 )
 from .replay import recover
-from .runner import DEFAULT_CHECK_TIMEOUT, observed_steps, run_check
+from .runner import observed_steps, run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
 分支内自行选择和新增文件及目录。交付时由工作台记录实际变更清单，无需申请目录或自行申报源码路径。
@@ -95,6 +95,7 @@ REVIEW = """你独立审查本次提交。请读取当前副本的真实代码�
 不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
 核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
 若有 runtime_inputs，核实前一命令对后续输入的影响，区分中间数据和临时改写断言。
+涉及连续操作或重启，核对前后实测读写的是同一份新数据。预先准备的示例不能单独证明本次操作已经保存。
 若修改过断言或验证路径，对照代码变化、修改说明、历史失败和复验结果。摘要也可说明依据。依据不足或降低原始要求时，拒绝通过并指出具体问题。
 通过时只需回复 OK。需要补充依据时，可将结论单独置于开头或末尾。否则指出可复现的问题和修复建议。不要修改文件。"""
 
@@ -281,18 +282,8 @@ def complete_scenes(requested, inherited, proofs=()):
 def regression_checks(requested, inherited, *, priority=()):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
-    def normalized(spec):
-        # Explicit defaults and omitted defaults perform the same operation.
-        # Keep distinct timeouts, workspaces, setup and browser assertions.
-        key = dict(spec)
-        if key.get("timeout_seconds") == DEFAULT_CHECK_TIMEOUT:
-            key.pop("timeout_seconds")
-        if key.get("cwd") == ".":
-            key.pop("cwd")
-        return key
-
     def operation(spec):
-        return digest({k: v for k, v in normalized(spec).items() if k not in ("expect", "produces")})
+        return digest({k: v for k, v in assertions.normalized(spec).items() if k not in ("expect", "produces")})
 
     def covers(stronger, other):
         wanted = other.get("expect")
@@ -310,7 +301,7 @@ def regression_checks(requested, inherited, *, priority=()):
     for spec in inherited:
         if any(covers(item, spec) for item in proposed.get(operation(spec), [])):
             continue
-        key = digest(normalized(spec))
+        key = digest(assertions.normalized(spec))
         if key not in remaining or spec in priority:
             remaining[key] = spec
     # Don't combine differently ordered steps within an Agent's own sequence.
@@ -713,6 +704,7 @@ class Attempt:
                 self.board.charge(self.run, started)
             item.update(commit_sha=sha, tool="workbench", folder=folder.name, inputs=self.inputs)
             item["batch"] = self.batch
+            runtime_notes.explain_isolation(item, checks)
             fingerprint = digest(spec)
             if fingerprint not in self.requested:
                 item["carried_from"] = self.check_sources.get(fingerprint, "之前保留的验收清单")
@@ -950,12 +942,17 @@ class Attempt:
                 )
                 continue
             if reason and (changed or explicit):
-                previous_specs = [s for s in required if digest(s) in corrected] if corrected else last_failed
+                if corrected:
+                    previous_specs = [s for s in required if digest(s) in corrected]
+                elif explicit:
+                    previous_specs = assertions.replaced(required, last_failed)
+                else:
+                    previous_specs = last_failed
                 revision = dict(
                     reason=redact(response["test_change"]["reason"] if corrected else reason),
                     files=changed,
                     previous=previous_specs,
-                    replacement=list(corrected.values()) if corrected else specs,
+                    replacement=_unique(corrected.values()) if corrected else specs,
                     commit=sha,
                     explanation_source="test_change" if explicit else "reply",
                     patch=self.test_patch(changed, sha),
@@ -968,7 +965,7 @@ class Attempt:
                     # Preserve the original ordering relative to builds and shared fixtures.
                     required = [corrected.get(digest(s), s) for s in required]
                 elif explicit:
-                    required = [s for s in required if s not in last_failed]
+                    required = [s for s in required if s not in previous_specs]
                 for name in changed:
                     self.test_inputs.pop(name, None)
                 self.record(test_inputs=self.test_inputs, test_revisions=revisions, required=required)
@@ -1124,6 +1121,8 @@ class Attempt:
                 detail = failed_check.get("detail", "")
                 if failed_check.get("hint"):
                     detail = failed_check["hint"] + "\n" + detail
+                if failed_check.get("workspace_note"):
+                    detail = failed_check["workspace_note"] + "\n" + detail
                 if failed_check.get("carried_from"):
                     detail = (
                         "这项检查继承自" + failed_check["carried_from"] + "，本批没有主动提出。"

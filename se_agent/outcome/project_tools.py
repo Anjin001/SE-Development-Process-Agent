@@ -207,6 +207,12 @@ def call(root, parent, deadline, params):
     saved = remember(request, result)
     if saved:
         reply = {"replay": saved["replay"], **reply}
+        if request.get("kind") == "browser" and request.get("argv"):
+            reply["replay_note"] = (
+                "工具在分支目录运行，正式复测默认每项使用独立副本。若下一项要读取本场景保存的数据，"
+                '请将前后各项按顺序写成 {"replay":"' + saved["replay"] + '","workspace":"shared"}，'
+                "每项使用各自编号。页面会话仍会重新打开。"
+            )
     # Host-only ordering and identity. These observations are never test
     # receipts on a committed version and do not get echoed to the model.
     proof = {"name": name, "spec": result["spec"], **reply, **saved,

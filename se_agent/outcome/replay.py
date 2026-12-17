@@ -125,3 +125,112 @@ def recover(item, proofs):
         **{k: v for k, v in item.items() if k not in ("argv", "command", "replay")},
         **next(iter(possible.values())),
     }
+
+
+# Some CLI replies use a list of displayed receipts in place of a list of
+# objects. A handle is never an executable name or a statement of success.
+_DISPLAY = re.compile(r"^\s*replay\s*[:：]\s*([0-9a-f]{12})(?:\s+([^\r\n]*))?$", re.I)
+
+
+def displayed(values):
+    return (
+        isinstance(values, list)
+        and bool(values)
+        and isinstance(values[0], str)
+        and bool(re.match(r"^\s*replay\s*[:：]", values[0], re.I))
+    )
+
+
+def _display_parts(value):
+    match = _DISPLAY.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise ValueError("复跑编号与命令混在了一起。每条请单独提供 replay 对象或完整的 argv 数组。")
+    return match[1].lower(), (match[2] or "").strip()
+
+
+def _named(text, spec):
+    if not text:
+        return False
+    if _matches(text, spec):
+        return True
+    # Match a full *submitted* command followed by a result label. Do not
+    # split a narrative into tokens or manufacture argv, expectations or flags.
+    if spec.get("kind") == "browser" or not spec.get("argv"):
+        return False
+    for args in (shlex.join(spec["argv"]), list2cmdline(spec["argv"])):
+        if text.startswith(args + " ") and re.match(
+            r"(?:passed|ok|成功|通过|已通过)(?:\s|[，,（(]|$)",
+            text[len(args) + 1:], re.I,
+        ):
+            return True
+    return False
+
+
+def _receipt_prefix(text, spec):
+    # Extra remarks are permitted only when a matching receipt supplies all arguments.
+    argv = spec.get("argv")
+    if not argv or spec.get("kind") == "browser":
+        return False
+    for prefix in (shlex.join(argv), list2cmdline(argv)):
+        if text.startswith(prefix + " "):
+            # Extra options and paths are ambiguous. Ask for an explicit object instead.
+            tail = text[len(prefix):].strip()
+            if re.match(r"^[^\s\-+./\\;&|<>$%@]+(?:\s|$)", tail):
+                return True
+    return False
+
+
+def _same_request(key, spec):
+    # A fresh structured submission can exactly identify an old tool request.
+    # This establishes scope only. It still needs a new run on the candidate.
+    data = {k: spec[k] for k in ("argv", "cwd", "timeout_seconds") if k in spec}
+    data["kind"] = "inspect"
+    root = {k: v for k, v in data.items() if k != "cwd"}
+    return any(digest(row)[:12] == key for row in (root, dict(root, cwd=".")))
+
+
+def unpack(values, proofs):
+    """Expand current handles against the tool's successful receipts only."""
+    result = []
+    for value in values:
+        key, label = _display_parts(value)
+        spec = recover({"replay": key}, proofs)
+        if label and not _named(label, spec) and not _receipt_prefix(label, spec):
+            raise ValueError("复跑编号与命令说明不符，请核对本次工具记录后重新提交。")
+        result.append(spec)
+    return result
+
+
+def old_displays(spec):
+    """The old normalizer wrapped the entire display list as one test argv."""
+    return isinstance(spec, dict) and spec.get("kind") == "test" and set(spec) == {
+        "kind", "argv"
+    } and displayed(spec["argv"]) and all(
+        isinstance(v, str) and _DISPLAY.fullmatch(v) for v in spec["argv"]
+    )
+
+
+def restore_displays(previous, submitted, proofs):
+    """Restore all checks or none. Old logs are not proof of execution."""
+    replacements = []
+    for prior in previous:
+        for value in prior["argv"]:
+            key, label = _display_parts(value)
+            matches = [
+                s for s in submitted
+                if s.get("kind") in ("test", "entry") and s.get("argv")
+                and s.get("cwd", ".") == "."
+                and (_named(label, s) or _same_request(key, s) and _receipt_prefix(label, s))
+            ]
+            if not matches:
+                # A label without a command requires a fresh matching receipt.
+                try:
+                    fresh, = unpack([value], proofs)
+                except ValueError as exc:
+                    raise ValueError(
+                        "旧记录中有无法执行的回执。请补齐本次检查，保留原验证范围，"
+                        "每条用一个含 argv 数组的对象，或重新运行并提交新的 replay。待核对 " + key
+                    ) from exc
+                matches = [fresh]
+            replacements.extend(matches)
+    return replacements

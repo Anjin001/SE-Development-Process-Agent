@@ -46,7 +46,7 @@ from .regression import (
     schedule,
     selection,
 )
-from .replay import recover
+from .replay import displayed, old_displays, recover, restore_displays, unpack
 from .runner import observed_steps, run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
@@ -148,7 +148,9 @@ def confirm_unclear_review(invoke, verdict, *, sha, checks, paths, folder):
 def normalize_checks(answer, proofs=()):
     items = answer.get("checks") or answer.get("commands") or answer.get("tests") or []
     if isinstance(items, str):
-        items = [{"command": items}]
+        items = [items] if displayed([items]) else [{"command": items}]
+    if displayed(items):
+        items = unpack(items, proofs)
     if not items and (
         answer.get("argv") or answer.get("command") or answer.get("cmd") or answer.get("replay")
     ):
@@ -161,6 +163,11 @@ def normalize_checks(answer, proofs=()):
             check = {"argv": check}
         if not isinstance(check, dict):
             raise ValueError("命令请按 argv 数组提供")
+        if displayed(check.get("argv")):
+            if set(check) <= {"kind", "argv"} and check.get("kind", "test") == "test":
+                specs.extend(normalize_checks({"checks": unpack(check["argv"], proofs)}, proofs))
+                continue
+            raise ValueError("复跑编号不是可执行文件。请把编号放在 replay 字段并保留全部断言。")
         if check.get("cmd") and not (check.get("command") or check.get("argv")):
             check = dict(check, command=check["cmd"])
         # Some CLIs append narrative summaries to the runnable list. Never execute
@@ -871,6 +878,12 @@ class Attempt:
             ]
         evidence = previous.get("diagnostic_evidence")
         revisions = list(previous.get("test_revisions", []))
+        receipts = [s for s in required if old_displays(s)]
+        if receipts:
+            self.log("diagnosis", dict(
+                problem="旧版把多条工具回执拼成了程序路径。源文件和已经完成的检查都已保留。",
+                strategy="请本节点重新声明各项命令。核对后在当前提交实测，说明文字不算通过。",
+            ))
         placeholders = [s for s in required if legacy_placeholder(s)]
         if placeholders:
             required = [s for s in required if not legacy_placeholder(s)]
@@ -928,6 +941,13 @@ class Attempt:
                 try:
                     with collect_results() as proofs:
                         guide = WORK + (assertions.GUIDE if assertion else "")
+                        if receipts:
+                            guide += (
+                                "\n恢复中。上次已有提交，旧版把工具回执当成了程序名。请逐条核对下列记录，"
+                                "本次 checks 给出全部对应的实际命令，每条都用带 argv 数组的对象。"
+                                "保留每条命令的参数、断言、原验证范围和超时。可重新使用工具取得新 replay。"
+                                "不要把 replay: 开头的文字写在 argv 中。原记录 " + dump(receipts)
+                            )
                         if self.steps:
                             guide += "\n" + subtasks.GUIDE
                         elif self.task["phase"] == "development":
@@ -995,6 +1015,24 @@ class Attempt:
                     strategy=strategy,
                 )
                 continue
+            if receipts and not exploring:
+                try:
+                    restored = restore_displays(receipts, specs, proofs)
+                except ValueError as exc:
+                    self.fail(exc, sha=sha, strategy="按旧回执核对新提交的命令")
+                    continue
+                specs = _unique([*restored, *specs])
+                revision = dict(
+                    reason="旧版将多条回执误作一条命令。逐项核对新声明，保留其他检查，在当前提交重新运行。",
+                    previous=receipts, replacement=_unique(restored), files=[], patch="",
+                    commit=sha, explanation_source="protocol",
+                )
+                revisions.append(revision)
+                required = _unique([*[s for s in required if s not in receipts], *restored])
+                last_failed = [s for s in last_failed if s not in receipts]
+                self.log("test_change", revision)
+                self.record(test_revisions=revisions, required=required)
+                receipts = []
             if reason and (changed or explicit):
                 if corrected:
                     previous_specs = [s for s in required if digest(s) in corrected]

@@ -255,7 +255,7 @@ def _question(pipeline, project, run, task, attempt, folder, data, info, body):
             goal=info["goal"],
             progress=data.get("summary"),
         ),
-        dict(checks=recent, board=board.shared(run)),
+        dict(recent=recent, board=board.shared(run)),
         {},
     )
     with inspect_candidate(folder) as source:

@@ -249,6 +249,10 @@ class Reading:
 
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
         material = self.task(details, documents, include_product=include_product)
+        if common.get("action") == "question" and "recent" in details:
+            # A node question has a flat list of check receipts. Keep the established
+            # field name for small prompts and the same key for on-demand references.
+            material["recent"] = self.checks("recent", details["recent"])
         prompt = self.guide(guide) + "\n" + dump(redact({**common, **material}))
         if not self.sources:
             return prompt, {}

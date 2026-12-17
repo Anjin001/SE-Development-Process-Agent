@@ -20,6 +20,25 @@ from se_agent.studio.briefing import Reading, extract
 class ReadingList(unittest.TestCase):
     cli = SimpleNamespace(supports_references=True)
 
+    def test_question_keeps_recent_receipts_and_retrievable_long_output(self):
+        common = dict(action="question", task="T1", question="这一项为什么没有通过？")
+        check = dict(check_id="local", command=["python", "numeric"], status="failed", detail="误差超限")
+        short = Reading(self.cli)
+        text, meta = short.task_prompt("read", common, dict(recent=[check]), {})
+        self.assertEqual({}, meta)
+        self.assertEqual([check], json.loads(text.splitlines()[-1])["recent"])
+        full = [dict(check, check_id=str(n), detail=("很长的实测记录" * 300) + str(n)) for n in range(14)]
+        reading = Reading(self.cli)
+        text, meta = reading.task_prompt("read", common, dict(recent=full), {})
+        self.assertLess(meta["inline_chars"], meta["full_chars"])
+        data = json.loads(text.splitlines()[-1])
+        self.assertEqual(common["question"], data["question"])
+        self.assertEqual(len(full), len(data["recent"]))
+        for n in (0, 7, 13):
+            item = data["recent"][n]
+            block = references.read(reading.sources, dict(source="recent", start=item["start"], length=12000))
+            self.assertEqual(full[n], json.loads(block["text"].splitlines()[1]))
+
     def test_pinned_offsets_are_exact_across_cjk_emoji_wrapped_lines_and_redaction(self):
         doc = (
             "# 前言\r\n关键词是潮汐 🌊\r\n"

@@ -41,6 +41,7 @@ from .regression import (
     legacy_placeholder,
     plan_summary,
     proof,
+    recheck_tail,
     schedule,
     selection,
 )
@@ -664,7 +665,8 @@ class Attempt:
         return tree
 
     def check(self, tree, sha, specs, failed=(), *, responsive=False):
-        with schedule(tree, specs, failed) as order:
+        later = recheck_tail(specs, sha, self.attempt_checks, self.requested) if failed else ()
+        with schedule(tree, specs, failed, later=later) as order:
             return self.run_order(tree, sha, specs, order, responsive=responsive)
 
     def run_order(self, tree, sha, specs, order, *, responsive=False):

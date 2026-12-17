@@ -78,6 +78,56 @@ class Scheduling(unittest.TestCase):
                 with regression.schedule(root, specs, [failure]) as order:
                     self.assertEqual([0, 1, 2, 3, 5, 4, 6], [i for i, _ in order])
 
+    def test_previously_green_scenes_move_to_the_end_but_still_measure_their_own_fixture(self):
+        def scene(label):
+            return dict(kind="browser", argv=["run"], path="/" + label)
+        first, second, broken, pending = [scene(v) for v in ("one", "two", "fixed", "new")]
+        prep = dict(kind="test", argv=["prepare"])
+        steps = [prep, first, dict(prep, argv=["build"]), second, broken, pending, dict(prep, argv=["cleanup"])]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            measured, seen = {}, []
+            with regression.schedule(root, steps, [broken], later={1, 3}) as order:
+                for i, folder in order:
+                    seen.append(i)
+                    if i in (0, 2, 6):
+                        (folder / "fixture.txt").write_text(str(i))
+                    else:
+                        measured[i] = (folder / "fixture.txt").read_text()
+            self.assertEqual(seen, [0, 2, 4, 5, 6, 1, 3])
+            self.assertEqual(measured, {1: "0", 3: "2", 4: "2", 5: "2"})
+            with patch.object(regression, "_snapshot", return_value=None):
+                with regression.schedule(root, steps, [broken], later={1, 3}) as order:
+                    indexes = [i for i, _ in order]
+                self.assertEqual(sorted(indexes), list(range(len(steps))))
+                self.assertLess(indexes.index(1), indexes.index(2))
+                self.assertLess(indexes.index(3), indexes.index(6))
+
+    def test_history_changes_order_only_for_independent_inherited_checks_of_the_exact_commit(self):
+        from se_agent.outcome.protocol import digest
+
+        browser = dict(kind="browser", argv=["run"], path="/")
+        made = dict(browser, produces=["file"])
+        shared = dict(browser, workspace="shared")
+        new = dict(browser, path="/new")
+        explicit = dict(browser, argv=["verify"])
+        stale = dict(browser, path="/expired")
+        modified = dict(browser, path="/edited")
+        external = dict(browser, path="/other")
+        checks = [browser, made, shared, new, explicit, stale, modified, external]
+        base = dict(status="passed", commit_sha="one", tool="workbench", workspace_mode="isolated")
+        prior = [dict(base, spec=x) for x in (browser, made, shared, explicit, stale)]
+        prior.extend([dict(base, spec=stale, status="failed"), dict(base, spec=modified, commit_sha="two"),
+                      dict(base, spec=external, tool="cli")])
+        later = regression.recheck_tail(checks, "one", prior, {digest(explicit)})
+        self.assertEqual(later, {0})
+        self.assertFalse(regression.recheck_tail(checks, "three", prior, set()))
+        with TemporaryDirectory() as directory:
+            with regression.schedule(Path(directory), checks, [browser], later=later) as order:
+                self.assertEqual([i for i, _ in order], list(range(len(checks))))
+            with regression.schedule(Path(directory), checks, [new], later=later) as order:
+                self.assertEqual([i for i, _ in order], [1, 2, 3, 4, 5, 6, 7, 0])
+
     def test_keep_prerequisites_and_declared_outputs_no_deferral_without_real_final(self):
         a = dict(kind="test", argv=["a"])
         b = dict(kind="browser")

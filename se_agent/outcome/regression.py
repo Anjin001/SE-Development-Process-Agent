@@ -114,44 +114,52 @@ def _snapshot(tree, stack, available):
         return None
 
 
+def recheck_tail(specs, sha, checks, requested):
+    """Previous passes influence the order of a repair, never the verdict."""
+    if not sha:
+        return set()
+    status = {digest(item["spec"]): item.get("status") for item in checks
+              if item.get("workspace_mode") == "isolated" and item.get("commit_sha") == sha
+              and item.get("tool") == "workbench" and item.get("spec")}
+    passed = {key for key, state in status.items() if state == "passed"} - requested
+    return {i for i, spec in enumerate(specs) if independent(spec) and digest(spec) in passed}
+
+
 @contextmanager
-def schedule(tree, specs, failed=()):
-    """Prioritize the last failure without running any check twice or reordering shared writes."""
+def schedule(tree, specs, failed=(), *, later=()):
+    """Measure the fix first, then untested work, retaining every independent recheck."""
     target = priority(specs, failed)
 
     def ordered(stack):
-        if target is None or not any(independent(c) for c in specs[:target]):
+        if target is None or (not later and not any(independent(c) for c in specs[:target])):
             for i in range(len(specs)):
                 yield i, tree
             return
         available = [disk_usage(gettempdir()).free // 10]
-        delayed, group = [], []
-        for i, spec in enumerate(specs[:target]):
-            if independent(spec):
-                group.append(i)
+        queued = {}
+        for i, spec in enumerate(specs):
+            if independent(spec) and i != target and (i < target or i in later):
+                queued[i] = None
                 continue
-            if group:
-                saved = _snapshot(tree, stack, available)
-                if saved is not None:
-                    delayed.extend((idx, saved) for idx in group)
-                else:
-                    for idx in group:
-                        yield idx, tree
-                group.clear()
+            if queued and not independent(spec):
+                # All scenes waiting on the current tree can use one snapshot.
+                # Without space, run them before the next shared write instead.
+                waiting = [idx for idx, copy in queued.items() if copy is None]
+                if waiting:
+                    saved = _snapshot(tree, stack, available)
+                    for idx in waiting:
+                        if saved is None:
+                            del queued[idx]
+                            yield idx, tree
+                        else:
+                            queued[idx] = saved
             yield i, tree
-        if group and not independent(specs[target]):
-            saved = _snapshot(tree, stack, available)
-            if saved is None:
-                for idx in group:
-                    yield idx, tree
-            else:
-                delayed.extend((idx, saved) for idx in group)
-        else:
-            delayed.extend((idx, tree) for idx in group)
-        yield target, tree
-        yield from delayed
-        for i in range(target + 1, len(specs)):
-            yield i, tree
+            if i == target:
+                for idx in list(queued):
+                    if idx not in later:
+                        yield idx, queued.pop(idx) or tree
+        for idx, saved in queued.items():
+            yield idx, saved or tree
 
     with ExitStack() as stack:
         yield ordered(stack)

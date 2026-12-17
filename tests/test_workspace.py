@@ -339,11 +339,18 @@ class WorkspaceTest(unittest.TestCase):
 
     def wait_idle(self, run_id, workspace=None):
         workspace = workspace or self.workspace
-        for _ in range(100):
-            if run_id not in workspace.dispatch.busy:
+        # Windows may take several seconds to create a real Git checkout and
+        # verify the commit. Synchronize with _finish_batch before reading results.
+        deadline = time.monotonic() + 20
+        while True:
+            with workspace.dispatch.lock:
+                active = workspace.dispatch.active_batches.get(run_id, 0)
+                busy = run_id in workspace.dispatch.busy
+            if not busy:
                 return workspace.run(self.id, run_id)
+            if time.monotonic() >= deadline:
+                self.fail(f"{run_id} still has {active} active worker batches after 20s")
             time.sleep(0.02)
-        self.fail("Worker did not complete its batch")
 
     def test_choose_delivery_folder_rebind_plan_and_keep_old_run(self):
         original = self.workspace.plans.generate(self.confirmed, 1)["plan"]

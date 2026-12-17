@@ -1,0 +1,329 @@
+"""Read the actual archive and render immutable events. There are no calls to a vendor."""
+
+import os
+import unittest
+from io import BytesIO
+from pathlib import Path
+
+import test_outcome_flow as flow
+import test_studio_ui as desk
+
+from se_agent.contracts import DomainError, InvalidState
+from se_agent.outcome.portal import detail
+from se_agent.studio.portal import transcript
+from se_agent.studio.preview import TEXT, display, preview
+from se_agent.studio.usage import UsageIndex
+
+MD = """# 设备预约 · 使用指南
+
+选择设备和空闲时段后，点击 **提交预约**。可以在“我的预约”查看受理状态。
+
+## 预约流程
+
+| 操作 | 系统反馈 |
+|---|---|
+| 提交空闲时段 | 显示申请结果 |
+| 再次选择占用的时段 | 重新选择时间 |
+
+## 从服务确认状态
+
+~~~python
+def check_booking(routes):
+    # 查询预约入口
+    return routes.get('/booking') == 'ok'
+~~~
+""".replace("~~~", chr(96) * 3)
+SRC = """from datetime import date
+
+def can_reserve(day: date, available: bool) -> bool:
+    # 仅检查日期与时段状态
+    if day < date.today():
+        return False
+    return available
+
+def description(available):
+    return "可以预约" if available else "请选择其他时段"
+"""
+HOSTILE = '<img src="bad" onerror="window.triggered=1"><script>bad()</script>'
+
+
+def sample(team):
+    def add(tid, p, payload):
+        if tid == "T1":
+            (p / "README.md").write_text(MD, encoding="utf8")
+            (p / "availability.py").write_text(SRC, encoding="utf8")
+            (p / "edge.md").write_text("# 原样显示\n" + HOSTILE, encoding="utf8")
+            (p / "unknown.bin").write_bytes(b"\x00\xfd")
+
+    team.fail = add
+
+
+def more_history(store, run):
+    board = store.board
+    attempt = board.journal(run, "T1")[0]["attempt"]
+    for i in range(65):
+        board.put(
+            run,
+            "T1",
+            attempt,
+            "prompt",
+            dict(
+                action="question", question=f"请查看第 {i} 次预约", text="请核对已保存的预约结果和剩余时间。"
+            ),
+        )
+        board.put(
+            run,
+            "T1",
+            attempt,
+            "reply",
+            dict(
+                action="question",
+                text=dict(summary=f"第 {i} 次的**预约状态**\n\n- 可在列表中查询\n- 已记录时间"),
+            ),
+        )
+    return attempt
+
+
+class Reader(unittest.TestCase):
+    def setUp(self):
+        self.f = flow.RealFlow()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+
+    def test_archive_is_scoped_verified_and_never_expanded(self):
+        f = self.f
+        sample(f.cli)
+        job = f.wait(f.begin(), "completed")
+        pid = job["project_id"]
+        record = f.pipeline.workspace.delivery.releases(pid)[0]
+        q = dict(release=record["release_id"], file="source.zip")
+
+        def read(project=pid, **params):
+            return preview(f.pipeline, project, dict(q, **params))
+
+        self.assertIn("README.md", [r["name"] for r in read()["files"]])
+        self.assertEqual(MD, read(member="README.md")["content"].replace("\r\n", "\n"))
+        self.assertNotIn("content", read(member="unknown.bin"))
+        self.assertIn("预约", read(file="requirement.md")["content"])
+        for extra in (
+            dict(project="other"),
+            dict(file="../source.zip"),
+            dict(member="../page.py"),
+            dict(file="task.md", member="README.md"),
+            dict(release="no-such-release"),
+        ):
+            with self.subTest(extra=extra), self.assertRaises(DomainError):
+                read(**extra)
+        # This is the isolated test's throwaway archive, never a user's delivery.
+        archive = Path(record["release_directory"]) / "source.zip"
+        with archive.open("ab") as stream:
+            stream.write(b"not-the-delivered-archive")
+        with self.assertRaises(InvalidState):
+            read(member="README.md")
+
+    def test_previous_and_live_pages_do_not_duplicate_an_event(self):
+        f = self.f
+        job = f.wait(f.begin(), "completed")
+        pid, rid = job["project_id"], job["run_id"]
+        attempt = more_history(f.store, rid)
+
+        def page(after=0, **kwargs):
+            return detail(f.pipeline, pid, rid, "T1", None, "tab", after, **kwargs)
+
+        latest = page(tail=True)
+        self.assertTrue(latest["older"])
+        self.assertFalse(latest["more"])
+        self.assertEqual(120, len(latest["journal"]))
+        self.assertIn("第 64 次", str(latest["journal"][-1]["body"]))
+        older = page(before=latest["journal"][0]["seq"])
+        self.assertFalse(older["older"])
+        f.store.board.put(rid, "T1", attempt, "human", dict(text="刚刚补充"))
+        new = page(after=latest["journal"][-1]["seq"])
+        self.assertEqual(1, len(new["journal"]))
+        combined = older["journal"] + latest["journal"] + new["journal"]
+        self.assertEqual(f.store.board.journal(rid, "T1", limit=300), combined)
+
+    def test_large_text_binary_and_small_images(self):
+        big = b"a" * (TEXT + 3)
+        data = display("a.txt", BytesIO(big), len(big))
+        self.assertTrue(data["truncated"])
+        self.assertEqual(TEXT, len(data["content"]))
+        image = b"\x89PNG\r\n\x1a\n"
+        self.assertIn("data:image/png;base64,", display("example.png", BytesIO(image), len(image))["image"])
+        self.assertNotIn("content", display("a.bin", BytesIO(b"\0a"), 2))
+
+    def test_recent_conversation_excludes_other_nodes_and_fetches_history(self):
+        f = self.f
+        wire = f.wire()
+        f.server.usage_index = UsageIndex({"codebuddy": f.home / "offline.sqlite3"})
+        target = ("workflow", "example", "plan")
+        for n in range(23):
+            wire._record(target, "prompt", "说明 " + str(n))
+            wire._record(target, "cli", dict(type="result", result="回复 " + str(n)))
+        wire._record(("workflow", "example", "other"), "prompt", "不可见")
+
+        def fetch(**extra):
+            return transcript(f.server, dict(id="example"), dict(provider="codebuddy", node="plan", **extra))
+
+        first = fetch(tail="1")
+        self.assertTrue(first["older"])
+        self.assertEqual(40, len(first["events"]))
+        self.assertEqual("回复 22", first["events"][-1]["body"])
+        previous = fetch(before=first["events"][0]["seq"])
+        self.assertFalse(previous["older"])
+        self.assertEqual(6, len(previous["events"]))
+        self.assertEqual("说明 0", previous["events"][0]["body"])
+        self.assertTrue(fetch()["more"])
+
+
+@unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires a local Playwright browser")
+class InspectUI(unittest.TestCase):
+    setUp = desk.StudioUI.setUp
+    window = desk.StudioUI.window
+    button = desk.StudioUI.button
+    visit = desk.StudioUI.visit
+    tap = desk.StudioUI.tap
+
+    def capture(self, name):
+        if os.getenv("SE_STEPS_SHOTS"):
+            self.page.screenshot(
+                path=str(Path(os.environ["SE_STEPS_SHOTS"]) / (name + ".png")), animations="disabled"
+            )
+
+    def test_read_delivery_branch_and_follow_long_history(self):
+        from playwright.sync_api import expect
+
+        sample(self.team)
+        job = self.fixture.wait(self.fixture.begin(), "completed")
+        key, rid = job["id"], job["run_id"]
+        p = self.page
+        self.visit("w/" + key + "/versions")
+        self.tap("inspectRelease")
+        doc = p.locator("#readerbody .readme")
+        expect(doc.locator("h2")).to_have_text("设备预约 · 使用指南")
+        expect(doc.locator("strong")).to_have_text("提交预约")
+        self.assertEqual(2, doc.locator("tbody tr").count())
+        self.assertIn("return", doc.locator(".sourcefence").inner_text())
+        self.assertGreater(doc.locator(".sourcefence .hljs-keyword").count(), 0)
+        self.capture("readme")
+        self.button("原文").click()
+        source = p.locator("#archivecontent")
+        expect(source).to_be_visible()
+        self.assertEqual(MD, source.text_content())
+        self.button("预览").click()
+        self.assertTrue(doc.is_visible())
+        search = p.locator("#readerfind")
+        search.fill("ability.py")
+        files = p.locator("#readerfiles button")
+        expect(files).to_have_count(1)
+        files.first.click()
+        expect(source).to_contain_text("can_reserve")
+        self.assertEqual(SRC, source.text_content())
+        self.assertGreater(source.locator(".hljs-keyword").count(), 1)
+        self.assertIn("2", p.locator(".lineindex").inner_text())
+        search.fill("")
+        self.capture("python")
+        self.button("自动换行").click()
+        self.assertFalse(p.locator(".lineindex").is_visible())
+        files.filter(has_text="edge.md").click()
+        expect(doc).to_contain_text(HOSTILE)
+        self.assertEqual(0, doc.locator("img,script").count())
+        self.assertFalse(p.evaluate("window.triggered"))
+        files.filter(has_text="unknown.bin").click()
+        p.locator("#readerbody .blank").wait_for()
+        p.set_viewport_size(dict(width=600, height=690))
+        files.filter(has_text="README.md").click()
+        expect(doc).to_be_visible()
+        self.assertTrue(p.locator(".archiveview").evaluate("x=>x.scrollWidth<=x.clientWidth+1"))
+        self.tap("close")
+        p.set_viewport_size(dict(width=1360, height=852))
+        self.visit("w/" + key + "/graph")
+        p.locator(".tile[data-taskid=T1] .nodetitle").click()
+        p.locator('#nodeTabs [data-tab="files"]').click()
+        p.locator("#filetree button").filter(has_text="README.md").first.click()
+        expect(p.locator("#fileview .readme strong")).to_have_text("提交预约")
+        self.assertEqual(MD, p.locator("#filecontent").text_content())
+        p.locator('#nodeTabs [data-tab="chat"]').click()
+        round1 = p.locator(".conversation").filter(has_text="工作台实测").first
+        if not round1.evaluate("x=>x.open"):
+            round1.locator("summary").first.click()
+        expect(round1.locator(".receipt")).to_contain_text("README.md")
+        round1.locator("[data-action=jumpCheck]").click()
+        expect(p.locator(".checkcard").first).to_be_visible()
+        self.tap("close")
+        more_history(self.fixture.store, rid)
+        p.locator(".tile[data-taskid=T1] .nodetitle").click()
+        self.button("进入 Agent 对话").click()
+        expect(p.locator(".conversation").first).to_contain_text("第 64 次")
+        last = p.locator(".conversation").first
+        expect(last.locator(".response strong")).to_have_text("预约状态")
+        self.assertNotIn("[object Object]", last.inner_text())
+        self.assertNotIn("— 字", last.inner_text())
+        self.assertEqual(1, p.locator(".conversation[open]").count())
+        last.locator(".response .traceblock summary").click()
+        self.tap("olderNode")
+        expect(p.locator(".conversation").filter(has_text="第 0 次预约")).to_have_count(1)
+        self.assertEqual(1, last.locator(".traceblock[open]").count())
+        self.assertEqual(1, p.locator(".conversation").filter(has_text="第 64 次预约").count())
+        self.assertFalse(self.errors)
+
+    def test_newest_first_after_multiple_pages_and_open_problem_from_summary(self):
+        from playwright.sync_api import expect
+
+        from se_agent.codebuddy_runtime import CodeBuddy
+
+        f = self.fixture
+        job = f.wait(f.begin(), "completed")
+        p = self.page
+        wire = CodeBuddy(f.home / "offline.sqlite3", executable=f.home / "no-executable")
+        f.server.usage_index = UsageIndex({"codebuddy": f.home / "offline.sqlite3"})
+        target = ("task", job["run_id"], "T3")
+
+        def burst(start, count):
+            for n in range(start, start + count):
+                wire._record(target, "prompt", f"核对预约的结果 · {n}")
+                wire._record(
+                    target,
+                    "cli",
+                    dict(type="result", result=f"**第 {n} 项**\n- 已收到数据\n- 等待工作台检查"),
+                )
+
+        burst(1, 52)
+        self.visit("w/" + job["id"] + "/home")
+        self.tap("prompts")
+        box = p.locator("#streambody")
+        newest = box.locator(".conversation").first
+        expect(newest).to_contain_text("第 52 项")
+        self.assertEqual("task", p.locator("#streamfilter select[name=scope]").input_value())
+        expect(p.locator("#streamstatus")).to_contain_text("40 / 104")
+        self.tap("olderEvents")
+        expect(p.locator("#streamstatus")).to_contain_text("80 / 104")
+        self.assertIn("第 52 项", newest.inner_text())
+        previous = box.locator(".conversation").nth(9)
+        previous.locator("summary").first.click()
+        previous.locator(".robot .traceblock summary").click()
+        previous.scroll_into_view_if_needed()
+        self.assertGreater(box.evaluate("el=>el.scrollTop"), 25)
+        burst(53, 24)
+        self.tap("refreshEvents")
+        expect(newest).to_contain_text("第 76 项")
+        expect(p.locator("#newentries")).to_be_visible()
+        expect(p.locator("#streamstatus")).to_contain_text("128 / 152")
+        self.assertEqual(1, box.locator(".conversation .robot .traceblock[open]").count())
+        self.tap("goLatest")
+        self.assertEqual(0, box.evaluate("el=>el.scrollTop"))
+        self.assertEqual(1, box.locator(".conversation").filter(has_text="第 76 项").count())
+        self.tap("olderEvents")
+        expect(p.locator("#streamstatus")).to_contain_text("152 / 152")
+        self.assertEqual(76, box.locator(".conversation").count())
+        self.assertFalse(p.locator("#prevstream").is_visible())
+        p.locator('[data-stream="issues"]').click()
+        case = p.locator(".casefile").filter(has_text="route mismatch").first
+        expect(case).to_be_visible()
+        self.assertIn("节点已通过", case.inner_text())
+        self.capture("issues")
+        self.button("定位实测", case).first.click()
+        expect(p.locator(".checkcard.located")).to_contain_text("route mismatch")
+        self.button("返回问题").click()
+        expect(case).to_be_visible()
+        self.assertFalse(self.errors)

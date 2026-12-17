@@ -1,0 +1,172 @@
+/* Journal rows are immutable. Group related events for reading, preserving each original payload. */
+'use strict';
+((S)=>{
+const {esc:e,icon:i,label,num,date,pretty,markdown,button:b,ib}=S;
+const known={
+  implement:'开始实现',repair:'修复问题',review:'独立复核',diagnosis:'主理人诊断',clarify_review:'核实复核结论',
+  steward_chat:'主理人答疑',question:'只读提问',source_review:'检查交付范围',plan:'拆分任务',verify:'验收'
+};
+const clean=x=>typeof x==='string'?x.trim():'';
+const clip=(value,n=130)=>{
+  const v=clean(value).replace(/\s+/g,' ');
+  return v.length>n?v.slice(0,n)+'…':v;
+};
+const one=list=>list.map(clean).find(Boolean)||'';
+const attemptName=id=>{
+  const match=/\.(\d+)$/.exec(id||'');
+  return match?'第 '+Number(match[1])+' 次尝试':String(id||'');
+};
+const raw=row=>pretty(row.body?.text??row.body);
+function decode(s){
+  if(typeof s!=='string'||!s.trim())return null;
+  try{const v=JSON.parse(s);return v&&typeof v==='object'?v:null;}catch{return null;}
+}
+function requestInfo(row){
+  const text=raw(row);
+  const p=decode(text)||decode(text.slice(text.lastIndexOf('\n{')+1))||{};
+  const action=row.body?.action||p.action||'';
+  const step=p.current_subtask||p.subtask?.id||'';
+  const unit=Array.isArray(p.subtasks)?p.subtasks.find(st=>st.id===step):null;
+  const title=one([row.body?.question,p.question,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal]);
+  const note=one([Array.isArray(p.instructions)?p.instructions.at(-1):null,p.feedback?.message,p.feedback?.problem,p.error,p.recent?.at?.(-1)?.problem]);
+  const task=one([p.task?.completion_condition,p.task?.goal,p.task?.description,p.task?.objective]);
+  const depends=Array.isArray(p.task?.depends_on)?p.task.depends_on.filter(x=>typeof x==='string'):[];
+  const head=clean(text.split('\n',1)[0]);
+  return {action,step,title,depends,task,note,lead:head.startsWith('{')?'':head};
+}
+function answerText(text){
+  // Some CLIs put the result in a fenced object following a human-readable paragraph.
+  const fenced=text.match(/\x60{3}(?:json)?\s*(\{[\s\S]*?\})\s*\x60{3}\s*$/i);
+  const pos=text.lastIndexOf('\n{');
+  const data=decode(text)||decode(fenced?.[1])||(pos>=0?decode(text.slice(pos+1)):null);
+  if(!data)return clean(text);
+  const primary=one([data.summary,data.answer,data.message,data.response,data.conclusion,data.recommendation,
+    data.strategy,data.reason,data.analysis,data.result,data.description,data.title,data.content,data.markdown,data.text]);
+  const items=['questions','tasks','subtasks','decisions','risks','suggestions','issues','options','steps','plans']
+    .map(k=>data[k]).find(v=>Array.isArray(v)&&v.length);
+  const rows=(items||[]).slice(0,6).map(v=>one([v,v?.title,v?.question,v?.text,v?.summary,v?.claim])).filter(Boolean);
+  const summary=primary||(fenced?text.slice(0,fenced.index).trim():'')||(pos>=0?text.slice(0,pos).trim():'');
+  return [summary,...rows.map(v=>'- '+v)].filter(Boolean).join('\n')||'已收到结构化结果，可展开原文。';
+}
+function trace(title,text,id){
+  return `<details class="traceblock" data-fold="${e(id)}"><summary>${e(title)}<span>${num(text.length)} 字</span></summary>
+    <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(text)}</pre></div></details>`;
+}
+function narrative(value,id){
+  const text=clean(value);
+  if(!text)return '';
+  const preview=text.length>640?text.slice(0,610).replace(/\s+\S*$/,'')+'…':text;
+  const rendered=v=>`<div class="markdown compact">${markdown(v,id).html}</div>`;
+  if(text.length<=640)return rendered(text);
+  const full=text.length>16000?text.slice(0,16000)+'\n\n后续内容请展开原文。':text;
+  return `<div class="answerfold"><details data-fold="${id}-more"><summary><span>展开完整解读</span><span>收起长文</span></summary>${rendered(full)}</details>
+    <div class="excerpt markdown compact">${markdown(preview,id+'-brief').html}</div></div>`;
+}
+function eventBlock(row,prefix='trace',info=null){
+  const {kind,seq,body:x}=row,id=prefix+seq;
+  const send=kind==='prompt',human=kind==='human',reply=kind==='reply',tool=kind==='tool';
+  const tag=send?'robot':reply?'response':human?'provided':tool?'tool':'fault';
+  const author=row.title||(send?'主理人提示词':reply?'Agent 回复':human?'我的补充':label(kind));
+  const title=one([row.node,x?.action]);
+  const stamp=[title?label(title):'',attemptName(row.attempt)].filter(Boolean).join(' · ');
+  const text=raw(row),sources=Object.keys(x?.references||{}).length;
+  const call=send?(info||requestInfo(row)):null;
+  const focus=call&&[call.title,call.note,call.task||(!call.title?call.lead:'')].filter(Boolean);
+  const body=send?[...new Set(focus)].map(v=>clip(v,220)).join('\n'):reply?answerText(text):tool?'':text;
+  const caps=send?'完整提示词':reply?'回复原文':tool?'工具输入与输出':human?'原始消息':'详细信息';
+  return `<article class="transcript ${tag}"><div class="between"><span class="row">${i(send?'send':human?'user':tool?'terminal':'chip',15)}
+    <b>${e(author)}</b><small>${e(stamp)}</small></span><small>${date(row.created||row.stamp,'full')}</small></div>
+    ${send?`<p class="brieftext">${e(body||'调用内容可在下方展开。')}</p>`:narrative(body,id+'-md')}
+    ${call?.depends.length?`<p class="smallmeta">依赖　${e(call.depends.join('、'))}</p>`:''}
+    ${sources?`<p class="smallmeta">附 ${sources} 份按需读取的资料 · 正文 ${num(x.inline_chars??text.length)} 字${Number.isFinite(x.full_chars)?' · 含资料 '+num(x.full_chars)+' 字':''}</p>`:''}
+    ${trace(caps,text,id)}</article>`;
+}
+function collect(rows){
+  const turns=[],pending=new Map(),executing=new Map();
+  for(const row of rows){
+    const {body:x,kind,attempt}=row;
+    const key=[row.node,attempt].join('/'),call=key+'/'+(x?.action||'');
+    const start=()=>{
+      const group={row,parts:[row],info:kind==='prompt'?requestInfo(row):{},checks:[],files:[]};
+      turns.push(group);
+      return group;
+    };
+    if(kind==='prompt'){
+      const group=start();
+      pending.set(call,group);
+      if(['implement','repair','integrate','verify'].includes(group.info.action))executing.set(key,group);
+    }else if(kind==='human'){
+      start();
+    }else if(kind==='reply'||kind==='error'){
+      const group=pending.get(call);
+      if(group){group.parts.push(row);pending.delete(call);}
+      else start();
+    }else{
+      const group=executing.get(key);
+      if(!group)continue;
+      if(kind==='check'){
+        if(!group.firstCheck||x.status==='failed')group.firstCheck=row.seq;
+        group.checks.push(x);
+      }
+      if(kind==='check_plan')group.plan=x;
+      if(kind==='change'||kind==='subtask_result'){
+        if(Array.isArray(x.files))group.files=x.files;
+        group.sha=x.commit;
+        if(kind==='change')group.report=x.summary;
+        if(kind==='subtask_result')group.step=true;
+      }
+      if(['failed','blocked','problem','diagnosis'].includes(kind))group.problem=one([x.reason,x.problem,x.summary,group.problem]);
+    }
+  }
+  return turns.reverse();
+}
+function readout(group,task){
+  const {checks,files,plan,step,sha,problem}=group;
+  const passed=checks.filter(c=>c.status==='passed').length;
+  const failed=checks.find(c=>c.status==='failed');
+  const other=checks.length-passed-checks.filter(c=>c.status==='failed').length;
+  const total=Math.max(checks.length,Number(plan?.planned)||0);
+  const complete=total&&passed===total;
+  const label=total?`${passed} / ${total} 通过`:'';
+  const reason=one([failed?.detail,problem,failed?.failure_stage]);
+  const status=reason||failed?'attention':complete?'success':'';
+  const work=Array.isArray(files)?files.filter(x=>typeof x==='string'):[];
+  const fileList=work.slice(0,3).map(x=>`<code title="${e(x)}">${e(x.split('/').at(-1))}</code>`).join('');
+  const changes=sha||work.length?`<div><dt>${step?'本步改动':'分支改动'}</dt><dd>${work.length?'涉及 '+work.length+' 个文件':'没有文件差异'} ${fileList}${work.length>3?' 等':''}${sha?` <small>${e(String(sha).slice(0,8))}</small>`:''}</dd></div>`:'';
+  const detail=other?' · '+other+' 项未通过或跳过':'';
+  const deferred=plan?.deferred?' · '+num(plan.deferred)+' 项留到交付验收':'';
+  const remaining=total>checks.length?' · 还有 '+num(total-checks.length)+' 项待测':'';
+  const metrics=total?`<div><dt>工作台实测</dt><dd class="${status}"><b>${label}</b>${detail}${remaining}${deferred}
+    ${task&&checks.length?b('jumpCheck','next','看实测','quiet small',`data-seq="${group.firstCheck}"`):''}</dd></div>`:'';
+  const issue=reason?`<div><dt>还需处理</dt><dd class="attention">${e(clip(reason,220))}</dd></div>`:'';
+  const html=changes||metrics||issue?`<dl class="receipt">${changes}${metrics}${issue}</dl>`:'';
+  return {html,label,status};
+}
+function round(group,prefix,first,task,expanded){
+  const {row,parts,info}=group;
+  const x=row.body||{},id=prefix+'-round-'+row.seq;
+  const intent=Object.hasOwn(known,info.action)?known[info.action]:row.kind==='human'?'我的补充':row.node?label(row.node):label(info.action||row.kind);
+  const steps=Array.isArray(x.subtask_ids)?x.subtask_ids.filter(v=>typeof v==='string').join('、'):clean(info.step);
+  const heading=one([row.kind==='human'?raw(row):'',info.title,info.note,info.lead,group.report]);
+  const sub=[steps,row.attempt?attemptName(row.attempt):'',row.node&&label(row.node)!==intent?label(row.node):''].filter(Boolean);
+  const result=readout(group,task);
+  const reply=parts.some(r=>r.kind==='reply'),error=parts.some(r=>r.kind==='error');
+  const state=result.label||(error?'已中断':reply?'已回复':row.kind==='human'?'已记录':'仅有提示词');
+  const open=expanded.has(id)?expanded.get(id):first;
+  return `<details class="conversation" data-fold="${id}" ${open?'open':''}><summary>
+      <span class="twist">${i('next',15)}</span><span class="turntitle">
+      <span>${sub.map(v=>`<small>${e(v)}</small>`).join('')}<b>${e(intent)}</b></span>
+      ${heading?`<span class="turntopic">${e(clip(heading,122))}</span>`:''}</span>
+      <span class="turnmeta"><span class="turnstate ${error?'attention':result.status}">${e(state)}</span><small>${date(row.created||row.stamp,'time')}</small></span></summary>
+    <div class="turnmain">${result.html}${parts.map(r=>eventBlock(r,prefix,r===row?info:null)).join('')}</div>
+  </details>`;
+}
+function dialogue(rows,prefix,task=false,expanded=new Map()){
+  return collect(rows).map((g,n)=>round(g,prefix,n===0,task,expanded)).join('');
+}
+const folds=parent=>new Map(S.$$('details[data-fold]',parent).map(el=>[el.dataset.fold,el.open]));
+function restore(parent,expanded){
+  for(const el of S.$$('details[data-fold]',parent))if(expanded.has(el.dataset.fold))el.open=expanded.get(el.dataset.fold);
+}
+Object.assign(S,{attemptName,eventBlock,dialogue,folds,restoreFolds:restore});
+})(Studio);

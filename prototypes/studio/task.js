@@ -18,63 +18,151 @@ function block(title,text,id,open=false,extra=''){
   return `<details class="traceblock" ${open?'open':''}><summary>${e(title)}</summary>
   <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;
 }
-function promptPreview(x,text){
-  const action={implement:'开始实现',repair:'根据检查结果修复',review:'独立复核',diagnosis:'主理人排查阻塞',clarify_review:'核实复核结论'}[x.action];
-  if(!action)return '';
-  try{
-    const payload=JSON.parse(text.slice(text.lastIndexOf('\n{')+1));
-    const title=payload.task?.title||payload.task?.id||(typeof payload.task==='string'?payload.task:'');
-    const note=payload.instructions?.at(-1)||payload.feedback?.message||payload.recent?.at(-1)?.problem;
-    return [action,title,typeof note==='string'?note:''].filter(Boolean).join(' · ');
-  }catch{return '';}
-}
-function eventBlock(row,prefix='trace'){
-  const {body:x,kind,seq}=row,author=row.title||label(kind),tag=kind==='prompt'?'robot':kind==='reply'?'response':'';
-  let text=typeof x==='object'&&x?.text?x.text:pretty(x);
-  if(kind==='reply'&&typeof text==='string')try{text=pretty(JSON.parse(text));}catch{}
-  const preview=kind==='prompt'?promptPreview(x,text):'';
-  const sources=Object.keys(x?.references||{}).length;
-  return `<article class="transcript ${tag}"><div class="between"><span class="row">${i(kind==='prompt'?'send':kind==='human'?'user':kind==='tool'?'terminal':'chip',16)}
-    <b>${e(author)}</b><small>${e(row.node?label(row.node):label(x?.action))}${row.attempt?' · '+e(row.attempt):''}</small></span><small>${date(row.created||row.stamp,'full')}</small></div>
-    ${x?.question?`<p>${e(x.question)}</p>`:''}
-    ${preview||text.length>560?`<p class="summaryline">${e(smallText(preview||text))}${(preview||text).length>120?'…':''}</p>`:''}
-    ${sources?`<p class="smallmeta">已附 ${sources} 份可按需读取的资料 · 提示词正文 ${num(x.inline_chars)} 字 · 全部展开 ${num(x.full_chars)} 字</p>`:''}
-    ${block((text.length>560?'展开全文':'查看原文')+' · '+num(text.length)+' 字',text,prefix+seq,text.length<=560)}
-    </article>`;
-}
-async function loadEvents(t,signal){
-  if(t.fetching||!activeStream(t))return;
-  t.fetching=true;
-  try{
-    const result=await get('transcript',{scope:t.scope,provider:t.provider,node:t.node||null,stream:t.stream,after:t.last},signal);
-    if(!activeStream(t))return;
-    const box=$('#streambody'),near=box.scrollHeight-box.scrollTop-box.clientHeight<35;
-    if(result.events.length){
-      t.last=result.events.at(-1).seq;
-      $('.blank',box)?.remove();box.insertAdjacentHTML('beforeend',result.events.map(row=>eventBlock(row)).join(''));
-      if(t.reading&&near)box.scrollTop=box.scrollHeight;
-    }else if(!t.last)box.innerHTML=empty('chat','这里还没有记录','收到新调用后会自动更新。也可以切换执行器或阶段。');
-    t.reading=true;t.more=result.more;
-    $('#nextstream').hidden=!result.more;
-  }finally{t.fetching=false;}
-}
+const {eventBlock,attemptName}=S;
 const activeStream=t=>s.modalId===t.uid&&s.jobId===t.job&&!!$('#streambody');
 const providers=()=>s.library?.providers||['codebuddy','codex'];
 function defaultProvider(){
   const candidate=s.job?.bound_provider||s.library?.provider;
   return providers().includes(candidate)?candidate:'codebuddy';
 }
-async function prompts({scope='workflow',node='',provider=defaultProvider(),stream='full'}={}){
-  const t=s.stream={uid:key(),scope,node,provider,stream,last:0,job:s.jobId};
-  const field=(k,items)=>`<select name="${k}" aria-label="${k==='scope'?'阶段':k==='stream'?'内容类别':'执行器'}">${items.map(([v,name])=>`<option value="${v}" ${t[k]===v?'selected':''}>${e(name)}</option>`).join('')}</select>`;
-  panel('提示词与执行日志',`<form data-form="stream" id="streamfilter">
-   ${field('scope',[['workflow','讨论与规划'],...(s.run?[['task','开发与验收']]:[])])}
+const readScope=()=>s.run?'task':'workflow';
+function issueBrief(x){
+  const lines=String(x.reason||'').split('\n').map(v=>v.trim()).filter(Boolean);
+  let reason=lines.findLast(v=>/^(?:\w*(?:error|exception)|失败|错误)\b/i.test(v))||lines[0]||'查看本轮记录';
+  reason=reason.replace(/^AssertionError:?\s*/,'检查结果与预期不一致 · ');
+  return reason.length>190?reason.slice(0,190)+'…':reason;
+}
+function issueCard(x,n){
+  const name=nodeSafe(x.task),caption=[label(x.task),attemptName(x.attempt),name].filter(Boolean).join(' · ');
+  const isCheck=x.checks.length,seen=x.follow==='节点已通过'||x.follow==='后续已有回复';
+  const button=(tab,caption,seq='')=>b('inspectIssue',tab==='tests'?'shield':tab==='log'?'history':'chat',caption,'small',
+    `data-n="${n}" data-tab="${tab}" data-seq="${seq}"`);
+  const controls=x.attempt&&name?
+    `${button('chat','查看本轮对话')}${button('log','过程日志',x.seq)}`:button('stream','查看相关对话');
+  const checks=x.checks.map((c,i)=>`<div class="brokencheck"><div><strong>${e(c.step?.join?.('、')||'检查 '+(i+1))}</strong>
+     ${c.command?`<code>${e(c.command)}</code>`:''}${c.detail&&c.detail!==x.reason?`<p>${e(c.detail)}</p>`:''}</div>
+     ${name?button('tests','定位实测',c.seq):''}</div>`).join('');
+  const reason=issueBrief(x),extra=[x.reason,x.analysis,x.block].filter(v=>v&&v!==reason);
+  return `<article class="casefile"><header><span class="issuekind">${i('alert',15)}${e(x.category)}</span>
+    <b>${e(caption)}</b><span class="turnstate ${seen?'success':x.follow==='待跟进'?'attention':''}">${e(x.follow)}</span></header>
+    <p class="issuereason">${e(reason)}</p>${checks}
+    ${extra.length?`<details data-fold="issue-${x.scope}-${x.seq}"><summary>查看诊断和受阻原因</summary>${[...new Set(extra)].map(v=>`<p>${e(v)}</p>`).join('')}</details>`:''}
+    <div class="between"><small>${date(x.created,'full')}</small><div class="row">${controls}</div></div></article>`;
+}
+function nodeSafe(id){return s.run?.nodes?.find(n=>n.id===id)?.title||'';}
+function issueList(t){
+  return t.summary.issues.map((x,n)=>({x,n})).filter(({x})=>{
+    if(t.issue==='open')return !['节点已通过','后续已有回复'].includes(x.follow);
+    if(t.issue==='checks')return !!x.checks.length;
+    if(t.issue==='cli')return !x.attempt;
+    return true;
+  }).map(({x,n})=>issueCard(x,n)).join('')||empty('shield','这个分类暂无异常记录','已记录的失败与后续处理会显示在这里。');
+}
+function pickStream(t,options={}){
+  return prompts({scope:t.scope,provider:t.provider,node:t.node,stream:t.stream,issue:t.issue,...options});
+}
+A.inspectIssue=async el=>{
+  const t=s.stream,x=t.summary.issues[+el.dataset.n],{tab,seq}=el.dataset;
+  if(tab==='stream')return pickStream(t,{scope:x.scope,node:x.task,stream:'full'});
+  t.scroll=$('#streambody').scrollTop;
+  await showTask(x.task,tab,x.attempt);
+  const inspector=s.inspector;
+  if(!active(inspector))return;
+  $('#nodeTabs')?.insertAdjacentHTML('beforebegin',b('backIssues','back','返回问题','small'));
+  if(!seq)return;
+  while(inspector.older&&inspector.logs[0]?.seq>+seq&&active(inspector)){
+    if(inspector.loading)break;
+    await readTask(inspector,null,true,true);
+  }
+  const anchor=$('#nodebody [data-check-seq="'+seq+'"],#nodebody [data-log-seq="'+seq+'"]');
+  if(anchor){
+    anchor.classList.add('located');
+    anchor.scrollIntoView({block:'center'});
+  }
+};
+A.backIssues=async()=>{
+  const t=s.stream;
+  await pickStream(t);
+  if($('#streambody'))$('#streambody').scrollTop=t.scroll||0;
+};
+function counter(t,unseen=0){
+  const box=$('#streamstatus'),info=t.summary.scopes[t.scope],n=t.summary.issues.length;
+  const other=t.scope==='workflow'?'task':'workflow',peek=t.summary.scopes[other];
+  const issue=t.stream==='issues',tools=t.stream==='tools';
+  const stamp=issue?t.summary.issues[0]?.created:tools?t.entries.at(-1)?.stamp:info?.stamp;
+  const stats=issue?`共 ${n} 条 · 含历史问题`:tools?`已载入 ${t.entries.length} 条工具记录`:`当前 ${t.entries.length} / ${info?.count||t.entries.length} 条`;
+  $('#issuecount').textContent=String(n);
+  const alt=peek&&!issue?b('switchScope','',`${other==='task'?'开发':'讨论'} · ${date(peek.stamp,'time')}${t.alternate?' 有更新':''}`,'small quiet',`data-scope="${other}"`):'';
+  box.innerHTML=`<span>${stats}${stamp?'　最近 '+date(stamp,'full'):''}</span>${alt}`;
+  if(unseen>0)t.unseen+=unseen;
+  const alert=$('#newentries');
+  alert.hidden=!t.unseen;
+  alert.textContent='↑ '+t.unseen+' 条更新，回到最新';
+}
+A.switchScope=el=>pickStream(s.stream,{node:'',scope:el.dataset.scope});
+A.goLatest=()=>{
+  const t=s.stream;t.unseen=0;counter(t);
+  $('#streambody').scrollTop=0;
+  const newest=$('#streambody .conversation');
+  if(newest)newest.open=true;
+};
+async function loadEvents(t,signal,older=false){
+  if(t.fetching||!activeStream(t))return;
+  t.fetching=true;
+  try{
+    const issue=t.stream==='issues';
+    const filter={provider:t.provider,node:t.node||null};
+    const [summary,result]=await Promise.all([
+      get('log_summary',filter,signal),
+      issue?null:get('transcript',{...filter,scope:t.scope,stream:t.stream,after:older?0:t.last,tail:!t.last?1:null,
+        before:older?t.entries[0]?.seq:null},signal)
+    ]);
+    if(!activeStream(t))return;
+    const box=$('#streambody'),top=box.scrollTop,oldHeight=box.scrollHeight;
+    const last=t.summary;
+    const other=t.scope==='task'?'workflow':'task';
+    if(last&&summary.scopes[other]?.seq>(last.scopes[other]?.seq||0))t.alternate=true;
+    t.summary=summary;
+    const changed=issue?JSON.stringify(summary.issues)!==JSON.stringify(last?.issues):result.events.length>0;
+    if(changed){
+      const expanded=S.folds(box);
+      if(issue)box.innerHTML=issueList(t);
+      else{
+        if(older)t.entries.unshift(...result.events);
+        else t.entries.push(...result.events);
+        t.last=t.entries.at(-1)?.seq||0;
+        box.innerHTML=t.stream==='full'?S.dialogue(t.entries,'trace',false,expanded):
+          [...t.entries].reverse().map(row=>eventBlock(row)).join('');
+      }
+      S.restoreFolds(box,expanded);
+      if(older)box.scrollTop=top;
+      else if(top>25)box.scrollTop=top+box.scrollHeight-oldHeight;
+      else box.scrollTop=0;
+    }else if(!issue&&!t.last)box.innerHTML=empty('chat','这里还没有记录','收到新调用后会自动更新，也可以切换执行器或阶段。');
+    counter(t,changed&&last&&!older&&top>25?(result?.events.length||1):0);
+    if(!older)t.more=!!result?.more;
+    $('#nextstream').hidden=!t.more;
+    if(result?.older!=null)$('#prevstream').hidden=!result.older;
+    if(t.more&&!older)queueMicrotask(()=>loadEvents(t,signal).catch(messageError));
+  }finally{t.fetching=false;}
+}
+async function prompts({scope=readScope(),node='',provider=defaultProvider(),stream='full',issue='all'}={}){
+  const t=s.stream={uid:key(),scope,node,provider,stream,issue,entries:[],last:0,unseen:0,job:s.jobId};
+  const field=(k,items)=>`<select name="${k}" aria-label="${k==='scope'?'阶段':k==='issue'?'异常类型':'执行器'}">${items.map(([v,name])=>`<option value="${v}" ${t[k]===v?'selected':''}>${e(name)}</option>`).join('')}</select>`;
+  const tabs=[['full','chat','对话与提示词'],['issues','alert','问题与异常'],['tools','terminal','工具调用']];
+  panel('提示词与执行日志',`<div class="logtabs" role="group" aria-label="记录分类">${tabs.map(([k,symbol,name])=>`<button
+    data-action="streamTab" data-stream="${k}" aria-pressed="${k===stream}">${i(symbol,16)}${name}${k==='issues'?'<span id="issuecount"></span>':''}</button>`).join('')}</div>
+   <form data-form="stream" id="streamfilter">
+   <input type="hidden" name="stream" value="${stream}">
+   ${stream==='issues'?field('issue',[['all','全部问题'],['open','仍需关注'],['checks','实测失败'],['cli','调用中断']]):
+     field('scope',[['workflow','讨论与规划'],...(s.run?[['task','开发与验收']]:[])])}
    ${field('provider',providers().map(k=>[k,label(k)]))}
-   ${field('stream',[['full','提示词与回复'],['tools','工具调用']])}
-   <input aria-label="节点标识" name="node" value="${e(node)}" placeholder="全部节点"><button class="btn small" type="submit">筛选</button>
-   </form><div class="diabody" id="streambody"></div><div class="diafoot"><span class="grow muted">仅展示本地执行器留存的记录，敏感字段已遮盖。</span>
-   ${b('moreEvents','down','加载更多','small','id="nextstream" hidden')}${b('refreshEvents','repeat','刷新','small')}</div>`,
-    {kind:'wide transcriptview',symbol:'terminal',sub:'按发生时间排列 · 支持展开与复制原文'});
+   <input aria-label="节点标识" name="node" value="${e(node)}" placeholder="按节点筛选，如 T1"><button class="btn small" type="submit">筛选</button>
+   </form>
+   <div class="logstatus"><span id="streamstatus">正在核对本地记录…</span>${b('goLatest','','回到最新','small primary','id="newentries" hidden')}</div>
+   <div class="diabody" id="streambody"></div><div class="diafoot"><span class="grow muted">${stream==='issues'?'汇总本轮任务异常与所选执行器的调用中断':'最新记录在前 · 仅显示本地留存内容'}</span>
+   ${b('olderEvents','down','加载更早记录','small','id="prevstream" hidden')}${b('moreEvents','down','加载更多','small','id="nextstream" hidden')}${b('refreshEvents','repeat','刷新','small')}</div>`,
+    {kind:'inspector transcriptview',symbol:'terminal',sub:s.title+' · 自动更新'});
   s.modalId=t.uid;
   $('#streamfilter').onchange=ev=>{if(ev.target.tagName==='SELECT'){
     if(ev.target.name==='scope')$('#streamfilter [name=node]').value='';
@@ -82,9 +170,11 @@ async function prompts({scope='workflow',node='',provider=defaultProvider(),stre
   }};
   await loadEvents(t);
 }
-F.stream=data=>prompts(data);
+F.stream=data=>prompts({...data,node:data.node?.trim()||''});
+A.streamTab=el=>pickStream(s.stream,{stream:el.dataset.stream,issue:'all'});
 A.prompts=()=>prompts();S.prompts=prompts;
 A.refreshEvents=A.moreEvents=()=>loadEvents(s.stream);
+A.olderEvents=()=>loadEvents(s.stream,null,true);
 const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};
 const tabButtons=t=>Object.entries(tabLabels).map(([tab,name])=>b('taskTab','',name,'tab '+(tab===t.tab?'active':''),`data-tab="${tab}" aria-pressed="${tab===t.tab}"`)).join('');
 async function showTask(id,tab='detail',attempt=null,openPath=null,step=null,drafts={}){
@@ -117,23 +207,35 @@ function refreshActivity(t){
     if(item)el.textContent=activityTime(item);
   });
 }
-async function readTask(t,signal,force){
+async function readTask(t,signal,force,older=false){
   if(t.loading||!active(t))return;
   t.loading=true;
   try{
-    const d=await outcome('task',{task:t.id,attempt:t.attempt,after:t.after,subtask:t.step},signal);
+    const d=await outcome('task',{task:t.id,attempt:t.attempt,after:older?0:t.after,subtask:t.step,
+      tail:t.logs.length?null:1,before:older?t.logs[0]?.seq:null},signal);
     if(!active(t))return;
     const events=node(t.id)?.activity;
     const activeText=Array.isArray(events)?JSON.stringify(events.slice(-6).map(a=>a.label)):S.activity(node(t.id));
     const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||t.tab==='detail'&&t.activity!==activeText||
       d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.recent_files,prev.actions,prev.busy,prev.subtasks,prev.checkpoint?.check_plan])!==JSON.stringify([d.hold,d.task.state,d.paths,d.recent_files,d.actions,d.busy,d.subtasks,d.checkpoint?.check_plan]);
     if(!changed){refreshActivity(t);return;}
-    t.activity=activeText;t.detail=d;t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
+    t.activity=activeText;
+    if(older||!t.logs.length)t.older=d.older;
+    if(older){
+      d.more=prev.more;
+      t.logs.unshift(...d.journal);
+    }else{
+      t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
+    }
+    t.detail=d;
     const choices=d.task.attempts?.slice().reverse()||[];
     const opts=choices.map((a,n)=>`<option value="${e(a.id)}" ${t.attempt===a.id?'selected':''}>第 ${a.number} 次 · ${e(label(a.state))}</option>`).join('');
     $('#tryMenu').innerHTML=`${choices.length?`<select id="tryPicker" aria-label="执行尝试"><option value="" ${!t.attempt?'selected':''}>跟随最新</option>${opts}</select>`:''}${ib('reloadNode','repeat','刷新节点')}`;
-    if($('#tryPicker'))$('#tryPicker').onchange=ev=>showTask(t.id,t.tab,ev.target.value||null);
-    await renderTab(t,!prev,force);
+    if($('#tryPicker'))$('#tryPicker').onchange=ev=>{
+      rememberDraft(t);
+      showTask(t.id,t.tab,ev.target.value||null,null,t.step,t.drafts);
+    };
+    await renderTab(t,!prev,force,older);
   }catch(error){
     if(active(t)&&$('#nodebody .boot')&&error.name!=='AbortError'){
       $('#nodebody').innerHTML=empty('alert','暂时无法读取这次任务',error.message,b('reloadNode','repeat','重新载入'));
@@ -142,11 +244,12 @@ async function readTask(t,signal,force){
   }finally{t.loading=false;}
 }
 A.reloadNode=()=>readTask(s.inspector,null,true);
+A.olderNode=()=>readTask(s.inspector,null,true,true);
 S.refreshDrawer=async(signal,force)=>{
   const t=s.inspector;
   if(t&&active(t)&&(!t.detail?.more||force))await readTask(t,signal,force);
   const v=s.stream;
-  if(v&&activeStream(v)&&!v.more)await loadEvents(v,signal);
+  if(v&&activeStream(v))await loadEvents(v,signal);
 };
 function neighbor(ids){
   return ids.map(id=>b('node','',id+' · '+(node(id)?.title||''),'small adjacent',`data-task="${e(id)}"`)).join('')||'<span class="muted">无</span>';
@@ -259,8 +362,8 @@ function checkNote(c){
 }
 function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
-  return `<article class="checkcard">
-    <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(r.attempt)} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
+  return `<article class="checkcard" data-check-seq="${r.seq}">
+    <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
     ${c.workspace_mode==='isolated'?'<p class="smallmeta">使用独立副本，保留构建结果，隔离场景写入。</p>':''}
     ${browserFacts(r)}${cmd?`<pre>${e(cmd)}</pre>`:''}<p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
@@ -276,8 +379,8 @@ function logRow(r){
   if(['prompt','reply','human'].includes(r.kind))return eventBlock(r,'journal');
   if(r.kind==='check'||r.kind==='manual'&&c.action==='command')return checkCard(r);
   const title=kinds[r.kind]||label(r.kind);
-  return `<article class="logrow"><div class="between"><strong>${e(title)}${c.action?' · '+e(label(c.action)):''}</strong>
-    <small>${e(r.attempt)} · ${date(r.created,'full')}</small></div>${c.summary||c.text?`<p>${e(c.summary||c.text)}</p>`:''}${block('详细记录',c,'log'+r.seq)}</article>`;
+  return `<article class="logrow" data-log-seq="${r.seq}"><div class="between"><strong>${e(title)}${c.action?' · '+e(label(c.action)):''}</strong>
+    <small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${c.summary||c.text?`<p>${e(c.summary||c.text)}</p>`:''}${block('详细记录',c,'log'+r.seq)}</article>`;
 }
 function controlBox(t){
   const d=t.detail,h=d.hold;
@@ -336,10 +439,12 @@ function drawFoot(t,reset){
     list.onchange();
   }
 }
-async function renderTab(t,reset,force=false){
+async function renderTab(t,reset,force=false,older=false){
   const body=$('#nodebody');
   const previous=body.scrollTop,near=body.scrollHeight-body.clientHeight-previous<=50;
-  const opened=$$('details[open] pre[id]',body).map(a=>a.id),closed=$$('details:not([open]) pre[id]',body).map(a=>a.id);
+  const expanded=reset?new Map():S.folds(body);
+  const lastHeight=body.scrollHeight;
+  const opened=$$('details.traceblock[open] pre[id]',body).map(a=>a.id),closed=$$('details.traceblock:not([open]) pre[id]',body).map(a=>a.id);
   const tab=t.tab;
   body.dataset.tab=tab;
   drawFoot(t,reset);
@@ -372,22 +477,46 @@ async function renderTab(t,reset,force=false){
     body.dataset.sign=sign;body.innerHTML=controlBox(t);
   }else if(tab==='detail')body.innerHTML=summary(t);
   else{
-    const rows=t.logs.filter(r=>tab==='chat'?['reply','prompt','human'].includes(r.kind):tab==='tests'?r.kind==='check'||r.kind==='manual'&&r.body.action==='command':true);
+    let rows=t.logs.filter(r=>tab==='chat'?['reply','prompt','human'].includes(r.kind):tab==='tests'?r.kind==='check'||r.kind==='manual'&&r.body.action==='command':true);
     const chat=tab==='chat';
     const actions=t.detail.actions?.filter(a=>!t.step||a.payload.subtask===t.step);
-    const lead=chat?`<div class="between chatheader"><small>${t.step?e(t.step):'本节点'} 收到的原始提示词及回复 · ${rows.length} 条</small>
+    const lead=chat?`<div class="between chatheader"><small>${t.step?e(t.step):'本节点'} 沟通记录 · ${rows.length} 条 · 新记录在前</small>
       ${b('nodeTools','terminal','工具调用','small')}</div>
-      ${actions?.length?`<details class="qa"><summary>给节点的要求与处理状态</summary>${actionRows(actions)}</details>`:''}`:'';
-    body.innerHTML=lead+`<div class="journalitems">${rows.map(logRow).join('')||empty(chat?'chat':tab==='tests'?'shield':'history',chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。')}</div>`+
-      (t.detail.more?b('reloadNode','down','加载更多','small'):'');
+      ${actions?.length?`<details class="qa" data-fold="instructions"><summary>给节点的要求与处理状态</summary>${actionRows(actions)}</details>`:''}`:'';
+    const problems=rows.filter(r=>['blocked','failed','diagnosis','problem','error'].includes(r.kind)||r.body?.status==='failed');
+    const showProblems=t.filter?.[tab]===true;
+    const categories=chat?'':`<div class="recordtypes">
+      <button data-action="filterRows" data-kind="all" aria-pressed="${!showProblems}">全部记录</button>
+      <button data-action="filterRows" data-kind="issues" aria-pressed="${showProblems}">${tab==='tests'?'未通过':'问题与诊断'} · ${problems.length}</button>
+      <small>最新在前${t.older?' · 还有更早记录':''}</small>
+      ${b('allProblems','alert','查全部问题','small quiet')}</div>`;
+    if(showProblems)rows=problems;
+    const history=t.older?b('olderNode','down','加载更早记录','small historypage'):'';
+    body.innerHTML=lead+categories+`<div class="journalitems">${(chat?S.dialogue(t.logs,'journal',true,expanded):rows.reverse().map(logRow).join(''))||empty(chat?'chat':tab==='tests'?'shield':'history',showProblems?'当前页未发现异常':chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。')}</div>`+
+      history+(t.detail.more?b('reloadNode','down','加载更多','small'):'');
   }
   if(!reset){
     for(const id of opened.concat(closed)){
       const item=document.getElementById(id)?.closest('details');if(item)item.open=opened.includes(id);
     }
-    body.scrollTop=near&&['chat','log'].includes(tab)?body.scrollHeight:previous;
-  }else if(tab==='chat')body.scrollTop=body.scrollHeight;
+    S.restoreFolds(body,expanded);
+    if(older)body.scrollTop=previous;
+    else body.scrollTop=['chat','log','tests'].includes(tab)?(previous<25?0:previous+body.scrollHeight-lastHeight):previous;
+  }else if(tab==='chat')body.scrollTop=0;
 }
+A.filterRows=el=>{
+  const t=s.inspector;
+  t.filter={...t.filter,[t.tab]:el.dataset.kind==='issues'};
+  return renderTab(t,true);
+};
+A.allProblems=()=>prompts({scope:'task',node:s.inspector.id,stream:'issues'});
+A.jumpCheck=async el=>{
+  const t=s.inspector;
+  t.filter={...t.filter,tests:false};
+  await A.taskTab({dataset:{tab:'tests'}});
+  const card=$('#nodebody [data-check-seq="'+el.dataset.seq+'"]');
+  if(card){card.scrollIntoView({block:'start'});card.tabIndex=-1;card.focus({preventScroll:true});}
+};
 A.nodeTools=()=>prompts({node:s.inspector.id,scope:'task',stream:'tools'});
 async function intervene(intent,data={},notify){
   const t=s.inspector;
@@ -474,7 +603,7 @@ async function openFile(t,path,seq='',attempt=''){
   t.file=f;t.fileRef=dest;
   const same=held(t)&&dest.attempt===t.detail.attempt?.id&&!seq;
   const download=seq?`<a class="btn small" href="${S.scoped('/workspace/outcome')}?${e(params({project:s.job.project_id,run:s.run.id,...dest,view:'download'}))}" download>${i('download',15)}下载</a>`:'';
-  let preview=f.image?`<div class="picture"><img src="${e(f.image)}" alt="${e(path)}"></div>`:f.content!=null?`<pre class="filecontent" id="filecontent">${e(f.content)}</pre>`:empty('box','二进制文件','可从对应的实测记录或交付归档下载。');
+  let preview=f.image?`<div class="picture"><img src="${e(f.image)}" alt="${e(path)}"></div>`:f.content!=null?S.readText(path,f.content,'filecontent'):empty('box','二进制文件','可从对应的实测记录或交付归档下载。');
   if(!f.exists)preview=empty('document','文件已移除','可以通过改动记录查看原有内容。');
   pane.innerHTML=`<div class="filehead"><div class="between"><h4>${e(path)}</h4><div class="row">
     ${download}${f.content!=null&&f.exists?ib('copy','copy','复制所示文本','data-for="filecontent"'):''}

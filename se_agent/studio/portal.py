@@ -253,6 +253,10 @@ def transcript(server, row, q):
     after = max(0, int(q.get("after") or 0))
     params = [scope, owner, after]
     sql = "SELECT seq,node,kind,body,stamp FROM node_events WHERE scope=? AND owner=? AND seq>?"
+    backward = not after and (q.get("tail") == "1" or q.get("before"))
+    if q.get("before"):
+        sql += " AND seq<?"
+        params.append(max(0, int(q["before"])))
     if node:
         sql += " AND node=?"
         params.append(node)
@@ -267,7 +271,9 @@ def transcript(server, row, q):
         sql += " AND (kind IN ('human','prompt','failure') OR (kind='cli' AND json_extract(body,'$.type')='result'))"
     con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)
     try:
-        data = con.execute(sql + " ORDER BY seq LIMIT 41", params).fetchall()
+        order = " ORDER BY seq DESC LIMIT 41" if backward else " ORDER BY seq LIMIT 41"
+        entries = con.execute(sql + order, params).fetchall()
+        data = entries[:40][::-1] if backward else entries[:40]
         titles = {}
         if q.get("stream") == "tools":
             # Resolve a result even when its request was on the previous page.
@@ -328,7 +334,10 @@ def transcript(server, row, q):
                 else:
                     kind = "error"
         events.append(dict(seq=seq, node=name, kind=kind, title=title, body=redact(payload), stamp=stamp))
-    return dict(events=events, more=len(data) > 40)
+    result = dict(events=events, more=not backward and len(entries) > 40)
+    if backward:
+        result["older"] = len(entries) > 40
+    return result
 
 
 def read(server, q):
@@ -365,6 +374,10 @@ def read(server, q):
     if view in ("usage", "meter"):
         report = usage.report(store, server.usage_index, key)
         return report["providers"] if view == "meter" else report
+    if view == "release_preview":
+        from .preview import preview
+
+        return preview(pipeline, row["project_id"], q)
     if view == "compare":
         from .comparison import compare
 
@@ -380,6 +393,10 @@ def read(server, q):
             }
     if view == "workflow":
         return redact(workflow(pipeline, key))
+    if view == "log_summary":
+        from .history import summary
+
+        return summary(server, row, q)
     if view == "transcript":
         return transcript(server, row, q)
     if view == "history" and row["run_id"]:

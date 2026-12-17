@@ -181,7 +181,7 @@ def working(pipeline, pid, rid):
     return redact(dict(run=rid, nodes=result))
 
 
-def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None):
+def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None, *, tail=False, before=None):
     store = pipeline.db
     board = store.board
     with store._lock:
@@ -190,7 +190,12 @@ def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None):
         node = state["tasks"][task]
         spec = next(t for t in store.plan_tasks(pid, ref["id"], ref["version"]) if t["id"] == task)
         item, data, folder = locate(pipeline, pid, rid, task, attempt)
-        journal = board.journal(rid, task, after=after, limit=121, attempt=attempt, subtask=subtask)
+        # History pages run backwards. Polling for new rows keeps the old forward cursor.
+        backward = not after and (tail or before is not None)
+        journal = board.journal(
+            rid, task, after=after, limit=121, attempt=attempt, subtask=subtask,
+            newest=backward, before=before,
+        )
         result = dict(
             spec=spec,
             task=node,
@@ -201,8 +206,9 @@ def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None):
             hold=_owner(board.hold(rid, task), owner),
             impact=impact(store, rid, task),
             busy=bool(board.tool_locks.get((rid, task))),
-            journal=journal[:120],
-            more=len(journal) > 120,
+            journal=journal[:120][::-1] if backward else journal[:120],
+            more=not backward and len(journal) > 120,
+            older=backward and len(journal) > 120,
             actions=[_visible(row, owner) for row in board.entries(rid, task)],
         )
     hold = result["hold"]
@@ -351,7 +357,11 @@ def handle(handler):
             elif view == "working":
                 result = working(steward, pid, rid)
             elif view == "task" and task:
-                result = detail(steward, pid, rid, task, aid, owner, after, q.get("subtask"))
+                result = detail(
+                    steward, pid, rid, task, aid, owner, after, q.get("subtask"),
+                    tail=q.get("tail") == "1",
+                    before=max(0, int(q["before"])) if q.get("before") else None,
+                )
             elif view == "tree" and task:
                 result = listing(steward, pid, rid, task, aid, q.get("path", ""))
             elif view in ("file", "download") and task:

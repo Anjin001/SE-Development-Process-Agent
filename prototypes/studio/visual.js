@@ -88,6 +88,13 @@ window.Studio = (() => {
   const empty=(symbol,title,details='',extra='')=>`<div class="blank">${icon(symbol,30)}<h3>${esc(title)}</h3><p>${esc(details)}</p>${extra}</div>`;
   const key = ()=>crypto.randomUUID?.()||Date.now()+'-'+Math.random().toString(16).slice(2);
   const fmt = v=>esc(v).replace(/\x60([^\x60\n]+)\x60/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/~~([^~\n]+)~~/g,'<s>$1</s>');
+  function colorize(source,lang){
+    const raw=String(source??'');
+    if(lang&&raw.length<=245760&&window.hljs?.getLanguage(lang)){
+      try{return window.hljs.highlight(raw,{language:lang,ignoreIllegals:true}).value;}catch{}
+    }
+    return esc(raw);
+  }
   function markdown(source,prefix='md'){
     const rows=String(source??'').replace(/\r/g,'').split('\n'), html=[],toc=[];
     const fields=t=>t.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/g).map(c=>fmt(c.trim().replace(/\\\|/g,'|')));
@@ -112,7 +119,8 @@ window.Studio = (() => {
       }else if(/^\x60{3}/.test(line)){
         const data=[];
         while(++i<rows.length&&!/^\s*\x60{3}/.test(rows[i]))data.push(rows[i]);
-        html.push('<pre><code>'+esc(data.join('\n'))+'</code></pre>');
+        const lang=line.slice(3).trim().split(/\s+/)[0].toLowerCase();
+        html.push('<pre class="sourcefence"><code>'+colorize(data.join('\n'),lang)+'</code></pre>');
       }else if(line.includes('|')&&rows[i+1]?.includes('|')&&/^[|:\-\s]+$/.test(rows[i+1])){
         html.push('<div class="scrollbox"><table><thead><tr>'+fields(line).map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>');
         i++;
@@ -124,6 +132,6 @@ window.Studio = (() => {
     }
     close();return {html:html.join(''),toc};
   }
-  return {$,$$,esc,icon,label,badge,button,ib,pretty,date,duration,num,pct,empty,key,markdown,fmt,stages,states,
+  return {$,$$,esc,icon,label,badge,button,ib,pretty,date,duration,num,pct,empty,key,colorize,markdown,fmt,stages,states,
           actions:{},forms:{},views:{},state:{},drawers:{}};
 })();

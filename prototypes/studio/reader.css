@@ -1,0 +1,154 @@
+/* Reading room shared by the live branch, archived delivery and chat. */
+#panel.releaseviewer{width:min(1190px,96vw);height:min(910px,94vh)}
+.archiveview{display:grid;grid-template-columns:clamp(223px,23vw,295px) minmax(0,1fr);flex:1;min-height:0}
+.archiveview aside{min-height:0;display:flex;flex-direction:column;background:#f7faff;border-right:1px solid var(--line);padding:15px 0 0}
+.archiveview aside>label{position:relative;margin:0 15px}
+.archiveview aside>label svg{position:absolute;left:12px;top:11px;color:var(--muted)}
+.archiveview aside input#readerfind{font-size:13px;padding:8px 12px 8px 35px}
+.archiveview .warningbox,.archiveview .hint{margin:10px}
+#readerfiles,#readerbody{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+#readerfiles{margin-top:12px;padding:0 7px 20px 12px}
+#readerfiles section+section{margin-top:14px}
+#readerfiles h4{font-size:12px;display:flex;justify-content:space-between;color:#526b8e;padding:7px 9px}
+#readerfiles h4 small{font-size:12px;font-weight:500;color:#6b7e9d}
+#readerfiles button{display:flex;align-items:center;gap:9px;text-align:left;width:100%;padding:8px 10px;font-size:13px;border-radius:8px}
+#readerfiles button span{overflow-wrap:anywhere;min-width:0}
+#readerfiles button svg{flex:none;color:#6683aa}
+#readerfiles button:hover{background:#ebf3ff}
+#readerfiles button[aria-current=true]{background:#e2eeff;color:var(--strong);font-weight:600}
+#readerfiles button[aria-current=true] svg{color:var(--blue)}
+#readerbody{background:#fff;padding:0 23px 24px}
+#readerbody .filehead{margin-bottom:8px}
+#readerbody .filehead h4{font:600 15px/1.5 var(--mono)}
+.readertext{min-width:0}
+.readbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:9px 0 14px;flex-wrap:wrap}
+.readbar .row{border-radius:8px;padding:3px;background:#f0f4fa;gap:0}
+.readbar button{font-size:12px;line-height:1.5;color:#4d6485;padding:4px 12px;border-radius:6px}
+.readbar button[aria-pressed=true]{background:#fff;color:var(--strong);font-weight:600;box-shadow:0 1px 4px #17386620}
+.readbar button:hover,.filetoc button:hover{color:var(--strong)}
+.readme{padding:10px 2px 16px}
+.readme :is(h2,h3,h4,h5){scroll-margin-top:100px}
+.filetoc{border:1px solid var(--line);background:#f8faff;border-radius:9px;padding:10px 14px;font-size:13px;margin-bottom:12px}
+.filetoc summary{font-weight:600;color:#26548b}
+.filetoc button{padding:4px 0;display:block;text-align:left;overflow-wrap:anywhere}
+.filetoc button:first-of-type{margin-top:6px}
+.sourceview{display:flex;align-items:stretch;overflow:auto;border-radius:10px;border:1px solid #e1e9f5;background:#fafcff;tab-size:4}
+.sourceview pre,.sourceview code,.markdown .sourcefence code{color:#283856;font:13px/22px var(--mono);white-space:pre;overflow-wrap:normal;word-break:normal;tab-size:4}
+.sourceview pre{margin:0;padding:13px 16px}
+.sourceview .lineindex{flex:none;min-width:45px;color:#7184a0;user-select:none;text-align:right;background:#eff4fb;border-right:1px solid #e1e9f5;padding-inline:12px;position:sticky;left:0}
+.sourceview.wrapped .lineindex{display:none}
+.sourceview.wrapped pre,.sourceview.wrapped code{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.markdown pre.sourcefence{border:1px solid var(--line);overflow:auto;white-space:pre;background:#f8faff;max-width:100%}
+.markdown .sourcefence code{background:none;padding:0;border-radius:0}
+.hljs-comment,.hljs-quote,.hljs-doctag{color:#58718d}
+.hljs-meta,.hljs-keyword,.hljs-selector-tag,.hljs-type,.hljs-template-tag{color:#9b3588}
+.hljs-string,.hljs-regexp,.hljs-addition,.hljs-template-variable,.hljs-symbol,.hljs-link,.hljs-selector-attr{color:#007361}
+.hljs-literal,.hljs-number,.hljs-tag .hljs-attr,.hljs-variable.constant_{color:#9c4916}
+.hljs-title,.hljs-attribute,.hljs-built_in,.hljs-name,.hljs-attr,.hljs-selector-class,.hljs-selector-id{color:#125abb}
+.hljs-section,.hljs-title.class_{color:#6542ad;font-weight:600}
+.hljs-deletion,.hljs-variable.language_{color:#ab303b}
+.hljs-strong{font-weight:600}.hljs-emphasis{font-style:italic}
+@media(max-width:710px){
+  .archiveview{grid-template-columns:minmax(0,1fr);grid-template-rows:min(27vh,205px) minmax(0,1fr)}
+  .archiveview aside{border:0;border-bottom:1px solid var(--line);padding-top:9px}
+  #readerfiles{margin-top:6px}
+  #readerbody{padding-inline:15px}
+}
+
+/* One exchange per request. A workbench receipt is separate from model prose. */
+.conversation{flex:none;background:#fff;border:1px solid #dce6f5;border-radius:14px;overflow:hidden;box-shadow:var(--shadow);min-width:0}
+.conversation[open]{border-color:#c8dcf9}
+.conversation>summary{list-style:none;display:flex;align-items:center;gap:13px;padding:15px 18px}
+.conversation>summary::-webkit-details-marker{display:none}
+.conversation>summary:hover{background:#f7faff}
+.conversation[open]>summary{background:#f4f8ff}
+.twist{flex-shrink:0;display:grid;place-items:center;color:#4f72a1}
+.conversation[open] .twist{transform:rotate(90deg);color:var(--strong)}
+.turntitle{flex:1;min-width:0;display:grid;gap:3px}
+.turntitle>span:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.turntitle small{color:#386199;background:#e8f1ff;font-size:12px;font-weight:500;border-radius:5px;padding:1px 7px}
+.turntitle b{font-size:14px}
+.turntopic{font-size:13px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:#566b89}
+.turnmeta{display:flex;align-items:flex-end;gap:4px;flex-direction:column}
+.turnmeta small{font-size:12px}
+.turnstate{color:#3c6095;background:#eaf1fb;padding:2px 9px;border-radius:12px;font-size:12px;white-space:nowrap}
+.turnstate.success{background:#ddf6ed;color:#0b725c}
+.turnstate.attention{background:#fff0dc;color:#995110}
+.turnmain{padding:0 21px 3px}
+.receipt{margin:0;padding:13px 0 12px;display:grid;gap:7px;border-bottom:1px solid var(--line)}
+.receipt>div{display:flex;align-items:baseline;gap:12px;font-size:13px}
+.receipt dt{min-width:5.2em;flex-shrink:0;color:#56739a}
+.receipt dd{margin:0;overflow-wrap:anywhere}
+.receipt code{font-size:12px;padding:2px 6px;background:#f0f5fd;border-radius:4px;margin-left:4px}
+.receipt dd.success b{color:var(--green)}
+.receipt dd.attention,.receipt dd.attention b{color:#9e5016}
+.receipt .btn{margin-left:7px;min-height:24px;vertical-align:baseline;padding:0 6px;color:var(--strong)}
+.turnmain .transcript{background:none;border:0;border-radius:0;padding:15px 0}
+.turnmain .transcript+.transcript{border-top:1px dashed #dce6f3}
+.transcript .brieftext{white-space:pre-line;font-size:13.5px;color:#304664}
+.transcript .markdown{margin-top:9px}
+.transcript .markdown p{margin:0 0 7px;font-size:13.5px;line-height:1.75}
+.transcript .markdown p:last-child{margin-bottom:0}
+.transcript .row small{font-size:12px}
+.transcript .traceblock summary{color:var(--blue);width:fit-content}
+.traceblock summary span{font-size:12px;margin-left:9px;color:#637d9c}
+.transcript .traceblock .textblock{background:#f4f7fb}
+.transcript .traceblock pre{max-height:48vh;overflow:auto;overscroll-behavior:contain;font-size:12.5px}
+.transcript .traceblock .ib{z-index:1;right:8px;background:#fff}
+.answerfold{display:flex;flex-direction:column-reverse}
+.answerfold summary{list-style:none;color:#3261ae}
+.answerfold details:not([open]) summary span+span,.answerfold details[open] summary span:first-child,.answerfold details[open]+.excerpt{display:none}
+#streambody .conversation{width:100%}
+#streambody>.transcript.tool{padding:10px 15px}
+#streambody>.transcript.tool .row b{color:#365374}
+#streambody>.transcript.fault .row b{color:var(--danger)}
+#panel #streamfilter{flex-wrap:wrap}
+@media(max-width:660px){
+  .turnmain{padding-inline:12px}
+  .conversation>summary{gap:7px;padding:11px}
+  .turnmeta small{display:none}
+  .turnmain .transcript .between{gap:4px}
+  .receipt>div{gap:6px}
+  #panel #streamfilter{padding:8px 12px}
+  #panel #streamfilter input{min-width:100px}
+}
+
+/* Live categories, focused diagnostics and jumping back to the failed check. */
+#panel.transcriptview{width:min(1040px,96vw);height:min(890px,94vh)}
+.logtabs{display:flex;gap:18px;align-items:center;padding:4px 25px 0;border-bottom:1px solid var(--line);flex-shrink:0}
+.logtabs button{display:flex;align-items:center;gap:7px;padding:11px 2px 13px;border-bottom:2px solid transparent;color:#627895;font-weight:500}
+.logtabs button:hover,.logtabs [aria-pressed=true]{border-color:var(--blue);color:var(--strong);font-weight:600}
+.logtabs #issuecount:not(:empty){padding:1px 7px;color:#995015;background:#ffefda;border-radius:12px;font-size:12px}
+#panel.transcriptview form#streamfilter{border:0;padding:13px 25px 6px}
+.logstatus{display:flex;align-items:center;justify-content:space-between;padding:4px 25px 8px;font-size:12px;min-height:41px;color:#637995;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:5px}
+#streamstatus .btn{margin-left:10px;padding:3px 8px;font-size:12px}
+#streambody{padding:18px 23px;overflow-anchor:none}
+#nodebody[data-tab=chat],#nodebody[data-tab=tests],#nodebody[data-tab=log]{overflow-anchor:none}
+.casefile{background:white;border:1px solid var(--line);border-radius:12px;padding:16px 19px;overflow-wrap:anywhere;box-shadow:var(--shadow)}
+.casefile header,.issuekind,.brokencheck{display:flex;align-items:center;gap:9px}
+.casefile header,.casefile .between{flex-wrap:wrap}
+.issuekind{color:#aa4929;font-weight:600;font-size:13px;gap:5px}
+.casefile .turnstate{margin-left:auto}
+.casefile p{font-size:13px;white-space:pre-line;overflow:auto;max-height:130px;margin-top:10px;line-height:1.8}
+.casefile .between{margin-top:12px}
+.casefile details{margin-top:11px}
+.casefile summary{color:var(--blue);font-size:13px}
+.brokencheck{margin-top:10px;justify-content:space-between;padding:8px 13px;border-radius:8px;background:#f6f9ff;font-size:13px}
+.brokencheck>div{min-width:0}
+.brokencheck code{margin-left:9px;color:#34537d;font-size:12px}
+.brokencheck .btn{flex-shrink:0}
+.historypage{margin:16px auto;display:flex}
+.checkcard.located,.logrow.located{scroll-margin:12px;border-color:#e2a356;box-shadow:0 0 0 3px #ffefdd}
+@media(max-width:700px){
+ .logtabs{padding-inline:11px;gap:10px}
+ .logtabs button{font-size:12px}
+ .logtabs button svg{display:none}
+ #panel.transcriptview form#streamfilter,.logstatus,#streambody{padding-inline:12px}
+ #streambody .casefile{padding:11px}
+}
+
+.recordtypes{display:flex;gap:8px;margin-bottom:16px;align-items:center;flex-wrap:wrap}
+.recordtypes button{font-size:13px;color:#526b90;padding:5px 12px;border-radius:8px}
+.recordtypes button[aria-pressed=true]{color:var(--strong);background:#e3eeff;font-weight:600}
+.recordtypes small{margin-left:auto}
+.recordtypes .btn{color:var(--blue)}

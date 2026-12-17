@@ -156,14 +156,15 @@ class Board:
             is not None
         )
 
-    def journal(self, run, task=None, *, after=0, limit=100, attempt=None, subtask=None):
+    def journal(self, run, task=None, *, after=0, limit=100, attempt=None, subtask=None, before=None, newest=False):
         with self.store._lock:
             rows = self.db.execute(
                 "SELECT * FROM outcome_journal WHERE run=? AND (? IS NULL OR task=?) "
                 "AND (? IS NULL OR attempt=?) AND seq>? "
                 "AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(outcome_journal.body, '$.subtask_ids') "
-                "WHERE value=?)) ORDER BY seq LIMIT ?",
-                (run, task, task, attempt, attempt, after, subtask, subtask, min(limit, 300)),
+                "WHERE value=?)) AND (? IS NULL OR seq<?) "
+                + ("ORDER BY seq DESC LIMIT ?" if newest else "ORDER BY seq LIMIT ?"),
+                (run, task, task, attempt, attempt, after, subtask, subtask, before, before, min(limit, 300)),
             )
             return [{**dict(r), "body": json.loads(r["body"])} for r in rows]
 

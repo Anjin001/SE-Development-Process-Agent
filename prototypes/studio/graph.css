@@ -40,6 +40,17 @@
 .canvasupper .btn,.canvaslower{box-shadow:0 2px 8px #2d4a7510;background:#fffffffa}
 .canvaslower{bottom:18px;right:18px;gap:2px;border:1px solid var(--line);border-radius:10px;padding:4px}
 #zoomlabel{font-size:13px;color:var(--text);min-width:46px}
+.canvasfoot[hidden],#livework[hidden]{display:none}
+#livework{display:flex;gap:9px;align-items:stretch;overflow:auto;flex:none;scrollbar-width:thin;padding:2px;margin:-2px}
+.worklink{flex:1 1 0;min-width:min(236px,100%);height:42px;border:1px solid #cfe0fc;border-radius:10px;background:white;
+  display:flex;align-items:center;gap:10px;color:var(--text);font-size:14px;padding:0 12px;cursor:pointer;text-align:left}
+.worklink>span{flex:1;min-width:0}
+.worklink>b{color:var(--blue);white-space:nowrap;font-weight:600;font-size:13px;display:flex;gap:6px;align-items:center}
+.worklink>svg{flex:none;color:var(--muted)}
+.worklink:hover{border-color:var(--blue);background:var(--pale)}
+.worklink.waiting>b,.worklink.needsinput>b{color:#9c4706}
+.worklink.needsinput{background:#fff9ed;border-color:#ebc98a}
+.worklink.needsinput:hover{border-color:#b65e08}
 .canvasfoot{font-size:12px;color:var(--muted);flex-wrap:wrap}
 .canvasfoot span{display:flex;align-items:center;gap:6px}
 .canvasfoot>span+span{font:11px var(--mono);color:#8394aa}

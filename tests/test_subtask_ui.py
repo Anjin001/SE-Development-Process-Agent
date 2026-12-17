@@ -62,6 +62,16 @@ class SubtaskUI(unittest.TestCase):
         self.assertIn("待处理", units.nth(2).inner_text())
         if os.getenv("SE_STEPS_SHOTS"):
             page.screenshot(path=str(Path(os.environ["SE_STEPS_SHOTS"]) / "canvas.png"))
+        current = page.locator("#livework .worklink").filter(has_text="T1.2")
+        current.wait_for()
+        self.assertGreaterEqual(current.evaluate("el=>el.getBoundingClientRect().height"), 40)
+        for _ in range(4):
+            self.tap("zoomOut")
+        self.assertGreaterEqual(current.evaluate("el=>el.getBoundingClientRect().height"), 40)
+        current.click()
+        page.locator("#stepscope").filter(has_text="T1.2").wait_for()
+        self.tap("close")
+        self.tap("fit")
         self.tap("toggleSteps")
         self.assertFalse(units.count())
         self.tap("allSteps")

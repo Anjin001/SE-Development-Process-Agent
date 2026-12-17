@@ -221,6 +221,16 @@ class StudioUI(unittest.TestCase):
             }
             return sizes.size===1;
         }"""))
+        self.assertTrue(p.evaluate("""()=>{
+            const controls=[...document.querySelectorAll('.canvasupper,.canvaslower')];
+            return [...document.querySelectorAll('.tile')].every(tile=>{
+                const r=tile.getBoundingClientRect();
+                return controls.every(control=>{
+                    const c=control.getBoundingClientRect();
+                    return r.left>=c.right||r.right<=c.left||r.top>=c.bottom||r.bottom<=c.top;
+                });
+            });
+        }"""))
         first = p.locator("#zoomlabel").text_content()
         self.tap("zoomIn")
         self.assertNotEqual(first, p.locator("#zoomlabel").text_content())

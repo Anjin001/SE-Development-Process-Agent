@@ -68,7 +68,7 @@ function transform(){
   space.style.width=g.w*g.scale+'px';space.style.height=g.h*g.scale+'px';
   canvas.style.width=g.w+'px';canvas.style.height=g.h+'px';
   canvas.style.left=Math.max(0,(width-g.w*g.scale)/2)+'px';
-  canvas.style.top=Math.max(0,(height-g.h*g.scale)/2)+'px';
+  canvas.style.top=(g.autoFit&&g.fitTop!=null?g.fitTop:Math.max(0,(height-g.h*g.scale)/2))+'px';
   canvas.style.transform=`scale(${g.scale})`;
   $('#zoomlabel').textContent=Math.round(g.scale*100)+'%';
 }
@@ -85,10 +85,31 @@ function zoom(factor,x,y){
 function fit(min=.16){
   const v=$('#viewport'),g=paint();if(!v)return;
   g.autoFit=true;dimensions();
-  // Leave room for the floating actions when parallel tasks fill the edge lanes.
-  const edge=Object.values(g.coords).some(([x,y])=>x<160&&y<60||x>g.w-300&&y>g.h-195);
-  const allowance=edge?87:8;
-  g.scale=Math.max(min,Math.min(1.06,(v.clientWidth-2)/g.w,(v.clientHeight-allowance)/g.h));
+  // Test the actual positions at the candidate scale. Even a middle lane
+  // can sit underneath a toolbar at high display DPI. Shift before shrinking.
+  const w=v.clientWidth,h=v.clientHeight,up=$('.canvasupper'),down=$('.canvaslower');
+  const left=up.offsetLeft+up.offsetWidth+8,right=down.offsetLeft-8;
+  const above=up.offsetTop+up.offsetHeight+8,below=down.offsetTop-8;
+  function range(scale){
+    const pad=(w-g.w*scale)/2;
+    let top=0,bottom=h-g.h*scale-1;
+    for(const n of g.nodes){
+      const [x,y]=g.coords[n.id];
+      if(pad+x*scale<left)top=Math.max(top,above-y*scale);
+      if(pad+(x+span(n))*scale>right)bottom=Math.min(bottom,below-(y+height(n))*scale);
+    }
+    return [top,bottom];
+  }
+  let low=min,high=Math.max(min,Math.min(1.06,(w-2)/g.w,(h-2)/g.h));
+  const [top,bottom]=range(high);
+  if(top<=bottom)low=high;
+  while(high-low>.001){
+    const mid=(low+high)/2,[a,z]=range(mid);
+    if(a<=z)low=mid;else high=mid;
+  }
+  g.scale=low;
+  const [a,z]=range(low);
+  g.fitTop=Math.max(0,Math.min(z,Math.max(a,(h-g.h*low)/2)));
   transform();v.scrollTop=0;v.scrollLeft=0;
 }
 function nodeProgress(n){
@@ -156,6 +177,35 @@ function tile(n){
      ${connector}
   </article>`;
 }
+// The canvas can be scaled down to show a large project. Keep the current
+// work and the route into a product decision at the normal interface size.
+function liveWork(g){
+  const box=$('#livework');
+  if(!box)return;
+  const parts=[];
+  if(!g.snapshot&&!g.from&&!s.runId){
+    const questions=s.job?.decisions_waiting||[];
+    for(const q of questions){
+      parts.push(`<button class="worklink needsinput" type="button" data-action="decisions" data-uid="${e(q.uid)}" title="${e(q.question)}">
+        <b>${i('people',16)} 待讨论 · ${e(q.task)}</b><span class="truncate">${e(q.question)}</span>${i('next',15)}</button>`);
+    }
+    for(const n of g.nodes){
+      if(!['running','failed'].includes(n.state)||questions.some(q=>q.task===n.id||q.affected?.includes(n.id)))continue;
+      const step=n.steps?.items?.find(t=>t.id===n.steps?.current),failed=n.state==='failed';
+      const title=step?.title||n.title;
+      const action=step?`data-action="showStep" data-step="${e(step.id)}"`:'data-action="viewTask"';
+      parts.push(`<button class="worklink${failed?' waiting':''}" type="button" ${action} data-task="${e(n.id)}" title="${e(title)}">
+        <b>${i(failed?'alert':'pulse',16)} ${failed?'受阻':'进行中'} · ${e(step?.id||n.id)}</b>
+        <span class="truncate">${e(title)}</span>${i('next',15)}</button>`);
+    }
+  }
+  const markup=parts.join('');
+  if(g.work!==markup){
+    g.work=markup;box.innerHTML=markup;
+    box.hidden=!parts.length;
+    $('.canvasfoot').hidden=!!parts.length;
+  }
+}
 function draw(initial=false){
   const g=paint();
   if(!$('#tiles'))return;
@@ -183,6 +233,7 @@ function draw(initial=false){
     g.snapshot?'正在查看历史任务定义。切回当前版本可查看运行状态。':
     live()?'点击任务查看详情　·　拖动排版　·　从右侧连接点关联前置任务':'点击任务查看过程与产物　·　拖动排版　·　按住 Ctrl 滚动缩放';
   $('#canvas').classList.toggle('connecting',!!g.from);
+  liveWork(g);
 }
 function focusTile(id){
   const g=paint(),node=$('.tile[data-taskid="'+CSS.escape(id)+'"]');if(!node)return;
@@ -268,6 +319,7 @@ V.graph=()=>{
       ${ib('zoomOut','minus','缩小')}<button id="zoomlabel" data-action="zoomReset">100%</button>${ib('zoomIn','add','放大')}
       <span class="vline"></span>${ib('fit','fit','适应窗口')}${ib('arrange','graph','自动排列')}
     </div></div>
+    <div id="livework" role="group" aria-label="正在跟进的任务" hidden></div>
     <div class="between canvasfoot"><span id="hinttext"></span><span>${i('branch',15)} ${e(s.run.id)}</span></div></div>`;
   const run=s.run.id;
   const keep=s.graphState?.run===run?s.graphState:null;

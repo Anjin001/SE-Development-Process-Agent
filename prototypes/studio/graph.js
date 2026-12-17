@@ -63,7 +63,9 @@ function transform(){
   dimensions();
   canvas.classList.toggle('distant',g.scale<.8);
   const width=Math.max(view.clientWidth,g.w*g.scale),height=Math.max(view.clientHeight,g.h*g.scale);
-  space.style.width=width+'px';space.style.height=height+'px';
+  // CSS min-size fills the fractional viewport. Rounding its client size back
+  // into pixels here would switch both scrollbars on and off at 150% DPI.
+  space.style.width=g.w*g.scale+'px';space.style.height=g.h*g.scale+'px';
   canvas.style.width=g.w+'px';canvas.style.height=g.h+'px';
   canvas.style.left=Math.max(0,(width-g.w*g.scale)/2)+'px';
   canvas.style.top=Math.max(0,(height-g.h*g.scale)/2)+'px';

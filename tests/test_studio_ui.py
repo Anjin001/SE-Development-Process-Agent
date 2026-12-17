@@ -206,6 +206,21 @@ class StudioUI(unittest.TestCase):
                 "#viewport", "v=>v.scrollWidth<=v.clientWidth+1&&v.scrollHeight<=v.clientHeight+1"
             )
         )
+        # A maximised WebView2 can have a fractional viewport on a 150% display.
+        # The spacer may exceed that area only when the user zooms in.
+        p.add_style_tag(content="#viewport{right:1.34px;bottom:2.31px}")
+        self.tap("fit")
+        p.wait_for_timeout(140)
+        self.assertTrue(p.eval_on_selector("#viewport", """async v=>{
+            const spacer=v.querySelector('#space'), world=v.querySelector('#world'), sizes=new Set();
+            for(let i=0;i<10;i++){
+                await new Promise(resolve=>requestAnimationFrame(resolve));
+                sizes.add(world.style.transform);
+                if(parseFloat(spacer.style.width)>v.getBoundingClientRect().width ||
+                   parseFloat(spacer.style.height)>v.getBoundingClientRect().height)return false;
+            }
+            return sizes.size===1;
+        }"""))
         first = p.locator("#zoomlabel").text_content()
         self.tap("zoomIn")
         self.assertNotEqual(first, p.locator("#zoomlabel").text_content())

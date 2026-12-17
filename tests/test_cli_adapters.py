@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
 
@@ -170,17 +171,29 @@ class Adapters(unittest.TestCase):
         for key in PROVIDERS:
             with self.subTest(key=key):
                 self.select(key)
-                server = make_server(0, str(self.db))
-                try:
-                    self.assertEqual(key, server.agent.execution_backend)
-                    self.assertEqual("org/test-v1", server.agent.model_id)
-                    report = probe(server.agent, refresh=True)
-                    self.assertTrue(report["ready"], report.get("error"))
-                    self.assertTrue(report["read"] and report["write"] and report["terminal"])
-                finally:
-                    server.workspace.dispatch.close()
-                    server.server_close()
-                    server.workspace.database.close()
+                # Minimal installations can reopen an adapter and run a probe, but must
+                # explain which packages are needed to start the collaborative runtime.
+                if not all(find_spec(name) for name in ("langgraph", "autogen_agentchat")):
+                    with self.assertRaisesRegex(AgentError, "requirements-workbench"):
+                        make_server(0, str(self.db))
+                    saved = Registry(self.db)
+                    agent = factory(saved, str(self.db), saved.state["default"])
+                else:
+                    server = make_server(0, str(self.db))
+                    try:
+                        agent = server.agent
+                        self.assertEqual(key, server.registry.state["default"])
+                    finally:
+                        server.workspace.dispatch.close()
+                        server.server_close()
+                        server.workspace.database.close()
+                self.assertEqual(key, agent.execution_backend)
+                self.assertEqual("org/test-v1", agent.model_id)
+                report = probe(agent, refresh=True, browser=bool(os.getenv("SE_AGENT_CLI_UI_TEST")))
+                self.assertTrue(report["ready"], report.get("error"))
+                self.assertTrue(report["read"] and report["write"] and report["terminal"])
+                if os.getenv("SE_AGENT_CLI_UI_TEST"):
+                    self.assertTrue(report["browser"], report.get("browser_error"))
 
     def test_refuse_partial_empty_and_failed_events(self):
         for key in PROVIDERS:

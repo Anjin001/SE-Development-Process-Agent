@@ -772,10 +772,10 @@ def apply_model_settings(server, settings, *, persist=False):
 
 def check_codebuddy_startup(db):
     if db == ":memory:":
-        raise ValueError("CodeBuddy 主流程需要可持久化的工作台数据库。请用 --db 指定文件路径。")
+        raise ValueError("本机 CLI 主流程需要可持久化的工作台数据库。请用 --db 指定文件路径。")
     from importlib.util import find_spec
     if any(find_spec(package) is None for package in ("langgraph", "autogen_agentchat")):
-        raise AgentError("CodeBuddy 主流程需要 LangGraph 和 AutoGen。请安装 requirements-workbench.txt，或不加 --codebuddy 启动普通工作台。")
+        raise AgentError("本机 CLI 主流程需要 LangGraph 和 AutoGen。请安装 requirements-workbench.txt 中的依赖后再启动。")
 
 
 def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebuddy=False, codex=False,

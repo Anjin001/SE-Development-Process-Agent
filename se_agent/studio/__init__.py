@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS studio_shared_lessons(
  token TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, version INTEGER NOT NULL, guidance TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS studio_lesson_preferences(
  project TEXT PRIMARY KEY, shared INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS studio_decisions(
+ run TEXT NOT NULL, uid TEXT NOT NULL, task TEXT NOT NULL, state TEXT NOT NULL, body TEXT NOT NULL,
+ created REAL NOT NULL, PRIMARY KEY(run,uid));
+CREATE INDEX IF NOT EXISTS studio_open_decisions ON studio_decisions(run,task,state);
 CREATE TABLE IF NOT EXISTS studio_lesson_skips(
  project TEXT NOT NULL, token TEXT NOT NULL, PRIMARY KEY(project,token));
 """

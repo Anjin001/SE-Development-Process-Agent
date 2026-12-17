@@ -22,7 +22,7 @@ DECIDE = """你是项目主理人。核对独立评审的建议和原始需求�
 保留可复用成果，只调整必要的依赖、实现和检查。技术路线可修改，不能削弱原始用户要求或更改敏感授权。
 给出一个简短对象 {"agreement":"替代或沿用的技术决定及理由","strategy":"具体落地与复验方式"}。
 需要改前置依赖才提供 depends_on（完整的新依赖编号列表），需要插入新开发任务才提供 repair（具体标题）。
-也可以增加 role 指定负责角色。确实涉及产品范围变化或敏感操作时返回 {"blocked":"实质分歧及需要的决定"}。
+也可以增加 role 指定负责角色。只有互斥产品承诺、实质范围变化或敏感授权才返回 {"decision_request":{"question":"分歧","impact":"影响","options":["可行选择"],"recommendation":"建议与理由"}}。
 """
 
 
@@ -201,6 +201,11 @@ def _conduct(pipeline, item):
     except ValueError:
         _save(store, item, reply=raw)
         raise
+    if proposal.get("decision_request"):
+        from .decisions import propose
+
+        case = propose(pipeline, run, task, proposal["decision_request"])
+        return _save(store, item, state="decision", uid_ref=case["uid"], note=case["question"])
     if proposal.get("blocked"):
         return _save(store, item, state="blocked", note=str(proposal["blocked"]))
     if not all(isinstance(proposal.get(k), str) and proposal[k].strip() for k in ("agreement", "strategy")):

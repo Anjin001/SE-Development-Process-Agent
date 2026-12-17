@@ -291,7 +291,10 @@ class Board:
             return dict(row) if row else None
 
     def ready(self, run, task):
-        return not self.hold(run, task)
+        with self.store._lock:
+            return not self.hold(run, task) and not self.db.execute(
+                "SELECT 1 FROM studio_decisions WHERE run=? AND task=? AND state='open'", (run, task)
+            ).fetchone()
 
     def settle(self, db, run, task, attempt, passed):
         from ..studio.lessons import settle
@@ -437,7 +440,7 @@ class Board:
             elif (
                 intent in ("repair", "return", "note", "amend")
                 and state == "failed"
-                and not self.hold(run, task)
+                and self.ready(run, task)
             ):
                 self.store.retry(run, task, note=text or "核对人工修改并重新验证")
             self.store._bump(db, run)

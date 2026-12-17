@@ -1,0 +1,253 @@
+"""Product decisions stay separate from debugging, technical review and ordinary chat."""
+
+from __future__ import annotations
+
+import json
+import time
+
+from ..codebuddy_runtime import cli_node
+from ..contracts import InvalidReference, InvalidState
+from ..outcome.changes import impact
+from ..outcome.operations import _active, identify
+from ..outcome.protocol import digest, dump, redact
+from . import documents
+from .briefing import Reading
+
+GUIDE = """你是项目主理人，正在与用户讨论一个影响产品承诺的分歧。只读分析，不改文件、流程或授权。
+围绕这个分歧回答最新问题，区分证据和假设，说明选项对已有成果、使用者、迁移与复验的影响。
+有可逆且符合原需求的办法就推荐它。可以建议一段简明决定供用户修改。讨论中的假设和建议尚未生效。"""
+
+
+def pending(db, run, task=None):
+    return [json.loads(row[0]) for row in db.execute(
+        "SELECT body FROM studio_decisions WHERE run=? AND state='open' AND (? IS NULL OR task=?) ORDER BY created",
+        (run, task, task)
+    )]
+
+
+def effective(store, run, task=None):
+    with store._lock:
+        result = []
+        for row in store.db.execute(
+            "SELECT body FROM studio_decisions WHERE run=? AND state='decided' ORDER BY rowid", (run,)
+        ):
+            case = json.loads(row[0])
+            if not task or task in case["affected"]:
+                result.append({k: case[k] for k in ("uid", "task", "question", "resolution", "decided")})
+        return sorted(result, key=lambda r: r["decided"])
+
+
+def _save(db, item):
+    db.execute(
+        "INSERT INTO studio_decisions VALUES(?,?,?,?,?,?) ON CONFLICT(run,uid) DO UPDATE SET "
+        "state=excluded.state, body=excluded.body",
+        (item["run"], item["uid"], item["task"], item["state"], dump(redact(item)), item["created"])
+    )
+
+
+def _text(value):
+    return (value if isinstance(value, str) else dump(value) if value else "").strip()
+
+
+def propose(pipeline, run, task, raw, *, attempt=None, manual=False):
+    """A human decision may be requested by diagnosis or by the operator."""
+    if not isinstance(raw, dict):
+        raw = dict(question=raw)
+    question = _text(raw.get("question") or raw.get("conflict") or raw.get("reason"))
+    if not question:
+        raise InvalidReference("请说明需要共同决定的分歧。")
+    store = pipeline.db
+    with store.tx() as db:
+        state = store.snapshot(run)
+        _, policy, job = identify(pipeline, state["project_id"], run, task)
+        _active(state, policy, job)
+        node = state["tasks"][task]
+        current = (node["attempts"] or [{}])[-1]
+        if attempt and (current.get("id") != attempt or node["state"] != "failed"):
+            return None
+        if not attempt and node["state"] not in ("failed", "done", "ready", "waiting", "blocked"):
+            raise InvalidState("这个节点还在执行，先在当前分支完成或停稳后再讨论。")
+        opened = pending(db, run, task)
+        if opened:
+            return opened[0]
+        uid = digest(run, task, current.get("id"), question, state["revision"])
+        options = raw.get("options") or []
+        if not isinstance(options, list):
+            options = [options]
+        item = redact(dict(
+            run=run, task=task, uid=uid, state="open", attempt=current.get("id"),
+            manual=manual, question=question, impact=_text(raw.get("impact")),
+            options=[_text(o) for o in options if _text(o)],
+            recommendation=_text(raw.get("recommendation")), background=_text(raw.get("background")),
+            created=time.time(), messages=[], plan=state["plan_ref"], documents=policy.get("documents")
+        ))
+        _save(db, item)
+        store._emit(db, run, "decision.requested", task, payload=dict(uid=uid, question=item["question"]))
+        store._bump(db, run)
+        pipeline._event(job["id"], task + " 有一项产品取舍待讨论", item["question"][:350])
+        return item
+
+
+def _present(store, item):
+    current = store.snapshot(item["run"])
+    if item["state"] != "open":
+        return item
+    if item["task"] not in current["tasks"]:
+        return dict(item, state="withdrawn")
+    scope = impact(store, item["run"], item["task"])
+    docs = (store.board.info(item["run"]) or {}).get("documents")
+    key = digest(item["uid"], len(item["messages"]), current["plan_ref"], docs, scope["affected"])
+    return dict(item, **scope, token=key, current_plan=current["plan_ref"],
+                changed=current["plan_ref"] != item["plan"] or docs != item.get("documents"))
+
+
+def listing(store, run):
+    with store._lock:
+        return [_present(store, json.loads(r[0])) for r in store.db.execute(
+            "SELECT body FROM studio_decisions WHERE run=? ORDER BY created DESC", (run,)
+        )]
+
+
+def pause_if_waiting(pipeline, run):
+    """Let independent branches finish. Stop polling when the remaining work needs a decision."""
+    store = pipeline.db
+    with store.tx() as db:
+        items = pending(db, run)
+        if not items:
+            return
+        state = store.snapshot(run)
+        tasks = {i["task"] for i in items}
+        for item in items:
+            if item["task"] not in state["tasks"]:
+                _save(db, dict(item, state="withdrawn"))
+        if not tasks.intersection(state["tasks"]):
+            return
+        for tid, node in state["tasks"].items():
+            if node["state"] == "running" or (tid not in tasks and node["state"] in ("ready", "failed")):
+                return
+        job = pipeline._read(store.board.info(run)["job"])
+        if job["status"] != "running" or state["dispatch"] != "active":
+            return
+        store.set_dispatch(run, True)
+        pipeline._update(job["id"], status="paused", decision_wait=True, timeout=0, error=None, failure=None,
+                         activity="有产品取舍待确认，已保留其他分支的进度。")
+
+
+def _read(store, run, body):
+    row = store.db.execute("SELECT body FROM studio_decisions WHERE run=? AND uid=?",
+                           (run, body.get("uid"))).fetchone()
+    if not row:
+        raise InvalidReference("没有找到本次分歧。")
+    item = json.loads(row[0])
+    if item["state"] != "open":
+        raise InvalidState("这项分歧已处理，请查看最新决定。")
+    view = _present(store, item)
+    if not view.get("token") or body.get("token") != view["token"]:
+        raise InvalidState("讨论、企划或影响范围有更新，请刷新后核对。")
+    return item, view
+
+
+def discuss(pipeline, project, run, body):
+    """Private branch of conversation. The only write is a discussion turn."""
+    from ..outcome.executors import for_run
+
+    message = _text(body.get("text"))
+    if not message:
+        raise InvalidReference("请填写想和主理人讨论的内容。")
+    store, board = pipeline.db, pipeline.db.board
+    with store.tx():
+        item, view = _read(store, run, body)
+        task = item["task"]
+        state, policy, job = identify(pipeline, project, run, task)
+        _active(state, policy, job)
+        cli = for_run(pipeline, run)
+        if getattr(cli, "execution_backend", None) != policy["provider"]:
+            raise InvalidState("当前执行器没有连接。可以直接填写决定。")
+        reading = Reading(cli, topic=item["question"] + " " + message).bind(board, run, task)
+        context = {k: view[k] for k in ("question", "options", "impact", "affected", "retained", "recommendation")}
+        material = {k: reading.catalog[k] for k in ("product", "technology") if k in reading.catalog}
+        notes = item["messages"]
+        if len(notes) > 6 and reading.enabled:
+            reading.sources["discussion"] = dump(notes)
+            notes = notes[-6:]
+        prompt, meta = reading.task_prompt(
+            GUIDE, dict(action="discussion", task=task, goal=policy["goal"], question=redact(message)),
+            dict(conflict=context, discussion=notes, confirmed=policy.get("clarification"),
+                 prior_decisions=effective(store, run, task)), material, include_product=True
+        )
+        board.reserve(run)
+    started = board.begin(run)
+    try:
+        # Do not publish draft suggestions into the execution journal or blackboard.
+        with reading.attached(None), cli_node("task", run, task + ":discussion:" + item["uid"][:10],
+                                             project_id=project, remaining=policy["max_seconds"] - policy["seconds"]):
+            answer = _text(cli.run(prompt, mode="ask"))
+    finally:
+        board.charge(run, started)
+    if not answer:
+        raise InvalidState("本次讨论没有收到回复，请保留问题后重试。")
+    with store.tx() as db:
+        item, _ = _read(store, run, body)
+        item["messages"].append(redact(dict(question=message, answer=answer, at=time.time())))
+        _save(db, item)
+        return _present(store, item)
+
+
+def _revise(pipeline, job, policy, item):
+    if not policy.get("documents"):
+        return None
+    store = pipeline.db
+    spec = pipeline.workspace.reviews.get(job["project_id"])["versions"][-1]
+    if documents.binding(job, spec) != policy["documents"]["binding"]:
+        raise InvalidState("基础方案已有变化，请先核对本轮绑定的方案。")
+    docs = documents.read_pinned(store, policy)
+    change = (f"\n\n## 用户确认的补充决定 · {item['task']}\n\n**原有分歧** {item['question']}"
+              f"\n\n**执行决定** {item['resolution']}\n\n**影响范围** " + "、".join(item["affected"]))
+    for kind in ("product", "technology"):
+        suffix = change
+        if kind == "technology":
+            suffix += "\n\n沿用未受影响的提交，按这个决定调整衔接，复测受影响场景和最终用户入口。"
+        documents.insert(store, job, spec, kind, docs[kind] + suffix, "用户确认", item["question"])
+    ref = documents.pin(store, job, spec)
+    current, _ = store._task_map(store.db, item["run"])
+    store.db.execute("UPDATE outcome_runs SET settings=json_set(settings,'$.documents',json(?)) WHERE run=?",
+                     (dump(ref), item["run"]))
+    store.db.execute("UPDATE outcome_plans SET settings=json_set(settings,'$.documents',json(?)) "
+                     "WHERE project=? AND plan=? AND version=?",
+                     (dump(ref), job["project_id"], current["plan_id"], current["plan_version"]))
+    return ref["revisions"]
+
+
+def decide(pipeline, project, run, body):
+    """Apply one explicit answer and resume the original run. No permission escalation."""
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise InvalidReference("请填写最终决定。")
+    store, start = pipeline.db, False
+    with pipeline.review_lock, store.tx() as db:
+        item, view = _read(store, run, body)
+        task = item["task"]
+        state, policy, job = identify(pipeline, project, run, task)
+        _active(state, policy, job)
+        if view["busy"] or store.board.hold(run, task):
+            raise InvalidState("受影响分支仍在执行或已接管，停稳并交还后可应用。")
+        item.update(state="decided", resolution=redact(text.strip()), decided=time.time(),
+                    affected=view["affected"], retained=view["retained"], applied_plan=state["plan_ref"])
+        item["revisions"] = _revise(pipeline, job, policy, item)
+        _save(db, item)
+        store.board.operate(project, run, task, dict(
+            intent="repair", owner="user-decision", request_id="decision-"+item["uid"],
+            text="用户已确认本次取舍，按 confirmed.resolutions 中的最终决定继续，复验受影响行为。"
+        ))
+        store._emit(db, run, "decision.confirmed", task,
+                    payload=dict(uid=item["uid"], text=item["resolution"], affected=item["affected"]))
+        pipeline._event(job["id"], task + " 已确认产品决定，沿用未受影响的成果", item["resolution"][:350])
+        if job.get("decision_wait") and job["status"] == "paused":
+            start = state["mode"] == "auto" and not policy["stop_reason"]
+            if start:
+                store.set_dispatch(run, False)
+                pipeline._update(job["id"], status="running", decision_wait=False, activity="按确认的决定继续复验",
+                                 error=None, failure=None, timeout=0)
+    if start:
+        pipeline._spawn(job["id"])
+    return item

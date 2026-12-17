@@ -5,7 +5,7 @@ const owner=sessionStorage.seOwner||(sessionStorage.seOwner=key());
 const $panel=$('#panel'), $pop=$('#popover');
 let timer=0, controller, tickBusy=false, toastTimer=0;
 Object.assign(s,{owner,projects:[],filters:{scope:'all',keyword:'',view:localStorage.cardView||'grid'},generation:0});
-const statusLabel=j=>j.status==='gate'?({boundary:'等你回答',spec:'等你确认',plan:'待确认编排'}[j.gate]||'等你确认'):label(j.status);
+const statusLabel=j=>j.decision_wait?'等待产品决定':j.status==='gate'?({boundary:'等你回答',spec:'等你确认',plan:'待确认编排'}[j.gate]||'等你确认'):label(j.status);
 const toast=(t,error=false)=>{
   const bar=$('#notice');if($panel.open)$panel.append(bar);else document.body.append(bar);
   bar.className=error?'show error':'show';
@@ -111,7 +111,7 @@ function branding(){
   return `<a class="brand" href="#projects" title="项目列表"><img src="/desktop/mark.svg" alt="" width="35" height="35"><div>SE-Agent<small>研发工作台</small></div></a>`;
 }
 const topNav=[['projects','项目列表','grid'],['activity','最近动态','history'],['cost','用量与费用','chart']];
-const subNav=[['home','项目概览','home'],['proposal','企划与规划','document'],['graph','执行画布','graph'],['artifacts','产物与测试','folder'],['versions','版本与迭代','branch'],['usage','项目用量','chart']];
+const subNav=[['home','项目概览','home'],['proposal','企划与规划','document'],['graph','执行画布','graph'],['artifacts','产物与测试','folder'],['versions','版本与迭代','branch'],['knowledge','资料与经验','panels'],['usage','项目用量','chart']];
 function shell(){
   const sub=!!s.jobId, entries=sub?subNav:s.unified?[topNav[0],['progress','进度总览','pulse'],...topNav.slice(1)]:topNav;
   const recent=s.projects.filter(c=>c.id&&!c.archived).slice(0,5);

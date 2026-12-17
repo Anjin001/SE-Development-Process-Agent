@@ -12,7 +12,7 @@ S.activity=n=>{
 };
 S.activityTime=n=>latest(n)?.elapsed_seconds??null;
 const activeKey=run=>run?.nodes?.filter(n=>n.state==='running').map(n=>n.id+S.activity(n)).join('|');
-const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.summary?.version,j.confirmation?.version,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time].join('-');
+const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.decisions_waiting?.length,j.summary?.version,j.confirmation?.version,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time].join('-');
 async function loadWorkspace(signal){
   const j=await S.request('/workspace/steward/'+s.jobId,null,signal);
   if(signal.aborted)return;
@@ -45,6 +45,7 @@ async function updateWorkspace(signal,force){
   const liveChange=d0?.drafting?.kind!==s.docs?.drafting?.kind||d0?.drafting?.content?.length!==s.docs?.drafting?.content?.length;
   if(s.page==='proposal'&&(changed||liveChange||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
   if(s.page==='graph')S.refreshGraph?.(changed);
+  if(s.page==='knowledge')await S.updateKnowledge?.(signal,changed,force);
   if(s.page==='usage'&&(changed||s.job.status==='running'))await S.renderUsage(signal,true);
   if(s.page==='artifacts')await S.refreshArtifacts?.(signal);
   if(s.page==='versions'&&changed)V.versions(signal);
@@ -77,8 +78,8 @@ function updateMeter(){
 }
 function renderJobHeader(){
   const j=s.job,usage=j.resource_usage;
-  const actions=`${badge(j.status,statusLabel(j))}${s.run?.repair_preview?b('undoRepair','history','撤回改派','small undo-repair'):''}${j.status==='running'?b('pause','pause','暂停','small'):
-      j.status==='paused'?b('resume','play','继续','primary small'):''}${ib('jobMenu','more','更多项目操作')}`;
+  const actions=`${badge(j.status,statusLabel(j))}${j.decisions_waiting?.length?b('decisions','people','待讨论 '+j.decisions_waiting.length,'small primary'):''}${s.run?.repair_preview?b('undoRepair','history','撤回改派','small undo-repair'):''}${j.status==='running'?b('pause','pause','暂停','small'):
+      j.status==='paused'&&!j.decision_wait?b('resume','play','继续','primary small'):''}${ib('jobMenu','more','更多项目操作')}`;
   const top=$('#topactions');if(top.dataset.status!==actions){top.innerHTML=actions;top.dataset.status=actions;}
   const rail=$('#railstatus');
   const markup=`<div class="railprogress">
@@ -96,6 +97,7 @@ function runSummary(){
 function leadText(){
   const j=s.job;
   if(j.status==='completed')return '已交付第 '+j.phase+' 轮成果';
+  if(j.decisions_waiting?.length)return j.decision_wait?'有产品取舍需要你决定':'独立分支继续执行，有一项取舍待讨论';
   if(j.gate==='boundary')return '小组发现一项需要你决定的产品行为';
   if(isSpec(j))return s.docs?.documents?.product?'两份文档已整理好，请确认产品方案':'产品方案已整理好，请核对后继续';
   if(j.status==='paused')return '进度已保存，可以继续执行';
@@ -123,6 +125,7 @@ function statusPanel(){
 }
 function choiceCard(){
   const j=s.job,q=j.boundary;
+  if(j.decisions_waiting?.length)return S.choiceRequests(j);
   if(j.gate==='boundary'&&q){
     return `<section class="decision"><div class="between"><div class="row blue">${i('people')}<b>小组反问</b></div><small>${e(q.groups?.join('、')||'')} 组</small></div>
       <h3>${e(q.question)}</h3>
@@ -163,6 +166,7 @@ const chatMessage=(m,idx)=>{
     <div class="bubble">${long?`<details data-fold="history-${idx}"><summary>${e(brief)}… <small>展开 · ${num(text.length)} 字</small></summary>${inner}</details>`:inner}</div></div></div>`;
 };
 function placeholder(j){
+  if(j.decision_wait)return '可先和主理人讨论。点「确认决定」后才会继续执行…';
   if(j.gate==='boundary')return '回答小组反问，或说明你愿意留到实施时决定的部分…';
   if(j.clarification||j.spec_return?.question)return '请补充你的决定…';
   if(isSpec(j))return '希望方案如何调整？发送后主理人会起草修订版。';
@@ -173,7 +177,7 @@ function placeholder(j){
 function renderChat(initial){
   const j=s.job,body=$('#thread');if(!body)return;
   const sticky=initial||body.scrollHeight-body.scrollTop-body.clientHeight<64;
-  const autoKey=[j.status,j.gate,j.messages.at(-1)?.time,j.confirmation?.version,j.failure?.title,j.boundary?.id,s.docs?.history?.length].join('|');
+  const autoKey=[j.status,j.gate,j.decisions_waiting?.map(v=>v.uid).join(','),j.messages.at(-1)?.time,j.confirmation?.version,j.failure?.title,j.boundary?.id,s.docs?.history?.length].join('|');
   const newMessages=body.dataset.key!==autoKey;
   if(newMessages){
     const old=body.scrollTop,opened=S.folds(body);
@@ -183,7 +187,7 @@ function renderChat(initial){
     if(j.gate&&!initial&&!sticky)$('#toLatest').hidden=false;
   }
   const input=$('#compose');input.placeholder=placeholder(j);
-  $('#submitText').textContent=j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
+  $('#submitText').textContent=j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
   $('#statuspanel').innerHTML=statusPanel();
   $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
     <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):j.stage==='confirm'&&s.docs?.drafting?b('readDoc','document','看草稿','small',`data-kind="${e(s.docs.drafting.kind)}"`):jobLink('proposal','查看讨论','people','btn small')}`;
@@ -255,6 +259,7 @@ async function chat(message,command,settings={},ref=s.job.confirmation){
 F.chat=async({text},form)=>{
   const j=s.job,t=text.trim();
   if(!t)throw new Error('请先写下你的问题或决定。');
+  if(j.decision_wait&&j.decisions_waiting?.length){await S.openDiscussion(j.decisions_waiting[0].uid,t);return;}
   if(j.status==='completed'){await S.startIteration(t);}
   else if(j.gate==='boundary')await chat(t,'answer_boundary');
   else if(j.spec_return?.question)await chat(t,'answer_spec_return',{handoff_id:j.spec_return.handoff_id,question:j.spec_return.question});
@@ -264,7 +269,7 @@ F.chat=async({text},form)=>{
   if(form.isConnected){$('#compose').value='';A.latest();}
 };
 A.pause=()=>chat('请暂停派发，保留当前工作。','pause');
-A.resume=()=>chat('从当前检查点继续。','continue');
+A.resume=()=>s.job.decision_wait?S.openDiscussion():chat('从当前检查点继续。','continue');
 A.confirm=async()=>{
   if(!isSpec(s.job))throw new Error('方案已经改变，请核对当前状态。');
   if(s.docOpen)throw new Error('正在查看历史文档，请先返回当前版本。');

@@ -81,6 +81,7 @@ function eventBlock(row,prefix='trace',info=null){
     ${send?`<p class="brieftext">${e(body||'调用内容可在下方展开。')}</p>`:narrative(body,id+'-md')}
     ${call?.depends.length?`<p class="smallmeta">依赖　${e(call.depends.join('、'))}</p>`:''}
     ${sources?`<p class="smallmeta">附 ${sources} 份按需读取的资料 · 正文 ${num(x.inline_chars??text.length)} 字${Number.isFinite(x.full_chars)?' · 含资料 '+num(x.full_chars)+' 字':''}</p>`:''}
+    ${send&&x?.versions&&S.actions.knowledgeJump?b('knowledgeJump','panels','查阅本次上下文','flat small',`data-tab="calls" data-task="${e(row.task||'')}" data-seq="${e(seq)}"`):''}
     ${trace(caps,text,id)}</article>`;
 }
 function startBatch(group,plan){

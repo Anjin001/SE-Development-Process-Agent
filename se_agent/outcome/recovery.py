@@ -6,6 +6,7 @@ from time import sleep
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState
 from ..studio.briefing import Reading
+from ..studio import decisions
 from . import assertions
 from .changes import amend, next_task_number
 from .diagnostics import failure_key, recent_failures, remedy_key
@@ -34,7 +35,11 @@ depends_on（目标节点的前置任务数组，或同时调整多处连接的�
 核对 history 中之前的方法和后果。若代码与证据未变，请换一个有依据的方法，不能只改措辞或重复同一次派发。
 不得降低用户确认的要求。技术问题无需用户重做方案。
 技术路线与实际条件出现重大冲突时可单独回复 {"review":"待复议的具体技术问题及证据"}，
-主理人将征询独立意见并在本轮修订技术规划。"""
+主理人将征询独立意见并在本轮修订技术规划。
+实现缺陷、接口不一致、测试方法和环境问题在团队内解决，优先直接接手局部修复。以用户明确选择为准。
+只有仍然互斥的产品承诺、影响用户的重大取舍或必须由用户决定的授权边界，才单独返回
+{"decision_request":{"question":"具体分歧","impact":"对使用者及已有成果的影响","options":["可行方案及代价"],"recommendation":"推荐方案和理由"}}。
+可以用一句话表达分歧。不得将一般技术选择或不可用的凭据伪装成产品决定。"""
 
 
 def guidance(kind, in_run=True):
@@ -152,7 +157,7 @@ def resume(pipeline, row, run):
             return
         db.execute("UPDATE outcome_runs SET stop_reason='' WHERE run=?", (run["id"],))
         for t in run["tasks"].values():
-            if t["state"] == "failed" and not store.board.hold(run["id"], t["task_id"]):
+            if t["state"] == "failed" and store.board.ready(run["id"], t["task_id"]):
                 store.retry(run["id"], t["task_id"], note="用户已请求恢复，先检查上次中断时的现场和环境。")
         if run["dispatch"] == "paused":
             store.set_dispatch(run["id"], False)
@@ -171,6 +176,8 @@ def _diagnose(pipeline, cli, run, task, error):
         error=error,
         plan=board.shared(rid),
         proposal=candidate.get("proposal"),
+        conflict=candidate.get("decision_request"),
+        resolutions=decisions.effective(store, rid, tid),
         strategy=candidate.get("strategy"),
         evidence=candidate.get("last_results"),
         last_summary=candidate.get("summary"),
@@ -217,6 +224,9 @@ def _diagnose(pipeline, cli, run, task, error):
         board.put(rid, tid, aid, "reply", dict(role="steward", action="diagnosis", text=reply))
         try:
             decision = object_reply(reply)
+            if decision.get("decision_request"):
+                decisions.propose(pipeline, rid, tid, decision["decision_request"], attempt=aid)
+                return None
             target = decision.get("target") or tid
             if not (decision.get("blocked") or decision.get("review")):
                 if not isinstance(target, str) or target not in run["tasks"]:
@@ -276,7 +286,7 @@ def _diagnose(pipeline, cli, run, task, error):
             {"request_id": uid, "question": decision["review"]},
             automatic=True,
         )
-        return None if result["state"] == "applied" else (result.get("note") or "复议未得出可执行的结论。")
+        return None if result["state"] in ("applied", "decision") else (result.get("note") or "复议未得出可执行的结论。")
     if decision.get("blocked") or not decision.get("strategy"):
         return str(decision.get("blocked") or "主理人没有发现新的可执行策略。")
     target = decision.get("target") or tid
@@ -351,7 +361,7 @@ def advance(pipeline, row, cli, run, plan):
     jobs = list(run["tasks"].values())
     for task in jobs:
         tid = task["task_id"]
-        if task["state"] != "failed" or board.hold(rid, tid) or pipeline._current_status(key) != "running":
+        if task["state"] != "failed" or not board.ready(rid, tid) or pipeline._current_status(key) != "running":
             continue
         attempt = task["attempts"][-1]
         error = attempt.get("error") or {}
@@ -429,8 +439,10 @@ def advance(pipeline, row, cli, run, plan):
                     )
                 continue
             raise Blocked(kind, blocked)
-        pipeline._event(key, tid + " 已调整修复策略，在当前运行中继续")
+        if board.ready(rid, tid):
+            pipeline._event(key, tid + " 已调整修复策略，在当前运行中继续")
         return False
+    decisions.pause_if_waiting(pipeline, rid)
     return False
 
 

@@ -13,7 +13,7 @@ from . import documents, retrieval
 
 LABELS = {
     "concepts": "项目别名", "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
-    "technology": "技术规划", "workflow": "编排与验收", "agreements": "决定与开放问题",
+    "technology": "技术规划", "workflow": "编排与验收", "agreements": "决定与开放问题", "resolutions": "用户补充决定",
     "coordination": "协作变更", "handoffs": "上游结论", "instructions": "用户跟进",
     "prior_version": "上一轮交付", "recent_failures": "最近的失败与诊断",
     "checks": "本次实测", "regression": "回归清单", "evidence": "诊断证据",
@@ -74,6 +74,11 @@ def snapshot(store, run, task=None, *, project=None, pinned=None):
             ),
             handoffs=_series(_artifacts(db, run, project)),
         )
+        from .decisions import effective
+
+        choices = effective(store, run, task)
+        if choices:
+            sources["resolutions"] = _series(choices)
         if info.get("concepts"):
             sources["concepts"] = dump(info["concepts"])
         actions = store.board.entries(run)

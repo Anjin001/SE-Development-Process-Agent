@@ -364,6 +364,10 @@ def read(server, q):
     key = q.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if view == "decisions" and row.get("run_id"):
+        from .decisions import listing
+
+        return listing(store, row["run_id"])
     if view == "transfers" and row.get("run_id"):
         from .transfer import listing
 
@@ -461,6 +465,16 @@ def write(server, body):
     pid, run, task = row.get("project_id"), row.get("run_id"), body.get("task")
     if not pid or not run or run != body.get("run"):
         raise InvalidReference("请先选择当前运行。")
+    if action in ("decision_open", "decision_discuss", "decision_confirm"):
+        from . import decisions
+
+        if action == "decision_open":
+            with store._lock:
+                identify(pipeline, pid, run, task)
+            return decisions.propose(pipeline, run, task, body.get("text"), manual=True)
+        if action == "decision_discuss":
+            return decisions.discuss(pipeline, pid, run, body)
+        return decisions.decide(pipeline, pid, run, body)
     if action == "preview":
         with store._lock:
             state, policy, job = identify(pipeline, pid, run, task)

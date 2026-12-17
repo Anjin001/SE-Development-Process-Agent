@@ -358,6 +358,7 @@ function summary(t){
   return `<div class="inspection-summary">
     <div class="stack"><div class="between"><h3>要完成的工作</h3>${badge(history?a?.state:d.hold?.state||d.task.state)}</div>
     ${a?.parked?'<div class="planhint">本次改派已撤回，记录和分支仍可查阅。当前采用此前已通过的版本。</div>':n.adopted&&!history?`<div class="planhint">已恢复第 ${n.adopted} 次通过的成果。撤回的派发保留在尝试记录中。</div>`:''}
+    ${S.nodeDiscussion?.(t)||''}
     ${breakdown(t)}
     ${n.check_plan?.summary?`<div class="planhint">${i('shield',16)}<span>${e(c.check_plan?.summary||n.check_plan.summary)}</span></div>`:''}
     ${d.subtasks?.length?`<details class="unitreceipt"><summary>整个节点的验收条件</summary><p class="prewrap">${e(n.completion_condition)}</p></details>`:`<p class="prewrap">${e(n.completion_condition)}</p>`}
@@ -365,6 +366,7 @@ function summary(t){
     ${error&&!a?.parked?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
     ${!selected(t)&&!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map((a,index)=>`<div><span>${e(a.label)}</span><small data-age="${index}">${e(activityTime(a))}</small></div>`).join('')}</div>`:''}
     <h4>前后依赖</h4>${tasks}
+    <div class="k-shortcuts">${b('knowledgeJump','panels','查看调用上下文','small',`data-task="${e(t.id)}" data-tab="calls"`)}${b('knowledgeJump','history','交接记录','small',`data-task="${e(t.id)}" data-tab="handoff"`)}</div>
     ${!selected(t)&&d.paths?.length?`<div><h4>本次变化 · ${num(d.paths.length)} 个文件</h4><div class="changedlist">${d.paths.slice(0,10).map(x=>fileButton(x)).join('')}</div></div>`:''}
     </div>
     <aside class="taskfacts"><div class="factgroup"><h4>执行信息</h4>
@@ -410,6 +412,7 @@ function fileButton(path,seq='',attempt='',size=null){
 function logRow(r){
   const c=r.body;
   if(['prompt','reply','human'].includes(r.kind))return eventBlock(r,'journal');
+  if(r.kind==='handoff')return `<article class="k-log"><strong>${e(r.task)} · 交接已保存</strong><p>${e(r.body.next)}</p>${b('knowledgeJump','history','查看交接','small',`data-task="${e(r.task)}" data-tab="handoff" data-seq="${r.seq}"`)}</article>`;
   if(r.kind==='check'||r.kind==='manual'&&c.action==='command')return checkCard(r);
   const title=kinds[r.kind]||label(r.kind);
   return `<article class="logrow" data-log-seq="${r.seq}"><div class="between"><strong>${e(title)}${c.action?' · '+e(label(c.action)):''}</strong>
@@ -480,7 +483,7 @@ function chatFoot(t){
   return `<form data-form="nodeChat" id="agentform">
     <textarea name="text" rows="2" required placeholder="向当前 Agent 提问，或者说明希望它如何继续…" aria-label="给任务 Agent 的消息"></textarea>
     <div class="between"><div class="row"><select name="intent" aria-label="消息用途">${t.detail.workspace?'<option value="question">只读提问</option>':''}
-      ${done?'':'<option value="note">补充要求</option>'}<option value="repair">定向修复</option></select><small id="chathint"></small></div>
+      ${done?'':'<option value="note">补充要求</option>'}<option value="steward">交给主理人</option><option value="repair">定向修复</option></select><small id="chathint"></small></div>
       <button class="btn primary" type="submit">${i('send',16)} 发送</button></div></form>`;
 }
 function drawFoot(t,reset){
@@ -505,7 +508,7 @@ function drawFoot(t,reset){
         blank.disabled=true;list.prepend(blank);list.value='';list.required=true;
       }
     }
-    list.onchange=()=>$('#chathint').textContent=({question:'读取当前项目副本后回答，会消耗一次调用，不改文件',note:'不打断当前调用。收到后优先处理，保留原验收要求',
+    list.onchange=()=>$('#chathint').textContent=({question:'只读答疑，使用一次调用。问题不会变成开发指令',steward:'交给主理人核对现场、处理并复验',note:'不打断当前调用。收到后优先处理，保留原验收要求',
       repair:t.detail.task.state==='done'?'会重开这个节点并复验受影响的下游':'保留已有改动，交给 Agent 修复并复验', '':'节点状态有变化，请重新选择发送方式'})[list.value];
     list.onchange();
   }
@@ -605,7 +608,8 @@ A.stopCall=()=>{const h=s.inspector.detail.hold;return intervene('interrupt',{ho
 F.handBack=data=>intervene('return',data,'已交还，后续会重新验证。');
 F.nodeChat=async(data,form)=>{
   const value=data.text.trim();if(!value)throw new Error('请输入消息内容。');
-  await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
+  if(data.intent==='steward')await intervene('repair',{text:value,role:'steward'},'已交给主理人处理。');
+  else await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
   if(form.isConnected&&form.elements.text.value===data.text){
     form.elements.text.value='';
     delete s.inspector.drafts[s.inspector.step||'all'];

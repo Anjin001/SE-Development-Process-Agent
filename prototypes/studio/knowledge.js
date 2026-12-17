@@ -1,0 +1,381 @@
+/* Project-local materials, observed calls, resumable handovers and optional advice. */
+'use strict';
+((S)=>{
+const {$,$$,esc:e,icon:i,button:b,ib,empty,num,state:s,actions:A,forms:F,views:V,get,post,
+       date,markdown,colorize,pretty,close,panel,toast,jump,jobLink}=S;
+const tabs={docs:['document','项目资料'],calls:['panels','调用上下文'],handoff:['history','交接记录'],lessons:['focus','经验库']};
+const verbs={review:'独立复核',repair:'修复问题',implement:'开发与自测',merge:'合并冲突',diagnosis:'主理人诊断',
+  design:'技术复议',question:'节点答疑',consultation:'协作讨论',source_review:'核实来源',confirm_review:'确认复核意见'};
+const events={verified:'提交复核',step:'子任务自测',blocked:'现场已保留',restored:'接续上次进度'};
+const states={active:'可推荐',candidate:'待核实',disabled:'已停用',conflict:'做法有分歧',superseded:'版本已替换',stale:'长期未复验'};
+const outcome={presented:'已送入提示词',approved:'所在尝试通过',interrupted:'所在尝试中断',recurred:'同一检查再次失败'};
+const reasons={literal:'原文匹配',terms:'关键词',related:'上下文关联',concept:'项目同义词'};
+const fields={symptom:'遇到的问题',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
+const sections={task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
+  blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
+  subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',
+  priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言'};
+const stamp=t=>date(t,'full'),short=x=>String(x||'').slice(0,9);
+const pill=(v,cls='')=>`<span class="k-pill ${cls}">${e(v)}</span>`;
+const wrap=(t,inner,extra='')=>`<section class="k-section"><div class="k-line"><h3>${e(t)}</h3>${extra}</div>${inner}</section>`;
+const code=x=>`<pre class="k-code">${colorize(pretty(x),typeof x==='string'?'':'json')}</pre>`;
+const fold=(name,inner)=>`<details class="k-fold"><summary>${e(name)}</summary>${inner}</details>`;
+const note=text=>`<div class="k-note">${i('info',16)}<span>${e(text)}</span></div>`;
+const simple=(title,text)=>text?`<div class="k-kv"><small>${e(title)}</small><div>${e(text)}</div></div>`:'';
+const option=(val,name,current)=>`<option value="${e(val)}" ${val===current?'selected':''}>${e(name)}</option>`;
+const ell=(text,n=82)=>{const t=String(text||'').replace(/\s+/g,' ').trim();return t.length>n?t.slice(0,n)+'…':t;};
+const group=(icon,text)=>`<span class="k-group">${i(icon,15)} ${e(text)}</span>`;
+let m=null, pending=null;
+const valid=x=>x&&m===x&&s.page==='knowledge'&&s.jobId===x.job&&s.scope===x.scope;
+const canRead=()=>s.run&&s.job?.execution_policy==='outcome-v1';
+const titleFor=t=>s.run?.nodes.find(v=>v.id===t)?.title||'';
+const toTask=(task,step='')=>s.run?.nodes.some(n=>n.id===task)?b('node','chat','进入 Agent 对话','small',`data-task="${e(task)}" data-tab="chat" data-step="${e(step)}"`):'';
+const keyOf=x=>x?.id||x?.seq||x?.source;
+const current=()=>m.rows.find(r=>String(keyOf(r))===String(m.id));
+function filters(){
+  if(m.tab==='lessons'){
+    return `<select data-kfilter="status" aria-label="筛选经验">${option('','所有状态',m.status)}${Object.entries(states).map(([k,v])=>option(k,v,m.status)).join('')}${option('shared','仅共享摘要',m.status)}</select>`;
+  }
+  if(m.tab==='docs')return '';
+  return `<select data-kfilter="task" aria-label="筛选任务">${option('','全部任务',m.task)}${(s.run?.nodes||[]).map(n=>option(n.id,n.id+' · '+n.title,m.task)).join('')}</select>`;
+}
+function shell(){
+  const sub=m.tab==='docs'?'在本轮已确认的版本中查找决定、约定与验收依据。':m.tab==='calls'?'从一条提示词追到它的来源、实际查阅记录和经验。':
+    m.tab==='handoff'?'按提交回看完成的工作，核对中断现场和下一步。':'把有复测依据的处理办法留给后续任务。建议不会改变验收条件。';
+  $('#content').innerHTML=`<div id="knowledge">
+    <div class="k-head"><div><h1>资料与经验</h1><p>${sub}</p></div>
+      <div class="k-head-tools">${canRead()?b('dHistory','people','产品讨论','small'):''}${s.run?pill('编排 v'+(s.run.plan_ref?.version||s.run.plan_version||1)):''}${ib('kRefresh','repeat','刷新当前记录')}</div></div>
+    <div class="k-nav">${Object.entries(tabs).map(([key,[ic,title]])=>`<button data-action="kTab" data-tab="${key}" aria-pressed="${m.tab===key}">${i(ic,17)}${title}</button>`).join('')}
+      <span id="k-update"></span></div>
+    <div id="k-main"><div id="k-sidebar"><div id="k-tools"></div><div id="k-list"></div></div>
+    <div id="k-detail" tabindex="-1"><div class="boot"><span class="spin"></span> 正在读取记录…</div></div></div></div>`;
+  $('#k-tools').innerHTML=m.tab==='docs'?`<form class="k-search" data-form="kSearch">
+      <div>${i('search',16)}<input type="search" name="q" maxlength="512" aria-label="搜索项目资料" placeholder="搜索术语、条款或错误…" value="${e(m.query)}">
+      <button type="submit" aria-label="执行搜索">${i('arrow',17)}</button></div>
+      <select name="mode" aria-label="匹配方式">${option('hybrid','综合检索 · 含关联表达',m.mode)}${option('literal','只找相同原文',m.mode)}${option('terms','关键词检索',m.mode)}</select></form>`:
+      `<div class="k-filters">${filters()}${m.tab==='lessons'?ib('kOptions','sliders','经验库设置'):''}</div>${m.tab==='lessons'?'<input id="k-lesson-keyword" type="search" aria-label="搜索经验" placeholder="搜索问题或做法…">':''}`;
+  $('#k-tools').onchange=ev=>{const field=ev.target.dataset.kfilter;if(!field)return;m[field]=ev.target.value;m.id=null;S.activate(null,()=>reload());};
+  if($('#k-lesson-keyword'))$('#k-lesson-keyword').oninput=ev=>{m.term=ev.target.value;m.id=null;S.activate(null,()=>listAndOpen());};
+}
+function emptyPage(){
+  $('#k-main').innerHTML=empty('document','等待本轮启动','方案确认并生成编排后，工作台会记录这轮实际采用的资料和调用。',jobLink('proposal','查看企划与规划','document','btn'));
+  $('#k-main').classList.add('k-empty');
+}
+async function select(tab,opt={}){
+  const x=m={tab,job:s.jobId,scope:s.scope,run:s.run?.id,task:opt.task||'',id:opt.seq||opt.id||null,
+    status:'',term:'',query:'',mode:'hybrid',rows:[],signal:opt.signal||s.controller?.signal,ticket:0,
+    anchor:s.run?.latest_journal,serial:0,step:opt.step||''};
+  shell();
+  if(!canRead()&&(tab!=='lessons'||!s.job?.project_id)){emptyPage();return;}
+  await reload();
+  if(valid(x))$('#k-list .selected')?.scrollIntoView({block:'nearest'});
+}
+V.knowledge=async signal=>{
+  const opt=pending&&pending.job===s.jobId&&pending.scope===s.scope?pending:{};
+  pending=null;S.disposeView=()=>{m=null;};
+  await select(opt.tab||'docs',{...opt,signal});
+};
+A.knowledgeJump=el=>{
+  const {task,seq,tab,step}=el.dataset;close();
+  if(s.page==='knowledge')return select(tab||'calls',{task,seq,step});
+  pending={job:s.jobId,scope:s.scope,task,seq,tab,step};jump('knowledge');
+};
+A.kTab=el=>select(el.dataset.tab);
+A.kRefresh=()=>reload();
+S.updateKnowledge=async(signal,changed,force)=>{
+  if(!valid(m))return;
+  if(m.run!==s.run?.id){if(!$('#panel').open)await select(m.tab,{signal});return;}
+  if(force&&!$('#panel').open)return reload();
+  if(changed&&m.anchor!==s.run?.latest_journal&&$('#k-update'))$('#k-update').innerHTML=b('kRefresh','pulse','有新记录','flat small');
+};
+function filtered(){
+  if(m.tab!=='lessons')return m.rows;
+  return m.rows.filter(r=>(!m.status||r.state===m.status||m.status===r.origin)&&
+    (!m.term||Object.values(r.guidance).join(' ').toLowerCase().includes(m.term.toLowerCase())));
+}
+async function reload(more=false){
+  const x=m;if(!valid(x))return;
+  const serial=++x.serial, params={task:x.task,before:more?x.before:null};
+  if(!canRead()&&x.tab!=='lessons'){emptyPage();return;}
+  let rows, data;
+  if(x.tab==='docs'){
+    data=await get('knowledge',x.query?{query:x.query,mode:x.mode,skip:more?x.before:0}:{},x.signal);
+    rows=x.query?data.hits.map(h=>({...h,id:h.source+'-'+h.start})):data.sources;
+  }else if(x.tab==='calls'){
+    data=await get('contexts',params,x.signal);rows=data.calls;
+  }else if(x.tab==='handoff'){
+    data=await get('transfers',params,x.signal);rows=data.transfers;
+  }else{
+    data=await get('lessons',{},x.signal);rows=data.lessons;
+  }
+  if(!valid(x)||x.serial!==serial)return;
+  x.anchor=s.run?.latest_journal;
+  if($('#k-update'))$('#k-update').replaceChildren();
+  x.before=data.before||data.next_skip||null;
+  x.shared=!!data.shared;
+  x.rows=more?[...x.rows,...rows]:rows;
+  if(!more&&x.tab==='docs'&&!x.query)x.sources=rows;
+  if(!more&&x.id&&['calls','handoff'].includes(x.tab)&&!current()){
+    const page=await get(x.tab==='calls'?'contexts':'transfers',{...params,before:Number(x.id)+1},x.signal);
+    if(!valid(x)||x.serial!==serial)return;
+    const match=(page.calls||page.transfers||[]).find(r=>String(r.seq)===String(x.id));
+    if(match){x.rows.push(match);x.extra=match.seq;}
+  }
+  if(more){
+    x.rows=x.rows.filter((r,k,a)=>a.findIndex(v=>keyOf(v)===keyOf(r))===k);
+    list();return;
+  }
+  await listAndOpen();
+}
+F.kSearch=async data=>{m.query=data.q.trim();m.mode=data.mode;m.id=null;await reload();};
+A.kClear=()=>select('docs');
+A.kMore=()=>reload(true);
+A.kPick=el=>show(el.dataset.key);
+async function listAndOpen(){
+  const rows=filtered();
+  if(!rows.length){
+    m.id=null;list();
+    const text={docs:['没有找到相关段落','可以缩短关键词、改用综合检索或查看完整资料。'],
+      calls:['还没有调用快照','新版会在每次节点调用前记录实际材料。旧项目仍可从节点对话查看提示词。'],
+      handoff:['还没有交接记录','子任务自测、节点复核或中断后会自动留下交接。'],
+      lessons:[m.term||m.status?'没有匹配的经验':'还没有复盘记录','失败后有新的实测和节点复核，工作台会自动整理经验。旧项目可从已有实测中提取线索。']}[m.tab];
+    $('#k-detail').innerHTML=empty(tabs[m.tab][0],...text,m.tab==='lessons'?b('kRebuild','history','复盘历史实测','small'):m.tab==='docs'?b('kClear','back','返回资料目录','small'):'');return;
+  }
+  const item=rows.find(r=>String(keyOf(r))===String(m.id))||rows[0];
+  m.id=keyOf(item);list();await show(m.id);
+}
+function list(){
+  const el=$('#k-list'),scroll=el.scrollTop,rows=filtered(),docs=m.tab==='docs';
+  el.innerHTML=`<div class="k-index">${docs?(m.query?'匹配段落':'资料目录'):m.tab==='lessons'?'检索结果':'最新在前'} · ${num(rows.length)}${m.before?'+':''}
+   ${docs&&m.query?b('kClear','back','目录','flat small'):m.tab==='lessons'?b('kRebuild','repeat','复盘历史','flat small'):''}</div>`+
+   rows.map(r=>{
+    let icon,head,sub,tag;
+    if(docs){
+      icon=r.reason?'search':r.source==='workflow'?'graph':r.source==='recent_failures'?'alert':'document';
+      head=r.reason?((m.sources||[]).find(v=>v.source===r.source)?.title||r.source):r.title;
+      sub=r.reason?ell(r.title||r.text,65):num(r.characters)+' 字符';
+      tag=r.reason?reasons[r.reason]:r.version?'v'+r.version:'';
+    }else if(m.tab==='calls'){
+      icon=r.action==='repair'?'sliders':r.action==='review'?'shield':'send';head=r.task+' · '+(verbs[r.action]||r.action);
+      sub=[r.steps?.join('、'),date(r.created),r.reads?'查阅 '+r.reads+' 次':''].filter(Boolean).join(' · ');tag='#'+r.seq;
+    }else if(m.tab==='handoff'){
+      icon=r.event==='blocked'?'alert':'branch';head=(r.subtask_ids?.join('、')||r.task)+' · '+events[r.event];
+      sub=date(r.created,'time')+' · '+ell(r.title,32);tag=r.candidate?short(r.candidate).slice(0,7):'';
+    }else{
+      icon=r.state==='active'?'ok':r.state==='conflict'?'alert':'history';head=ell(r.guidance.symptom,44);
+      sub=(r.origin==='shared'?'共享摘要':r.evidence.task+' · '+date(r.tested,'day'))+' · '+ell(r.guidance.when,25);
+      tag=states[r.state];
+    }
+    const id=keyOf(r),chosen=String(m.id)===String(id);
+    return `<button class="k-row ${chosen?'selected':''}" type="button" aria-pressed="${chosen}" data-action="kPick" data-key="${e(id)}">
+       ${i(icon,16)}<span><span class="k-line"><b>${e(head)}</b>${tag?`<small>${e(tag)}</small>`:''}</span><span class="k-time">${e(sub)}</span></span></button>`;
+   }).join('')+(m.before?b('kMore','down','加载更多','quiet k-more'):'');
+  el.scrollTop=scroll;
+}
+async function show(id){
+  const x=m;if(!valid(x))return;
+  x.id=id;const row=current();if(!row)return;
+  const ticket=++x.ticket;
+  $$('#k-list [data-key]').forEach(el=>{const match=el.dataset.key===String(id);el.classList.toggle('selected',match);el.setAttribute('aria-pressed',String(match));});
+  const area=$('#k-detail');area.setAttribute('aria-busy','true');
+  const fresh=()=>valid(x)&&ticket===x.ticket;
+  let markup;
+  try{
+    if(x.tab==='docs')return await source(row.source,row.start||0,null,row);
+    if(x.tab==='handoff')markup=handoff(row);
+    if(x.tab==='calls'){
+      const data=await get('knowledge',{seq:row.seq},x.signal);
+      if(!fresh())return;x.call=data;markup=call(row,data);
+    }
+    if(x.tab==='lessons'){
+      const data=row.origin==='private'?await get('lesson',{id:row.id},x.signal):{};
+      if(!fresh())return;markup=lesson(row,data);
+    }
+    if(fresh()){area.innerHTML=markup;area.scrollTop=0;}
+  }finally{if(fresh())area.removeAttribute('aria-busy');}
+}
+
+const srcButton=(name,offset,label,cls='k-source')=>`<button type="button" data-action="kSource" data-source="${e(name)}" data-offset="${Number(offset)||0}" class="${cls}">${label}</button>`;
+A.kSource=el=>source(el.dataset.source,+el.dataset.offset,m.tab==='calls'?m.id:null,current());
+A.kBack=()=>show(m.id);
+async function source(name,offset=0,seq=null,hit=null){
+  const x=m, ticket=++x.ticket, el=$('#k-detail');
+  const registry=seq?x.call.sources:x.sources||[];
+  const meta=registry.find(v=>v.source===name)||{};
+  const data=await get('knowledge',{source:name,start:offset,seq},x.signal);
+  if(!valid(x)||ticket!==x.ticket)return;
+  const raw=data.text||'';
+  let formatted;
+  if(['product','technology','requirement','specification'].includes(name))formatted=`<article class="markdown k-paper">${markdown(raw,'k-doc').html}</article>`;
+  else{
+    try{formatted=code(JSON.parse(raw));}catch{
+      const lines=raw.split('\n');
+      formatted=`<div class="k-material">${lines.map(line=>{
+        if(/^#{1,6}\s/.test(line))return `<h4>${e(line.replace(/^#+\s/,''))}</h4>`;
+        try{return code(JSON.parse(line));}catch{return `<p>${e(line)}</p>`;}
+      }).join('')}</div>`;
+    }
+  }
+  const back=seq?b('kBack','back','返回调用 #'+seq,'flat small'):'';
+  const sourceTitle=meta.title||name;
+  const match=!seq&&hit?.reason&&hit.start===offset;
+  el.innerHTML=`<div class="k-cap">${back}${group('document',seq?'当时可查的资料':'本轮采用的版本')}
+   <div class="k-line"><h2>${e(sourceTitle)}</h2>${meta.version?pill('v'+meta.version):''}</div>
+   <div class="k-facts">${num(data.characters)} 字符 ${meta.sha256?`<span title="SHA-256 · ${e(meta.sha256)}">指纹 ${short(meta.sha256)}</span>`:''}</div></div>
+   ${match?note(reasons[hit.reason]+(hit.via?.length?' · 关联表达 '+hit.via.join('、'):'')+' · '+ell(hit.text,182)):''}
+   <div class="k-reading-tools">
+     ${b('kOutline','list','章节定位','small',`data-source="${e(name)}" data-offset="0"`)}
+     <span>${num(data.start+1)} – ${num(data.end)} / ${num(data.characters)}</span>
+     ${offset?srcButton(name,Math.max(0,offset-12000),'上一段','btn small'):''}
+     ${data.next_start?srcButton(name,data.next_start,'下一段','btn small'):''}
+   </div><div id="k-outline" hidden></div>${formatted}
+   ${data.next_start?srcButton(name,data.next_start,'继续阅读下一段','btn k-more'):''}`;
+  if(match&&x.query&&x.mode!=='terms'){
+    const parent=$('.k-paper,.k-material,.k-code',el);
+    if(parent){
+      const walker=document.createTreeWalker(parent,NodeFilter.SHOW_TEXT);
+      let node;
+      while(node=walker.nextNode()){
+        const k=node.data.toLocaleLowerCase().indexOf(x.query.toLocaleLowerCase());
+        if(k<0)continue;
+        const match=node.splitText(k);match.splitText(Math.min(x.query.length,match.length));
+        const marker=document.createElement('mark');marker.textContent=match.data;match.replaceWith(marker);break;
+      }
+    }
+  }
+  el.removeAttribute('aria-busy');el.scrollTop=0;
+}
+A.kOutline=async el=>{
+  const x=m, box=$('#k-outline'),name=el.dataset.source,start=+el.dataset.offset;
+  if(!start&&!box.hidden){box.hidden=true;return;}
+  const data=await get('knowledge',{source:name,mode:'outline',seq:x.tab==='calls'?x.id:null,start},x.signal);
+  if(!box?.isConnected||!valid(x))return;
+  const html=data.sections.map(p=>srcButton(name,p.start,`<span>${e(ell(p.title||name,44))}</span><small>${p.start}</small>`)).join('')+
+   (data.next_start?b('kOutline','down','更多章节','small',`data-source="${e(name)}" data-offset="${data.next_start}"`):'');
+  if(start){el.remove();box.insertAdjacentHTML('beforeend',html);}else box.innerHTML=html;
+  box.hidden=false;
+};
+function call(row,data){
+  const c=data.call, st=c.strategy||{},v=data.versions;
+  const title=name=>data.sources.find(r=>r.source===name)?.title||name;
+  const listed=Object.entries(st.parts||{}).sort(([,a],[,b])=>b-a).slice(0,6);
+  const read=data.call.reads||[];
+  const items=read.map(r=>{
+    const k=r.source,why=[r.query?'查找「'+ell(r.query,40)+'」':'',r.found===false?'没有匹配':r.end!=null?num(r.end-r.start)+' 字符':r.mode==='outline'?'查看章节':r.mode==='index'?'查看资料目录':'相关段落'].filter(Boolean).join(' · ');
+    return `<div class="k-lookup"><span>${date(r.at,'time')}</span><div>${k?srcButton(k,r.start,e(title(k)),'btn flat small'):''}${e(why)}
+      ${r.hits?.length?`<div class="k-tags">${r.hits.map(h=>srcButton(h.source,h.start,e(title(h.source))+' · '+h.start,'btn small')).join('')}</div>`:''}</div></div>`;
+  }).join('');
+  const card=(name,value)=>`<div><small>${name}</small><b>${num(value)}</b></div>`;
+  const linked=data.sources.map(src=>{
+    const readByTool=read.some(r=>r.source===src.source&&r.end>r.start);
+    return srcButton(src.source,0,`<div>${i('document',15)}<span>${e(src.title)} ${src.version?'<small>v'+e(src.version)+'</small>':''}</span></div>
+      <small>${readByTool?'已查阅 · ':''}${num(src.characters)} 字符</small>`);
+  }).join('');
+  const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom)}</b><p>${e(l.action)}</p><small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
+  return `<div class="k-cap">${group('send','调用 #'+row.seq+' · '+stamp(row.created))}
+    <div class="k-line"><h2>${e(row.task)} · ${e(verbs[c.action]||c.action||'协作讨论')}</h2>${toTask(row.task,row.steps?.[0])}</div>
+    <div class="k-facts">${e(titleFor(row.task))} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
+    <div class="k-metrics">${card('提示词字符',c.inline_chars)}${card('可追溯资料',data.sources.length)}${card('实际查阅次数',read.length)}${card('引用经验',c.lessons?.length||0)}</div>
+    ${st.reason?note(st.reason+(st.aliases?.length?'。同时检索 '+st.aliases.join('、'):'')+'。字符数不等于计费令牌。'):''}
+    ${fold('查看完整提示词',code(c.prompt||''))}
+    ${results?wrap('本次带入的经验',results):''}
+    ${items?wrap('实际查阅',items):note(c.access==='inline'?'这个执行器使用直接附带的材料，未开启按需查阅。':'没有记录到资料工具调用。正文中直接提供的内容不另计查阅。')}
+    ${listed.length?wrap('哪些内容占用了上下文',listed.map(([key,len])=>`<div class="k-bar"><span>${e(sections[key]||key)}</span><progress max="${listed[0][1]}" value="${len}"></progress><small>${num(len)} 字符</small></div>`).join('')+`<p class="k-muted">同类内容全部传入约 ${num(c.full_chars)} 字符，实际传入 ${num(c.inline_chars)} 字符。</p>`):''}
+    ${c.transfer?fold('交接摘要',code(c.transfer)):''}
+    ${wrap('当时的资料快照',`<div class="k-sources">${linked}</div>`)}`;
+}
+function handoff(row){
+  const tally=row.checks?.status||{},waiting=row.remaining||[];
+  const items=(row.completed||[]).map(r=>`<div class="k-step">${i('ok',16)}<div><b>${e(r.id+' · '+r.title)}</b><p>${e(r.summary)}</p><small>${e(short(r.commit))} · 实测 ${num(r.passed)} / ${num(r.checks)}</small></div></div>`).join('');
+  const pending=waiting.map(r=>`<div class="k-step pending">${i('clock',16)}<div>${e(r.id+' · '+r.title)}</div></div>`).join('');
+  const failed=(row.open_failures||[]).map(f=>`<p class="k-error">${e(f.problem)}</p>`).join('');
+  return `<div class="k-cap">${group('history',events[row.event]+' · '+stamp(row.created))}
+   <div class="k-line"><h2>${e(row.task+' · '+row.title)}</h2>${toTask(row.task,row.focus?.id)}</div>
+   <div class="k-facts">${pill('候选 '+(short(row.candidate)||'尚未提交'))}${row.restored_from?pill('已接续 '+row.restored_from):''}</div></div>
+   ${wrap('继续时先做什么',`<p class="k-next">${e(row.next)}</p>${row.interrupted?note(row.interrupted):''}${failed}`)}
+   ${wrap('最近一次实测',`<div class="k-tags">${pill('通过 '+(tally.passed||0),'yes')}${pill('失败 '+(tally.failed||0),tally.failed?'warn':'')}${pill('留到后续 '+(row.checks?.deferred||0))}</div>
+    <p>${e(row.summary)}</p><small>${e(row.warning)}</small>`)}
+   ${items||pending?wrap('子任务交接',items+pending):''}
+   ${row.focus?wrap('当前验证目标',simple('行为',row.focus.acceptance)+simple('验证',row.focus.tests)):''}
+   ${wrap('版本与依赖',simple('起点',row.base)+simple('签出',row.checkout)+simple('候选',row.candidate)+
+     row.inputs.map(v=>simple(v.task_id||'上游',v.commit_sha)).join(''))}
+   ${row.files.length?fold('文件变化 · '+row.files.length,code(row.files.join('\n'))):''}
+   ${row.earlier.length?fold('曾经失败的尝试',row.earlier.map(t=>simple('#'+t.seq,t.issue+' '+t.strategy)).join('')):''}
+   ${row.instructions.length?fold('已登记的要求',row.instructions.map(r=>simple(r.step||row.task,r.text)).join('')):''}
+   ${row.consultations.length?fold('同伴答复',row.consultations.map(r=>simple(r.target,r.answer)).join('')):''}
+   ${fold('完整交接记录',code(row))}`;
+}
+
+function lesson(row,data){
+  const g=row.guidance,p=row.evidence||{},isShared=row.origin==='shared';
+  const active=row.state==='active',stat=row.stats||{},used=Object.values(stat).reduce((sum,n)=>sum+n,0);
+  const line=`<div class="k-cap">${group('focus',isShared?'其他项目主动共享的摘要':p.task+' · '+p.run+' · '+stamp(row.tested))}
+    <div class="k-line"><h2>${e(g.symptom)}</h2>${pill(states[row.state],active?'yes':'warn')}</div>
+    <div class="k-facts">${isShared?'不含原项目的对话与文件':`版本 v${row.version} · ${row.published?'已分享脱敏摘要':'仅本项目可见'}`}</div></div>`;
+  const advice=`<div class="k-advice"><h3>${i('focus',17)} 处理办法</h3><p>${e(g.action)}</p>${simple('适用条件',g.when)}${simple('避免重复',g.avoid)}${simple('不适用于',g.exception)}${simple('检索词',g.tags)}</div>`;
+  if(isShared)return line+advice+note('只作为排查参考。是否适用需要结合本项目重新验证。')+b('kManage','minus','不再显示这条摘要','small','data-op="dismiss"');
+  const notes={candidate:p.note,disabled:'这条经验不会再进入后续提示词。',stale:'距上次复测超过半年，已停止推荐。',
+    superseded:'关联成果已被替换，保留原有证据供追溯。',conflict:'同一个问题出现不同做法，已暂停推荐。选用此条会停用同一问题的其他版本。'};
+  const canEnable=p.comparable&&!['superseded','stale'].includes(row.state)&&
+    (p.basis==='agent'||data.history?.some(v=>v.action==='人工纠正'));
+  const actions=`<div class="k-tags">${b('kEdit','edit','纠正经验','small')}
+    ${active?b('kManage','pause','停止推荐','small','data-op="disable"'):canEnable?b('kManage','ok','选用此条','small','data-op="choose"'):''}
+    ${!active&&row.state!=='disabled'?b('kManage','archive','归档停用','small','data-op="disable"'):''}
+    ${row.published?b('kManage','back','撤回共享','small','data-op="unpublish"'):active?b('kPublish','people','撰写共享摘要','small'):''}</div>`;
+  const proof=data.sources.map(r=>{
+    const phase=r.seq===p.failed_seq?'最初失败':r.seq===p.change_seq?'对应改动':r.seq===p.verified_seq?'独立复核':r.seq===p.passed_seq?'交付候选复测':'首次转为通过';
+    const link=r.data.commit||r.data.commit_sha;
+    return fold(phase+' · #'+r.seq+' · '+short(link),code(r.data));
+  }).join('');
+  const uses=(data.uses||[]).map(r=>`<div class="k-line k-use"><span>${e(r.task)} · ${e(r.reason)}<small>${e(outcome[r.outcome])} · ${stamp(r.created)}</small></span>
+    ${r.run===s.run?.id?b('kCall','next','调用 #'+r.seq,'flat small',`data-task="${e(r.task)}" data-seq="${r.seq}"`):''}</div>`).join('');
+  return line+(notes[row.state]?note(notes[row.state]):'')+advice+actions+
+    (row.published?fold('已共享的脱敏摘要',Object.entries(fields).map(([k,name])=>simple(name,row.published[k])).join('')):'')+
+    wrap('依据与复测',`<p>${e(p.note)}</p>${simple('变更说明',p.reason)}${simple('曾尝试',p.tried?.join(' · '))}${proof}`)+
+    wrap('后续使用',`<div class="k-tags">${pill('提示词引用 '+used)}${pill('随后节点通过 '+(stat.approved||0))}${pill('同项再失败 '+(stat.recurred||0))}</div>
+      <p class="k-muted">节点通过只能说明后续结果，无法单凭引用次数判断经验是否有效。</p>${uses}`)+
+    fold('修改记录',data.history.map(r=>`<div class="k-revision"><b>v${r.version} · ${e(r.action)}</b><small>${stamp(r.created)}</small>${simple('当时做法',r.guidance.action)}</div>`).join(''));
+}
+A.kCall=el=>select('calls',{task:el.dataset.task,seq:el.dataset.seq});
+A.kRecall=async el=>{
+  const id=el.dataset.id;
+  const data=await get('lessons');
+  if(!data.lessons.some(v=>v.id===id))return toast('共享摘要已撤回，仍可查看当时的提示词。');
+  return select('lessons',{id});
+};
+const manage=async(operation,extra={},row=current())=>{
+  const x=m;
+  const res=await post('lesson',{operation,id:row?.id,version:row?.version,...extra});
+  if(!valid(x))return;
+  close();
+  toast(operation==='rebuild'?(res.added?'新增 '+res.added+' 条记录，请查看适用条件和证据。':'已复盘，没有新的可匹配记录。'):'经验设置已更新。');
+  await reload();
+};
+A.kRebuild=()=>manage('rebuild',{},null);
+A.kManage=el=>manage(el.dataset.op);
+function edit(publish=false){
+  const row=current(),g=publish?{}:row.guidance;
+  if(!row||row.origin!=='private')return;
+  const tip=publish?'请重新写成可复用的经验。只在同一项目库内，向已开启接收的项目提供这份摘要。请勿包含姓名、密钥、路径、项目名称或内部业务数据。':
+   '修正建议不会改动原始实测或项目要求。已共享的摘要会同时撤回。';
+  const form=`<form data-form="kEdit" class="k-editor"><div class="diabody">${note(tip)}
+    <input type="hidden" name="id" value="${e(row.id)}"><input type="hidden" name="ver" value="${row.version}">
+    <input type="hidden" name="purpose" value="${publish?'publish':'edit'}">
+    ${Object.entries(fields).map(([k,name])=>`<label>${name}${['symptom','when','action'].includes(k)?'':'（选填）'}
+      <textarea rows="${k==='action'?3:1}" name="${k}" maxlength="${k==='tags'?180:440}" ${['symptom','when','action'].includes(k)?'required':''}>${e(g[k])}</textarea></label>`).join('')}
+    ${publish?'<label><input type="checkbox" name="sanitized" required> 我已核对并移除敏感信息和项目标识</label>':''}
+    </div>${S.foot(publish?'确认共享':'保存纠正')}</form>`;
+  panel(publish?'撰写共享摘要':'纠正经验',form,{kind:'editing k-modal',symbol:'edit'});
+}
+A.kEdit=()=>edit();
+A.kPublish=()=>edit(true);
+F.kEdit=async({id,ver,purpose,sanitized,...guidance})=>manage(purpose,{guidance,sanitized:sanitized==='on'},{id,version:+ver});
+A.kOptions=()=>{
+  panel('经验库设置',`<form data-form="kPrefs" class="k-editor"><div class="diabody">
+    <label><input name="shared" type="checkbox" ${m.shared?'checked':''}> 接收同一项目库的共享摘要</label>
+    <p>原项目的代码、对话、文件和实测不会随摘要共享。开启接收不会对外分享本项目的任何内容。</p>
+    ${note('自动整理不额外调用模型。只有与真实失败、后续复测和已复核提交关联的有效建议才参与推荐。记录可随时纠正或停用。')}
+    </div>${S.foot('保存设置')}</form>`,{kind:'editing k-modal',symbol:'sliders'});
+};
+F.kPrefs=async data=>manage('shared',{enabled:data.shared==='on'},null);
+})(Studio);

@@ -25,6 +25,20 @@ from .runtime_notes import failure_hint, locator_hint
 
 
 DEFAULT_CHECK_TIMEOUT = 120
+CHECK_KINDS = ("setup", "inspect", "test", "entry", "browser")
+
+
+def executable_check(spec):
+    """Map command labels to the existing executor; never mutate an approved receipt."""
+    if spec.get("kind") not in ("build", "command"):
+        return spec
+    argv = spec.get("argv")
+    if (
+        not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv)
+        or not argv[0].strip() or spec.get("steps") or spec.get("expect_no_external")
+    ):
+        raise ValueError("构建检查需要可执行的 argv 数组。网页步骤或网络断言请保留在 browser 场景中。")
+    return dict(spec, kind="inspect" if is_git_command(argv) else "test")
 
 
 def clean_env(root):
@@ -422,8 +436,9 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
     spec = {"argv": spec} if isinstance(spec, list) else spec
     if not isinstance(spec, dict):
         raise ValueError("检查需要命令或浏览器场景")
+    spec = executable_check(spec)
     kind = spec.get("kind", "test")
-    if kind not in ("setup", "inspect", "test", "entry", "browser"):
+    if kind not in CHECK_KINDS:
         raise ValueError("未知检查种类 " + str(kind))
     argv = spec.get("argv") or []
     if is_git_command(argv) and kind != "browser":

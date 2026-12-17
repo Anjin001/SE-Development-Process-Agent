@@ -47,7 +47,7 @@ from .regression import (
     selection,
 )
 from .replay import displayed, old_displays, recover, restore_displays, unpack
-from .runner import observed_steps, run_check
+from .runner import CHECK_KINDS, executable_check, observed_steps, run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
 分支内自行选择和新增文件及目录。交付时由工作台记录实际变更清单，无需申请目录或自行申报源码路径。
@@ -214,6 +214,9 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("workspace 可省略，或选择 isolated（当前文件副本）、shared（共享文件）、clean（仅当前提交）。")
         if not spec["argv"] and spec["kind"] != "browser":
             raise ValueError("请提供本项可执行的 argv 或已有工具调用的 replay，文字结果不能代替实测。")
+        spec = executable_check(spec)
+        if spec["kind"] not in CHECK_KINDS:
+            raise ValueError("无法识别检查类型。请保留命令、产物和全部断言，命令实测可用 test，浏览器用 browser。")
         if is_git_command(spec["argv"]) and spec["kind"] != "browser":
             spec["kind"] = "inspect"
         if spec.get("workspace") == "clean" and (
@@ -323,6 +326,11 @@ def regression_checks(requested, inherited, *, priority=()):
                 return False
         return all(name in stronger.get("produces", []) for name in other.get("produces", []))
 
+    # Earlier releases may have sealed deferred builds with the original CLI label.
+    # Compare the command, deadline, assertions and outputs only after validating the upstream proof.
+    requested = [executable_check(s) for s in requested]
+    inherited = [executable_check(s) for s in inherited]
+    priority = [executable_check(s) for s in priority]
     # A resumed check can request the second half alone. Keep matched linked
     # members in the inherited order, after their original setup and first half.
     links = {digest(assertions.normalized(s)) for s in inherited if linked(s)}
@@ -876,6 +884,16 @@ class Attempt:
                 for c in previous.get("last_results", [])
                 if c.get("spec") and c["status"] != "passed"
             ]
+        repaired = [(s, executable_check(s)) for s in required if s.get("kind") in ("build", "command")]
+        if repaired:
+            for old, new in repaired:
+                self.check_sources.setdefault(digest(new), self.check_sources.get(digest(old), "之前保留的验收清单"))
+            required = _unique([executable_check(s) for s in required])
+            last_failed = _unique([executable_check(s) for s in last_failed])
+            self.log("diagnosis", dict(
+                problem="继承的命令使用旧的检查类型，原验收清单和工作分支已保留。",
+                strategy=f"按命令实测处理 {len(repaired)} 项，保留超时、断言和产物要求。在当前提交执行后再判断结果。",
+            ))
         evidence = previous.get("diagnostic_evidence")
         revisions = list(previous.get("test_revisions", []))
         receipts = [s for s in required if old_displays(s)]

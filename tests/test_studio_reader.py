@@ -420,6 +420,22 @@ class InspectUI(unittest.TestCase):
             intent = p.locator("#agentform select")
             text = p.locator("#agentform textarea")
             expect(intent).to_have_value("repair")
+            # Opening a problem in chat must agree with the incident card. There
+            # was one failure before this plan, followed by one successful check.
+            checks = [r["seq"] for r in board.journal(run, "T3") if r["kind"] == "check"]
+            self.assertEqual(2, len(checks))
+            turn = p.locator("#nodebody .conversation").first
+            expect(turn.locator(".turnstate")).to_have_text("本批 1 / 1 通过")
+            receipt = turn.locator(".receipt")
+            expect(receipt).to_contain_text("早先实测")
+            expect(receipt).to_contain_text("1 项未通过")
+            expect(receipt).not_to_contain_text("还需处理")
+            expect(receipt.get_by_role("button", name="看实测", exact=True)).to_have_attribute(
+                "data-seq", str(checks[1])
+            )
+            expect(receipt.get_by_role("button", name="看早先失败")).to_have_attribute(
+                "data-seq", str(checks[0])
+            )
             for part in ("T3.1", "已预约", "预约成功", "python check.py", "sample-test-01", "仍存在"):
                 self.assertIn(part, text.input_value())
             text.fill(text.input_value() + "\n请保留这条手动补充")
@@ -449,6 +465,14 @@ class InspectUI(unittest.TestCase):
             self.assertIn("sample-test-01", asked[0])
             self.assertFalse(board.pending(run, "T3"))
             self.assertEqual({attempt}, {r["attempt"] for r in board.journal(run, "T3")})
+            original_turn = p.locator("#nodebody .conversation").filter(has_text="早先实测")
+            for name, seq in (("看早先失败", checks[0]), ("看实测", checks[1])):
+                if not original_turn.evaluate("el=>el.open"):
+                    original_turn.locator("summary").first.click()
+                original_turn.get_by_role("button", name=name, exact=True).click()
+                expect(p.locator(f'.checkcard[data-check-seq="{seq}"]')).to_be_focused()
+                p.locator('#nodeTabs [data-tab="chat"]').click()
+            self.assertEqual(1, len(asked))
             self.assertFalse(self.errors)
         finally:
             release.set()

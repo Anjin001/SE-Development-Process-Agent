@@ -83,6 +83,22 @@ function eventBlock(row,prefix='trace',info=null){
     ${sources?`<p class="smallmeta">附 ${sources} 份按需读取的资料 · 正文 ${num(x.inline_chars??text.length)} 字${Number.isFinite(x.full_chars)?' · 含资料 '+num(x.full_chars)+' 字':''}</p>`:''}
     ${trace(caps,text,id)}</article>`;
 }
+function startBatch(group,plan){
+  // A single Agent turn may recheck the same work. Use the same plan
+  // boundary as the issue card, keeping links to the earlier evidence.
+  if(group.checks.length){
+    const previous=group.previous??={count:0,failed:0,seq:group.firstCheck};
+    previous.count+=group.checks.length;
+    const failed=group.checks.filter(c=>['failed','blocked'].includes(c.status)).length;
+    if(failed)previous.seq=group.firstCheck;
+    previous.failed+=failed;
+  }
+  group.plan=plan;
+  group.checks=[];
+  group.firstCheck=null;
+  group.yielded='';
+  group.problem='';
+}
 function collect(rows){
   const turns=[],pending=new Map(),executing=new Map();
   for(const row of rows){
@@ -110,7 +126,7 @@ function collect(rows){
         if(!group.firstCheck||['failed','blocked'].includes(x.status))group.firstCheck=row.seq;
         group.checks.push(x);
       }
-      if(kind==='check_plan')group.plan=x;
+      if(kind==='check_plan')startBatch(group,x);
       if(kind==='instructions_pending')group.yielded=x.summary;
       if(kind==='change'||kind==='subtask_result'){
         if(Array.isArray(x.files))group.files=x.files;
@@ -124,14 +140,14 @@ function collect(rows){
   return turns.reverse();
 }
 function readout(group,task){
-  const {checks,files,plan,step,sha,problem}=group;
+  const {checks,files,plan,step,sha,problem,previous}=group;
   const passed=checks.filter(c=>c.status==='passed').length;
   const failures=checks.filter(c=>['failed','blocked'].includes(c.status));
   const failed=failures[0];
   const other=checks.length-passed-failures.length;
   const total=Math.max(checks.length,Number(plan?.planned)||0);
   const complete=total&&passed===total;
-  const label=total?`${passed} / ${total} 通过`:'';
+  const label=total?`${previous?'本批 ':''}${passed} / ${total} 通过`:'';
   const reason=one([failed?.hint,failed?.detail,problem,failed?.failure_stage]);
   const status=reason||failed?'attention':complete?'success':'';
   const work=Array.isArray(files)?files.filter(x=>typeof x==='string'):[];
@@ -142,8 +158,10 @@ function readout(group,task){
   const remaining=group.yielded?' · 已转交下一轮':total>checks.length?' · 还有 '+num(total-checks.length)+' 项待测':'';
   const metrics=total?`<div><dt>工作台实测</dt><dd class="${status}"><b>${label}</b>${detail}${remaining}${deferred}
     ${task&&checks.length?b('jumpCheck','next','看实测','quiet small',`data-seq="${group.firstCheck}"`):''}</dd></div>`:'';
-  const issue=reason?`<div><dt>还需处理</dt><dd class="attention">${e(clip(reason,220))}</dd></div>`:'';
-  const html=changes||metrics||issue?`<dl class="receipt">${changes}${metrics}${issue}</dl>`:'';
+  const issue=reason?`<div><dt>当时问题</dt><dd class="attention">${e(clip(reason,220))}</dd></div>`:'';
+  const history=previous?`<div><dt>早先实测</dt><dd>${num(previous.count)} 项检查${previous.failed?'，'+num(previous.failed)+' 项未通过':''}
+    ${task?b('jumpCheck','next',previous.failed?'看早先失败':'看早先实测','quiet small',`data-seq="${previous.seq}"`):''}</dd></div>`:'';
+  const html=changes||metrics||issue||history?`<dl class="receipt">${changes}${metrics}${issue}${history}</dl>`:'';
   return {html,label:group.yielded?'先处理新要求':label,status};
 }
 function round(group,prefix,first,task,expanded){

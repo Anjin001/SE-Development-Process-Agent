@@ -185,6 +185,26 @@ pre.code,.codebox{background:#f3f6fa;color:#354b66;padding:14px;border-radius:10
 .markdown blockquote{border-left:3px solid #6f9dec;margin:12px 0;padding:8px 15px;background:#f1f6ff;color:#476b9a}
 .markdown .scrollbox{border:1px solid var(--line);border-radius:9px;margin:15px 0 24px}.markdown th,.markdown td{min-width:98px;padding:10px 13px;line-height:1.75;border-right:1px solid #e8eef6}
 .markdown th:last-child,.markdown td:last-child{border-right:0}.markdown td{max-width:480px}
+/* Wide Markdown tables stay navigable inside the document, chat and file previews. */
+.markdown .readingGrid{margin:15px 0 22px;max-width:100%;min-width:0}
+.readingGrid .tableControls{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;color:#5d718e;font-size:12px;line-height:1.7;margin-bottom:6px}
+.tableControls label{cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:3px 5px;font-weight:500;color:#35577e}
+.tableControls input[type=checkbox]{cursor:pointer;appearance:none;width:28px;height:16px;position:relative;border:0;border-radius:20px;background:#a1afc1;padding:0;margin:0;flex-shrink:0}
+.tableControls input[type=checkbox]::after{content:"";position:absolute;inset:2px auto 2px 2px;width:12px;background:#fff;border-radius:50%}
+.tableControls input:checked{background:var(--blue)}
+.tableControls input:checked::after{transform:translateX(12px)}
+.tableControls input:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.markdown .readingGrid .scrollbox{margin:0;scrollbar-color:#a4bce1 #f1f5fa}
+.readingGrid:not(:has(input:checked)) :is(th,td):first-child{position:sticky;left:0;background:#f6f9fd;box-shadow:1px 0 #dfe8f6;min-width:52px;max-width:155px}
+.readingGrid:has(input:checked) .scrollbox{border:0;overflow:visible}
+.readingGrid:has(input:checked) :is(table,tbody){display:block;width:100%;min-width:0}
+.readingGrid:has(input:checked) thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.readingGrid:has(input:checked) tr{display:block;margin:0 0 12px;border:1px solid #dce7f7;border-radius:11px;overflow:hidden}
+.readingGrid:has(input:checked) td{display:grid;grid-template-columns:minmax(0,clamp(68px,20%,130px)) minmax(0,1fr);gap:12px;min-width:0;max-width:none;border:none;padding:6px 13px;overflow-wrap:anywhere}
+.readingGrid:has(input:checked) td:first-child{background:#f1f6ff;color:#173b77;font-weight:650;padding-block:8px}
+.readingGrid:has(input:checked) td:nth-child(n+3){border-top:1px solid #f0f3f8}
+.readingGrid:has(input:checked) td::before{content:attr(data-field);color:#486588;font-weight:550}
+.readingGrid:has(input:checked) td>div{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .markdown.compact{font-size:13.5px}.markdown.compact h2,.markdown.compact h3{font-size:15px}.markdown.compact h4{font-size:14px}
 .mini{--rail:71px}.mini #rail{padding-inline:10px}.mini .railcreate{padding:0}.mini .railcreate .btn{font-size:0;gap:0}
 .mini .navitem,.mini .backlink,.mini .brand,.mini .profile{justify-content:center;gap:0;padding-inline:0}

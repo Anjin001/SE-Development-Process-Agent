@@ -24,6 +24,50 @@ class KnowledgeUI(unittest.TestCase):
         if os.environ.get("SE_STEPS_SHOTS"):
             self.page.screenshot(path=str(Path(os.environ["SE_STEPS_SHOTS"]) / (name + ".png")),animations="disabled")
 
+    def test_wide_markdown_is_readable_by_row_without_modifying_the_document(self):
+        import test_studio_documents as docs
+
+        p, f = self.page, self.fixture
+        docs.StudioFlow.studio_wire(f)
+        key = docs.StudioFlow.start(f)
+        f.wait(key, "gate")
+        p.set_viewport_size(dict(width=1178, height=725))
+        self.visit("w/" + key + "/proposal")
+        self.tap("editDoc")
+        matrix = (
+            "# 验收矩阵\n\n## 关键操作\n\n"
+            "| 序号 | 场景 | 前置条件 | 样例 | 步骤 | 预期结果 | 核对方式 |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| P1 | 预约设备 | 两位成员已登录 | A \\| B | 选择同一时段 | 仅一人成功 | 查看记录 |\n"
+            "| P2 | 取消后重订 | 预约存在 | 设备 B | 取消并重新预约 | 历史完整 | 核对两条记录 |\n\n"
+            "## 原文示例\n\n"
+            '| a | b | c | "><img src=x onerror=alert(1)> | e | f |\n'
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| 1 | 2 | 3 | 四 | 五 | 六 |\n"
+        )
+        p.fill("#panel textarea", matrix)
+        p.locator("#panel button[type=submit]").click()
+        table = p.locator(".docbody .readingGrid").first
+        table.get_by_role("switch").wait_for()
+        self.assertTrue(table.get_by_role("switch").is_checked())
+        self.assertIn("A | B", table.inner_text())
+        self.assertEqual(p.locator(".readingGrid img").count(), 0)
+        cell = table.locator("tbody tr").first.locator("td").last
+        self.assertEqual(cell.get_attribute("data-field"), "核对方式")
+        self.assertEqual(cell.inner_text(), "查看记录")
+        for width in [835, 1178]:
+            p.set_viewport_size(dict(width=width, height=725))
+            self.assertTrue(table.evaluate("x=>x.scrollWidth<=x.clientWidth+1"))
+            self.assertTrue(cell.evaluate("x=>getComputedStyle(x).display==='grid'"))
+        self.shot("decision-matrix")
+        table.get_by_role("switch").uncheck()
+        self.assertEqual(table.locator("thead tr th").count(), 7)
+        self.assertEqual(table.locator("tbody tr").count(), 2)
+        self.assertEqual(cell.evaluate("x=>getComputedStyle(x).display"), "table-cell")
+        self.tap("editDoc")
+        self.assertEqual(p.locator("#panel textarea").input_value().strip(), matrix.strip())
+        self.assertFalse(self.errors)
+
     def test_product_choice_is_a_separate_discussion_until_explicit_confirmation(self):
         p,f=self.page,self.fixture
         f.studio_wire=types.MethodType(decisions.Decisions.studio_wire,f)

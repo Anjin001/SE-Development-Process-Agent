@@ -98,7 +98,7 @@ window.Studio = (() => {
   }
   function markdown(source,prefix='md'){
     const rows=String(source??'').replace(/\r/g,'').split('\n'), html=[],toc=[];
-    const fields=t=>t.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/g).map(c=>fmt(c.trim().replace(/\\\|/g,'|')));
+    const fields=t=>t.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/g).map(c=>c.trim().replace(/\\\|/g,'|'));
     let list='';
     const close=()=>{if(list) html.push('</'+list+'>');list='';};
     for(let i=0;i<rows.length;i++){
@@ -123,10 +123,20 @@ window.Studio = (() => {
         const lang=line.slice(3).trim().split(/\s+/)[0].toLowerCase();
         html.push('<pre class="sourcefence"><code>'+colorize(data.join('\n'),lang)+'</code></pre>');
       }else if(line.includes('|')&&rows[i+1]?.includes('|')&&/^[|:\-\s]+$/.test(rows[i+1])){
-        html.push('<div class="scrollbox"><table><thead><tr>'+fields(line).map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>');
+        const heads=fields(line),tableRows=[];
         i++;
-        while(i+1<rows.length&&rows[i+1].includes('|'))html.push('<tr>'+fields(rows[++i]).map(c=>'<td>'+c+'</td>').join('')+'</tr>');
-        html.push('</tbody></table></div>');
+        while(i+1<rows.length&&rows[i+1].includes('|'))tableRows.push(fields(rows[++i]));
+        const wide=heads.length>=4&&tableRows.length>0;
+        const labels=heads.map(v=>esc(v.replace(/[\x60*_]/g,'').slice(0,72)));
+        if(wide){
+          const cards=heads.length>=6&&typeof window!=='undefined'&&window.innerWidth<1400;
+          html.push(`<div class="readingGrid"><div class="tableControls"><span>${tableRows.length} 行 · ${heads.length} 列</span>
+            <label><input type="checkbox" role="switch" aria-label="逐行阅读表格" ${cards?'checked':''}><span>逐行阅读</span></label></div>`);
+        }
+        html.push('<div class="scrollbox" tabindex="0" role="region" aria-label="表格内容"><table><thead><tr>'+heads.map(c=>'<th scope="col">'+fmt(c)+'</th>').join('')+'</tr></thead><tbody>');
+        for(const cells of tableRows)html.push('<tr>'+cells.map((c,n)=>wide?
+          `<td data-field="${labels[n]||'第 '+(n+1)+' 列'}"><div>${fmt(c)}</div></td>`:'<td>'+fmt(c)+'</td>').join('')+'</tr>');
+        html.push('</tbody></table></div>'+(wide?'</div>':''));
       }else if(/^(-{3,}|\*{3,})$/.test(line)){html.push('<hr>');}
       else if(line.startsWith('>'))html.push('<blockquote>'+fmt(line.slice(1))+'</blockquote>');
       else html.push('<p>'+fmt(line)+'</p>');

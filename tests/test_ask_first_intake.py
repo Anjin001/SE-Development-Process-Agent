@@ -189,7 +189,7 @@ class AskFirstWorkbenchBrowserTest(TestCase):
         if out:
             out=Path(out)
         with sync_playwright() as w:
-            browser=w.chromium.launch(channel="msedge",headless=True,chromium_sandbox=True)
+            browser=w.chromium.launch(channel=os.getenv("SE_AGENT_BROWSER","msedge"),headless=True,chromium_sandbox=True)
             page=browser.new_page(viewport={"width":1440,"height":900})
             page.route("**/*",lambda route: route.continue_() if route.request.url.startswith(link+"/") else route.abort())
             page.goto(link+"/?new=1")
@@ -261,7 +261,7 @@ class AskFirstWorkbenchBrowserTest(TestCase):
             self.assertEqual(gate["clarification"]["items"],[])
             self.assertEqual(gate["groups"],[])
             with sync_playwright() as w:
-                browser=w.chromium.launch(channel="msedge",headless=True)
+                browser=w.chromium.launch(channel=os.getenv("SE_AGENT_BROWSER","msedge"),headless=True)
                 page=browser.new_page()
                 page.goto(link+"/?discussion="+new["id"])
                 button=page.get_by_role("button",name="确认澄清 · 进入讨论",exact=True)

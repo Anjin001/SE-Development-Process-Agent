@@ -5,6 +5,8 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    env:
+      SE_AGENT_BROWSER: chrome
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -51,6 +51,7 @@ def guidance(kind, in_run=True):
         "permission": ("操作没有获得授权", "请检查原始错误和项目权限，确认授权范围后继续。"),
         "context": ("当前会话的上下文过长", "请先核对已保存的工作和交接摘要。可在新会话接续。"),
         "network": ("执行器连接中断", "请先检查连接和限流提示，恢复后从当前步骤继续。"),
+        "service": ("本地执行器服务未启动", "请核对执行器安装和本机服务，恢复后可继续原任务。"),
         "operator": ("本次调用已被人工中止", "请核对工作区中的改动，补充说明后再交还复验。"),
         "capability": ("执行环境需要检查", "请核对 CLI 配置与能力自检记录，解决问题后继续。"),
         "isolation": ("工作区边界需要检查", "请确认文件位置和分支归属，保留当前改动再继续。"),
@@ -83,8 +84,21 @@ def stage_failure(pipeline, row, error):
         except Exception as exc:
             error = Blocked("capability", "原执行器额度已用完，备用自检未成功。" + str(exc))
             kind = category(error)
-    text = redact(str(error))
     key = row["id"]
+    if kind == "service":
+        from .availability import wait_for_launcher
+        from .executors import for_run
+
+        signature = digest(row["stage"], row.get("phase"), kind, row.get("run_id"))
+        if row.get("stage_problem") != signature:
+            try:
+                cli = for_run(pipeline, row["run_id"]) if row.get("run_id") else pipeline.agent()
+                if wait_for_launcher(pipeline, row, cli):
+                    pipeline._update(key, stage_problem=signature)
+                return
+            except (AgentError, ValueError, OSError, InvalidState) as exc:
+                error, kind = exc, category(exc)
+    text = redact(str(error))
     problem = digest(row["stage"], kind, stable_problem(text))
     # Readers must never observe a terminal state with the previous turn's
     # answer, or resume the run while we are still writing its diagnostic.
@@ -335,6 +349,33 @@ def advance(pipeline, row, cli, run, plan):
         # A queued instruction survives transport failure. Seeing that same
         # instruction again is not a new reason to spend another attempt.
         checkpoint = board.get(attempt_id) or {}
+        if kind == "service":
+            from .availability import wait_for_launcher
+
+            marker = digest(
+                kind,
+                attempt.get("input_versions"),
+                checkpoint.get("tree"),
+                checkpoint.get("checkout"),
+                checkpoint.get("observed_requests"),
+            )
+            if board.repeated(rid, tid, marker, "launcher"):
+                raise Blocked("capability", "执行器通过本地检查后仍无法启动，已在原节点保留进度。")
+            if wait_for_launcher(pipeline, row, cli, tid):
+                with store.tx():
+                    latest = store.snapshot(rid)
+                    node = latest["tasks"].get(tid) or {}
+                    if (
+                        pipeline._current_status(key) == "running"
+                        and not board.hold(rid, tid)
+                        and latest["dispatch"] != "paused"
+                        and latest["mode"] != "manual"
+                        and node.get("state") == "failed"
+                        and node.get("attempts")
+                        and node["attempts"][-1]["id"] == attempt_id
+                    ):
+                        store.retry(rid, tid, note="本机服务已响应，重新检查保留的分支并从当前任务继续。")
+            return False
         observed = set(checkpoint.get("observed_requests", []))
         fresh = any(r["request_id"] not in observed for r in board.pending(rid, tid))
         if fresh or code in ("NEW_INSTRUCTION", "CONTRACT_UPDATED"):

@@ -346,17 +346,47 @@ class CodeBuddy:
             self.selection = (model, effort)
         return dict(model=model, effort=effort)
 
+    def _desktop_entry(self):
+        home = self.executable.parent.parent
+        desktop = home / "CodeBuddy CN.exe"
+        entry = home / "resources" / "app" / "out" / "cli.js"
+        prefix = [str(desktop), str(entry)] if desktop.is_file() and entry.is_file() else [str(self.executable)]
+        return [*prefix, "--cli", "--"]
+
+    @staticmethod
+    def _environment(executable):
+        env = dict(os.environ)
+        env.pop("SE_AGENT_API_KEY", None)
+        if Path(executable).name.lower() == "codebuddy cn.exe":
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+            env.pop("VSCODE_DEV", None)
+        return env
+
+    def launcher_ready(self, timeout):
+        """Probe only the selected CN launcher, with no prompt or project files."""
+        if self.execution_backend != "codebuddy" or self.executable.stem.lower() != "buddycn":
+            return False
+        args = self._desktop_entry() + ["--help"]
+        command, executable = self._command_line(args, args[0])
+        try:
+            result = subprocess.run(
+                command, executable=executable, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, cwd=str(self.executable.resolve().parent),
+                timeout=timeout, encoding="utf8", errors="replace",
+                env=self._environment(executable), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        text = result.stdout.casefold()
+        return (result.returncode == 0 and "codebuddy" in text and "--help" in text
+                and "resident agent service needs a product file" not in text)
+
     def _arguments(self, *, mode, session=None, permissions=()):
         executable = str(self.executable)
         args = [executable]
         if self.executable.stem.lower() == "buddycn":
-            home = self.executable.parent.parent
-            desktop = home / "CodeBuddy CN.exe"
-            entry = home / "resources" / "app" / "out" / "cli.js"
-            if desktop.is_file() and entry.is_file():
-                args = [str(desktop), str(entry)]
-                executable = str(desktop)
-            args.extend(["--cli", "--"])
+            args = self._desktop_entry()
+            executable = args[0]
             # Print mode has no user at a terminal. The workbench relays
             # product questions through its own interruptible conversation.
             args.extend(["-p", "--agent-mode", mode, "--disallowedTools", "AskUserQuestion"])
@@ -394,6 +424,10 @@ class CodeBuddy:
             if not node:
                 raise AgentConfigurationError("Node.js is required for the CodeBuddy npm CLI.")
             return [node, str(entry), *args[1:]], node
+        return self._command_line(args, executable)
+
+    @staticmethod
+    def _command_line(args, executable):
         if Path(executable).suffix.lower() in {".cmd", ".bat"}:
             if any(re.search(r'[%!&|<>^"\r\n]', item) for item in args):
                 raise AgentConfigurationError("批处理 CLI 路径或参数包含不支持的字符。")
@@ -419,11 +453,9 @@ class CodeBuddy:
         final = None
         target = _scope.get()
         in_flight = None
-        env = dict(os.environ)
-        env.pop("SE_AGENT_API_KEY", None)
-        if Path(executable).name.lower() == "codebuddy cn.exe":
-            env["ELECTRON_RUN_AS_NODE"] = "1"
-            env.pop("VSCODE_DEV", None)
+        seen_event = False
+        launcher_failed = False
+        env = self._environment(executable)
         try:
             with subprocess.Popen(command, executable=executable, cwd=workdir, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
@@ -483,12 +515,15 @@ class CodeBuddy:
                         try:
                             event = json.loads(line)
                         except ValueError:
+                            if not seen_event and "resident agent service needs a product file" in line.casefold():
+                                launcher_failed = True
                             on_event("diagnostic", line.rstrip())
                             continue
                         if not isinstance(event, dict):
                             continue
                         kind = event.get("type")
                         if kind:
+                            seen_event = True
                             newest = monotonic()
                         if kind == "control_request":
                             response = _cli_control_response(event)
@@ -535,6 +570,11 @@ class CodeBuddy:
                 from .outcome.protocol import Blocked
                 raise Blocked("budget", self.model + " 已用完本轮执行时间预算，保留现场。")
             raise CodeBuddyRecoveryRequired(self.model + " 调用超时，长时间没有收到新的执行结果，已保留现场。")
+        if (not final and not seen_event and launcher_failed and self.execution_backend == "codebuddy"
+                and self.executable.stem.lower() == "buddycn"):
+            from .outcome.protocol import Blocked
+            raise Blocked("service", "CodeBuddy CN 的本地服务缺少启动所需的产品文件，未返回模型结果。"
+                          "The resident agent service needs a product file before it can start.")
         if code or not final or final.get("is_error"):
             raise AgentError(self._failure_message(code, final))
         if interrupted_reply(final.get("result")):

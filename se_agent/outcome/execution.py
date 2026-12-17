@@ -11,7 +11,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import decisions, lessons, transfer
-from . import assertions, continuation, subtasks
+from . import assertions, continuation, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -45,7 +45,7 @@ from .regression import (
     selection,
 )
 from .replay import recover
-from .runner import observed_steps, run_check
+from .runner import DEFAULT_CHECK_TIMEOUT, observed_steps, run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
 分支内自行选择和新增文件及目录。交付时由工作台记录实际变更清单，无需申请目录或自行申报源码路径。
@@ -278,11 +278,21 @@ def complete_scenes(requested, inherited, proofs=()):
     return proposed, required, list(fixed.values())
 
 
-def regression_checks(requested, inherited):
+def regression_checks(requested, inherited, *, priority=()):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
+    def normalized(spec):
+        # Explicit defaults and omitted defaults perform the same operation.
+        # Keep distinct timeouts, workspaces, setup and browser assertions.
+        key = dict(spec)
+        if key.get("timeout_seconds") == DEFAULT_CHECK_TIMEOUT:
+            key.pop("timeout_seconds")
+        if key.get("cwd") == ".":
+            key.pop("cwd")
+        return key
+
     def operation(spec):
-        return digest({k: v for k, v in spec.items() if k not in ("expect", "produces")})
+        return digest({k: v for k, v in normalized(spec).items() if k not in ("expect", "produces")})
 
     def covers(stronger, other):
         wanted = other.get("expect")
@@ -296,13 +306,15 @@ def regression_checks(requested, inherited):
     proposed = {}
     for check in requested:
         proposed.setdefault(operation(check), []).append(check)
-    remaining = [
-        spec
-        for spec in inherited
-        if not any(covers(item, spec) for item in proposed.get(operation(spec), []))
-    ]
+    remaining = {}
+    for spec in inherited:
+        if any(covers(item, spec) for item in proposed.get(operation(spec), [])):
+            continue
+        key = digest(normalized(spec))
+        if key not in remaining or spec in priority:
+            remaining[key] = spec
     # Don't combine differently ordered steps within an Agent's own sequence.
-    return _unique([*requested, *remaining])
+    return _unique([*requested, *remaining.values()])
 
 
 def isolated_check(spec):
@@ -376,6 +388,7 @@ class Attempt:
         self.current = None
         self.scope = []
         self.previous, self.restored = None, []
+        self.tool_history = []
 
     def log(self, kind, value):
         if self.scope and isinstance(value, dict):
@@ -445,6 +458,9 @@ class Attempt:
             details = dict(details, initial_agreements=self.policy["agreements"])
             guide += "\ninitial_agreements 是编排时的约定，以已确认产品目标和后续有效协作变更为准。"
         runtime = (self.policy.get("environment") or {}).get("node_runtime") or {}
+        if write and self.tool_history:
+            common["recent_tools"] = runtime_notes.briefing(self.tool_history)
+            guide += "\nrecent_tools 是本轮实测的环境限制和已跑通的例子。先核对是否适用，优先借用可行方法，保留断言并在本次提交复测。"
         if write and runtime.get("guidance"):
             common["runtime_note"] = "本机 Node.js 自检 " + runtime["guidance"]
         reading = Reading(
@@ -607,12 +623,14 @@ class Attempt:
             if old and k in old
         }
         prior = old if old and not old.get("seed") else {}
+        self.tool_history = runtime_notes.inherit(self.board, self.run, self.inputs, prior)
         self.steps = [dict(step) for step in subtasks.outline(self.policy, self.tid, prior)]
         self.current = subtasks.find(self.steps, prior.get("current_subtask"))
         self.record(
             subtasks=self.steps,
             current_subtask=self.current and self.current["id"],
             workspace=str(branch.path),
+            tool_history=self.tool_history,
             ref=branch.ref,
             inputs=self.inputs,
             base=branch.base,
@@ -988,7 +1006,7 @@ class Attempt:
                 self.log("test_change", revision)
                 self.record(test_revisions=revisions)
                 placeholders = []
-            manifest = _unique(specs) if exploring else regression_checks(specs, required)
+            manifest = _unique(specs) if exploring else regression_checks(specs, required, priority=last_failed)
             manifest.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             focus = [] if exploring else last_failed
             if corrected:
@@ -1061,7 +1079,8 @@ class Attempt:
             setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] == "passed"]
             failed_setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] != "passed"]
             required = _unique([s for s in [*setup, *required] if s not in failed_setup])
-            self.record(required=required)
+            self.tool_history = runtime_notes.update(self.tool_history, self.tid, proofs, records)
+            self.record(required=required, tool_history=self.tool_history)
             if exploring:
                 evidence = digest([(c["spec"], c["status"], stable_problem(c["detail"])) for c in records])
                 self.record(diagnostic_evidence=evidence)

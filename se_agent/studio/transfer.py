@@ -83,6 +83,7 @@ def build(attempt, *, event="progress", problem=None):
                             commit=c.get("commit_sha")) for c in failed],
         interrupted=_brief(problem) if event == "blocked" else "", earlier=tried, consultations=consultations,
         revised_checks=[_brief(r.get("reason")) for r in revisions], instructions=instructions,
+        tools=data.get("tool_history", []),
         next=_brief(next_action), warning="只继承工作进度。候选、历史复测和曾经的失败不代表当前版本的验收结论。",
     ))
 

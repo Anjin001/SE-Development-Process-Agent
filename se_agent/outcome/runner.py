@@ -24,6 +24,9 @@ from .resources import active_window
 from .runtime_notes import failure_hint
 
 
+DEFAULT_CHECK_TIMEOUT = 120
+
+
 def clean_env(root):
     local = Path(root) / ".se-local"
     if local.is_symlink() or local.resolve() != local:
@@ -401,7 +404,7 @@ def verify_output(log, expected, observed=()):
         raise ValueError("输出未包含预期内容 " + "、".join(repr(value) for value in missing))
 
 
-def run_check(root, spec, folder, progress=lambda *_: None, timeout=120, *, git_repo=None, baseline=None):
+def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHECK_TIMEOUT, *, git_repo=None, baseline=None):
     """Run only a supplied action. Keep full redacted output outside the source tree."""
     root = Path(root).resolve()
     folder = Path(folder).resolve()

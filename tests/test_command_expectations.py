@@ -84,6 +84,25 @@ class OutputExpectations(unittest.TestCase):
         self.assertEqual([strict, more], regression_checks([strict], [weak, more]))
         self.assertEqual([weak, strict], regression_checks([weak], [strict]))
 
+    def test_implicit_and_explicit_defaults_share_one_recheck_without_losing_behavior(self):
+        from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+
+        basic = dict(argv=["parser", "test.cases"], kind="test")
+        original = dict(basic, cwd=".", timeout_seconds=DEFAULT_CHECK_TIMEOUT)
+        self.assertEqual(regression_checks([basic], [original]), [basic])
+        self.assertEqual(regression_checks([], [original, basic]), [original])
+        self.assertEqual(regression_checks([], [original, basic], priority=[basic]), [basic])
+        stronger = dict(basic, expect="specific result")
+        self.assertEqual(regression_checks([], [stronger, original]), [stronger, original])
+        self.assertEqual(regression_checks([original], [basic]), [original])
+        # The submitted sequence may be deliberate. Only deduplicate carry-over.
+        self.assertEqual(regression_checks([original, basic], []), [original, basic])
+        for item in [dict(basic, timeout_seconds=30), dict(basic, cwd="module"),
+                     dict(basic, workspace="shared"), dict(basic, expect="specific result"),
+                     dict(basic, produces=["report.csv"]), dict(basic, kind="entry")]:
+            self.assertEqual(regression_checks([original], [item]), [original, item])
+        self.assertEqual(original["timeout_seconds"], DEFAULT_CHECK_TIMEOUT)
+
     def test_services_start_with_fixtures_but_not_previous_scene_writes(self):
         from contextlib import closing
 

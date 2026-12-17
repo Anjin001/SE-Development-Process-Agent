@@ -78,7 +78,99 @@ def failure_hint(output):
     if match:
         name = (match[1] or "").replace("\\", "/").rsplit("/", 1)[-1][:60]
         return (
-            f"系统拒绝启动子进程 {name}（{match[2]}）。可把目标命令直接交给工作台，"
+            f"系统拒绝启动子进程{' ' + name if name else ''}（{match[2]}）。可把目标命令直接交给工作台，"
             "也可检查子进程能否直接输出。需要核对输出时保留断言，不能用跳过检查代替实测。"
         )
     return ""
+
+
+def inherit(board, run, inputs, prior):
+    """Only the current attempt and its approved input commits can supply tool history."""
+    seen = {}
+
+    def add(rows):
+        for item in rows if isinstance(rows, list) else ():
+            if (isinstance(item, dict) and all(isinstance(item.get(k), str)
+                                               for k in ("key", "program", "task", "tried", "hint"))
+                    and isinstance(item.get("passed"), list) and all(
+                        isinstance(v, dict) and isinstance(v.get("command"), str) for v in item["passed"]
+                    )):
+                seen[item["key"]] = item
+
+    with board.store._lock:
+        for ref in inputs:
+            row = board.db.execute(
+                "SELECT json_extract(o.data,'$.tool_history') FROM artifacts a JOIN outcome_attempts o "
+                "ON o.attempt=a.attempt_id AND o.run=a.run_id AND o.task=a.task_id "
+                "WHERE a.run_id=? AND a.task_id=? AND a.output_id=? AND a.version=? "
+                "AND a.commit_sha=? AND a.status='approved'",
+                (run, ref["task_id"], ref["output_id"], ref["version"], ref["commit_sha"])
+            ).fetchone()
+            if row and isinstance(row[0], str):
+                try:
+                    add(json.loads(row[0]))
+                except ValueError:
+                    continue
+    add(prior.get("tool_history"))
+    return list(seen.values())[-3:]
+
+
+def update(history, task, probes, receipts):
+    """Short-lived environment observations, never diagnoses of a product defect."""
+    from .replay import operation
+
+    notes = {item["key"]: dict(item) for item in history}
+    # MCP results come back in arbitrary filename order. Compare only measured
+    # operations. A subsequent successful run of the same operation clears it.
+    probes = [p for p in probes if isinstance(p, dict) and isinstance(p.get("finished"), (int, float))]
+    for result in [*sorted(probes, key=lambda p: p["finished"]), *receipts]:
+        spec = result.get("spec")
+        argv = spec.get("argv") if isinstance(spec, dict) else None
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+            continue
+        program = Path(argv[0]).name
+        if not re.fullmatch(r"[\w.-]{1,52}", program):
+            continue
+        key = result.get("operation") or operation(spec)
+        if not isinstance(key, str):
+            continue
+        if result.get("status") == "failed" and result.get("hint"):
+            from ..studio.lessons import clean
+
+            switch = argv[1] if len(argv) > 1 and re.fullmatch(r"--?[\w-]{1,32}", argv[1]) else ""
+            cmd = (program + " " + switch).strip()
+            notes[key] = dict(key=key, program=program, task=task, tried=cmd, hint=clean(result["hint"], 200),
+                              check=result.get("check_id"), passed=[])
+        elif result.get("status") == "passed":
+            notes.pop(key, None)
+            if (not notes or result.get("tool") != "workbench" or not result.get("commit_sha")
+                    or result.get("kind") not in ("entry", "test")):
+                continue
+            # Show examples only when every argument is a tracked file or a
+            # plain switch. Do not copy credentials, inline scripts or input.
+            files = result.get("test_inputs") or {}
+            if len(argv) < 2 or not any(a in files for a in argv[1:]) or not all(
+                a in files or re.fullmatch(r"--?[\w-]{1,32}", a) for a in argv[1:]
+            ):
+                continue
+            display = " ".join([program, *argv[1:]])
+            if len(display) > 150 or redact(display) != display:
+                continue
+            for note in notes.values():
+                if note.get("program") != program:
+                    continue
+                sample = dict(command=display, task=task, commit=result["commit_sha"][:10],
+                              check=result.get("check_id"))
+                prior = [v for v in note["passed"] if v["command"] != display]
+                note["passed"] = [sample, *prior][:2]
+    return list(notes.values())[-3:]
+
+
+def briefing(history):
+    """Keep audit IDs at the workbench and short examples in the model's working context."""
+    result = {}
+    for note in history:
+        item = dict(task=note["task"], tried=note["tried"], observed=note["hint"],
+                    passed_examples=[v["command"] for v in note.get("passed") or []])
+        result[(item["tried"], item["observed"])] = item
+    return list(result.values())

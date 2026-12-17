@@ -13,7 +13,7 @@ const reasons={literal:'原文匹配',terms:'关键词',related:'上下文关联
 const fields={symptom:'遇到的问题',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
 const sections={task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
   blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
-  subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',
+  subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
   priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言'};
 const stamp=t=>date(t,'full'),short=x=>String(x||'').slice(0,9);
 const pill=(v,cls='')=>`<span class="k-pill ${cls}">${e(v)}</span>`;
@@ -295,6 +295,8 @@ function handoff(row){
    ${wrap('继续时先做什么',`<p class="k-next">${e(row.next)}</p>${row.interrupted?note(row.interrupted):''}${failed}`)}
    ${wrap('最近一次实测',`<div class="k-tags">${pill('通过 '+(tally.passed||0),'yes')}${pill('失败 '+(tally.failed||0),tally.failed?'warn':'')}${pill('留到后续 '+(row.checks?.deferred||0))}</div>
     <p>${e(row.summary)}</p><small>${e(row.warning)}</small>`)}
+   ${row.tools?.length?wrap('本轮工具记录',note('只描述当时的执行环境。例子在所列版本跑通过，使用前需核对并重新实测。')+
+    row.tools.map(t=>simple(t.task+' · '+t.tried,t.hint)+(t.passed||[]).map(v=>simple(v.task+' · '+v.commit,v.command)).join('')).join('')):''}
    ${items||pending?wrap('子任务交接',items+pending):''}
    ${row.focus?wrap('当前验证目标',simple('行为',row.focus.acceptance)+simple('验证',row.focus.tests)):''}
    ${wrap('版本与依赖',simple('起点',row.base)+simple('签出',row.checkout)+simple('候选',row.candidate)+

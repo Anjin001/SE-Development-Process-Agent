@@ -83,6 +83,27 @@ class RuntimeFeedback(unittest.TestCase):
             self.assertNotIn("guidance", info)
         self.assertNotIn(str(self.base), json.dumps(info, ensure_ascii=False))
 
+    def test_only_measured_runtime_problems_and_safe_verified_examples_cross_a_step(self):
+        from se_agent.outcome import runtime_notes as notes
+        from se_agent.outcome.replay import operation
+
+        spec = dict(kind="inspect", argv=["tool", "--suite", "test/*.case"])
+        failed = dict(status="failed", spec=spec, operation=operation(spec), hint="当前环境拒绝捕获输出",
+                      finished=1, check_id="failure")
+        receipt = dict(status="passed", spec=dict(kind="test", argv=["tool", "test/a.case"]),
+                       check_id="run", commit_sha="commit", test_inputs={"test/a.case": "hash"},
+                       tool="workbench", kind="test")
+        secret = dict(receipt, spec=dict(kind="test", argv=["tool", "test/a.case", "--key", "private"]))
+        other = dict(receipt, spec=dict(kind="test", argv=["other", "test/a.case"]))
+        history = notes.update([], "T1", [failed], [secret, other, dict(receipt, tool="cli"), receipt])
+        self.assertNotIn("private", str(history))
+        self.assertEqual(notes.briefing(history), [dict(task="T1", tried="tool --suite",
+                         observed=failed["hint"], passed_examples=["tool test/a.case"])])
+        self.assertEqual(history[0]["passed"][0]["check"], "run")
+        self.assertFalse(notes.update([], "T1", [dict(failed, hint="")], [receipt]))
+        self.assertFalse(notes.update(history, "T2", [dict(failed, finished=3, status="passed"), failed], []))
+        self.assertFalse(notes.update(history, "T2", [], [dict(receipt, spec=dict(spec, kind="test"))]))
+
     def test_missing_optional_node_is_not_a_gate(self):
         from unittest.mock import patch
 

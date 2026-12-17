@@ -26,7 +26,7 @@ if __name__ == "__main__":
 from se_agent.outcome import references
 from se_agent.outcome.protocol import redact
 from se_agent.outcome.replay import operation, remember
-from se_agent.outcome.runner import run_check
+from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT, run_check
 
 _config = ContextVar("se_project_mcp", default=None)
 _receipts = ContextVar("se_project_receipts", default=None)
@@ -199,7 +199,7 @@ def call(root, parent, deadline, params):
         left = deadline - time.monotonic()
         if left <= 0:
             raise TimeoutError("本次执行预算不足")
-        spec["timeout_seconds"] = min(float(spec.get("timeout_seconds", 120)), left, 3600)
+        spec["timeout_seconds"] = min(float(spec.get("timeout_seconds", DEFAULT_CHECK_TIMEOUT)), left, 3600)
     out = parent / uuid4().hex
     result = run_check(root, spec, out)
     reply = {k: result[k] for k in ("status", "exit_code", "detail", "hint", "downloads", "browser") if k in result}

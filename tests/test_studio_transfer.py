@@ -75,6 +75,35 @@ class TeamProcess(unittest.TestCase):
         self.assertTrue(seen["T6"]["full_regression"])
         self.assertEqual(f.store.snapshot(job["run_id"])["state"], "completed")
 
+    def test_local_tool_evidence_only_flows_to_the_same_project_and_exact_input(self):
+        from se_agent.outcome import project_tools, runtime_notes
+
+        f = self.f
+        original = configure(f.cli)
+        received = {}
+        def work(tid, folder, payload):
+            received.setdefault(tid, []).append(payload)
+            if tid == "T1" and payload.get("current_subtask") == "T1.1":
+                project_tools._receipts.get().append(dict(
+                    operation="probe", name="project_command", spec=dict(argv=["python","--probe"]),
+                    check_id="local", status="failed", hint="本机运行环境限制", finished=1
+                ))
+            return original(tid, folder, payload)
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed")
+        self.assertNotIn("recent_tools", received["T1"][0])
+        self.assertEqual(received["T1"][1]["recent_tools"][0]["tried"], "python --probe")
+        self.assertIn("本机运行环境限制", str(received["T2"][0]["recent_tools"]))
+        rid = job["run_id"]
+        ref = received["T2"][0]["inputs"][0]
+        self.assertTrue(runtime_notes.inherit(f.store.board, rid, [ref], {}))
+        self.assertFalse(runtime_notes.inherit(f.store.board, "different", [ref], {}))
+        self.assertFalse(runtime_notes.inherit(f.store.board, rid, [dict(ref, commit_sha="other")], {}))
+        self.assertFalse(runtime_notes.inherit(f.store.board, rid, [], {}))
+        self.assertFalse(runtime_notes.inherit(f.store.board, rid, [], dict(tool_history=[dict(key="old")])))
+        rows = transfer.listing(f.store, rid, "T1")["transfers"]
+        self.assertTrue(any(row["tools"] for row in rows))
+
     def test_step_transfer_retains_commit_files_and_matching_retested_lesson(self):
         f = self.f
         work = configure(f.cli)

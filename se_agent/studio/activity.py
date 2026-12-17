@@ -22,6 +22,7 @@ _NAMES = {
     "mcp_tool_call": "使用项目工具",
     "mcp__se_project__project_command": "在项目中运行命令",
     "mcp__se_project__project_browser": "用浏览器实测页面",
+    "mcp__se_project__project_reference": "查阅项目原文",
 }
 
 
@@ -67,7 +68,27 @@ def describe(item):
     title = _NAMES.get(name, ("调用工具 " + name).strip())
     path = data.get("file_path") or data.get("file")
     argv = data.get("argv")
-    if isinstance(path, str) and path:
+    if name == "mcp__se_project__project_reference":
+        source = data.get("source")
+        label = (
+            {
+                "product": "产品企划",
+                "technology": "技术规划",
+                "previous_product": "上轮企划",
+                "previous_technology": "上轮规划",
+                "checks": "实测原文",
+                "regression": "回归步骤",
+            }.get(source)
+            if isinstance(source, str)
+            else ""
+        )
+        if label:
+            title = "查阅" + label
+        elif not source:
+            title = "查看本轮资料目录"
+        if data.get("query"):
+            title += " · 定位相关段落"
+    elif isinstance(path, str) and path:
         title += " · " + PurePosixPath(path.replace("\\", "/")).name
     elif isinstance(argv, list) and argv and isinstance(argv[0], str):
         command = command_name(argv)

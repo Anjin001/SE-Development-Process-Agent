@@ -5,6 +5,8 @@ from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
+from ..studio.briefing import Reading
+from . import references
 from .branches import Branch, git, is_git_command
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -29,7 +31,7 @@ from .protocol import (
     unclear_review,
 )
 from .replay import recover
-from .runner import run_check
+from .runner import observed_steps, run_check
 
 WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
 分支内自行选择和新增文件及目录。交付时由工作台记录实际变更清单，无需申请目录或自行申报源码路径。
@@ -41,7 +43,7 @@ WORK = """你负责当前独立分支，可查阅并修改项目里的源码、�
 直接在当前目录工作。工作台在该次候选的独立副本代你执行命令，结果会回传。最后给出简短 JSON：
 {"summary":"完成的行为","checks":[{"kind":"test","argv":["工具","参数"]}]}。
 按需使用 setup(项目环境与依赖)、inspect(诊断)、test(功能检查)、entry(实际入口验证)、browser(浏览器)。
-可选 expect 为标准输出必须包含的内容。produces 仅列本条命令实际新建或重新生成、需另行打包的文件。
+可选 expect 为输出必须包含的文字，提供数组时每一项都要出现。produces 仅列本条命令实际新建或重新生成、需另行打包的文件。
 源码、测试脚本、说明文件会由版本库自动交付，不要把仅读取或验证、没有生成的已有文件填入 produces。
 不要为满足协议而临时改时间戳、复制旧产物或弱化检查。CLI 内部命令受限时直接交给工作台实跑。
 可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
@@ -187,6 +189,46 @@ def _unique(items):
     return list({digest(item): item for item in items}.values())
 
 
+def complete_scenes(requested, inherited, proofs=()):
+    """Fill only empty browser declarations with a matching, executable scene.
+
+    Matching is local to this candidate. Keep all distinct scenarios and never
+    replace a partial sequence, relax a network check, or reuse a prior verdict.
+    """
+
+    def target(spec):
+        info = {k: v for k, v in spec.items() if k != "steps"}
+        info.setdefault("argv", [])
+        info.setdefault("cwd", ".")
+        info.setdefault("path", "/")
+        return digest(info)
+
+    scenes = {}
+    fixed = {}
+    receipts = [p.get("request") for p in proofs if p.get("replay") and p.get("status") == "passed"]
+    for source in [*requested, *inherited, *receipts]:
+        if source and source.get("kind") == "browser" and observed_steps(source.get("steps")):
+            scenes.setdefault(target(source), source["steps"])
+
+    def resolve(spec):
+        if spec.get("kind") != "browser" or spec.get("steps") not in (None, []):
+            return spec
+        steps = scenes.get(target(spec))
+        if not steps:
+            name = spec.get("file") or spec.get("path") or "/"
+            raise ValueError(
+                f"浏览器入口 {name} 缺少操作和断言。请补充同一入口可见结果或下载的 steps，"
+                "也可以提供本次工具实际验证完整场景的 replay。现有源码保留。"
+            )
+        updated = dict(spec, steps=steps)
+        fixed[digest(spec)] = (spec, updated)
+        return updated
+
+    proposed = [resolve(item) for item in requested]
+    required = [resolve(item) for item in inherited]
+    return proposed, required, list(fixed.values())
+
+
 def regression_checks(requested, inherited):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
@@ -194,8 +236,12 @@ def regression_checks(requested, inherited):
         return digest({k: v for k, v in spec.items() if k not in ("expect", "produces")})
 
     def covers(stronger, other):
-        if other.get("expect") and stronger.get("expect") != other["expect"]:
-            return False
+        wanted = other.get("expect")
+        if wanted and stronger.get("expect") != wanted:
+            available = stronger.get("expect")
+            literals = wanted if isinstance(wanted, list) else [wanted]
+            if not isinstance(available, list) or not all(s in available for s in literals):
+                return False
         return all(name in stronger.get("produces", []) for name in other.get("produces", []))
 
     proposed = {}
@@ -283,46 +329,52 @@ class Attempt:
         for m in messages:
             if m["payload"].get("role"):
                 self.role = str(m["payload"]["role"])
+        docs = {}
         if self.policy.get("documents"):
             from ..studio.documents import read_pinned
 
             docs = read_pinned(self.board.store, self.policy)
-            details = dict(details, implementation_plan=docs.get("technology"))
-            if self.task["phase"] != "development" or not write:
-                details["product_proposal"] = docs.get("product")
             guide += "\n企划与明确用户决定是验收依据。技术规划是当前可调整的协作方案，与实测冲突时说明原因和替代做法。"
-        prompt = (
-            guide
-            + "\n"
-            + dump(
-                redact(
-                    dict(
-                        action=label,
-                        role=self.role,
-                        task=agent_task(self.task),
-                        confirmed={
-                            k: self.policy.get(k)
-                            for k in ("goal", "decisions", "answers", "clarification", "entry", "browser")
-                        },
-                        instructions=[m["payload"]["text"] for m in messages],
-                        previous_instructions=previous,
-                        **details,
-                    )
-                )
-            )
+        # The confirmed requirement, decisions and operator messages are always
+        # in the prompt verbatim. Only their companion materials are excerpted.
+        common = dict(
+            action=label,
+            role=self.role,
+            task=agent_task(self.task),
+            confirmed={
+                k: self.policy.get(k)
+                for k in ("goal", "decisions", "answers", "clarification", "entry", "browser")
+            },
+            instructions=[m["payload"]["text"] for m in messages],
+            previous_instructions=previous,
+        )
+        reading = Reading(
+            self.cli,
+            topic=dump([common["task"], common["instructions"], details.get("feedback")]),
+            compact=(self.previous or {}).get("category") == "context",
+        )
+        prompt, metadata = reading.task_prompt(
+            guide,
+            common,
+            details,
+            docs,
+            include_product=self.task["phase"] != "development" or not write,
         )
         self.board.reserve(self.run)
-        self.log("prompt", dict(role=self.role, action=label, text=prompt))
+        self.log("prompt", dict(role=self.role, action=label, text=prompt, **metadata))
         self.progress("独立核对代码与实测结果" if not write else "正在处理 " + self.task["title"])
         started = self.board.begin(self.run)
         try:
             usage = self.board.info(self.run)
-            with cli_node(
-                "task",
-                self.run,
-                self.tid,
-                project_id=self.project,
-                remaining=usage["max_seconds"] - usage["seconds"],
+            with (
+                references.attached(reading.sources),
+                cli_node(
+                    "task",
+                    self.run,
+                    self.tid,
+                    project_id=self.project,
+                    remaining=usage["max_seconds"] - usage["seconds"],
+                ),
             ):
                 reply = self.cli.run(
                     prompt,
@@ -671,6 +723,25 @@ class Attempt:
                     self.test_inputs.pop(name, None)
                 self.record(test_inputs=self.test_inputs, test_revisions=revisions)
             # A diagnostic request runs on its own and cannot complete the task.
+            if not exploring:
+                try:
+                    specs, required, completed = complete_scenes(specs, required, proofs)
+                except ValueError as exc:
+                    self.fail(exc, sha=sha, strategy="补全浏览器实测场景")
+                    continue
+                if completed:
+                    correction = dict(
+                        reason="检查未填写步骤。按相同入口和访问限制补全已有操作及断言，在当前提交重新实测。",
+                        previous=[before for before, _ in completed],
+                        replacement=[after for _, after in completed],
+                        files=[],
+                        patch="",
+                        commit=sha,
+                        explanation_source="scene",
+                    )
+                    revisions.append(correction)
+                    self.record(test_revisions=revisions)
+                    self.log("test_change", correction)
             all_checks = _unique(specs) if exploring else regression_checks(specs, required)
             all_checks.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             key = digest(

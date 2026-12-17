@@ -164,6 +164,10 @@ class CodeBuddy:
     api_key = None
     supports_project_tools = True
 
+    @property
+    def supports_references(self):
+        return self.execution_backend == "codex" or self.executable.stem.lower() == "buddycn"
+
     def __init__(self, database_path, executable=None):
         self.executable = Path(executable or find_codebuddy())
         self.database_path = str(database_path)
@@ -356,9 +360,8 @@ class CodeBuddy:
             # Print mode has no user at a terminal. The workbench relays
             # product questions through its own interruptible conversation.
             args.extend(["-p", "--agent-mode", mode, "--disallowedTools", "AskUserQuestion"])
-            if mode == "craft":
-                from .outcome.project_tools import flags
-                args.extend(flags())
+            from .outcome.project_tools import flags
+            args.extend(flags(mode=mode))
         else:
             args.extend(["-p", "--verbose"])
             model, effort = _preview.get() or self.selection
@@ -587,10 +590,13 @@ class CodeBuddy:
             if target and self._recovery_pending(target, project_id):
                 self._record(target, "recovery", {"status":"retrying","project_id":project_id,"text":"人工作业恢复，保留之前的记录。"})
             with _cli_scratch(on_event) as empty, ExitStack() as stack:
-                if mode == "craft" and workdir and self.executable.stem.lower() == "buddycn":
+                from .outcome import references
+                project_tools = mode == "craft" and workdir and self.executable.stem.lower() == "buddycn"
+                if project_tools or (references.current() and self.supports_references):
                     from .outcome.project_tools import HINT, session as tool_session
-                    stack.enter_context(tool_session(workdir, empty, _call_deadline.get()))
-                    if target and target[0] == "task":
+                    stack.enter_context(tool_session(workdir or empty, empty, _call_deadline.get(),
+                                                     read_only=not project_tools))
+                    if project_tools and target and target[0] == "task":
                         initial += "\n\n" + HINT
                 while True:
                     notes = self._notes(target) if target else []

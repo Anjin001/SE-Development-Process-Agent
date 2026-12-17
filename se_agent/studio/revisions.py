@@ -4,8 +4,10 @@ from copy import deepcopy
 
 from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidState
+from ..outcome import references
 from ..outcome.dialog import invoke
 from ..outcome.protocol import dump, object_reply, redact
+from .briefing import Reading
 from .documents import binding, read_pinned, select
 
 REVIEW = """你是迭代项目的独立评审。比较本轮目标、原始需求、父版本的决定与文档。
@@ -118,11 +120,16 @@ def revise(pipeline, row, cli, review):
         approved_product=local.get("product", {}).get("content") or prior.get("product"),
         prior_run=row.get("revision_base_run"),
     )
+    reading = Reading(cli, topic=dump([feedback["reason"], feedback.get("user_choice")]))
+    context["approved_product"] = reading.document("previous_product", context["approved_product"], 6500)
     opinion = feedback.get("assessment")
     if not opinion:
         pipeline._event(key, "评审本轮变化和需要保留的功能")
-        with cli_node("workflow", key, "decisions:revision_review", project_id=pid):
-            opinion = invoke(cli, REVIEW + "\n" + dump(redact(context)), mode="ask")
+        with (
+            references.attached(reading.sources),
+            cli_node("workflow", key, "decisions:revision_review", project_id=pid),
+        ):
+            opinion = invoke(cli, reading.guide(REVIEW) + "\n" + dump(redact(context)), mode="ask")
         with db.tx():
             current = pipeline._read(key)
             if current.get("spec_return") != feedback or current["stage"] != "decisions":
@@ -132,8 +139,13 @@ def revise(pipeline, row, cli, review):
     if pipeline._current_status(key) != "running":
         return
     pipeline._event(key, "核对本轮要求，更新产品决定")
-    with cli_node("workflow", key, "decisions:revision", project_id=pid):
-        reply = invoke(cli, DECIDE + "\n" + dump(redact({**context, "assessment": opinion})), mode="ask")
+    with (
+        references.attached(reading.sources),
+        cli_node("workflow", key, "decisions:revision", project_id=pid),
+    ):
+        reply = invoke(
+            cli, reading.guide(DECIDE) + "\n" + dump(redact({**context, "assessment": opinion})), mode="ask"
+        )
     result = reconcile(review, reply, feedback)
     with pipeline.review_lock, db.tx():
         current = pipeline._read(key)

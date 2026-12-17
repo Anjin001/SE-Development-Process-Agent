@@ -42,3 +42,42 @@ class OutputExpectations(unittest.TestCase):
             for bad in ("r.*dy", ["absent"], [None], [""], ["ready", 42], {"contains": "ready"}, True):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     verify_output(log, bad)
+
+    def test_fill_omitted_browser_steps_without_losing_distinct_scenarios(self):
+        from se_agent.outcome.execution import complete_scenes
+
+        blank = dict(kind="browser", file="dist/index.html", argv=[], expect_no_external=True)
+        first = dict(blank, steps=[dict(action="visible", selector="#one")])
+        other = dict(blank, steps=[dict(action="contains", selector="h1", value="标题")])
+        different = dict(blank, file="other.html")
+        proposed, required, fixes = complete_scenes([first], [other, blank])
+        self.assertEqual([first, other], regression_checks(proposed, required))
+        self.assertEqual([(blank, first)], fixes)
+        proposed, required, fixes = complete_scenes([blank], [first, other])
+        self.assertEqual([first, other], regression_checks(proposed, required))
+        self.assertNotIn("steps", blank)
+        incomplete = dict(blank, steps=[dict(action="click", selector=".choose")])
+        self.assertEqual([incomplete], complete_scenes([incomplete], [first])[0])
+        for mismatch in (
+            different,
+            dict(blank, cwd="sub"),
+            dict(blank, argv=["tool"]),
+            dict(blank, expect_no_external=False),
+        ):
+            with self.subTest(mismatch=mismatch), self.assertRaisesRegex(ValueError, "步骤|steps"):
+                complete_scenes([first], [mismatch])
+        with self.assertRaises(ValueError):
+            complete_scenes([blank], [incomplete])
+        receipt = dict(request=first, status="passed", replay="one")
+        self.assertEqual([first], complete_scenes([blank], [], [receipt])[0])
+        with self.assertRaises(ValueError):
+            complete_scenes([blank], [], [dict(receipt, status="failed")])
+        with self.assertRaises(ValueError):
+            complete_scenes([blank], [], [])
+
+    def test_all_output_assertions_are_kept_across_inherited_regressions(self):
+        weak = dict(kind="test", argv=["python", "report.py"], expect="done")
+        strict = dict(weak, expect=["done", "passed"])
+        more = dict(weak, expect=["done", "complete"])
+        self.assertEqual([strict, more], regression_checks([strict], [weak, more]))
+        self.assertEqual([weak, strict], regression_checks([weak], [strict]))

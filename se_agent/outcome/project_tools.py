@@ -23,6 +23,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 4 and sys.argv[4]:
         sys.path.append(sys.argv[4])
 
+from se_agent.outcome import references
 from se_agent.outcome.protocol import redact
 from se_agent.outcome.replay import remember
 from se_agent.outcome.runner import run_check
@@ -105,7 +106,7 @@ def collect_results():
 
 
 @contextmanager
-def session(root, folder, deadline=None):
+def session(root, folder, deadline=None, *, read_only=False):
     root = Path(root).resolve(strict=True)
     parent = Path(folder).resolve() / uuid4().hex
     parent.mkdir()
@@ -113,15 +114,29 @@ def session(root, folder, deadline=None):
     browser = find_spec("playwright")
     deps = str(Path(browser.origin).parent.parent) if browser and browser.origin else ""
     args = ["-I", "-B", "-u", str(Path(__file__).resolve()), str(root), str(parent), str(deadline or 0), deps]
+    sources = references.current()
+    if sources:
+        (parent / "references.json").write_text(json.dumps(sources, ensure_ascii=False), encoding="utf8")
+    if read_only and not sources:
+        raise ValueError("只读资料服务缺少源材料")
+    if sources:
+        args.append("reference" if read_only else "craft")
     server = {"command": sys.executable, "args": args}
     if os.environ.get("SE_AGENT_BROWSER"):
         server["env"] = {"SE_AGENT_BROWSER": os.environ["SE_AGENT_BROWSER"]}
     config.write_text(json.dumps({"mcpServers": {"se_project": server}}), encoding="utf-8")
-    token = _config.set(config)
+    token = _config.set((config, read_only, server))
     try:
         yield
     finally:
         _config.reset(token)
+        # Remove the pinned copy as soon as the process returns, even if the
+        # enclosing scratch directory needs an additional Windows cleanup pass.
+        if sources:
+            try:
+                (parent / "references.json").unlink(missing_ok=True)
+            except OSError:
+                pass
         receipts = _receipts.get()
         if receipts is not None:
             for proof in parent.glob("*.result"):
@@ -131,13 +146,33 @@ def session(root, folder, deadline=None):
                     pass
 
 
-def flags():
+def available(sources, read_only=False):
+    return ([] if read_only else TOOLS) + ([references.schema(sources)] if sources else [])
+
+
+def codex_flags():
     config = _config.get()
-    if not config:
+    if not config or not config[1]:
+        return []
+    server = config[2]
+    return [
+        "-c",
+        "mcp_servers.se_project.command=" + json.dumps(server["command"], ensure_ascii=False),
+        "-c",
+        "mcp_servers.se_project.args=" + json.dumps(server["args"], ensure_ascii=False),
+    ]
+
+
+def flags(mode="craft"):
+    current = _config.get()
+    if not current:
+        return []
+    config, read_only, _ = current
+    if mode != "craft" and not read_only:
         return []
     # Only these project tools receive preauthorization in print mode.
     args = ["--mcp-config", str(config), "--disallowedTools", "Bash", "--disallowedTools", "PowerShell"]
-    for tool in TOOLS:
+    for tool in available(references.current(), read_only):
         args.extend(["--allowedTools", "mcp__se_project__" + tool["name"]])
     return args
 
@@ -170,7 +205,7 @@ def call(root, parent, deadline, params):
     }
 
 
-def respond(request, root, parent, deadline):
+def respond(request, root, parent, deadline, sources=None, read_only=False):
     if not isinstance(request, dict) or "id" not in request:
         return None
     response = {"jsonrpc": "2.0", "id": request["id"]}
@@ -183,10 +218,19 @@ def respond(request, root, parent, deadline):
             "serverInfo": {"name": "se_project", "version": "1.0.0"},
         }
     elif method == "tools/list":
-        result = {"tools": TOOLS}
+        result = {"tools": available(sources, read_only)}
     elif method == "tools/call":
         try:
-            result = call(root, parent, deadline, params)
+            if sources and params.get("name") == "project_reference":
+                data = references.read(sources, params.get("arguments") or {})
+                result = {
+                    "isError": False,
+                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}],
+                }
+            elif read_only:
+                raise ValueError("只读会话仅提供本轮项目资料。")
+            else:
+                result = call(root, parent, deadline, params)
         except Exception as exc:
             result = {"isError": True, "content": [{"type": "text", "text": redact(str(exc))[:2048]}]}
     elif method == "ping":
@@ -199,9 +243,11 @@ def respond(request, root, parent, deadline):
 def main():
     root, parent = map(Path, sys.argv[1:3])
     deadline = float(sys.argv[3])
+    mode = sys.argv[5] if len(sys.argv) > 5 else None
+    sources = json.loads((parent / "references.json").read_text(encoding="utf8")) if mode else None
     for raw in sys.stdin.buffer:
         try:
-            message = respond(json.loads(raw), root, parent, deadline)
+            message = respond(json.loads(raw), root, parent, deadline, sources, mode == "reference")
         except (TypeError, ValueError, AttributeError):
             message = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid message"}}
         if message is not None:

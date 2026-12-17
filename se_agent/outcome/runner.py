@@ -187,13 +187,17 @@ def _free_port():
         return sock.getsockname()[1]
 
 
+def observed_steps(steps):
+    return isinstance(steps, list) and any(
+        isinstance(s, dict) and s.get("action") in ("contains", "visible", "download", "value") for s in steps
+    )
+
+
 def _browse(spec, url, folder, progress, trace, file_root=None):
     from playwright.sync_api import sync_playwright
 
     steps = spec.get("steps")
-    if not isinstance(steps, list) or not any(
-        isinstance(s, dict) and s.get("action") in ("contains", "visible", "download", "value") for s in steps
-    ):
+    if not observed_steps(steps):
         raise ValueError("浏览器场景需要能核对的可见结果或下载")
     files, messages = [], []
     origin = urlsplit(url)

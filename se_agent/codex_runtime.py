@@ -25,7 +25,8 @@ class Codex(CodeBuddy):
         return {"models": [], "source": "Codex CLI 本机默认配置"}
 
     def _arguments(self, *, mode, session=None, permissions=()):
-        args = [str(self.executable)]
+        from .outcome.project_tools import codex_flags
+        args = [str(self.executable), *codex_flags()]
         backend = os.getenv("SE_AGENT_CODEX_WINDOWS_SANDBOX")
         if os.name == "nt" and backend in {"elevated", "unelevated"}:
             args.extend(["-c", "windows.sandbox=" + json.dumps(backend)])

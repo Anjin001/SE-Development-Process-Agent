@@ -6,6 +6,8 @@ from tempfile import mkdtemp
 from ..agent_client import inspection_snapshot
 from ..contracts import InvalidState
 from ..schedule import _topological
+from ..studio.briefing import Reading
+from . import references
 from .branches import git
 from .capabilities import require_tools
 from .protocol import (
@@ -259,8 +261,10 @@ def plan_job(pipeline, row, cli):
         iteration=row.get("spec_return"),
         feedback=row.get("plan_checkpoint"),
     )
+    reading = Reading(cli, topic=dump([inputs["requirement"], inputs["decisions"], inputs["iteration"]]))
     if documents:
-        inputs["documents"] = read_pinned(store, {"documents": documents, "job": key})
+        pinned = read_pinned(store, {"documents": documents, "job": key})
+        inputs["documents"] = {k: reading.document(k, v, 6400) for k, v in pinned.items()}
         inputs["planning_note"] = (
             "将产品企划和用户答复落实到各任务验收。将技术规划作为协作起点，发现冲突可复议。"
             "非阻塞问题保留验证时机，不能自动变成前置审批。避免为了分工把小功能切成许多互相等待的节点。"
@@ -278,7 +282,10 @@ def plan_job(pipeline, row, cli):
                 from .dialog import invoke
 
                 progress(name)
-                return invoke(cli, guide + "\n" + dump(redact(context)), workdir=source, mode="ask")
+                with references.attached(reading.sources):
+                    return invoke(
+                        cli, reading.guide(guide) + "\n" + dump(redact(context)), workdir=source, mode="ask"
+                    )
 
             reply = ask(PLAN_GUIDE, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作")
             try:

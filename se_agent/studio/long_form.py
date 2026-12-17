@@ -6,8 +6,10 @@ import re
 
 from ..agent_client import AgentError
 from ..codebuddy_runtime import cli_node
+from ..outcome import references
 from ..outcome.dialog import invoke
 from ..outcome.protocol import category, dump, redact
+from .briefing import Reading
 
 
 def checkpoint(pipeline, row, progress):
@@ -80,8 +82,15 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
         issue = previous_interruption(row, title)
         if not issue:
             try:
-                with cli_node("workflow", key, "confirm:" + kind, project_id=pid):
-                    return invoke(cli, guide + "\n" + dump(redact(materials)), mode="ask")
+                reading = Reading(
+                    cli, topic=dump([title, materials.get("iteration"), materials.get("decisions")])
+                )
+                contents = reading.chapters(materials)
+                with (
+                    references.attached(reading.sources),
+                    cli_node("workflow", key, "confirm:" + kind, project_id=pid),
+                ):
+                    return invoke(cli, reading.guide(guide) + "\n" + dump(redact(contents)), mode="ask")
             except AgentError as exc:
                 reason = category(exc)
                 if reason != "context" and not (
@@ -93,7 +102,10 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
         if not checkpoint(pipeline, row, progress):
             return None
         pipeline._event(key, title + "单次生成受阻，改为分段撰写并分别保存", issue)
-    context = redact(short_sources(materials))
+    reading = Reading(
+        cli, topic=dump([title, materials.get("iteration"), materials.get("decisions")]), compact=True
+    )
+    context = redact(reading.chapters(materials) if reading.enabled else short_sources(materials))
     if not progress["topics"]:
         if pipeline._current_status(key) != "running":
             return None
@@ -105,8 +117,11 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
             "自行确定分法，以少量主题完整覆盖写作需求。不要撰写正文。\n"
             + dump(dict(materials=context, source_brief=GUIDES[kind]))
         )
-        with cli_node("workflow", key, "confirm:" + kind + ":outline", project_id=pid):
-            outline = invoke(cli, prompt, mode="ask")
+        with (
+            references.attached(reading.sources),
+            cli_node("workflow", key, "confirm:" + kind + ":outline", project_id=pid),
+        ):
+            outline = invoke(cli, reading.guide(prompt), mode="ask")
         progress["topics"] = topics(outline)
         if not checkpoint(pipeline, row, progress):
             return None
@@ -118,8 +133,9 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
         n = len(sections)
         preceding = "\n\n".join(sections)
         index = [line for line in preceding.splitlines() if line.startswith("#")]
+        part = Reading(cli, topic=plan[n], compact=True)
         brief = dict(
-            materials=context,
+            materials=redact(part.chapters(materials)) if part.enabled else context,
             outline=plan,
             current=plan[n],
             part=n + 1,
@@ -131,9 +147,12 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
             "保持与前文一致，不复写其他部分。"
             + ("开头写整篇文档的标题。" if not n else "以子标题开头，接着前文往下写。")
         )
-        prompt = guide + "\n" + text + "\n" + dump(brief)
+        prompt = part.guide(guide) + "\n" + text + "\n" + dump(brief)
         pipeline._event(key, f"正在编写{title} · 第 {n + 1}/{len(plan)} 部分", plan[n][:200])
-        with cli_node("workflow", key, f"confirm:{kind}:part:{n + 1}", project_id=pid):
+        with (
+            references.attached(part.sources),
+            cli_node("workflow", key, f"confirm:{kind}:part:{n + 1}", project_id=pid),
+        ):
             content = invoke(cli, prompt, mode="ask")
         if not isinstance(content, str) or not content.strip() or content.strip() in sections:
             raise AgentError("这一部分没有返回新的正文，之前写完的部分已保留。")

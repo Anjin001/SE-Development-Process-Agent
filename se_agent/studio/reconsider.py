@@ -7,10 +7,12 @@ import threading
 
 from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidReference, InvalidState, NotFound
+from ..outcome import references
 from ..outcome.changes import amend, impact
 from ..outcome.executors import for_run
 from ..outcome.operations import _active, dispatch, identify
 from ..outcome.protocol import Blocked, digest, dump, object_reply, redact
+from .briefing import Reading
 from .documents import binding, insert, pin, read_pinned
 
 ADVISE = """你是技术复议的独立评审人。针对这一个具体问题，结合真实失败与目前的技术规划，
@@ -135,7 +137,7 @@ def apply(pipeline, project, run, uid):
         return result
 
 
-def _ask(pipeline, item, role, prompt):
+def _ask(pipeline, item, role, guide, context):
     run, task = item["run"], item["task"]
     store = pipeline.db
     board = store.board
@@ -148,12 +150,22 @@ def _ask(pipeline, item, role, prompt):
         board.reserve(run)
     started = board.begin(run)
     try:
-        with cli_node(
-            "task",
-            run,
-            task + ":design:" + role,
-            project_id=item["project"],
-            remaining=policy["max_seconds"] - policy["seconds"],
+        reading = Reading(cli, topic=dump([context["question"], context["observed_error"]]))
+        material = dict(
+            context,
+            technology=reading.document("technology", context.get("technology")),
+            evidence=reading.checks("checks", context.get("evidence")),
+        )
+        prompt = reading.guide(guide) + "\n" + dump(material)
+        with (
+            references.attached(reading.sources),
+            cli_node(
+                "task",
+                run,
+                task + ":design:" + role,
+                project_id=item["project"],
+                remaining=policy["max_seconds"] - policy["seconds"],
+            ),
         ):
             return cli.run(prompt, mode="ask")
     finally:
@@ -182,10 +194,10 @@ def _conduct(pipeline, item):
         )
         key = job["id"]
     pipeline._event(key, task + " 正在复议技术方案", item["question"])
-    perspective = _ask(pipeline, item, "advisor", ADVISE + "\n" + dump(context))
+    perspective = _ask(pipeline, item, "advisor", ADVISE, context)
     _save(store, item, state="deciding", opinion=perspective)
     context["advice"] = item["opinion"]
-    raw = _ask(pipeline, item, "lead", DECIDE + "\n" + dump(context))
+    raw = _ask(pipeline, item, "lead", DECIDE, context)
     try:
         proposal = object_reply(raw)
     except ValueError:

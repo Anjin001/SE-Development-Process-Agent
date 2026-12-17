@@ -10,6 +10,76 @@ from se_agent.studio.history import explain, grouped, task_issues
 
 
 class Explanation(unittest.TestCase):
+    def test_rechecked_is_distinct_from_verified_paused_and_new_batches(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        store = SimpleNamespace(db=db, _lock=RLock())
+        db.executescript("""
+            CREATE TABLE run_tasks(run_id,task_id,state);
+            INSERT INTO run_tasks VALUES ('r','T1','running');
+            CREATE TABLE outcome_journal(seq integer primary key,run,task,attempt,kind,created,body);
+        """)
+
+        def put(attempt, kind, **body):
+            db.execute(
+                "INSERT INTO outcome_journal(run,task,attempt,kind,created,body) VALUES (?,?,?,?,?,?)",
+                ("r", "T1", attempt, kind, 1, json.dumps(body)),
+            )
+
+        def case(job="running"):
+            (x,) = task_issues(store, "r", job_status=job)
+            return x
+
+        spec = dict(kind="browser", argv=["node", "test.js"], steps=[
+            dict(action="click", selector="#updates"),
+            dict(action="contains", selector="h1", value="旧页面"),
+        ])
+        put("T1.1", "checkout")
+        put("T1.1", "check_plan", planned=9)
+        put("T1.1", "check", status="failed", detail="wrong title", spec=spec)
+        put("T1.2", "checkout")
+        self.assertEqual(dict(attempt="T1.2"), case()["processing"])
+        self.assertNotIn("processing", case("paused"))
+        self.assertEqual("paused", case("paused")["paused"])
+        put("T1.2", "check_plan", planned=2)
+        put("T1.2", "check", status="passed")
+        self.assertEqual(dict(attempt="T1.2", planned=2, total=1, passed=1), case()["processing"])
+        put("T1.2", "check", status="failed", detail="wrong title", spec=spec)
+        put("T1.2", "check_plan", planned=1)
+        put("T1.2", "check", status="passed")
+        for issue in task_issues(store, "r", job_status="running"):
+            self.assertEqual(dict(attempt="T1.2", planned=1, total=1, passed=1), issue["processing"])
+            self.assertNotIn("verified", issue)
+        put("T1.2", "verified")
+        db.execute("update run_tasks set state='done'")
+        groups = grouped(task_issues(store, "r", job_status="completed"))
+        self.assertEqual(1, len(groups))
+        self.assertNotIn("processing", groups[0])
+        self.assertEqual("节点已通过", groups[0]["follow"])
+        self.assertEqual(1, groups[0]["verified"]["passed"])
+
+    def test_only_an_unambiguous_single_assertion_change_is_described_to_the_user(self):
+        from se_agent.outcome.protocol import digest
+        from se_agent.studio.history import _assertion_updates
+
+        original = dict(kind="browser", argv=["test", "one"], steps=[
+            dict(action="click", selector="#updates"),
+            dict(action="contains", selector="h1", value="旧页面"),
+        ])
+        updated = dict(original, steps=[original["steps"][0], dict(action="contains", selector="h2", value="新页面")])
+        variant = dict(original, argv=["test", "two"])
+        edits = _assertion_updates([original, variant], [dict(updated, argv=variant["argv"]), updated])
+        self.assertEqual(2, len(edits))
+        self.assertEqual({"step": 2, "total": 2, "action": "核对“新页面”"}, edits[digest(original)])
+        for different in (
+            [updated, updated], [dict(updated, argv=["test", "three"])],
+            [dict(updated, steps=updated["steps"][1:])],
+            [dict(updated, steps=[dict(action="click", selector="#other"), updated["steps"][1]])],
+            [dict(updated, steps=[updated["steps"][0], dict(action="visible", selector="h2")])],
+            [dict(updated, expect_no_external=False)],
+        ):
+            self.assertEqual({}, _assertion_updates([original], different))
+
     def test_same_invalid_command_collapses_then_links_to_the_actual_recovery(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)

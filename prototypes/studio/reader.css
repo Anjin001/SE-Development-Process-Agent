@@ -157,6 +157,20 @@
 .allclear b{color:#14735e}
 .allclear small{display:block;margin-top:3px;color:#477b72}
 .neednow{background:#fff7ef;color:#8c581f;border-color:#fae5cd}
+.neednow.inprogress{background:#edf5ff;border-color:#d3e6ff;color:#1f59b3}
+.neednow.inprogress small{display:block;color:#476690;margin-top:2px}
+.logtabs #issuecount.quietcount:not(:empty),.logtabs #watchcount.quietcount{background:#e7f2fc;color:#496281}
+.casefile.located{outline:2px solid #447ee8;outline-offset:2px;scroll-margin-block:8px}
+.casefile .issuenext{display:flex;align-items:center;gap:8px 16px;background:#fff6e8;color:#86521d;padding:11px 14px;border-radius:10px;flex-wrap:wrap;line-height:1.65;font-size:13px;margin:10px 0 12px}
+.issuenext>div:first-child{flex:1 1 270px;min-width:0}
+.issuenext strong,.issuenext span{display:block}
+.issuenext strong{font-weight:600;margin-bottom:2px;font-size:13.5px}
+.casefile .issuenext.processing{background:#eff6ff;color:#275baa}
+.casefile .issuenext.resolved{background:#ecfaf6;color:#156b56;font-weight:400}
+.casefile .issuenext .row{gap:6px;margin:0}
+.casefile .issuenext .btn{font-size:12.5px}
+#streambody>.casefile,#streambody>.neednow,#streambody>.allclear{flex-shrink:0}
+@media(max-width:600px){.casefile .issuenext{padding:10px}.casefile .issuenext .btn{padding:6px 8px}}
 .olderissues{padding:13px 16px;background:white;border:1px solid var(--line);border-radius:13px}
 .olderissues>summary{color:#345b90;font-weight:600;font-size:14px}
 .olderissues>summary small{font-weight:400;display:block;margin:4px 0 0 16px}

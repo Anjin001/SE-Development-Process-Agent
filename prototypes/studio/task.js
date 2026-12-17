@@ -101,8 +101,8 @@ function counter(t,unseen=0){
   const issue=t.stream==='issues',tools=t.stream==='tools';
   const stamp=issue?t.summary.issues[0]?.created:tools?t.entries.at(-1)?.stamp:info?.stamp;
   const counts=S.issueCounts(t.summary.issues);
-  const stats=issue?`仍需关注 ${counts.open} 组 · 历史 ${counts.history} 组`:tools?`已载入 ${t.entries.length} 条工具记录`:`当前 ${t.entries.length} / ${info?.count||t.entries.length} 条`;
-  $('#issuecount').textContent=String(counts.open);
+  const stats=issue?S.issueStats(counts):tools?`已载入 ${t.entries.length} 条工具记录`:`当前 ${t.entries.length} / ${info?.count||t.entries.length} 条`;
+  S.issueCount($('#issuecount'),counts);
   const alt=peek&&!issue?b('switchScope','',`${other==='task'?'开发':'讨论'} · ${date(peek.stamp,'time')}${t.alternate?' 有更新':''}`,'small quiet',`data-scope="${other}"`):'';
   const stampName=issue?'最近问题':tools?'最近调用':'最近对话';
   const activity=tools?'':S.activityHint(t.summary,issue?null:t.scope);
@@ -167,7 +167,7 @@ async function prompts({scope=readScope(),node='',provider=defaultProvider(),str
     data-action="streamTab" data-stream="${k}" aria-pressed="${k===stream}">${i(symbol,16)}${name}${k==='issues'?'<span id="issuecount"></span>':''}</button>`).join('')}</div>
    <form data-form="stream" id="streamfilter">
    <input type="hidden" name="stream" value="${stream}">
-   ${stream==='issues'?field('issue',[['all','全部问题'],['open','仍需关注'],['checks','实测失败'],['cli','调用中断']]):
+   ${stream==='issues'?field('issue',[['all','全部问题'],['open','待跟进'],['processing','系统处理中'],['history','历史记录'],['checks','实测失败'],['cli','调用中断']]):
      field('scope',[['workflow','讨论与规划'],...(s.run?[['task','开发与验收']]:[])])}
    ${field('provider',providers().map(k=>[k,label(k)]))}
    <input aria-label="节点标识" name="node" value="${e(node)}" placeholder="按节点筛选，如 T1"><button class="btn small" type="submit">筛选</button>
@@ -187,6 +187,21 @@ F.stream=data=>prompts({...data,node:data.node?.trim()||''});
 A.streamTab=el=>pickStream(s.stream,{stream:el.dataset.stream,issue:'all'});
 A.prompts=()=>prompts();S.prompts=prompts;
 A.issues=()=>prompts({stream:'issues'});
+// Locate one saved occurrence, even when it has since moved to history.
+S.revealIssue=async(scope,seq)=>{
+  await prompts({stream:'issues'});
+  const t=s.stream;
+  if(!activeStream(t)||!t.summary||t.stream!=='issues')return;
+  const index=t.summary.issues.findIndex(x=>S.issueOrigin(x)===scope&&(x.seq===seq||
+    x.occurrences.some(o=>o.seq===seq||o.checks?.some(c=>c.seq===seq))));
+  const card=index<0?null:$('#streambody [data-case="'+index+'"]');
+  if(!card){toast('原记录已更新或不在本轮。请在问题列表中核对最新状态。');return;}
+  const history=card.closest('details.olderissues');
+  if(history)history.open=true;
+  card.classList.add('located');
+  card.focus({preventScroll:true});
+  card.scrollIntoView({block:'start'});
+};
 A.refreshEvents=A.moreEvents=()=>loadEvents(s.stream);
 A.olderEvents=()=>loadEvents(s.stream,null,true);
 const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};

@@ -250,11 +250,24 @@ V.progress=()=>{
   if(!s.unified){go('projects');return;}
   $('#content').innerHTML='<iframe title="进度总览" id="progress-frame" src="/desktop/overview"></iframe>';
 };
+let pendingIssue=null;
+function openTarget(target){
+  const match=typeof target==='string'&&/^(default|[a-f0-9]{24}):([a-f0-9]{32}):(project|task|workflow|cli):(0|[1-9][0-9]{0,14})$/.exec(target);
+  if(!match)return;
+  const [,library,job,kind,seq]=match,scope=library==='default'?'':library;
+  if((kind==='project')!==(seq==='0'))return;
+  if($panel.open||$$('textarea').some(el=>el.value.trim())||
+      $$('input').some(el=>el.type!=='hidden'&&el.value!==el.defaultValue&&el.matches(':focus'))){
+    toast('已保留当前面板和输入。完成后关闭面板，再从进度总览定位。');return;
+  }
+  const card=s.projects.find(c=>sameCard(c,job,scope));
+  const route=projectRoute(job,kind==='project'&&card?.run?'graph':'home',scope);
+  pendingIssue=kind==='project'?null:{job,scope,kind,seq:Number(seq)};
+  go(route);
+}
 window.addEventListener('message',event=>{
-  if(event.origin!==location.origin||event.source!==$('#progress-frame')?.contentWindow||event.data?.action!=='openProject')return;
-  const card=s.projects.find(c=>sameCard(c,event.data.id,event.data.library));
-  if(card)go(cardRoute(card,card.run?'graph':'home'));
-  else enterLibrary(event.data.library).catch(messageError);
+  if(event.origin!==location.origin||event.source!==$('#progress-frame')?.contentWindow)return;
+  if(event.data?.action==='openTarget')openTarget(event.data.target);
 });
 async function enterLibrary(id){
   if(id&&!/^[a-f0-9]{24}$/.test(id))throw new Error('请重新选择本机项目。');
@@ -426,6 +439,8 @@ async function routeNow(){
   clearTimeout(timer);controller?.abort();controller=new AbortController();const signal=controller.signal;
   close();$pop.hidden=true;S.disposeView?.();S.disposeView=null;
   const route=locationState();
+  const issue=pendingIssue;
+  pendingIssue=null;
   s.jobId=route.job;s.scope=route.scope;s.page=route.page;s.routeError=false;
   if(old!==s.jobId||oldScope!==s.scope){
     s.runId=null;s.job=null;s.run=null;s.docs=null;s.graphState=null;s.docKind=null;s.files=null;
@@ -441,6 +456,8 @@ async function routeNow(){
     if(s.jobId)await S.loadWorkspace(signal);
     if(signal.aborted)return;
     await V[s.page](signal);
+    if(!signal.aborted&&issue&&issue.job===s.jobId&&issue.scope===(s.scope||'')&&s.page==='home'&&!$panel.open)
+      await S.revealIssue(issue.kind,issue.seq);
   }catch(err){
     if(!signal.aborted){s.routeError=true;shell();showError(err);}
   }finally{
@@ -528,6 +545,7 @@ Object.assign(A,{
   copy:async el=>{const node=document.getElementById(el.dataset.for);await navigator.clipboard.writeText(node.value??node.textContent);toast('已复制');},
 });
 window.chrome?.webview?.addEventListener('message',({data})=>{
+  if(data?.action==='openTarget'){openTarget(data.target);return;}
   if(data?.action==='openLibrary'){
     if($panel.open||$$('textarea').some(el=>el.value.trim())){
       toast('已收到打开请求。当前编辑内容保留，返回全部项目查看。');return;

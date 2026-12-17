@@ -2,6 +2,17 @@
 'use strict';
 (() => {
   const {$,esc:e,icon:i,label}=window.Studio;
+  // Forward an address, never commands, database paths, or a message draft.
+  if(window.parent!==window||window.chrome?.webview){
+    Studio.openFromOverview=(p,issue)=>{
+      const origin=issue?Studio.issueOrigin(issue):'project';
+      const target=[p.library||'default',p.id,origin,issue?.checks[0]?.seq||issue?.seq||0].join(':');
+      const message={action:'openTarget',target};
+      if(window.parent!==window)window.parent.postMessage(message,location.origin);
+      else window.chrome.webview.postMessage(message);
+      return true;
+    };
+  }
   const groups=[['all','全部项目'],['active','执行中'],['attention','待处理'],['done','已交付'],['other','已结束']];
   const bucket=v=>({running:'active',pausing:'active',gate:'attention',failed:'attention',paused:'attention',completed:'done'}[v]||'other');
   const ranks=new Map(groups.map(([id],n)=>[id,n]));
@@ -51,13 +62,7 @@
           list.hidden=!list.hidden;toggle.setAttribute('aria-expanded',String(!list.hidden));
         });
         row.querySelector('.view-log').addEventListener('click',()=>Studio.watchLog(row.project));
-        row.querySelector('.open-work').addEventListener('click',()=>{
-          if(window.parent!==window){
-            window.parent.postMessage({action:'openProject',id:p.id,library:p.library==='default'?'':p.library},location.origin);
-            return;
-          }
-          window.chrome?.webview?.postMessage(p.library==='default'?{action:'defaultLibrary'}:{action:'recentLibrary',id:p.library});
-        });
+        row.querySelector('.open-work').addEventListener('click',()=>Studio.openFromOverview?.(row.project));
         records.set(key,row);$('#rows').append(row);
       }
       row.querySelector('.expand').setAttribute('aria-label','展开或收起 '+p.title+' 的任务列表');

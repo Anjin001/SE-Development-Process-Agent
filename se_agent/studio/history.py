@@ -267,12 +267,55 @@ def _cases(group):
         yield item
 
 
-def task_issues(store, run, node=None):
+def _assertion_updates(previous, replacement):
+    """Describe only an unambiguous one-assertion change with all inputs retained."""
+    def identity(spec):
+        return digest({k: v for k, v in spec.items() if k != "steps"})
+
+    copies = {}
+    for spec in replacement:
+        if isinstance(spec, dict) and spec.get("kind") == "browser":
+            copies.setdefault(identity(spec), []).append(spec.get("steps"))
+    changed = {}
+    for spec in previous:
+        if not isinstance(spec, dict) or spec.get("kind") != "browser":
+            continue
+        before = spec.get("steps")
+        candidates = copies.get(identity(spec), [])
+        if len(candidates) != 1 or not isinstance(before, list):
+            continue
+        after = candidates[0]
+        if not isinstance(after, list) or len(before) != len(after):
+            continue
+        delta = [n for n, (a, b) in enumerate(zip(before, after)) if a != b]
+        if len(delta) != 1:
+            continue
+        n = delta[0]
+        a, b = before[n], after[n]
+        if not isinstance(a, dict) or not isinstance(b, dict):
+            continue
+        if a.get("action") not in {"contains", "visible", "hidden", "value"}:
+            continue
+        if {k: v for k, v in a.items() if k not in ("selector", "value")} != {
+            k: v for k, v in b.items() if k not in ("selector", "value")
+        }:
+            continue
+        if a.get("value") != b.get("value") and b.get("action") in ("contains", "value"):
+            phrase = "核对“" + _compact(b.get("value"), 90) + "”"
+        elif b.get("selector"):
+            phrase = "用 " + _compact(b["selector"], 90) + " 定位元素"
+        else:
+            continue
+        changed[digest(spec)] = dict(step=n + 1, total=len(before), action=phrase)
+    return changed
+
+
+def task_issues(store, run, node=None, *, job_status=None):
     if not run:
         return []
     states, rows, counts, parked = _result_context(store, run, node)
     groups, verified, latest, seeds, fixes = {}, {}, {}, {}, {}
-    batches, signatures = {}, {}
+    batches, signatures, plans, updates = {}, {}, {}, {}
     for seq, task, attempt, kind, stamp, body in rows:
         x = json.loads(body)
         if attempt in parked:
@@ -282,6 +325,10 @@ def task_issues(store, run, node=None):
             continue
         if kind == "check_plan":
             batches[attempt] = batches.get(attempt, 0) + 1
+            if type(x.get("planned")) is int and x["planned"] > 0:
+                plans[attempt] = x["planned"]
+            else:
+                plans.pop(attempt, None)
             continue
         if kind == "checkout":
             latest[task] = attempt
@@ -303,6 +350,7 @@ def task_issues(store, run, node=None):
                 explicit=x.get("explanation_source") == "test_change",
             )
             signatures[seq] = {digest(s) for s in prior if isinstance(s, dict)}
+            updates[seq] = _assertion_updates(prior, changes)
             fixes.setdefault(seeds.get(attempt) or task, []).append(fix)
             continue
         if x.get("category") in ("suspended", "paused", "takeover", "cancelled"):
@@ -376,6 +424,14 @@ def task_issues(store, run, node=None):
             item["follow"] = "节点执行中"
         else:
             item["follow"] = "待跟进"
+        if states.get(key) == "running" and job_status == "running":
+            active = latest.get(key)
+            live = dict(attempt=active)
+            if active in plans:
+                live.update(planned=plans[active], **counts.get(active, dict(total=0, passed=0)))
+            item["processing"] = live
+        elif not item.get("verified") and job_status in {"paused", "pausing"}:
+            item["paused"] = job_status
         # A later edit to an unrelated test is not the resolution of this incident.
         for fix in fixes.get(key, []):
             if fix["seq"] <= item["seq"] or (proof and fix["seq"] >= proof["seq"]):
@@ -385,6 +441,9 @@ def task_issues(store, run, node=None):
                 for check in item["checks"]
             ):
                 item["change"] = fix
+                edit = updates[fix["seq"]].get(signatures[item["checks"][0]["seq"]])
+                if edit:
+                    item["adjustment"] = edit
                 break
     return cases
 
@@ -446,7 +505,10 @@ def summary(server, job, q):
     provider = provider_name(q.get("provider") or job.get("outcome_provider"))
     node = q.get("node") or None
     run = job.get("run_id")
-    result = {"issues": task_issues(server.steward.db, run, node), "scopes": {}}
+    result = {
+        "issues": task_issues(server.steward.db, run, node, job_status=job.get("status")),
+        "scopes": {},
+    }
     path = server.usage_index.paths.get(provider)
     if path and path.is_file():
         con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=4)

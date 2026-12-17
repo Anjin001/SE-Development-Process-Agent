@@ -26,7 +26,13 @@ namespace SeAgent
     internal static class Program
     {
         public static string Profile, LibraryHome;
-        public static string SelectedDatabase, StartupDatabase;
+        public static string SelectedDatabase, StartupDatabase, StartupTarget;
+        // The overview hands off only opaque IDs. The main window resolves the
+        // registered library and renders a record without submitting an action.
+        public static bool IsTarget(string text) {
+            return text!=null && text.Length<100 &&
+                System.Text.RegularExpressions.Regex.IsMatch(text,@"\A(default|[a-f0-9]{24}):[a-f0-9]{32}:(project:0|(workflow|task|cli):[1-9][0-9]{0,14})\z");
+        }
         public static string PendingFile { get { return Path.Combine(Profile,"OpenLibrary.request"); } }
         public static string Hash(string text) {
             using(var hash=SHA256.Create())
@@ -58,6 +64,12 @@ namespace SeAgent
                 SelectedDatabase=GetOption(args,"--db");
                 Protect=Array.IndexOf(args,"--protect")>=0;
                 Watch=Array.IndexOf(args,"--monitor")>=0;
+                int target=Array.IndexOf(args,"--target");
+                if(target>=0) {
+                    if(Watch||Verify||SelectedDatabase!=null||target+1>=args.Length||!IsTarget(args[target+1]))
+                        throw new ArgumentException("无法定位这条项目记录，请从进度总览重新选择。");
+                    StartupTarget=args[target+1];
+                }
                 if(Watch) {
                     if(SelectedDatabase!=null||Verify||Protect)
                         throw new ArgumentException("进度总览独立于工作台运行。");
@@ -83,9 +95,11 @@ namespace SeAgent
                 using (var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\SE-Agent-Wake-"+suffix))
                 {
                     if(!isFirst) {
-                        // Forward only a registered library ID, never a path to
+                        // Forward only opaque record IDs, never a path to
                         // mount. A new file is always selected in the native picker.
-                        if(StartupDatabase!=null) {
+                        if(StartupTarget!=null) {
+                            File.WriteAllText(PendingFile,StartupTarget,Encoding.ASCII);
+                        } else if(StartupDatabase!=null) {
                             string id=Hash(StartupDatabase.ToLowerInvariant()).Substring(0,24);
                             File.WriteAllText(PendingFile,id,Encoding.ASCII);
                         }
@@ -173,6 +187,7 @@ namespace SeAgent
                         File.Delete(Program.PendingFile);
                         if(fresh&&System.Text.RegularExpressions.Regex.IsMatch(id,"^[a-f0-9]{24}$"))
                             NotifyLibrary(id);
+                        else if(fresh && Program.IsTarget(id)) NotifyTarget(id);
                     } catch(IOException) {} catch(UnauthorizedAccessException) {}
                 }
                 if(ready && !stopping && server!=null && server.HasExited) {
@@ -297,6 +312,12 @@ namespace SeAgent
             try {
                 var msg=json.Deserialize<Dictionary<string,string>>(e.WebMessageAsJson);
                 if(msg==null || !msg.ContainsKey("action"))return;
+                if(Program.Watch && msg["action"]=="openTarget" && !Program.Verify){
+                    string target;
+                    if(msg.TryGetValue("target",out target) && Program.IsTarget(target))
+                        Launch("--profile "+Quote(Program.LibraryHome)+" --target "+target);
+                    return;
+                }
                 if(Program.Watch && msg["action"]!="recentLibrary" && msg["action"]!="defaultLibrary") return;
                 if(msg["action"]=="monitor"&&!Program.Verify) {
                     Launch("--monitor --library-home "+Quote(Program.LibraryHome));
@@ -348,6 +369,13 @@ namespace SeAgent
             using(var child=Process.Start(new ProcessStartInfo(Application.ExecutablePath,arguments){
                 UseShellExecute=false,WorkingDirectory=Program.Root
             })) {}
+        }
+        void NotifyTarget(string target)
+        {
+            if(stopping||IsDisposed||!Program.IsTarget(target))return;
+            var web=view.CoreWebView2;
+            if(!Local(web.Source)||new Uri(web.Source).AbsolutePath!="/desktop")return;
+            web.PostWebMessageAsJson(json.Serialize(new {action="openTarget",target=target}));
         }
         void NotifyLibrary(string id)
         {
@@ -405,6 +433,11 @@ namespace SeAgent
                 Abort("工作台加载失败，错误码 "+e.WebErrorStatus);return;
             }
             loading.Hide();ready=true;
+            if(Program.StartupTarget!=null) {
+                string target=Program.StartupTarget;
+                Program.StartupTarget=null;
+                NotifyTarget(target);
+            }
             if(Program.StartupDatabase!=null) {
                 string file=Program.StartupDatabase;
                 Program.StartupDatabase=null;

@@ -18,7 +18,7 @@ async function update(v,older=false){
     const log=box(),top=log.scrollTop,height=log.scrollHeight,previous=S.folds(log);
     const counts=S.issueCounts(data.issues);
     v.problems=data.issues;
-    $('#watchcount').textContent=String(counts.open);
+    S.issueCount($('#watchcount'),counts);
     if(older)v.rows.unshift(...data.events);else v.rows.push(...data.events);
     if(data.older!=null)$('#earlier').hidden=!data.older;
     const source=JSON.stringify(data.issues);
@@ -32,7 +32,7 @@ async function update(v,older=false){
       v.snapshot=source;
     }
     const stamp=all?data.issues[0]?.created:v.rows.at(-1)?.stamp;
-    $('#watchstatus').textContent=label(data.provider)+' · '+(all?'仍需关注 '+counts.open+' 组 · 历史 '+counts.history+' 组':'已显示 '+v.rows.length+' 条')+
+    $('#watchstatus').textContent=label(data.provider)+' · '+(all?S.issueStats(counts):'已显示 '+v.rows.length+' 条')+
       (stamp?' · '+(all?'最近问题 ':v.stream==='tools'?'最近调用 ':'最近对话 ')+date(stamp,'full'):'')+
       (v.stream==='tools'?'':S.activityHint(data,all?null:v.scope));
     if(data.more&&!older)setTimeout(()=>update(v),0);
@@ -57,9 +57,14 @@ S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow')=>{
     if(act==='close')panel().close();
     if(act==='latest')recent();
     if(act==='refresh'||act==='earlier')await update(view,act==='earlier');
+    if(action==='watchIssue'){
+      const item=view.problems[+b.dataset.n];
+      if(item&&S.openFromOverview(p,item))b.textContent='已请求定位';
+      return;
+    }
     if(action==='watchCopy'){
       const x=view.problems[+b.dataset.n];
-      const note=S.issueDraft(x,x.follow==='待跟进'?'repair':'question',p.tasks);
+      const note=S.issueDraft(x,x.follow==='待跟进'&&!x.processing?'repair':'question',p.tasks);
       try{await navigator.clipboard.writeText(note);b.textContent='已复制，可粘贴到 Agent 对话';}
       catch{const area=document.createElement('textarea');area.value=note;area.readOnly=true;b.parentElement.append(area);area.select();}
     }

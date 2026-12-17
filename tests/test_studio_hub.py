@@ -205,6 +205,66 @@ class UnifiedHome(unittest.TestCase):
             self.assertEqual(7, len(current))
 
     @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
+    def test_open_one_saved_issue_from_the_embedded_overview_without_submitting(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from se_agent.cli_registry import event_paths
+        from se_agent.codebuddy_runtime import CodeBuddy
+
+        old = self.prepare()
+        path = event_paths(self.old)["codebuddy"]
+        wire = CodeBuddy(path, executable=self.home / "no-executable")
+        target = ("workflow", old, "lead")
+        wire._record(target, "failure", "历史库核对定位")
+        wire._record(target, "cli", dict(type="result", result="已恢复"))
+        wire._record(target, "failure", "另外一条需要跟进")
+        before = path.read_bytes()
+        with self.serving(self.root) as root, sync_playwright() as runtime:
+            # Two libraries with the same display name cannot be distinguished by title.
+            local = docs.StudioFlow.start(self)
+            self.wait(local, "gate")
+            portal.configure(self.pipeline, local, dict(title="原项目"))
+            uid = root.hub.attach(self.old)["id"]
+            browser = runtime.chromium.launch(
+                channel=os.getenv("SE_AGENT_BROWSER", "msedge"), headless=True, chromium_sandbox=True
+            )
+            p = browser.new_page(
+                locale="zh-CN", viewport={"width": 1080, "height": 725},
+                extra_http_headers={"X-SE-Desktop": self.token},
+            )
+            p.set_default_timeout(10000)
+            errors, posts = [], []
+            p.on("pageerror", lambda error: errors.append(str(error)))
+            p.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+            p.route("**/*", lambda route: route.continue_()
+                    if route.request.url.startswith(self.url + "/") else route.abort())
+            p.goto(self.url + "/desktop#progress")
+            frame = p.frame_locator("#progress-frame")
+            expect(frame.locator(".watch-row")).to_have_count(2)
+            # Find the project containing the history entry without assuming a sort order.
+            for button in frame.locator(".view-log").all():
+                button.click()
+                frame.locator("#panel [data-tab=issues]").click()
+                expect(frame.locator("#watchstatus")).to_contain_text("历史")
+                if frame.locator(".olderissues").count():
+                    break
+                frame.locator("#panel [data-act=close]").click()
+            frame.locator(".olderissues > summary").click()
+            source = frame.locator(".casefile").filter(has_text="历史库核对定位")
+            expect(source).to_be_visible()
+            source.locator('[data-action="watchIssue"]').click()
+            p.wait_for_url(f"**#w/{old}/{uid}/home")
+            expect(p.locator(".casefile.located")).to_contain_text("历史库核对定位")
+            expect(p.locator(".casefile.located")).not_to_contain_text("另外一条需要跟进")
+            expect(p.locator("#issuecount")).to_have_text("1")
+            expect(p.locator("#streambody .olderissues")).to_have_attribute("open", "")
+            self.assertEqual(len(p.context.pages), 1)
+            self.assertTrue(all(url.endswith("/native/hub/activate/" + uid) for url in posts), posts)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual([], errors)
+            browser.close()
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
     def test_single_view_new_projects_history_search_and_restart(self):
         from playwright.sync_api import sync_playwright
 

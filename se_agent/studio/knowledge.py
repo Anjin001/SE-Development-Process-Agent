@@ -149,7 +149,13 @@ def archived(store, run, seq, project):
             ).fetchone()
             if not material:
                 raise InvalidState("这次调用的资料快照不完整。")
-            sources[key] = zlib.decompress(material[0]).decode()
+            try:
+                raw = zlib.decompress(material[0])
+                if hashlib.sha256(raw).hexdigest() != digest:
+                    raise ValueError("content hash")
+                sources[key] = raw.decode()
+            except (TypeError, ValueError, zlib.error) as exc:
+                raise InvalidState("资料内容与当时的快照不符，无法作为本次调用的原文展示。") from exc
     body = json.loads(row["body"])
     return sources, body.get("versions", {}), dict(
         seq=seq, task=row["task"], reads=json.loads(row["reads"]), action=body.get("action"),

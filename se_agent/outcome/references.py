@@ -13,7 +13,7 @@ HINT = (
     "材料中标有 reference 的内容是原文节选。需要精确条款、上下游细节或核实断言时，"
     "先用 project_reference 读取本次调用的原文，可按 source 和 query 搜索，或按 start 续读。"
     "可以用 ToolSearch 搜索 project_reference。预览和索引不代表完整命令或全部断言。"
-    "省略 source 列目录，只传 query 可跨文档检索，指定 source 和 mode=outline 查看章节。"
+    "空参数列目录。位置不确定时只传 query 跨文档检索。指定 source 和 mode=outline 查看章节。"
     "复核有疑问的结果时查阅对应原文。记录是历史证据，不能覆盖已确认的要求。"
 )
 
@@ -40,13 +40,17 @@ def collect(rows):
 
 
 def schema(sources):
+    from ..studio.knowledge import LABELS
+
+    names = "、".join(k + " " + LABELS[k] for k in sources if k in LABELS)
     return {
         "name": "project_reference",
         "description": "Read the exact pinned project document, omitted execution record or command list. Omit source for an index. No file paths or shell commands.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "source": {"type": "string", "enum": list(sources)},
+                "source": {"type": "string", "enum": list(sources),
+                           "description": "Optional. Omit to search all available sources. " + names},
                 "query": {
                     "type": "string",
                     "description": "Text to find. Without source, searches across this snapshot.",
@@ -54,7 +58,7 @@ def schema(sources):
                 "mode": {
                     "type": "string",
                     "enum": ["read", "outline", "hybrid", "literal", "terms"],
-                    "description": "read exact text, outline sections, or search by wording and local co-occurrence.",
+                    "description": "Optional. Use read for exact text, outline for sections, hybrid to search by related words.",
                 },
                 "skip": {"type": "integer", "minimum": 0, "description": "Skip ranked results."},
                 "start": {
@@ -91,10 +95,16 @@ def read(sources, args):
     if query and (not key or mode in ("literal", "hybrid", "terms")):
         from ..studio.retrieval import search
 
-        return search({key: sources[key]} if key else sources, query, mode=mode, skip=skip,
-                      vocabulary=sources.get("concepts"))
+        result = search({key: sources[key]} if key else sources, query, mode=mode, skip=skip,
+                        vocabulary=sources.get("concepts"))
+        if not result["total"] and key and len(sources) > 1:
+            result["suggestion"] = "仅在所选资料中查找。可只传 query 跨文档搜索，或用空参数查看资料目录。"
+        return result
     if not key:
-        return dict(sources=[dict(source=name, characters=len(value)) for name, value in sources.items()])
+        from ..studio.knowledge import LABELS
+
+        return dict(sources=[dict(source=name, title=LABELS.get(name, name), characters=len(value))
+                             for name, value in sources.items()])
     body = sources[key]
     if mode == "outline":
         from ..studio.retrieval import outline
@@ -106,7 +116,8 @@ def read(sources, args):
     if query:
         match = body.find(query, start)
         if match < 0:
-            return dict(result, found=False, query=query, next_start=None)
+            return dict(result, found=False, query=query, next_start=None,
+                        suggestion="本次按连续原文查找。可以用 mode=hybrid 检索相关段落，省略 source 可跨文档查找。")
         start = max(start, match - min(500, size // 4))
         result.update(found=True, query=query, match=match)
     end = min(start + size, len(body))

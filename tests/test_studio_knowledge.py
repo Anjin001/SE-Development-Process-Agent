@@ -93,6 +93,27 @@ class Knowledge(unittest.TestCase):
         self.assertEqual(packet["current_subtask"], "T1.1")
         self.assertIn('password=[已隐藏]" -v\nsecret=[已隐藏]\n继续核对', packet["example"])
 
+    def test_snapshot_rejects_valid_compression_with_a_nonmatching_digest(self):
+        import zlib
+        from se_agent.contracts import InvalidState
+
+        _, seq, _ = self.prompt()
+        for wrong in [zlib.compress("其他版本".encode()), b"damaged"]:
+            self.store.db.execute("UPDATE studio_material SET content=? WHERE project='P'", (wrong,))
+            with self.assertRaisesRegex(InvalidState, "快照不符"):
+                knowledge.view(self.store, "R", "P", dict(seq=seq))
+
+    def test_catalog_names_and_search_misses_do_not_substitute_another_source(self):
+        catalog = dict(regression="run check", product="批准访问本人记录")
+        indexed = references.read(catalog, {})["sources"]
+        self.assertEqual(indexed[0]["title"], "回归清单")
+        self.assertIn("产品企划", references.schema(catalog)["inputSchema"]["properties"]["source"]["description"])
+        miss = references.read(catalog, dict(source="regression", mode="hybrid", query="本人记录"))
+        self.assertFalse(miss["hits"])
+        self.assertIn("query", miss["suggestion"])
+        self.assertNotIn("批准", str(miss))
+        self.assertEqual(references.read(catalog, dict(query="本人记录"))["hits"][0]["source"], "product")
+
     def test_hybrid_expands_from_local_evidence_and_preserves_offsets(self):
         values = dict(
             doc="## A\n报修工单 maintenance\n## B\nmaintenance ticket\n## C\n会议安排",

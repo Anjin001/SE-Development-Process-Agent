@@ -31,7 +31,7 @@ from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT, run_check
 _config = ContextVar("se_project_mcp", default=None)
 _receipts = ContextVar("se_project_receipts", default=None)
 
-HINT = """项目命令和浏览器可在本次对话直接使用，无需反复尝试终端授权。
+HINT = """本次对话通过项目工具使用终端和浏览器。Bash 和 PowerShell 不在工具列表，无需反复尝试授权。
 调用 mcp__se_project__project_command，传 argv 数组。调用 mcp__se_project__project_browser，传 steps。
 如需查找工具，请使用 ToolSearch，再用 DeferExecuteTool 执行。目录固定在你的项目分支。
 仅处理当前项目。遇到工作台自身的异常，报告错误与已有实测，勿查找项目外的编排器、其他工作区或宿主数据。
@@ -239,8 +239,9 @@ def respond(request, root, parent, deadline, sources=None, read_only=False):
                 data = references.read(sources, args)
                 lookup = dict(
                     at=time.time(), mode=args.get("mode") or ("search" if "hits" in data else "read" if "source" in data else "index"),
-                    source=data.get("source"), start=data.get("start"), end=data.get("end"),
-                    query=redact(args.get("query")), found=data.get("found"),
+                    source=data.get("source") or args.get("source"), start=data.get("start"), end=data.get("end"),
+                    query=redact(args.get("query")),
+                    found=bool(data["hits"]) if "hits" in data else data.get("found"),
                     hits=[dict(source=h["source"], start=h["start"]) for h in data.get("hits", [])],
                 )
                 try:

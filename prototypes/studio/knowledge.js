@@ -261,7 +261,7 @@ function call(row,data){
   const listed=Object.entries(st.parts||{}).sort(([,a],[,b])=>b-a).slice(0,6);
   const read=data.call.reads||[];
   const items=read.map(r=>{
-    const k=r.source,why=[r.query?'查找「'+ell(r.query,40)+'」':'',r.found===false?'没有匹配':r.end!=null?num(r.end-r.start)+' 字符':r.mode==='outline'?'查看章节':r.mode==='index'?'查看资料目录':'相关段落'].filter(Boolean).join(' · ');
+    const k=r.source,why=[r.query?'查找「'+ell(r.query,40)+'」':'',r.found===false?'没有匹配':r.end!=null?num(r.end-r.start)+' 字符':r.mode==='outline'?'查看章节':r.mode==='index'?'查看资料目录':r.hits?.length?'返回 '+num(r.hits.length)+' 个相关段落':r.query?'没有匹配':'查看资料'].filter(Boolean).join(' · ');
     return `<div class="k-lookup"><span>${date(r.at,'time')}</span><div>${k?srcButton(k,r.start,e(title(k)),'btn flat small'):''}${e(why)}
       ${r.hits?.length?`<div class="k-tags">${r.hits.map(h=>srcButton(h.source,h.start,e(title(h.source))+' · '+h.start,'btn small')).join('')}</div>`:''}</div></div>`;
   }).join('');

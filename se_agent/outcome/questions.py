@@ -30,6 +30,13 @@ def resume_drafts(pipeline, row):
         return current
 
 
+def _separate_answers(requirement, answers):
+    """Avoid repeating the same history inside the requirement and its sibling field."""
+    if answers and isinstance(requirement, dict) and requirement.get("user_decisions") == answers:
+        return {k: v for k, v in requirement.items() if k != "user_decisions"}
+    return requirement
+
+
 def focused_draft(row, group, requirement, call):
     """A single authored proposal per independent route, followed by external peer review."""
     from ..intake import _validated_draft
@@ -41,9 +48,10 @@ def focused_draft(row, group, requirement, call):
         group_prompt=group["prompt"],
         requirement=requirement,
         previous_draft=previous,
-        user_answers=row.get("boundary_answers", []),
         task="按本组独立视角推演用户操作与例外，自查风险。已有草案时只修订新决定影响的部分，保留其余有效结论。",
     )
+    if row.get("boundary_answers") and requirement.get("user_decisions") != row["boundary_answers"]:
+        context["user_answers"] = row["boundary_answers"]
     draft = call("draft", context)
     return _validated_draft(requirement, gid, {i["id"] for i in requirement["items"]}, draft)
 
@@ -58,9 +66,55 @@ def boundary_reply(raw):
         if text.endswith(("?", "？")):
             return {"question": text}
         raise ValueError("尚无法判断小组是否还有产品问题。请明确给出问题，或在末行写 OK。") from None
-    if data and "question" not in data and data.get("ok") is not True:
+    if data.get("questions") and not isinstance(data["questions"], list):
+        data.setdefault("question", data.pop("questions"))
+    if isinstance(data.get("question"), list):
+        data["questions"] = data.pop("question")
+    if data.get("questions") and isinstance(data["questions"], list):
+        items = [item if isinstance(item, dict) else {"question": item} for item in data["questions"]]
+        if not all(isinstance(v.get("question"), str) and v["question"].strip() for v in items):
+            raise ValueError("问题列表中有缺少说明的条目，请保留每项决策的问题。")
+        data["questions"] = items
+    if data and "question" not in data and not data.get("questions") and data.get("ok") is not True:
         raise ValueError("未找到待确认的产品问题。请在回复中保留问题，或在末行写 OK。")
     return data
+
+
+def _issue(data, row, drafts, previous, marker):
+    """One answer can cover independent decisions. Only ask for affected drafts once."""
+    groups = [g["id"] for g in row["groups"]]
+    def normalized(text):
+        return str(text).strip(" ？?。\n").strip()
+
+    seen = {normalized(item["question"]) for item in previous}
+    entries = data.get("questions") or [data]
+    topics = []
+    for entry in entries:
+        question = str(entry.get("question") or "").strip()
+        key = normalized(question)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        selected = entry.get("groups", data.get("groups"))
+        if isinstance(selected, str):
+            selected = [selected]
+        affected = [g for g in groups if isinstance(selected, list) and g in selected]
+        if not affected and selected != []:
+            affected = [d["id"] for d in drafts]
+        options = entry.get("options")
+        topics.append(dict(question=question, groups=affected,
+                           recommendation=str(entry.get("recommendation") or ""),
+                           options=[str(o) for o in options] if isinstance(options, list) else []))
+    if not topics:
+        return None
+    if len(topics) == 1:
+        return dict(id=marker[:20], **topics[0])
+    question = "\n".join(f"{i}. {item['question']}" for i, item in enumerate(topics, 1))
+    if any(normalized(entry["question"]) == normalized(question) for entry in previous):
+        return None
+    return dict(id=marker[:20], topics=topics, question=question,
+                groups=[g for g in groups if any(g in it["groups"] for it in topics)],
+                options=[], recommendation="")
 
 
 def review_drafts(pipeline, row, agent, requirement, drafts):
@@ -68,7 +122,7 @@ def review_drafts(pipeline, row, agent, requirement, drafts):
     if row.get("clarification_hold"):
         return False
     previous = row.get("boundary_answers", [])
-    context = dict(requirement=requirement, drafts=drafts, answers=previous)
+    context = dict(requirement=_separate_answers(requirement, previous), drafts=drafts, answers=previous)
     marker = digest(context)
     if row.get("boundary_reviewed") == marker:
         return False
@@ -87,28 +141,20 @@ def review_drafts(pipeline, row, agent, requirement, drafts):
         pipeline._event(key, "保留小组草稿，主理人正在澄清复核结论")
         prompt = guide + "\n" + str(error) + "\n" + dump(redact({**context, "previous_review": raw}))
         data = boundary_reply(invoke(agent, prompt, mode="ask"))
-    question = str(data.get("question") or "").strip()
-    if not question:
+    issue = _issue(data, row, drafts, previous, marker)
+    if not issue:
+        if data.get("question") or data.get("questions"):
+            pipeline._event(key, "该问题已有答复，沿用原决定")
         pipeline._update(key, boundary_reviewed=marker)
         return False
-    if any(item["question"].strip(" ？?。") == question.strip(" ？?。") for item in previous):
-        pipeline._event(key, "该问题已有答复，沿用原决定")
-        pipeline._update(key, boundary_reviewed=marker)
-        return False
-    groups = [g["id"] for g in row["groups"] if g["id"] in (data.get("groups") or [])]
-    options = data.get("options")
-    issue = dict(
-        id=marker[:20],
-        question=question,
-        groups=groups or [d["id"] for d in drafts],
-        recommendation=str(data.get("recommendation") or ""),
-        options=[str(o) for o in options] if isinstance(options, list) else [],
-    )
+    question = issue["question"]
+    count = len(issue.get("topics", []))
+    activity = f"小组讨论有 {count} 项可以一起决定的产品问题" if count else "小组讨论需要你决定一项产品行为"
     with pipeline.db.tx():
         if pipeline._current_status(key) != "running":
             return True
         pipeline._update(
-            key, status="gate", gate="boundary", boundary=issue, activity="小组讨论需要你决定一项产品行为"
+            key, status="gate", gate="boundary", boundary=issue, activity=activity
         )
         pipeline._message(
             key,
@@ -136,9 +182,10 @@ def answer(pipeline, key, message, confirmation):
             extra = dict(
                 drafts={k: v for k, v in row["drafts"].items() if k not in issue["groups"]},
                 boundary_rounds=[*row.get("boundary_rounds", []), row["drafts"]],
-                race_progress={},
+                race_progress={k: v for k, v in row.get("race_progress", {}).items() if k not in issue["groups"]},
             )
-            label = "已把决定发回 " + "、".join(issue["groups"]) + " 组，修订后再交叉评审"
+            label = ("已把决定发回 " + "、".join(issue["groups"]) + " 组，修订后再交叉评审"
+                     if issue["groups"] else "已保留全部草稿，主理人会把答复带入评审")
         pipeline._message(key, "user", message)
         pipeline._update(key, boundary=None, boundary_answers=history, status="running", gate=None, **extra)
         pipeline._event(key, label)

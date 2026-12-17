@@ -127,7 +127,12 @@ function choiceCard(){
   const j=s.job,q=j.boundary;
   if(j.decisions_waiting?.length)return S.choiceRequests(j);
   if(j.gate==='boundary'&&q){
-    return `<section class="decision"><div class="between"><div class="row blue">${i('people')}<b>小组反问</b></div><small>${e(q.groups?.join('、')||'')} 组</small></div>
+    if(q.topics?.length)return `<section class="decision">
+      <div class="between"><div class="row blue">${i('people')}<b>小组反问 · ${q.topics.length} 项</b></div><small>可以一起回答</small></div>
+      <ol class="boundaryList">${q.topics.map(t=>`<li>${e(t.question)}</li>`).join('')}</ol>
+      <div class="row wrap">${b('batchAnswer','edit','逐项答复','primary small')}<small>也可以在下方直接说出你的决定。</small></div>
+    </section>`;
+    return `<section class="decision"><div class="between"><div class="row blue">${i('people')}<b>小组反问</b></div><small>${q.groups?.length?e(q.groups.join('、'))+' 组':'保留已有方案'}</small></div>
       <h3>${e(q.question)}</h3>
       ${q.options?.length?`<div class="answers">${q.options.map((v,n)=>`<button type="button" data-action="pick" data-n="${n}"><span>${n+1}</span>${e(v)}</button>`).join('')}</div>`:''}
       ${q.recommendation?`<p><b>主理人建议　</b>${e(q.recommendation)}</p>`:''}
@@ -243,9 +248,50 @@ V.home=()=>{
 };
 A.latest=()=>{$('#thread').scrollTop=$('#thread').scrollHeight;$('#toLatest').hidden=true;};
 A.focusInput=()=>$('#compose').focus();
+const deferred='这项先作为开放问题保留。实施时请根据实际情况选择可逆方案，记录依据并验证，不得降低已确定的要求。';
+const batchKey=(j,q)=>'question-draft-'+j.id+'-'+q.id;
+A.batchAnswer=()=>{
+  const j=s.job,q=j.boundary;
+  if(!q?.topics?.length)return;
+  const memo=JSON.parse(sessionStorage.getItem(batchKey(j,q))||'{}');
+  const cards=q.topics.map((v,k)=>`<section class="boundaryItem" data-no="${k}">
+    <h3><small>${k+1} / ${q.topics.length}</small>${e(v.question)}</h3>
+    ${v.options?.length?`<div class="answers">${v.options.map((opt,n)=>`<button type="button" data-action="pickMany" data-n="${n}"><span>${n+1}</span>${e(opt)}</button>`).join('')}</div>`:''}
+    ${v.recommendation?`<p><b>主理人建议　</b>${e(v.recommendation)}</p>`:''}
+    <div class="row wrap">${v.recommendation?b('pickMany','','按建议填写','small','data-n="recommend"'):''}${b('pickMany','clock','留到实施时验证','small','data-n="later"')}</div>
+    <textarea name="choice${k}" aria-label="第 ${k+1} 项答复" rows="2" placeholder="可写自己的想法，留空表示尚未决定。">${e(memo['choice'+k]||'')}</textarea>
+  </section>`).join('');
+  panel('小组反问',`<form class="dialogform" data-form="batchAnswer" id="replyMany" data-ref="${e(q.id)}" data-job="${e(j.id)}">
+    <div class="diabody"><p class="hint">选择只会填入草稿。提交后会一次发给相关小组，未填写的项不视为同意。</p>${cards}
+    <label>补充说明<textarea name="other" rows="2" placeholder="可补充共通要求或说明关联关系。">${e(memo.other??$('#compose').value)}</textarea></label></div>
+    ${foot('一起提交','', 'send')}</form>`,{kind:'editing batchReply',symbol:'people'});
+  const form=$('#replyMany');
+  form.oninput=()=>sessionStorage.setItem(batchKey(j,q),JSON.stringify(Object.fromEntries(new FormData(form))));
+};
+function currentQuestions(form){
+  const j=s.job,q=j?.boundary;
+  if(!q?.topics||form.dataset.ref!==q.id||form.dataset.job!==j.id)throw new Error('问题已经更新，请先检查最新讨论。');
+  return q;
+}
+A.pickMany=el=>{
+  const card=el.closest('.boundaryItem'),question=currentQuestions(el.form).topics[+card.dataset.no],m=el.dataset.n;
+  const box=$('textarea',card);
+  box.value=m==='later'?deferred:m==='recommend'?'同意这条建议。'+question.recommendation:question.options[+m];
+  box.dispatchEvent(new Event('input',{bubbles:true}));box.focus();
+};
+F.batchAnswer=async(data,form)=>{
+  const q=currentQuestions(form),j=s.job;
+  const parts=q.topics.map((v,k)=>data['choice'+k].trim()?`第 ${k+1} 项　${data['choice'+k].trim()}`:'').filter(Boolean);
+  if(data.other.trim())parts.push(data.other.trim());
+  if(!parts.length)throw new Error('请先填写你的决定，或说明哪些事项留待实施。');
+  await chat(parts.join('\n'),'answer_boundary');
+  sessionStorage.removeItem(batchKey(j,q));
+  sessionStorage.removeItem('draft-'+j.id);
+  if(form.isConnected&&s.jobId===j.id){close();$('#compose').value='';A.latest();}
+};
 A.pick=el=>{
   const q=s.job.boundary,m=el.dataset.n;
-  const t=m==='later'?'这项先作为开放问题保留。实施时请根据实际情况选择可逆方案，记录依据并验证，不得降低已确定的要求。':
+  const t=m==='later'?deferred:
     m==='recommend'?'同意这条建议。'+q.recommendation:q.options[Number(m)];
   const input=$('#compose');input.value=t;input.oninput();input.focus();
 };

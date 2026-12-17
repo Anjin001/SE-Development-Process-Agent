@@ -21,6 +21,16 @@
 .decision h3{font-size:15px;line-height:1.7}.decision>div+h3{margin-top:8px}.decision p{font-size:13px;color:#536a86;margin:6px 0 14px;white-space:pre-line}.decision h3+div{margin-top:10px}.decision .blue b{font-size:13px;color:var(--blue)}
 .decision.fault{border-color:#ffd4cc}.fault h3{color:var(--danger)}.success h3{color:var(--green)}
 .answers{display:flex;flex-direction:column;gap:7px}.answers button{display:flex;align-items:flex-start;gap:10px;text-align:left;padding:9px 12px;color:#385376;background:#f8faff;border:1px solid #e3eafa;border-radius:9px;font-size:13px;line-height:1.68}
+.boundaryList{display:grid;gap:9px;line-height:1.6;padding-left:1.5em;overflow-wrap:anywhere}
+.boundaryList li::marker{color:var(--blue);font-weight:650}
+#panel.batchReply{width:min(740px,94vw)}
+.boundaryItem{margin:14px 0 18px;padding:16px 18px;background:#f7faff;border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere}
+.boundaryItem h3{font-size:15px;line-height:1.6;margin:0}
+.boundaryItem h3 small{margin-right:10px;white-space:nowrap;color:var(--blue);font-weight:650}
+.boundaryItem .answers{margin:10px 0}
+.boundaryItem p{margin:10px 0;font-size:13px;color:#385881;line-height:1.7}
+.boundaryItem textarea,.batchReply textarea{margin-top:10px;width:100%;resize:vertical}
+.boundaryItem .answers button{overflow-wrap:anywhere}
 .answers button:hover{border-color:#88b5ff;background:var(--pale)}
 .answers span{display:grid;place-items:center;background:#e4efff;color:var(--blue);border-radius:6px;width:22px;height:22px;font-weight:600;flex-shrink:0}
 .docshortcuts{display:flex;gap:10px;margin:14px 0;flex-wrap:wrap}

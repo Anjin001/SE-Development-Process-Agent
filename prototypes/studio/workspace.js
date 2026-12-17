@@ -50,6 +50,7 @@ async function updateWorkspace(signal,force){
   if(s.page==='artifacts')await S.refreshArtifacts?.(signal);
   if(s.page==='versions'&&changed)V.versions(signal);
   if($('#panel').open&&s.modalId)await S.refreshDrawer?.(signal,force);
+  if($('#leadHistory'))S.refreshLead();
 }
 function usageText(){
   const rows=Object.values(s.meter||{});
@@ -176,23 +177,26 @@ function placeholder(j){
   if(j.clarification||j.spec_return?.question)return '请补充你的决定…';
   if(isSpec(j))return '希望方案如何调整？发送后主理人会起草修订版。';
   if(j.status==='completed')return '描述下一轮要增加、调整或移除的功能…';
-  if(s.run?.active)return '询问进度，或给指定节点发指令，例如“让 T2 补充边界测试”…';
+  if(s.run?.active)return '直接说遇到了什么问题，主理人会定位原因，协调处理并跟进复验…';
   return '向主理人提问或补充要求…';
 }
 function renderChat(initial){
   const j=s.job,body=$('#thread');if(!body)return;
   const sticky=initial||body.scrollHeight-body.scrollTop-body.clientHeight<64;
-  const autoKey=[j.status,j.gate,j.decisions_waiting?.map(v=>v.uid).join(','),j.messages.at(-1)?.time,j.confirmation?.version,j.failure?.title,j.boundary?.id,s.docs?.history?.length].join('|');
+  const autoKey=[j.status,j.gate,j.decisions_waiting?.map(v=>v.uid).join(','),j.messages.at(-1)?.time,j.confirmation?.version,j.failure?.title,j.boundary?.id,s.docs?.history?.length,S.followKey()].join('|');
   const newMessages=body.dataset.key!==autoKey;
   if(newMessages){
     const old=body.scrollTop,opened=S.folds(body);
-    body.innerHTML=j.messages.map(chatMessage).join('')+choiceCard();body.dataset.key=autoKey;
+    body.innerHTML=j.messages.map(chatMessage).join('')+S.followUps()+choiceCard();body.dataset.key=autoKey;
     S.restoreFolds(body,opened);
     if(!sticky)body.scrollTop=old;
-    if(j.gate&&!initial&&!sticky)$('#toLatest').hidden=false;
+    if(!initial&&!sticky)$('#toLatest').hidden=false;
   }
   const input=$('#compose');input.placeholder=placeholder(j);
-  $('#submitText').textContent=j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
+  const coordinating=S.leadActive()&&!j.decision_wait;
+  $('#leadQuestion').hidden=!coordinating;
+  $('#chatbox').classList.toggle('coordinating',coordinating);
+  $('#submitText').textContent=coordinating?'交给主理人':j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
   $('#statuspanel').innerHTML=statusPanel();
   $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
     <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):j.stage==='confirm'&&s.docs?.drafting?b('readDoc','document','看草稿','small',`data-kind="${e(s.docs.drafting.kind)}"`):jobLink('proposal','查看讨论','people','btn small')}`;
@@ -229,12 +233,18 @@ V.home=()=>{
    <div id="thread" tabindex="0" role="log" aria-label="主理人消息"></div>
    <button class="btn small" id="toLatest" data-action="latest" hidden>${i('down',13)} 查看新消息</button>
    <form class="composer" id="chatbox" data-form="chat"><textarea id="compose" name="text" rows="2" maxlength="20000" aria-label="给主理人发消息" data-send required></textarea>
-    <div class="between"><small>Enter 发送　Shift + Enter 换行</small><button type="submit" class="btn primary"><span id="submitText">发送</span>${i('send',16)}</button></div>
+    <div class="between"><small class="keys">Enter 发送　Shift + Enter 换行</small><div class="row"><button type="submit" class="btn primary"><span id="submitText">发送</span>${i('send',16)}</button>
+      <button type="submit" id="leadQuestion" class="btn" hidden title="只分析情况，不派发或修改任务">只问情况</button></div></div>
+    <small id="homeBusy" role="status" hidden></small>
    </form></div>
    <aside id="statuspanel" class="stack"></aside>
   </div>`;
   const input=$('#compose');input.value=sessionStorage['draft-'+s.jobId]||'';
-  input.oninput=()=>{sessionStorage['draft-'+s.jobId]=input.value;};
+  input.oninput=()=>{
+    sessionStorage['draft-'+s.jobId]=input.value;
+    if(input.value&&S.leadActive())sessionStorage['draft-run-'+s.jobId]=s.job.run_id;
+    else delete sessionStorage['draft-run-'+s.jobId];
+  };
   renderChat(true);loadLive();
   const body=$('#thread');
   let bottom=body.scrollHeight-body.scrollTop-body.clientHeight<16;
@@ -302,17 +312,28 @@ async function chat(message,command,settings={},ref=s.job.confirmation){
   if(result.id&&result.id!==id){S.go(projectRoute(result.id));return;}
   await refresh();
 }
-F.chat=async({text},form)=>{
+F.chat=async({text},form,button)=>{
   const j=s.job,t=text.trim();
   if(!t)throw new Error('请先写下你的问题或决定。');
-  if(j.decision_wait&&j.decisions_waiting?.length){await S.openDiscussion(j.decisions_waiting[0].uid,t);return;}
+  const draftedRun=sessionStorage['draft-run-'+j.id];
+  if(draftedRun&&(!S.leadActive()||draftedRun!==j.run_id)){
+    throw Error('这段草稿写于上一轮执行期间。已保留原文，请编辑后再用于当前阶段。');
+  }
+  if(j.decision_wait&&j.decisions_waiting?.length){
+    if(j.decisions_waiting.length>1)return S.chooseDiscussion(t);
+    await S.openDiscussion(j.decisions_waiting[0].uid,t);return;
+  }
   if(j.status==='completed'){await S.startIteration(t);}
   else if(j.gate==='boundary')await chat(t,'answer_boundary');
   else if(j.spec_return?.question)await chat(t,'answer_spec_return',{handoff_id:j.spec_return.handoff_id,question:j.spec_return.question});
   else if(isSpec(j))await chat(t,'revise');
+  else if(S.leadActive())await S.askLead(t,button?.id==='leadQuestion');
   else await chat(t,undefined);
-  delete sessionStorage['draft-'+j.id];
-  if(form.isConnected){$('#compose').value='';A.latest();}
+  const field=form.elements.text;
+  if(sessionStorage['draft-'+j.id]===text){
+    delete sessionStorage['draft-'+j.id];delete sessionStorage['draft-run-'+j.id];
+  }
+  if(form.isConnected&&s.jobId===j.id&&field.value===text){field.value='';A.latest();}
 };
 A.pause=()=>chat('请暂停派发，保留当前工作。','pause');
 A.resume=()=>s.job.decision_wait?S.openDiscussion():chat('从当前检查点继续。','continue');
@@ -522,5 +543,5 @@ A.exportDoc=()=>{
   const d=s.docOpen||s.docs?.documents?.[s.docKind]||s.docs?.specification;
   S.download(s.title+'-'+label(s.docKind)+'-v'+(d.revision||d.version)+'.md',d.content||d.markdown);
 };
-Object.assign(S,{jobLink,runSummary,loadWorkspace,updateWorkspace,renderDocuments,chat});
+Object.assign(S,{jobLink,runSummary,loadWorkspace,updateWorkspace,renderDocuments,chat,chatMessage});
 })(Studio);

@@ -72,7 +72,9 @@ function renderCase(x,n,tasks,canAct){
   const primary=choice?b('decisions','people','讨论产品取舍','small primary',`data-uid="${e(choice.uid)}"`):
     (!done&&canNote?action('steward','交给主理人',reviewing(x)?'':'primary'):'');
   const input=inspect&&S.state.run?.active?
-    `${primary}${action('question',done?'追问原因':'只读问原因')}${!done&&canNote?action('note','补充线索'):''}${done?'':action('repair','起草定向修复')}`:'';
+    `${primary}${action('leadAsk','问主理人原因')}
+    <details class="direct-tools" data-fold="direct-${e(x.scope)}-${x.seq}"><summary>直接跟进节点</summary>
+      <div class="row wrap">${action('question','只读问执行者')}${!done&&canNote?action('note','给执行者补充线索'):''}${done?'':action('repair','起草定向修复')}</div></details>`:'';
   const tip=input?(done?'只读提问会消耗一次调用，不会重开任务。':'点击只生成草稿，发送后生效。只读提问会消耗一次调用。'):
     (!canAct&&!done?'在工作台可只读提问、交给主理人或参与产品讨论。':'');
   const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>

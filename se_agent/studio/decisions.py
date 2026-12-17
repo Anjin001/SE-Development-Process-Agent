@@ -63,7 +63,7 @@ def _text(value):
     return (value if isinstance(value, str) else dump(value) if value else "").strip()
 
 
-def propose(pipeline, run, task, raw, *, attempt=None, manual=False):
+def propose(pipeline, run, task, raw, *, attempt=None, manual=False, from_steward=False):
     """A human decision may be requested by diagnosis or by the operator."""
     if not isinstance(raw, dict):
         raw = dict(question=raw)
@@ -79,9 +79,12 @@ def propose(pipeline, run, task, raw, *, attempt=None, manual=False):
         current = (node["attempts"] or [{}])[-1]
         if attempt and (current.get("id") != attempt or node["state"] != "failed"):
             return None
-        if not attempt and node["state"] not in ("failed", "done", "ready", "waiting", "blocked"):
+        # A conversation can identify a product conflict during development.
+        # Let in-flight work settle. The scope blocks new work and decide() rechecks busy branches.
+        during_work = from_steward and node["state"] == "running"
+        if not attempt and not during_work and node["state"] not in ("failed", "done", "ready", "waiting", "blocked"):
             raise InvalidState("这个节点还在执行，先在当前分支完成或停稳后再讨论。")
-        if node["state"] == "done":
+        if node["state"] == "done" or during_work:
             phase = {t["id"]: t["phase"] for t in store.plan_tasks(
                 state["project_id"], state["plan_ref"]["id"], state["plan_ref"]["version"]
             )}

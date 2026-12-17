@@ -12,6 +12,7 @@ from ..contracts import InvalidReference, InvalidState, NotFound
 from . import subtasks
 from .branches import changed, git
 from .changes import impact, temporary_tasks
+from .evidence import verified_kinds
 from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
 from .protocol import Blocked, project_path, redact
 from .reassignment import active_attempt, preview, withdraw
@@ -40,6 +41,8 @@ def _visible(row, owner):
         actor=(
             "主理人"
             if row["owner"] in ("steward", "lead-local")
+            else "产品决定"
+            if row["owner"] == "user-decision"
             else "本窗口"
             if row["owner"] == owner
             else "其他窗口"
@@ -98,6 +101,18 @@ def _task_actions(board, run, task, owner):
     return actions
 
 
+def verified_count(task, last, artifact, data):
+    """A closed action alone is not proof. Only report checks of the current approval."""
+    sha = artifact.get("commit_sha")
+    if (task.get("state") != "done" or not sha or not last.get("id")
+            or artifact.get("attempt_id") != last["id"]):
+        return 0
+    records = data.get("verified_checks") or []
+    if not all(verified_kinds([check], sha) for check in records):
+        return 0
+    return len(records)
+
+
 def overview(pipeline, pid, rid, owner, after=0):
     store = pipeline.db
     board = store.board
@@ -140,6 +155,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     paths=artifact.get("changed_paths") or data.get("paths", []),
                     passed=sum(c.get("status") == "passed" for c in checks),
                     checks=len(checks),
+                    verified=verified_count(task, last, artifact, data),
                     waiting=len(board.pending(rid, tid)),
                 )
             )

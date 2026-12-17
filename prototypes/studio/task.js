@@ -34,8 +34,11 @@ A.issueMessage=async el=>{
   rememberIssues(t);
   const ids=[...new Set(x.checks.flatMap(c=>c.step||[]))];
   const step=ids.length===1&&node(x.task)?.steps?.items?.some(i=>i.id===ids[0])?ids[0]:null;
-  const message=S.issueDraft(x,mode,s.run.nodes);
+  const message=S.issueDraft(x,mode==='leadAsk'?'question':mode,s.run.nodes);
   const draft=t.issueDrafts?.get(x.seq+'-'+mode)||{text:message,intent:mode};
+  if(['steward','leadAsk'].includes(mode))return S.openLead({
+    task:x.task,text:draft.text,issueKey:x.seq+'-'+mode,question:mode==='leadAsk'
+  });
   await showTask(x.task,'chat',null,null,step,{[step||'all']:draft});
   if(!active(s.inspector))return;
   $('#nodeTabs')?.insertAdjacentHTML('beforebegin',b('backIssues','back','返回问题','small'));
@@ -82,7 +85,7 @@ A.inspectIssue=async el=>{
 };
 A.backIssues=async()=>{
   const t=s.stream,inspector=s.inspector;
-  if(inspector.issueKey){
+  if(!$('#leadHistory')&&inspector?.issueKey){
     rememberDraft(inspector);
     const draft=inspector.drafts[inspector.step||'all'];
     t.issueDrafts??=new Map();
@@ -500,7 +503,8 @@ function drawFoot(t,reset){
   foot.innerHTML=t.tab==='chat'?chatFoot(t):t.tab==='detail'?`<div class="diafoot">
    ${active?b('editTask','edit','调整任务','small',`data-task="${t.id}"`)+b('rethink','people','技术复议','small',`data-task="${t.id}"`):''}
    <span class="grow"></span>${active?b('taskTab','user','人工接管','','data-tab="control"'):''}
-   ${b('taskTab','chat','进入 Agent 对话','primary','data-tab="chat"')}</div>`:'';
+   ${b('taskTab','chat','进入 Agent 对话','','data-tab="chat"')}
+   ${active?b('lead','chat','找主理人','primary',`data-task="${e(t.id)}"`):''}</div>`:'';
   const list=$('select',foot);
   if(list){
     const saved=t.drafts[t.step||'all'];
@@ -516,7 +520,7 @@ function drawFoot(t,reset){
     list.onchange=()=>{
       const discussion=list.value==='discussion';
       $('[type=submit]',foot).textContent=discussion?'带到讨论':'发送';
-      const heldForDecision=S.pendingChoice?.(t.id)&&['note','repair','steward'].includes(list.value);
+      const heldForDecision=S.pendingChoice?.(t.id)&&['note','repair'].includes(list.value);
       $('#chathint').textContent=heldForDecision?'会登记为执行指令，等产品讨论结束后处理':
       ({discussion:'带着草稿讨论，不会直接发给执行节点',question:'只读答疑，消耗一次调用。问题不会变成开发指令',steward:'交给主理人核对现场、处理并复验',note:'不打断当前调用。收到后优先处理，保留原验收要求',
       repair:t.detail.task.state==='done'?'会重开这个节点并复验受影响的下游':'保留已有改动，交给 Agent 修复并复验', '':'节点状态有变化，请重新选择发送方式'})[list.value];
@@ -624,8 +628,17 @@ F.nodeChat=async(data,form)=>{
     if(!request)throw new Error('讨论已经结束，请确认消息用途。');
     return S.openDiscussion(request.uid,value);
   }
-  if(data.intent==='steward')await intervene('repair',{text:value,role:'steward'},'已交给主理人处理。');
-  else await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
+  if(data.intent==='steward'){
+    const t=s.inspector;
+    await S.askLead(value,false,t.id);
+    if(form.isConnected&&s.inspector===t&&form.elements.text.value===data.text){
+      delete t.drafts[t.step||'all'];
+      if(S.leadActive())S.openLead({task:t.id});
+      else S.toast('主理人已答复，可在项目概览查看。');
+    }
+    return;
+  }
+  await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
   if(form.isConnected&&form.elements.text.value===data.text){
     form.elements.text.value='';
     delete s.inspector.drafts[s.inspector.step||'all'];

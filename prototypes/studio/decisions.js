@@ -21,12 +21,7 @@ function nodeDiscussion(t){
    <div class="k-tags">${b('delegateFix','sliders','交给主理人','small primary',`data-task="${e(t.id)}"`)}
    ${b('openChoice','people','发起产品讨论','small',`data-task="${e(t.id)}"`)}</div></div>`;
 }
-A.delegateFix=async el=>{
-  const task=el.dataset.task, n=node(task);
-  await S.operate('repair',{task,role:'steward',attempt_id:n.attempt,version:s.run.plan_ref.version,
-    text:'请主理人接手当前故障，核对已有改动、失败证据和历史策略，先做最小复现，修复后复验。保留原需求。'});
-  await refresh();toast('已交给主理人，处理记录会出现在节点对话中。');
-};
+A.delegateFix=el=>S.openLead({task:el.dataset.task,text:'请核对这个节点的改动和实测，判断问题是否仍在，找出原因并协调修复、复验。保留原需求。'});
 A.openChoice=el=>{
   const task=el.dataset.task;
   panel('发起产品讨论',`<form data-form="openChoice"><div class="diabody"><input type="hidden" name="task" value="${e(task)}">
@@ -75,7 +70,16 @@ function render(item,prefill=''){
   if(!blocked)$('#d-confirm textarea').oninput=ev=>sessionStorage.setItem(draftKey(x),ev.target.value);
   if(prefill)$('#d-ask input')?.focus();
 }
+function chooseDiscussion(text=''){
+  const available=s.job.decisions_waiting||[];
+  panel('选择要讨论的产品取舍',`<div class="diabody stack">
+    ${available.map(x=>b('chooseCase','people',x.task+' · '+x.question,'',`data-uid="${e(x.uid)}"`)).join('')}
+  </div>`,{symbol:'people',sub:'草稿只会带到你选择的讨论，不会派给执行者。'});
+  $('#panel').dataset.choiceDraft=text;
+}
+A.chooseCase=el=>openDiscussion(el.dataset.uid,$('#panel').dataset.choiceDraft||'');
 async function openDiscussion(uid,prefill=''){
+  if(!uid&&s.job.decisions_waiting?.length>1)return chooseDiscussion(prefill);
   const job=s.jobId;
   const cases=await get('decisions');
   if(job!==s.jobId)return;
@@ -132,5 +136,5 @@ F.dConfirm=async({text})=>{
     if(valid(x)){close();await refresh();toast('已保存最终决定，保留未受影响的成果。');}
   }finally{x.inFlight=false;}
 };
-Object.assign(S,{choiceRequests,nodeDiscussion,openDiscussion,pendingChoice});
+Object.assign(S,{choiceRequests,nodeDiscussion,openDiscussion,pendingChoice,chooseDiscussion});
 })(Studio);

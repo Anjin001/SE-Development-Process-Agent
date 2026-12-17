@@ -227,7 +227,7 @@ function draw(initial=false){
   $('#versionPicker').innerHTML=versions().map(v=>`<option value="${v.version}" ${(g.snapshot?.version||current)===v.version?'selected':''}>编排 v${v.version}${current===v.version?' · 当前':''}</option>`).join('');
   const units=g.nodes.filter(n=>n.steps?.total);
   const button=!g.snapshot&&units.length?b('allSteps','list',units.every(n=>expanded(n))?'收起子任务':'展开子任务','small'):'';
-  $('#moregraph').innerHTML=`${button}${b('reviewHistory','history','变更记录','small')}
+  $('#moregraph').innerHTML=`${live()?b('lead','chat','找主理人','small'):''}${button}${b('reviewHistory','history','变更记录','small')}
     ${live()?b('rethink','people','技术复议','small')+b('addTask','add','加任务','primary small'):''}`;
   $('#hinttext').innerHTML=g.from?`已选择 ${e(g.from)}，点击一个开发节点建立依赖。 ${b('unselect','close','取消','small')}`:
     g.snapshot?'正在查看历史任务定义。切回当前版本可查看运行状态。':

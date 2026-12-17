@@ -4212,6 +4212,23 @@ class StewardPipeline:
             observed_gate = (row["status"], row["stage"], row["gate"])
             observed_version = self._confirmation_ref(row, row["gate"]) if row["status"] == "gate" else None
 
+        if command in ("coordinate", "lead_ask"):
+            from .outcome.steward import advise
+            context = settings if isinstance(settings, dict) else {}
+            focus = context.get("hint")
+            if (row.get("execution_policy") != "outcome-v1" or row["stage"] != "develop"
+                    or not row.get("run_id") or context.get("run_id") != row["run_id"]):
+                raise InvalidState("当前对话已切换运行，请刷新后再向主理人提问。")
+            if focus is not None and not isinstance(focus, str):
+                raise InvalidReference("请从当前运行选择一个节点。")
+            answer = advise(self, row, message, question=command == "lead_ask", focus=focus)
+            with self.db.tx():
+                if self._read(key).get("run_id") != row["run_id"]:
+                    raise InvalidState("已切换运行，答复保留在原运行记录中。")
+                self._message(key, "user", message)
+                self._message(key, "steward", answer)
+            return self.public(key)
+
         if (not command and row.get("execution_policy")=="outcome-v1" and row["stage"]=="develop"
                 and row.get("run_id") and not CHAT_QUESTION.search(message)):
             from .outcome.operations import chat_action

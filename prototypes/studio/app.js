@@ -92,7 +92,7 @@ document.addEventListener('submit',event=>{
   const form=event.target,fn=F[form.dataset.form];event.preventDefault();
   if(!fn||form.dataset.working==='1')return;
   form.dataset.working='1';const data=Object.fromEntries(new FormData(form));
-  activate(event.submitter||$('[type=submit]',form),()=>fn(data,form)).finally(()=>delete form.dataset.working);
+  activate(event.submitter||$('[type=submit]',form),()=>fn(data,form,event.submitter)).finally(()=>delete form.dataset.working);
 });
 $panel.addEventListener('cancel',ev=>{ev.preventDefault();close();});
 $panel.addEventListener('click',ev=>{if(ev.target===$panel&&!$panel.classList.contains('editing')){

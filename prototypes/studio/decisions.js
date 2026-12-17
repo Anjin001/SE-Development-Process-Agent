@@ -9,10 +9,14 @@ const choiceRequests=j=>j.decisions_waiting.map(x=>`<section class="decision d-c
   <h3>${e(x.question)}</h3>${x.recommendation?`<p>主理人建议　${e(x.recommendation)}</p>`:''}
   <div class="k-tags">${btn(x)}${b('node','graph','查看受影响节点','small',`data-task="${e(x.task)}" data-tab="detail"`)}</div>
 </section>`).join('');
+const pendingChoice=id=>(s.job?.decisions_waiting||[]).find(x=>x.task===id)||
+  (s.job?.decisions_waiting||[]).find(x=>x.affected?.includes(id));
 function nodeDiscussion(t){
-  const request=(s.job.decisions_waiting||[]).find(x=>x.task===t.id);
+  const request=pendingChoice(t.id);
   if(request)return `<div class="d-inline"><b>产品取舍待确认</b><p>${e(request.question)}</p>${btn(request)}</div>`;
-  if(t.detail.task.state!=='failed'||!s.run.active||t.detail.hold||t.attempt&&t.attempt!==node(t.id)?.attempt)return '';
+  if(!s.run.active||t.detail.hold||t.attempt&&t.attempt!==node(t.id)?.attempt)return '';
+  if(t.detail.task.state==='done')return `<div class="k-tags">${b('openChoice','people','发起产品讨论','small',`data-task="${e(t.id)}"`)}</div>`;
+  if(t.detail.task.state!=='failed')return '';
   return `<div class="d-inline"><b>先由主理人排查</b><p>实现或联调问题可以交给主理人。只有涉及产品取舍才需要另开讨论。</p>
    <div class="k-tags">${b('delegateFix','sliders','交给主理人','small primary',`data-task="${e(t.id)}"`)}
    ${b('openChoice','people','发起产品讨论','small',`data-task="${e(t.id)}"`)}</div></div>`;
@@ -49,7 +53,7 @@ function render(item,prefill=''){
   const options=[...new Set([x.recommendation,...x.options].filter(Boolean))];
   const text=sessionStorage.getItem(draftKey(x))||'';
   const content=`<div class="diabody k-dialog" id="d-root">
-    <div class="d-sub">${i('people',16)} ${e(x.task)} · ${e(node(x.task)?.title||'产品选择')} · ${blocked?'已确认':'等待决定'}</div>
+    <div class="d-sub">${i('people',16)} ${e(x.task)} · ${e(node(x.task)?.title||'产品选择')} · ${x.state==='withdrawn'?'已撤回':blocked?'已确认':'等待决定'}</div>
     <h2>${e(x.question)}</h2>
     ${x.changed?'<div class="k-note">讨论开始后编排或规划有更新。下方已按当前版本重新计算影响，请核对后再决定。</div>':''}
     ${x.background?`<p>${lines(x.background)}</p>`:''}${x.impact?`<p><b>对使用者的影响　</b>${lines(x.impact)}</p>`:''}
@@ -61,10 +65,10 @@ function render(item,prefill=''){
       <div id="d-thread">${thread(x)}</div>
       ${blocked?'':`<form data-form="dDiscuss" id="d-ask"><input aria-label="讨论问题" name="question" value="${e(prefill)}" placeholder="先问清影响、代价或其他选择…" required autocomplete="off">
         <button class="btn" type="submit">${i('chat',16)} 只讨论</button></form><small>每次讨论会使用一次主理人调用。</small>`}</section>
-    ${blocked?`<h3>确认的决定</h3><p>${lines(x.resolution)}</p>`:
+    ${x.state==='withdrawn'?'<p>讨论已撤回，沿用原方案。</p>':blocked?`<h3>确认的决定</h3><p>${lines(x.resolution)}</p>`:
       `<form data-form="dConfirm" id="d-confirm"><label>最终决定<textarea name="text" rows="3" required placeholder="写下本次需要改变的产品行为，以及保留不变的部分。">${e(text)}</textarea></label>
         <small>只会把最终决定交给相关任务。企划和规划将保留旧版，已通过的独立分支不会重做。此操作不会扩大终端或系统权限。</small></form>`}
-    </div><div class="diafoot">${b('close','','稍后再看','quiet')}${b('dReload','repeat','刷新范围','small')}
+    </div><div class="diafoot">${b('close','',blocked?'关闭':'稍后再看','quiet')}${!blocked&&x.manual?b('dWithdraw','history','撤回讨论','small'):''}${blocked?'':b('dReload','repeat','刷新范围','small')}
     ${blocked?'':`<button class="btn primary" type="submit" form="d-confirm">${i('check',17)} 确认决定并复验</button>`}</div>`;
   panel('产品讨论',content,{kind:'editing d-modal',symbol:'people'});
   x.choices=options;
@@ -109,6 +113,16 @@ F.dDiscuss=async({question},form)=>{
     if($('#compose')?.value.trim()===question)$('#compose').value='';
   }finally{x.inFlight=false;if(submit.isConnected)submit.disabled=false;}
 };
+A.dWithdraw=async()=>{
+  const x=opened;
+  if(!valid(x)||x.inFlight||!x.manual)return;
+  x.inFlight=true;
+  try{
+    await post('decision_withdraw',{run:x.run,task:x.task,uid:x.uid,token:x.token});
+    sessionStorage.removeItem(draftKey(x));
+    if(valid(x)){close();await refresh();toast('讨论已撤回，沿用原方案，记录仍可回看。');}
+  }finally{x.inFlight=false;}
+};
 F.dConfirm=async({text})=>{
   const x=opened;if(!valid(x)||x.inFlight)return;
   x.inFlight=true;
@@ -118,5 +132,5 @@ F.dConfirm=async({text})=>{
     if(valid(x)){close();await refresh();toast('已保存最终决定，保留未受影响的成果。');}
   }finally{x.inFlight=false;}
 };
-Object.assign(S,{choiceRequests,nodeDiscussion,openDiscussion});
+Object.assign(S,{choiceRequests,nodeDiscussion,openDiscussion,pendingChoice});
 })(Studio);

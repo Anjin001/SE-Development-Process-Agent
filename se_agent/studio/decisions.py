@@ -25,6 +25,19 @@ def pending(db, run, task=None):
     )]
 
 
+def summary(store, run):
+    with store._lock:
+        items = pending(store.db, run)
+        if not items:
+            return []
+        _, tasks = store._task_map(store.db, run)
+        return [
+            dict({k: it[k] for k in ("uid", "task", "question", "recommendation")},
+                 affected=impact(store, run, it["task"])["affected"])
+            for it in items if it["task"] in tasks
+        ]
+
+
 def effective(store, run, task=None):
     with store._lock:
         result = []
@@ -67,6 +80,12 @@ def propose(pipeline, run, task, raw, *, attempt=None, manual=False):
             return None
         if not attempt and node["state"] not in ("failed", "done", "ready", "waiting", "blocked"):
             raise InvalidState("这个节点还在执行，先在当前分支完成或停稳后再讨论。")
+        if node["state"] == "done":
+            phase = {t["id"]: t["phase"] for t in store.plan_tasks(
+                state["project_id"], state["plan_ref"]["id"], state["plan_ref"]["version"]
+            )}
+            if any(phase[t] == "verification" for t in impact(store, run, task)["busy"]):
+                raise InvalidState("最终验收已在执行。请先暂停并等它停稳，已交付的版本可以发起迭代。")
         opened = pending(db, run, task)
         if opened:
             return opened[0]
@@ -111,19 +130,23 @@ def listing(store, run):
 def pause_if_waiting(pipeline, run):
     """Let independent branches finish. Stop polling when the remaining work needs a decision."""
     store = pipeline.db
+    with store._lock:
+        if not store.db.execute(
+            "SELECT 1 FROM studio_decisions WHERE run=? AND state='open'", (run,)
+        ).fetchone():
+            return
     with store.tx() as db:
         items = pending(db, run)
-        if not items:
-            return
         state = store.snapshot(run)
-        tasks = {i["task"] for i in items}
         for item in items:
             if item["task"] not in state["tasks"]:
                 _save(db, dict(item, state="withdrawn"))
-        if not tasks.intersection(state["tasks"]):
+        blocked = store.board.decision_scope(run)
+        if not blocked:
             return
         for tid, node in state["tasks"].items():
-            if node["state"] == "running" or (tid not in tasks and node["state"] in ("ready", "failed")):
+            if node["state"] == "running" or (tid not in blocked and node["state"] in ("ready", "failed")
+                                               and not store.board.hold(run, tid)):
                 return
         job = pipeline._read(store.board.info(run)["job"])
         if job["status"] != "running" or state["dispatch"] != "active":
@@ -218,6 +241,43 @@ def _revise(pipeline, job, policy, item):
     return ref["revisions"]
 
 
+def _continue(pipeline, state, policy, job, *, repair=False):
+    """Wake automatic work only for the pause we own, or a targeted repair of a failed job."""
+    waiting = job.get("decision_wait") and job["status"] == "paused"
+    if not (waiting or (repair and job["status"] == "failed")):
+        return False
+    if state["mode"] != "auto" or policy["stop_reason"]:
+        if waiting and not pending(pipeline.db.db, state["id"]):
+            pipeline._update(job["id"], decision_wait=False, activity="已保存讨论结果，等待恢复运行。")
+        return False
+    if state["dispatch"] == "paused":
+        pipeline.db.set_dispatch(state["id"], False)
+    pipeline._update(job["id"], status="running", decision_wait=False, gate=None,
+                     activity="按确认的决定继续复验" if repair else "沿用原来的方案继续执行",
+                     error=None, failure=None, timeout=0)
+    return True
+
+
+def withdraw(pipeline, project, run, body):
+    """Cancel an operator's tentative question without changing a verified product or its history."""
+    store = pipeline.db
+    with pipeline.review_lock, store.tx() as db:
+        item, view = _read(store, run, body)
+        if not item.get("manual"):
+            raise InvalidState("主理人上报的产品分歧还需要你的明确决定。")
+        state, policy, job = identify(pipeline, project, run, item["task"])
+        _active(state, policy, job)
+        item.update(state="withdrawn", withdrawn=time.time(), affected=view["affected"], retained=view["retained"])
+        _save(db, item)
+        store._emit(db, run, "decision.withdrawn", item["task"], payload=dict(uid=item["uid"]))
+        store._bump(db, run)
+        pipeline._event(job["id"], item["task"] + " 已撤回讨论，保留原方案和已有成果")
+        start = _continue(pipeline, state, policy, job)
+    if start:
+        pipeline._spawn(job["id"])
+    return item
+
+
 def decide(pipeline, project, run, body):
     """Apply one explicit answer and resume the original run. No permission escalation."""
     text = body.get("text")
@@ -242,12 +302,7 @@ def decide(pipeline, project, run, body):
         store._emit(db, run, "decision.confirmed", task,
                     payload=dict(uid=item["uid"], text=item["resolution"], affected=item["affected"]))
         pipeline._event(job["id"], task + " 已确认产品决定，沿用未受影响的成果", item["resolution"][:350])
-        if job.get("decision_wait") and job["status"] == "paused":
-            start = state["mode"] == "auto" and not policy["stop_reason"]
-            if start:
-                store.set_dispatch(run, False)
-                pipeline._update(job["id"], status="running", decision_wait=False, activity="按确认的决定继续复验",
-                                 error=None, failure=None, timeout=0)
+        start = _continue(pipeline, state, policy, job, repair=True)
     if start:
         pipeline._spawn(job["id"])
     return item

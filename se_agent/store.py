@@ -653,7 +653,8 @@ class Store:
             order = queued or sorted(task_id for task_id, row in rows.items()
                                      if row["state"] == READY)
             if self.board.info(run_id):
-                order = [key for key in order if self.board.ready(run_id,key)]
+                deciding = self.board.decision_scope(run_id, tasks)
+                order = [key for key in order if key not in deciding and not self.board.hold(run_id, key)]
             batch = self._admit(db, run, rows, tasks, order)
             if limit is not None:
                 batch = batch[:limit]

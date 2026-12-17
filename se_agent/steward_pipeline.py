@@ -602,12 +602,9 @@ class StewardPipeline:
             if output["execution_policy"]=="outcome-v1":
                 info = self.db.board.info(record["run_id"]) if record["run_id"] else None
                 if info:
-                    from .studio.decisions import pending
-                    output["decisions_waiting"] = [
-                        {k: v[k] for k in ("uid", "task", "question", "recommendation")}
-                        for v in pending(self.db.db, record["run_id"])
-                    ]
-                    output["decision_wait"] = bool(record.get("decision_wait"))
+                    from .studio.decisions import summary
+                    output["decisions_waiting"] = summary(self.db, record["run_id"])
+                    output["decision_wait"] = bool(record.get("decision_wait") and output["decisions_waiting"])
                 output["resource_usage"] = (
                     {name:info[name] for name in ("calls","seconds","max_calls","max_seconds")} if info else
                     dict(calls=record.get("planning_calls",0),

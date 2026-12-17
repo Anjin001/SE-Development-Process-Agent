@@ -290,11 +290,27 @@ class Board:
             ).fetchone()
             return dict(row) if row else None
 
+    def decision_scope(self, run, tasks=None):
+        """An already accepted input may be under discussion. Follow today's DAG, not yesterday's."""
+        with self.store._lock:
+            roots = {row[0] for row in self.db.execute(
+                "SELECT task FROM studio_decisions WHERE run=? AND state='open'", (run,)
+            )}
+            if not roots:
+                return set()
+            if tasks is None:
+                current, _ = self.store._task_map(self.db, run)
+                tasks = {t["id"]: t for t in self.store.plan_tasks(
+                    current["project_id"], current["plan_id"], current["plan_version"]
+                )}
+            blocked = roots.intersection(tasks)
+            for root in tuple(blocked):
+                blocked.update(self.store._descendants(tasks, root))
+            return blocked
+
     def ready(self, run, task):
         with self.store._lock:
-            return not self.hold(run, task) and not self.db.execute(
-                "SELECT 1 FROM studio_decisions WHERE run=? AND task=? AND state='open'", (run, task)
-            ).fetchone()
+            return not self.hold(run, task) and task not in self.decision_scope(run)
 
     def settle(self, db, run, task, attempt, passed):
         from ..studio.lessons import settle

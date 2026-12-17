@@ -479,16 +479,16 @@ A.instructionPrompt=async el=>{
 };
 function chatFoot(t){
   if(!editable(t))return `<div class="diafoot"><span class="grow muted">已留存本次对话，可在项目的下一轮继续。</span>${jobLink('versions','版本与迭代','branch')}</div>`;
-  const done=t.detail.task.state==='done';
+  const done=t.detail.task.state==='done', request=S.pendingChoice?.(t.id);
   return `<form data-form="nodeChat" id="agentform">
     <textarea name="text" rows="2" required placeholder="向当前 Agent 提问，或者说明希望它如何继续…" aria-label="给任务 Agent 的消息"></textarea>
-    <div class="between"><div class="row"><select name="intent" aria-label="消息用途">${t.detail.workspace?'<option value="question">只读提问</option>':''}
+    <div class="between"><div class="row"><select name="intent" aria-label="消息用途">${request?'<option value="discussion">前往产品讨论</option>':''}${t.detail.workspace?'<option value="question">只读提问</option>':''}
       ${done?'':'<option value="note">补充要求</option>'}<option value="steward">交给主理人</option><option value="repair">定向修复</option></select><small id="chathint"></small></div>
       <button class="btn primary" type="submit">${i('send',16)} 发送</button></div></form>`;
 }
 function drawFoot(t,reset){
   const foot=$('#nodefoot'),active=editable(t);
-  const sign=[active,t.tab,t.detail.task.state,t.detail.hold?.state,!!t.detail.workspace].join(',');
+  const sign=[active,t.tab,t.detail.task.state,t.detail.hold?.state,!!t.detail.workspace,S.pendingChoice?.(t.id)?.uid].join(',');
   if(!reset&&foot.dataset.sign===sign)return;
   const old=$('textarea',foot)?.value,previous=$('select',foot)?.value;
   foot.dataset.sign=sign;
@@ -508,8 +508,14 @@ function drawFoot(t,reset){
         blank.disabled=true;list.prepend(blank);list.value='';list.required=true;
       }
     }
-    list.onchange=()=>$('#chathint').textContent=({question:'只读答疑，使用一次调用。问题不会变成开发指令',steward:'交给主理人核对现场、处理并复验',note:'不打断当前调用。收到后优先处理，保留原验收要求',
+    list.onchange=()=>{
+      const discussion=list.value==='discussion';
+      $('[type=submit]',foot).textContent=discussion?'带到讨论':'发送';
+      const heldForDecision=S.pendingChoice?.(t.id)&&['note','repair','steward'].includes(list.value);
+      $('#chathint').textContent=heldForDecision?'会登记为执行指令，等产品讨论结束后处理':
+      ({discussion:'带着草稿讨论，不会直接发给执行节点',question:'只读答疑，消耗一次调用。问题不会变成开发指令',steward:'交给主理人核对现场、处理并复验',note:'不打断当前调用。收到后优先处理，保留原验收要求',
       repair:t.detail.task.state==='done'?'会重开这个节点并复验受影响的下游':'保留已有改动，交给 Agent 修复并复验', '':'节点状态有变化，请重新选择发送方式'})[list.value];
+    };
     list.onchange();
   }
 }
@@ -608,6 +614,11 @@ A.stopCall=()=>{const h=s.inspector.detail.hold;return intervene('interrupt',{ho
 F.handBack=data=>intervene('return',data,'已交还，后续会重新验证。');
 F.nodeChat=async(data,form)=>{
   const value=data.text.trim();if(!value)throw new Error('请输入消息内容。');
+  if(data.intent==='discussion'){
+    const request=S.pendingChoice?.(s.inspector.id);
+    if(!request)throw new Error('讨论已经结束，请确认消息用途。');
+    return S.openDiscussion(request.uid,value);
+  }
   if(data.intent==='steward')await intervene('repair',{text:value,role:'steward'},'已交给主理人处理。');
   else await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
   if(form.isConnected&&form.elements.text.value===data.text){

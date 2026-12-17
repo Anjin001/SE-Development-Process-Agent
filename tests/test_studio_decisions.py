@@ -35,6 +35,8 @@ class Decisions(unittest.TestCase):
                 return self.draft
             if prompt.startswith("当前节点受阻"):
                 self.diagnoses.append(prompt)
+                if internal == "blocked":
+                    return json.dumps(dict(blocked="没有新的可行方案"), ensure_ascii=False)
                 if internal:
                     return json.dumps(dict(strategy="自行调整内部接口", role="steward"), ensure_ascii=False)
                 return json.dumps(dict(decision_request=dict(
@@ -106,6 +108,50 @@ class Decisions(unittest.TestCase):
             self.assertNotIn(self.draft, text)
         with self.assertRaises(InvalidState):
             portal.write(self.server, dict(ctx, action="decision_confirm", text=self.answer))
+
+    def test_manual_question_on_accepted_input_holds_dependents_and_can_be_withdrawn(self):
+        key = self.prepare()
+        job = self.wait(key, "paused")
+        run = job["run_id"]
+        ctx = dict(job=key, run=run)
+        with self.assertRaises(InvalidState):
+            self.pipeline.chat(key, "继续", "continue")
+        self.assertEqual(self.pipeline.public(key)["status"], "paused")
+        first = decisions.listing(self.store,run)[0]
+        with self.assertRaises(InvalidState):
+            portal.write(self.server, dict(ctx, action="decision_withdraw", uid=first["uid"], token=first["token"]))
+        portal.write(self.server, dict(ctx, task="T2", action="decision_open", text="我的暂时设想"))
+        portal.write(self.server, dict(ctx, action="decision_confirm", uid=first["uid"], token=first["token"],
+                                       text=self.answer))
+        self.wait(key, "paused")
+        self.assertEqual(self.store.snapshot(run)["tasks"]["T1"]["state"], "done")
+        self.assertTrue(self.store.board.ready(run, "T1"))
+        self.assertFalse(self.store.board.ready(run, "T3"))
+        self.assertFalse(self.store.snapshot(run)["tasks"]["T3"]["attempts"])
+        second = decisions.pending(self.store.db, run)[0]
+        before = self.store.board.info(run)["documents"]
+        view = next(v for v in decisions.listing(self.store,run) if v["uid"] == second["uid"])
+        self.assertTrue(view["changed"])
+        portal.write(self.server, dict(ctx, action="decision_withdraw", uid=view["uid"], token=view["token"]))
+        done = self.wait(key, "completed", seconds=135)
+        self.assertEqual(done["run_id"], run)
+        self.assertEqual(self.branched.count("T2"), 1)
+        self.assertEqual(self.store.board.info(run)["documents"], before)
+        self.assertFalse(any("我的暂时设想" in p for p in self.prompts))
+
+    def test_confirmation_on_failed_job_resumes_the_same_workspace(self):
+        key = self.prepare(internal="blocked")
+        job = self.wait(key, "failed")
+        run = job["run_id"]
+        ctx = dict(job=key, run=run, task="T1")
+        portal.write(self.server, dict(ctx, action="decision_open", text=self.need))
+        case = decisions.listing(self.store,run)[0]
+        portal.write(self.server, dict(ctx, action="decision_confirm", uid=case["uid"], token=case["token"],
+                                       text=self.answer))
+        done = self.wait(key, "completed", seconds=135)
+        self.assertEqual(run, done["run_id"])
+        self.assertEqual(self.branched.count("T1"), 2)
+        self.assertTrue(any(self.answer in p for p in self.prompts))
 
     def test_steward_handles_a_worker_conflict_without_user_approval(self):
         key = self.prepare(internal=True)

@@ -465,13 +465,15 @@ def write(server, body):
     pid, run, task = row.get("project_id"), row.get("run_id"), body.get("task")
     if not pid or not run or run != body.get("run"):
         raise InvalidReference("请先选择当前运行。")
-    if action in ("decision_open", "decision_discuss", "decision_confirm"):
+    if action in ("decision_open", "decision_discuss", "decision_confirm", "decision_withdraw"):
         from . import decisions
 
         if action == "decision_open":
             with store._lock:
                 identify(pipeline, pid, run, task)
             return decisions.propose(pipeline, run, task, body.get("text"), manual=True)
+        if action == "decision_withdraw":
+            return decisions.withdraw(pipeline, pid, run, body)
         if action == "decision_discuss":
             return decisions.discuss(pipeline, pid, run, body)
         return decisions.decide(pipeline, pid, run, body)

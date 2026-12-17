@@ -144,6 +144,9 @@ def stage_failure(pipeline, row, error):
 def resume(pipeline, row, run):
     store = pipeline.db
     info = store.board.info(run["id"])
+    if row.get("decision_wait") and store.board.decision_scope(run["id"]):
+        raise InvalidState("还有影响当前工作的产品取舍，请先打开产品讨论。")
+    row.pop("decision_wait", None)
     from .executors import for_run, restore_bound
 
     restore_bound(pipeline, row, info)
@@ -208,7 +211,7 @@ def _diagnose(pipeline, cli, run, task, error):
     fingerprint = failure_key(candidate, error)
     current_prompt = prompt
     while True:
-        if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
+        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
             return None
         board.reserve(rid)
         meta = reading.metadata(metadata["full_chars"] + len(current_prompt) - len(prompt), len(current_prompt))
@@ -222,6 +225,8 @@ def _diagnose(pipeline, cli, run, task, error):
         finally:
             board.charge(rid, start)
         board.put(rid, tid, aid, "reply", dict(role="steward", action="diagnosis", text=reply))
+        if not board.ready(rid, tid):
+            return None
         try:
             decision = object_reply(reply)
             if decision.get("decision_request"):
@@ -273,7 +278,7 @@ def _diagnose(pipeline, cli, run, task, error):
     if decision.get("review"):
         from ..studio.reconsider import start
 
-        if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
+        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
             return None
         uid = digest(tid, fingerprint, solution)
         if board.repeated(rid, tid, fingerprint, solution):
@@ -294,7 +299,7 @@ def _diagnose(pipeline, cli, run, task, error):
         return "主理人指定的节点不在当前运行中，请核对任务。"
     strategy = str(decision["strategy"])
     with store.tx():
-        if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
+        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
             return None
         if board.repeated(rid, tid, fingerprint, solution):
             return "同一问题没有新策略，已保留现场。可补充要求或接管后交还。"
@@ -359,6 +364,12 @@ def advance(pipeline, row, cli, run, plan):
     if run["mode"] == "manual" or run["dispatch"] == "paused":
         return False
     jobs = list(run["tasks"].values())
+
+    def can_progress():
+        return any(t["state"] == "running" or (
+            t["state"] == "ready" and board.ready(rid, t["task_id"])
+        ) for t in jobs)
+
     for task in jobs:
         tid = task["task_id"]
         if task["state"] != "failed" or not board.ready(rid, tid) or pipeline._current_status(key) != "running":
@@ -425,13 +436,13 @@ def advance(pipeline, row, cli, run, plan):
                 continue
         cached = checkpoint.get("blocked_reason")
         if cached:
-            if any(t["state"] in ("ready", "running") for t in jobs):
+            if can_progress():
                 continue
             raise Blocked(kind, cached)
         pipeline._event(key, tid + " 遇到阻塞，主理人正在核对证据")
         blocked = _diagnose(pipeline, cli, run, task, error)
         if blocked:
-            if any(t["state"] in ("ready", "running") for t in jobs):
+            if can_progress():
                 with store.tx() as db:
                     db.execute(
                         "UPDATE outcome_attempts SET data=json_set(data,'$.blocked_reason',?) WHERE attempt=?",

@@ -232,6 +232,14 @@ pre.code,.codebox{background:#f3f6fa;color:#354b66;padding:14px;border-radius:10
  .profile>.ico{display:none}.quick span{display:none}
  .page{padding-inline:20px}.profile strong{font-size:12px}
 }
+@media(max-height:735px){
+ .navbody:has(#railstatus) .navitem{padding-block:6px}
+ .navbody:has(#railstatus) .navstack{gap:2px}
+}
+@media(max-height:640px){
+ .navbody:has(#railstatus) .navlabel{display:none}
+ .navbody:has(#railstatus) .backlink{margin-bottom:9px}
+}
 @media(max-height:580px){.navlabel:not(.split){display:none}.profile{margin-top:4px;padding-top:6px}.backlink{margin-bottom:9px}}
 
 /* Current database and local shortcuts on the project list */

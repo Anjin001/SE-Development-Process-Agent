@@ -146,6 +146,13 @@ def _clean(change, failed, required, results):
 
 def revise(change, failed, required, target, results=()):
     """Return a replacement map, never mutate the original evidence or unrelated assertions."""
+    # Agents sometimes echo the heading used in the diagnosis for the edit.
+    # Keep the browser scenario alongside any supplementary command checks.
+    if isinstance(change, dict) and "failed_assertion" in change:
+        edit = change["failed_assertion"]
+        if "assertion" in change and change["assertion"] != edit:
+            raise ValueError("同一次回复对断言提出了不同修改。请说明采用哪一项预期。")
+        change = dict(change, assertion=edit)
     if isinstance(change, dict) and change.get("workspace") == "clean":
         return _clean(change, failed, required, results)
     if isinstance(change, dict) and "continue_from" in change:
@@ -157,6 +164,7 @@ def revise(change, failed, required, target, results=()):
         raise ValueError("请说明修改断言的依据和如何保留原需求。")
     if (
         not target
+        or (change.get("check_id") and change["check_id"] != target.get("check"))
         or not isinstance(edit, dict)
         or type(edit.get("step")) is not int
         or not 1 <= edit["step"] <= target["step"]

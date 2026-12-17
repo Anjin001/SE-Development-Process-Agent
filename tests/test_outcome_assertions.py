@@ -67,6 +67,33 @@ class AssertionChange(unittest.TestCase):
             self.assertEqual(expected, mapped[digest(s)])
         self.assertEqual(before, self.required)
 
+    def test_edit_using_the_diagnostic_field_also_keeps_companion_commands(self):
+        from se_agent.outcome.execution import proposed_checks, regression_checks
+
+        original = self.failed[0]
+        request = proposal()
+        renamed = dict(reason=request["reason"], failed_assertion=request["assertion"], check_id="failed-scene")
+        extra = dict(kind="test", argv=["python", "additional.py"])
+        reply, checks = proposed_checks(dict(test_change=renamed, checks=[extra]), [], self.failed, self.results)
+        fixed = revise(reply["test_change"], self.failed, self.required, self.hint, self.results)
+        self.assertEqual(fixed, revise(request, self.failed, self.required, self.hint, self.results))
+        required = [fixed.get(digest(c), c) for c in self.required]
+        measured = regression_checks(checks, required, priority=self.failed)
+        self.assertIn(extra, measured)
+        self.assertIn(fixed[digest(original)], measured)
+        self.assertNotIn(original, measured)
+        self.assertEqual(fixed[digest(original)]["steps"][2:], original["steps"][2:])
+        self.assertNotIn("assertion", renamed)
+
+    def test_ambiguous_or_stale_assertion_edits_do_not_remove_the_original_scene(self):
+        req = proposal()
+        old = deepcopy(self.required)
+        for invalid in (dict(req, failed_assertion=dict(req["assertion"], value="alternative")),
+                        dict(req, check_id="older-scene"), dict(reason="invalid", failed_assertion={"step": 7})):
+            with self.assertRaises(ValueError):
+                revise(invalid, self.failed, self.required, self.hint, self.results)
+        self.assertEqual(old, self.required)
+
     def test_implicit_defaults_of_a_replaced_check_remain_in_the_revision_history(self):
         from se_agent.outcome.assertions import replaced
         from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT

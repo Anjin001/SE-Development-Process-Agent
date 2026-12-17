@@ -132,8 +132,9 @@ def _workspace_history(notes, task, result):
     elif key in notes and result.get("status") == "passed":
         if result.get("workspace_mode") == "isolated":
             notes.pop(key)
-        elif result.get("workspace_mode") == "shared":
-            notes[key]["passed"] = [dict(command="相同步骤与断言在共享工作区复测通过，未证实因果关系",
+        elif result.get("workspace_mode") in ("shared", "linked"):
+            label = "专用连续副本" if result["workspace_mode"] == "linked" else "共享工作区"
+            notes[key]["passed"] = [dict(command=f"相同步骤与断言在{label}复测通过，未证实因果关系",
                                          task=task, commit=result["commit_sha"][:10], check=result["check_id"])]
 
 

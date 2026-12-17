@@ -39,6 +39,7 @@ from .regression import (
     approved_manifest,
     downstream_acceptance,
     legacy_placeholder,
+    linked,
     plan_summary,
     proof,
     recheck_tail,
@@ -198,7 +199,7 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("命令请按 argv 数组提供")
         if any(k in spec and not isinstance(spec[k], list) for k in ("steps", "produces")):
             raise ValueError("steps 和 produces 需要数组")
-        if "workspace" in spec and spec["workspace"] not in ("isolated", "shared"):
+        if "workspace" in spec and spec["workspace"] not in ("isolated", "shared") and not linked(spec):
             raise ValueError("workspace 可省略，或选择 isolated（独立）与 shared（连续验证）。")
         if not spec["argv"] and spec["kind"] != "browser":
             raise ValueError("请提供本项可执行的 argv 或已有工具调用的 replay，文字结果不能代替实测。")
@@ -295,6 +296,11 @@ def regression_checks(requested, inherited, *, priority=()):
                 return False
         return all(name in stronger.get("produces", []) for name in other.get("produces", []))
 
+    # A resumed check can request the second half alone. Keep matched linked
+    # members in the inherited order, after their original setup and first half.
+    links = {digest(assertions.normalized(s)) for s in inherited if linked(s)}
+    if links:
+        requested = [s for s in requested if not linked(s) or digest(assertions.normalized(s)) not in links]
     proposed = {}
     for check in requested:
         proposed.setdefault(operation(check), []).append(check)
@@ -696,7 +702,9 @@ class Attempt:
                         git_repo=self.branch.path,
                         baseline=self.branch.checkout,
                     )
-                    item["workspace_mode"] = "isolated" if workspace != prepared else "shared"
+                    item["workspace_mode"] = "linked" if linked(spec) else (
+                        "isolated" if workspace != prepared else "shared"
+                    )
                 if observed != tracked:
                     item["runtime_inputs"] = observed
                 if tracked:
@@ -895,7 +903,10 @@ class Attempt:
             try:
                 response = object_reply(answer)
                 specs = normalize_checks(response, proofs)
-                corrected = assertions.revise(response.get("test_change"), last_failed, required, assertion)
+                corrected = assertions.revise(
+                    response.get("test_change"), last_failed, required, assertion,
+                    self.attempt_checks or previous.get("last_results"),
+                )
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")
                 continue
@@ -1125,6 +1136,13 @@ class Attempt:
                     detail = failed_check["hint"] + "\n" + detail
                 if failed_check.get("workspace_note"):
                     detail = failed_check["workspace_note"] + "\n" + detail
+                    if failed_check.get("workspace_previous"):
+                        edit = dict(continue_from=failed_check["workspace_previous"], reason="连续验证的依据")
+                        detail = (
+                            "若这两项原本需要连续操作，可直接回复 " + dump(dict(test_change=edit))
+                            + " 并填写实际依据。工作台会在专用副本中按原步骤实测两次启动，无需重写检查。"
+                            "请用这次新建的数据核对重启恢复，预置样例不能证明数据保留。\n" + detail
+                        )
                 if failed_check.get("carried_from"):
                     detail = (
                         "这项检查继承自" + failed_check["carried_from"] + "，本批没有主动提出。"

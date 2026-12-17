@@ -8,13 +8,134 @@ import unittest
 from pathlib import Path
 
 from se_agent.outcome import runtime_notes as notes
+from se_agent.outcome.assertions import revise
+from se_agent.outcome.protocol import digest
 from se_agent.outcome.execution import check_tree, normalize_checks
 from se_agent.outcome.project_tools import call
 from se_agent.outcome.runner import run_check
 from se_agent.studio.briefing import _check
 
 
+SERVER = """
+from http.server import HTTPServer,BaseHTTPRequestHandler
+from pathlib import Path
+import os
+class Demo(BaseHTTPRequestHandler):
+    def do_GET(self):
+        record=Path("state.txt")
+        if self.path == "/create":
+            record.write_text("from-user")
+        text=record.read_text() if record.exists() else "empty"
+        self.send_response(200)
+        self.send_header("Content-Type","text/html")
+        self.end_headers()
+        self.wfile.write(("<main>"+text+"</main>").encode())
+HTTPServer(("127.0.0.1",int(os.environ["PORT"])),Demo).serve_forever()
+"""
+
+
 class ScenarioContext(unittest.TestCase):
+    def test_only_the_recorded_pair_can_be_replayed_without_rewriting_assertions(self):
+        first = dict(kind="browser", argv=["run"], path="/write", steps=[{"action": "visible", "selector": "p"}])
+        second = dict(first, path="/read", expect_no_external=True)
+        alias = dict(first, cwd=".")
+        before = dict(spec=first, status="passed", workspace_mode="isolated", check_id="earlier",
+                      batch=1, tool="workbench", commit_sha="revision")
+        after = dict(before, spec=second, status="failed", check_id="second", workspace_previous="earlier")
+        request = dict(continue_from="earlier", reason="同一用户在服务重启后应读到刚写入的值")
+        ordinary = [first, alias, second]
+        patches = revise(request, [second], ordinary, None, [before, after])
+        self.assertEqual(len(patches), 3)
+        self.assertEqual(patches[digest(first)], patches[digest(alias)])
+        self.assertEqual(patches[digest(second)]["steps"], second["steps"])
+        self.assertTrue(patches[digest(second)]["expect_no_external"])
+        self.assertNotIn("workspace", first)
+        for change, required, prior in (
+                (dict(request, reason=""), ordinary, before),
+                (dict(request, continue_from="stale"), ordinary, before),
+                (dict(request, assertion={}), ordinary, before),
+                (request, [second, first], before),
+                (request, [second], before),
+                (request, ordinary, dict(before, commit_sha="other")),
+                (request, ordinary, dict(before, status="failed")),
+                (request, ordinary, dict(before, batch=2))):
+            with self.assertRaises(ValueError):
+                revise(change, [second], required, None, [prior, after])
+
+    def test_private_replay_does_not_share_writes_with_another_group_or_another_batch(self):
+        from se_agent.outcome.regression import schedule, selection
+
+        def item(key, path):
+            return dict(kind="browser", argv=["serve"], workspace="linked:" + key * 16, path=path)
+
+        scenes = [item("a", "/create"), item("b", "/create"), item("a", "/read"), item("b", "/read")]
+        self.assertEqual(selection(scenes, [], [scenes[2]], allow_defer=True), scenes)
+        from se_agent.outcome.execution import regression_checks
+
+        self.assertEqual(regression_checks([scenes[2]], scenes), scenes)
+        self.assertEqual(regression_checks([scenes[3], scenes[1]], scenes), scenes)
+        folders = set()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "source.txt").write_text("fresh")
+            for _ in range(2):
+                with schedule(root, scenes, [scenes[2]], later={0, 1}) as order:
+                    for i, path in order:
+                        folders.add(path)
+                        marker = path / "source.txt"
+                        if i < 2:
+                            self.assertEqual(marker.read_text(), "fresh")
+                            marker.write_text(str(i))
+                        else:
+                            self.assertEqual(marker.read_text(), str(i - 2))
+                self.assertEqual((root / "source.txt").read_text(), "fresh")
+                self.assertTrue(all(not p.exists() for p in folders))
+            self.assertEqual(len(folders), 4)
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST") == "1", "real browser opt-in")
+    def test_real_branch_relinks_two_checks_with_no_change_to_the_application(self):
+        import test_outcome_flow as flow
+
+        f = flow.RealFlow()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        actions = []
+        checks = [
+            dict(kind="browser", argv=["python", "site.py"], path=path, expect_no_external=True,
+                 steps=[dict(action="contains", selector="main", value="from-user")])
+            for path in ("/create", "/read")
+        ]
+        checks.append(dict(kind="test", argv=["python", "clean.py"]))
+
+        def work(tid, folder, payload):
+            if tid != "T4":
+                return
+            if payload["action"] == "implement":
+                (folder / "site.py").write_text(SERVER, "utf8")
+                (folder / "clean.py").write_text("from pathlib import Path\nassert not Path('state.txt').exists()", "utf8")
+                return dict(summary="验证跨重启读取", checks=checks)
+            if payload["action"] == "repair":
+                actions.append(payload)
+                previous = next(c for c in payload["recent"][-1]["checks"] if c["kind"] == "browser")
+                return dict(summary="保留新建记录，重启服务后读取",
+                            test_change=dict(continue_from=previous["check_id"], reason="只有跨重启时保留同一份数据才能验证"))
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed", seconds=145)
+        self.assertEqual(len(actions), 1)
+        rows = f.store.board.journal(job["run_id"], "T4", limit=300)
+        browser = [m["body"] for m in rows if m["kind"] == "check" and m["body"]["kind"] == "browser"]
+        self.assertEqual(["passed", "failed", "passed", "passed"], [r["status"] for r in browser])
+        self.assertEqual(["isolated", "isolated", "linked", "linked"], [r["workspace_mode"] for r in browser])
+        self.assertEqual({job["delivery"]["git_commit"]}, {r["commit_sha"] for r in browser})
+        self.assertEqual(browser[2]["spec"]["workspace"], browser[3]["spec"]["workspace"])
+        revision, = [r["body"] for r in rows if r["kind"] == "test_change"]
+        self.assertEqual(revision["previous"], checks[:2])
+        self.assertEqual([{k: v for k, v in s.items() if k != "workspace"}
+                          for s in revision["replacement"]], checks[:2])
+        self.assertTrue(any(r["kind"] == "check" and r["body"]["spec"] == checks[2]
+                            and r["body"]["status"] == "passed" for r in rows))
+
     def test_only_report_separate_runs_of_the_same_service_in_this_batch(self):
         first = dict(kind="browser", argv=["run", "sample"], steps=[dict(action="visible", selector="main")])
         later = dict(first, steps=[dict(action="contains", selector="main", value="private-label")])
@@ -56,22 +177,7 @@ class ScenarioContext(unittest.TestCase):
             base = Path(temp)
             project = base / "live"
             project.mkdir()
-            (project / "site.py").write_text("""
-from http.server import HTTPServer,BaseHTTPRequestHandler
-from pathlib import Path
-import os
-class Demo(BaseHTTPRequestHandler):
-    def do_GET(self):
-        record=Path("state.txt")
-        if self.path == "/create":
-            record.write_text("from-user")
-        text=record.read_text() if record.exists() else "empty"
-        self.send_response(200)
-        self.send_header("Content-Type","text/html")
-        self.end_headers()
-        self.wfile.write(("<main>"+text+"</main>").encode())
-HTTPServer(("127.0.0.1",int(os.environ["PORT"])),Demo).serve_forever()
-""", "utf8")
+            (project / "site.py").write_text(SERVER, "utf8")
             prepared = base / "clean"
             shutil.copytree(project, prepared)
             logs = base / "proofs"

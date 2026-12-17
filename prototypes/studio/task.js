@@ -402,6 +402,7 @@ function checkCard(r){
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
     ${c.workspace_note?`<div class="warningbox"><b>请核对前后两次是否使用同一份数据</b><p>${e(c.workspace_note)}</p></div>`:
       c.workspace_mode==='isolated'?'<p class="smallmeta">本场景使用独立副本，保留构建结果，场景产生的数据不会传到下一项。</p>':
+      c.workspace_mode==='linked'?'<p class="smallmeta">连续复测 · 这一组沿用同一份临时文件，服务和浏览器重新启动，其他场景独立运行。</p>':
       c.workspace_mode==='shared'&&c.kind==='browser'?'<p class="smallmeta">沿用本批工作区的文件。浏览器会话重新打开。</p>':''}
     ${browserFacts(r)}${cmd?`<pre>${e(cmd)}</pre>`:''}<p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
     ${c.detail?`<pre class="output">${e(c.detail)}</pre>`:''}

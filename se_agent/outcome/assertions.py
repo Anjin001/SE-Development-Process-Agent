@@ -65,8 +65,40 @@ def focus(failed, required, results):
     return None
 
 
-def revise(change, failed, required, target):
+def _link(change, failed, required, results):
+    """Bind a requested replay to two measured scenes, keeping their inputs and expectations."""
+    reason = change.get("reason")
+    if not isinstance(reason, str) or not reason.strip() or "assertion" in change:
+        raise ValueError("请单独说明两次操作为何连续。沿用原步骤和断言复测。")
+    key = change.get("continue_from")
+    records = list(results or [])
+    current = next((r for r in reversed(records) if failed == [r.get("spec")]), {})
+    previous = next((r for r in reversed(records) if r.get("check_id") == key), {})
+    if not (
+        key and previous and current.get("workspace_previous") == key
+        and current.get("status") == "failed" and previous.get("status") == "passed"
+        and current.get("commit_sha") and previous.get("commit_sha") == current["commit_sha"]
+        and previous.get("batch") == current.get("batch")
+        and all(r.get("workspace_mode") == "isolated" and r.get("tool") == "workbench"
+                and r.get("spec") in required and r["spec"].get("kind") == "browser"
+                and not r["spec"].get("produces") for r in (previous, current))
+    ):
+        raise ValueError("请核对本批独立场景的前一条实测编号，或直接提供要连续验证的完整检查。")
+    pair = [previous["spec"], current["spec"]]
+    original = replaced(required, pair)
+    order = list(dict.fromkeys(digest(normalized(s)) for s in original))
+    if len(order) != 2 or order != [digest(normalized(s)) for s in pair]:
+        raise ValueError("原检查清单中的顺序不同，请直接给出完整的连续场景。")
+    # The label is a batch-local key, never a path or an address of an old workspace.
+    group = "linked:" + digest(key, current["check_id"])[:16]
+    amended = {}
+    return {digest(s): amended.setdefault(digest(normalized(s)), dict(s, workspace=group)) for s in original}
+
+
+def revise(change, failed, required, target, results=()):
     """Return a replacement map, never mutate the original evidence or unrelated assertions."""
+    if isinstance(change, dict) and "continue_from" in change:
+        return _link(change, failed, required, results)
     if not isinstance(change, dict) or "assertion" not in change:
         return {}
     edit = change["assertion"]

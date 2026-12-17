@@ -1,6 +1,7 @@
 """Pick the next useful checks and preserve every pending end-to-end obligation."""
 
 import json
+import re
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
 from shutil import copytree, disk_usage
@@ -31,8 +32,14 @@ def downstream_acceptance(tasks, task):
     return False
 
 
+def linked(spec):
+    label = spec.get("workspace")
+    return (spec.get("kind") == "browser" and not spec.get("produces") and isinstance(label, str)
+            and bool(re.fullmatch(r"linked:[a-f0-9]{16}", label)))
+
+
 def independent(spec):
-    if spec.get("workspace") == "shared" or spec.get("produces") or spec["kind"] in ("setup", "inspect"):
+    if linked(spec) or spec.get("workspace") == "shared" or spec.get("produces") or spec["kind"] in ("setup", "inspect"):
         return False
     # Static browser scenes run in a fresh context, with downloads outside the project.
     return spec["kind"] == "browser" or spec.get("workspace") == "isolated"
@@ -71,6 +78,7 @@ def selection(manifest, requested, failed, *, allow_defer, changed=()):
         or c in failed
         or c.get("produces")
         or (outputs and consumes(c))
+        or linked(c)
         or c.get("workspace") == "shared"
         or c["kind"] in ("setup", "inspect")
         or (changed and c["kind"] == "test")
@@ -161,8 +169,21 @@ def schedule(tree, specs, failed=(), *, later=()):
         for idx, saved in queued.items():
             yield idx, saved or tree
 
+    def workspaces(stack):
+        # Each linked replay starts at its own first input. Only its members see
+        # each other's writes. Temporary folders are disposed even on cancellation.
+        groups = {}
+        for idx, prepared in ordered(stack):
+            if linked(specs[idx]):
+                key = specs[idx]["workspace"]
+                if key not in groups:
+                    folder = stack.enter_context(TemporaryDirectory(prefix="se-linked-", ignore_cleanup_errors=True))
+                    groups[key] = copytree(prepared, Path(folder) / "source", symlinks=True)
+                prepared = groups[key]
+            yield idx, prepared
+
     with ExitStack() as stack:
-        yield ordered(stack)
+        yield workspaces(stack)
 
 
 def proof(sha, checks, inputs, paths, manifest=None):

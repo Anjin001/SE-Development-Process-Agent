@@ -2,48 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 
 from ..outcome.protocol import dump, redact
+from ..outcome import references
 from ..outcome.references import HINT
-
-
-def _terms(text):
-    """Score sections in Chinese or Latin text without a domain-specific dictionary."""
-    result = set()
-    for word in re.findall(r"[\u3400-\u9FFF]{2,}|[a-z0-9_./-]{2,}", text.lower()):
-        if word.isascii():
-            result.add(word)
-        else:
-            for width in (2, 3, 4):
-                result.update(word[i : i + width] for i in range(len(word) - width + 1))
-    return result
-
-
-def _blocks(raw):
-    last = 0
-    heading = ""
-    current = []
-    size = 0
-    for line in raw.splitlines(keepends=True):
-        header = re.match(r"^#{1,6}\s+(.+)", line)
-        if current and (header or size + len(line) > 780):
-            yield last, heading, "".join(current)
-            last += size
-            current = []
-            size = 0
-        if header:
-            heading = header[1].strip()[:90]
-        # Handle minified files, prose with no paragraph breaks and wide tables.
-        while len(line) > 1050:
-            yield last, heading, line[:780]
-            last += 780
-            line = line[780:]
-        current.append(line)
-        size += len(line)
-    if current:
-        yield last, heading, "".join(current)
+from .retrieval import blocks as _blocks, terms as _terms
 
 
 def extract(text, topic, budget):
@@ -165,6 +129,77 @@ class Reading:
         self.topic = topic
         self.compact = compact
         self.sources = {}
+        self.catalog = {}
+        self.versions = {}
+        self.selection = {}
+        self.board = None
+        self.read_budget = getattr(cli, "prompt_char_budget", None)
+        self.pressure = False
+
+    def bind(self, board, run, task, *, pinned=None):
+        from . import knowledge
+
+        self.board = board
+        self.catalog, self.versions = knowledge.snapshot(board.store, run, task, pinned=pinned)
+        if self.enabled:
+            self.sources.update(self.catalog)
+        return self
+
+    def trace(self, metadata):
+        if not self.board:
+            return metadata
+        return dict(metadata, _materials={**self.catalog, **self.sources}, versions=self.versions,
+                    selection=self.selection, access="lookup" if self.enabled else "inline")
+
+    def attached(self, seq):
+        from .knowledge import audit
+
+        return references.attached(self.sources, audit(self.board, seq) if self.board and seq else None)
+
+    def _reduce(self, name, values, mode):
+        if not self.enabled or not self.pressure or not values:
+            return values
+        raw = dump(redact(values))
+        if len(raw) < (700 if self.compact else 1200):
+            return values
+        info = dict(reference=name, characters=len(raw), total=len(values))
+        if isinstance(values, list) and all(isinstance(r, dict) for r in values):
+            info["by_type"] = dict(Counter(str(r.get("kind", "?")) for r in values))
+            if mode == "history":
+                info["unresolved_or_unknown"] = [
+                    dict(index=i, record=_check(r)) for i, r in enumerate(values, 1) if r.get("status") != "passed"
+                ]
+        info["note"] = {
+            "plan": "待核对清单，完整保留。可按关键字查原操作，计划不等于实测。",
+            "diff": "核查验证依据与边界时读取完整变更。",
+            "history": "已完成的实测见原文，历史结论只对当时版本有效。",
+        }[mode]
+        if len(dump(info)) >= len(raw) * 0.86:
+            return values
+        self.sources[name] = raw
+        return info
+
+    def _board(self, name, value, common):
+        if not self.enabled or not isinstance(value, dict) or not self.pressure or len(dump(value)) < 4200:
+            return value
+        # These are mutable internal notes. Confirmed decisions and human
+        # requests live separately in common and are never compacted.
+        task = common.get("task") or {}
+        related = set(task.get("depends_on", [])) | {task.get("id")} if isinstance(task, dict) else {task}
+        view = dict(value)
+        for k in ("results", "consultations"):
+            if k in value:
+                view[k] = [r for r in value[k] if any(r.get(t) in related for t in ("task", "source", "target"))]
+        decisions = value.get("decisions") or []
+        if len(dump(decisions)) > 2400:
+            terms = _terms(self.topic)
+            candidates = sorted(range(len(decisions)-1), key=lambda i: (
+                len(_terms(str(decisions[i])) & terms), i), reverse=True)
+            view["decisions"] = [decisions[i] for i in sorted(candidates[:1] + [len(decisions)-1])]
+        if len(dump(view)) + 180 >= len(dump(value)):
+            return value
+        self.sources[name] = dump(redact(value))
+        return dict(view, reference=name, note="为当前任务选取的协作记录。完整变更及其他分支结论可查原文。")
 
     def document(self, name, value, limit=5100):
         if self.compact:
@@ -189,7 +224,12 @@ class Reading:
     def checks(self, name, values):
         if not self.enabled or not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
             return values
-        if len(dump(values)) < (2600 if self.compact else 6000):
+        if name == "regression" or name.startswith(("recent_", "previous_", "revision_")):
+            mode = "plan" if name == "regression" else "diff" if name.startswith("revision_") else "history"
+            reduced = self._reduce(name, values, mode)
+            if reduced is not values:
+                return reduced
+        if len(dump(values)) < (1900 if self.pressure else 2600 if self.compact else 6000):
             return values
         start = 0
         summary = []
@@ -200,11 +240,17 @@ class Reading:
             summary.append(dict(reference=name, start=start, **_check(record)))
             start += len(raw)
         original = "".join(lines)
-        limit = 6000 if self.compact or name.startswith(("recent_", "previous_")) else 14500
+        limit = 4000 if self.pressure else 6000 if self.compact or name.startswith(("recent_", "previous_")) else 14500
         if len(dump(summary)) > limit:
             summary = [
                 dict(reference=name, start=row["start"], **_index(record))
                 for row, record in zip(summary, values)
+            ]
+        if self.pressure and len(dump(summary)) > 4800:
+            summary = [
+                {k: v for k, v in row.items() if k in (
+                    "reference", "start", "status", "kind", "check_id", "exit_code", "file", "path", "steps_total"
+                )} if row.get("status") == "passed" else row for row in summary
             ]
         if len(dump(summary)) > len(original) * 0.9:
             return values
@@ -214,12 +260,12 @@ class Reading:
     def task(self, details, documents, *, include_product=False):
         result = dict(details)
         if documents:
-            result["implementation_plan"] = self.document("technology", documents.get("technology"), 5400)
+            result["implementation_plan"] = self.document("technology", documents.get("technology"), 3200 if self.pressure else 5400)
             if include_product or self.sources:
                 result["product_proposal"] = self.document(
-                    "product", documents.get("product"), 5000 if include_product else 2700
+                    "product", documents.get("product"), (3200 if include_product else 1850) if self.pressure else (5000 if include_product else 2700)
                 )
-        for name in ("checks", "regression"):
+        for name in ("checks", "regression", "evidence"):
             if name in result:
                 result[name] = self.checks(name, result[name])
         revisions = result.get("test_revisions")
@@ -229,6 +275,7 @@ class Reading:
                     k: (
                         self.checks(f"revision_{i}_{k}", v)
                         if k in ("previous", "replacement")
+                        else self._reduce(f"patch_{i}", v, "diff") if k == "patch" and self.pressure
                         else self.document(f"patch_{i}", v, 2400)
                         if k == "patch"
                         else v
@@ -248,33 +295,69 @@ class Reading:
         return result
 
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
-        material = self.task(details, documents, include_product=include_product)
-        if common.get("action") == "question" and "recent" in details:
-            # A node question has a flat list of check receipts. Keep the established
-            # field name for small prompts and the same key for on-demand references.
-            material["recent"] = self.checks("recent", details["recent"])
-        prompt = self.guide(guide) + "\n" + dump(redact({**common, **material}))
-        if not self.sources:
-            return prompt, {}
         full = {**common, **details}
         if documents:
             full["implementation_plan"] = documents.get("technology")
             if include_product:
                 full["product_proposal"] = documents.get("product")
-        before = len(guide) + 1 + len(dump(redact(full)))
-        # Keep even very short, complete checklists inline if excerpting would
-        # cost more than the original. Do not expand a development prompt just
-        # to attach a second long proposal.
-        if before <= len(prompt):
+        plain = guide + "\n" + dump(redact(full))
+        before = len(plain)
+        role = common.get("action")
+        target = 30000 if role in ("review", "diagnosis") else 24000
+        if type(self.read_budget) is int and self.read_budget > 0:
+            target = self.read_budget
+        if self.compact:
+            target //= 2
+        self.pressure = self.enabled and (before > target or self.compact)
+        material = self.task(details, documents, include_product=include_product)
+        for field in ("blackboard", "board", "plan"):
+            if field in material:
+                material[field] = self._board(field, material[field], common)
+        if role == "question" and "recent" in details:
+            material["recent"] = self.checks("recent", details["recent"])
+        if self.board:
+            # Non-tool clients receive relevant passages inline, without
+            # dangling lookup instructions or access to an external directory.
+            spec = self.catalog.get("specification", "")
+            if spec and spec != self.catalog.get("requirement"):
+                size = 1100 if self.pressure else 2050
+                material["specification"] = (
+                    self.document("specification", spec, size) if self.enabled else spec
+                )
+            if not self.enabled and not include_product and self.catalog.get("product"):
+                raw = self.catalog["product"]
+                material["product_excerpt"] = extract(raw, self.topic, 2600) if len(raw) > 2600 else raw
+            if self.enabled:
+                material["available_sources"] = list(self.sources)
+        prompt = self.guide(guide) + "\n" + dump(redact({**common, **material}))
+        if not self.sources and not self.board:
+            return prompt, {}
+        if before <= len(prompt) and not self.board:
             self.sources.clear()
-            return guide + "\n" + dump(redact(full)), {}
-        return prompt, self.metadata(before, len(prompt))
+            return plain, {}
+        # Baseline: equivalent information with companion documents inline.
+        # Keep the old prompt length separate, so added facts aren't savings.
+        equivalent = dict(full)
+        for k, src in (("specification", "specification"), ("product_proposal", "product")):
+            if k in material and src in self.catalog:
+                equivalent[k] = self.catalog[src]
+        comparable = len(guide) + 1 + len(dump(redact(equivalent)))
+        self.selection = dict(
+            reason="上次上下文不足，优先保留当前问题" if self.compact else
+                   "历史实测与回归清单较长，优先保留失败和当前步骤" if self.pressure else
+                   "按当前任务、用户跟进和验收目标选择资料",
+            target=target, original_chars=before, action=role, focus=details.get("current_subtask"),
+            parts={k: len(dump(redact(v))) for k, v in {**common, **material}.items() if v},
+            excerpts={k: [p["start"] for p in v["excerpts"]] for k, v in material.items()
+                      if isinstance(v, dict) and v.get("excerpts") and v.get("reference")},
+        )
+        return prompt, self.metadata(comparable, len(prompt))
 
     def guide(self, original):
         return original + "\n" + HINT if self.sources else original
 
     def metadata(self, original, actual):
-        if not self.sources:
+        if not self.sources and not self.board:
             return {}
         return dict(
             references={k: len(v) for k, v in self.sources.items()}, full_chars=original, inline_chars=actual

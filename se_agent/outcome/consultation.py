@@ -4,6 +4,7 @@ import json
 
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import cli_node
+from ..studio.briefing import Reading
 from .branches import git
 from .reassignment import active_attempt
 from .protocol import Blocked, agent_task, digest, dump, redact, stable_problem
@@ -133,19 +134,20 @@ def confer(worker, request, fallback, sha, strategy):
             previous=facts.get("consultations", [])[-4:],
         )
     )
-    prompt = ADVISE + "\n" + dump(context)
+    reading = Reading(worker.cli, topic=question).bind(board, worker.run, worker.tid)
+    prompt, metadata = reading.task_prompt(ADVISE, {"action": "consultation"}, context, {})
     worker.guard()
     with inspection_snapshot(repo, source) as folder:
         if not folder:
             raise ValueError("暂时无法取得协商所需的提交，请检查工作副本。")
         worker.guard()
         board.reserve(worker.run)
-        worker.log("consult_request", dict(**note, prompt=prompt))
+        seq = worker.log("consult_request", dict(**note, prompt=prompt, action="consultation", **reading.trace(metadata)))
         worker.progress("正在向 " + ("主理人" if tid == "steward" else tid) + " 核实 " + question[:70])
         started = board.begin(worker.run)
         try:
             # Bind interruption to the requester, never to a peer's live call.
-            with cli_node("task", worker.run, worker.tid, project_id=worker.project):
+            with reading.attached(seq), cli_node("task", worker.run, worker.tid, project_id=worker.project):
                 reply = worker.cli.run(prompt, workdir=folder, mode="ask", progress=worker.progress)
         finally:
             board.charge(worker.run, started)

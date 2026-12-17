@@ -6,7 +6,7 @@ from time import sleep
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState
 from ..studio.briefing import Reading
-from . import assertions, references
+from . import assertions
 from .changes import amend, next_task_number
 from .diagnostics import failure_key, recent_failures, remedy_key
 from .protocol import (
@@ -164,7 +164,8 @@ def _diagnose(pipeline, cli, run, task, error):
     rid, tid = run["id"], task["task_id"]
     aid = task["attempts"][-1]["id"]
     candidate = board.get(aid) or {}
-    reading = Reading(cli, topic=tid, compact=True)
+    reading = Reading(cli, topic=tid + " " + str(error), compact=True).bind(board, rid, tid)
+    policy = board.info(rid)
     payload = dict(
         task=tid,
         error=error,
@@ -192,25 +193,24 @@ def _diagnose(pipeline, cli, run, task, error):
             current=tid,
             candidate=candidate.get("candidate"),
         )
-    full = DIAGNOSE + "\n" + dump(redact(payload))
-    payload["evidence"] = reading.checks("evidence", payload["evidence"])
-    prompt = reading.guide(DIAGNOSE) + "\n" + dump(redact(payload))
-    if len(prompt) >= len(full):
-        reading.sources.clear()
-        prompt = full
+    prompt, metadata = reading.task_prompt(
+        DIAGNOSE,
+        dict(action="diagnosis", confirmed={k: policy.get(k) for k in ("goal", "decisions", "answers", "clarification", "entry")}),
+        payload, {k: v for k, v in reading.catalog.items() if k in ("product", "technology")}, include_product=True
+    )
     fingerprint = failure_key(candidate, error)
     current_prompt = prompt
     while True:
         if pipeline._current_status(board.info(rid)["job"]) != "running" or board.hold(rid, tid):
             return None
         board.reserve(rid)
-        meta = reading.metadata(len(full) + len(current_prompt) - len(prompt), len(current_prompt))
-        board.put(
-            rid, tid, aid, "prompt", dict(role="steward", action="diagnosis", text=current_prompt, **meta)
+        meta = reading.metadata(metadata["full_chars"] + len(current_prompt) - len(prompt), len(current_prompt))
+        seq = board.put(
+            rid, tid, aid, "prompt", dict(role="steward", action="diagnosis", text=current_prompt, **reading.trace(meta))
         )
         start = board.begin(rid)
         try:
-            with references.attached(reading.sources):
+            with reading.attached(seq):
                 reply = cli.run(current_prompt, workdir=candidate.get("workspace"), mode="ask")
         finally:
             board.charge(rid, start)

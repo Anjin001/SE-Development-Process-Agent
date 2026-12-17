@@ -13,4 +13,10 @@ CREATE TABLE IF NOT EXISTS studio_cost_entries(
  note TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(job,uid));
 CREATE TABLE IF NOT EXISTS studio_run_reviews(
  run TEXT, uid TEXT, task TEXT, data TEXT, created TEXT NOT NULL, PRIMARY KEY(run,uid));
+CREATE TABLE IF NOT EXISTS studio_material(
+ project TEXT NOT NULL, hash TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(project,hash));
+CREATE TABLE IF NOT EXISTS studio_contexts(
+ seq INTEGER PRIMARY KEY REFERENCES outcome_journal(seq) ON DELETE CASCADE,
+ run TEXT NOT NULL, task TEXT NOT NULL, project TEXT NOT NULL, manifest TEXT NOT NULL, reads TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS studio_contexts_lookup ON studio_contexts(run,task,seq);
 """

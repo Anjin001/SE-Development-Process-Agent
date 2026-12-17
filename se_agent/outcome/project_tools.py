@@ -137,6 +137,15 @@ def session(root, folder, deadline=None, *, read_only=False):
                 (parent / "references.json").unlink(missing_ok=True)
             except OSError:
                 pass
+        if sources:
+            # Separate read telemetry from executable check receipts.
+            reads = []
+            for path in parent.glob("*.lookup"):
+                try:
+                    reads.append(json.loads(path.read_text("utf8")))
+                except (ValueError, OSError):
+                    continue
+            references.collect(sorted(reads, key=lambda x: x["at"]))
         receipts = _receipts.get()
         if receipts is not None:
             for proof in parent.glob("*.result"):
@@ -222,7 +231,18 @@ def respond(request, root, parent, deadline, sources=None, read_only=False):
     elif method == "tools/call":
         try:
             if sources and params.get("name") == "project_reference":
-                data = references.read(sources, params.get("arguments") or {})
+                args = params.get("arguments") or {}
+                data = references.read(sources, args)
+                lookup = dict(
+                    at=time.time(), mode=args.get("mode") or ("search" if "hits" in data else "read" if "source" in data else "index"),
+                    source=data.get("source"), start=data.get("start"), end=data.get("end"),
+                    query=redact(args.get("query")), found=data.get("found"),
+                    hits=[dict(source=h["source"], start=h["start"]) for h in data.get("hits", [])],
+                )
+                try:
+                    (parent / (uuid4().hex + ".lookup")).write_text(json.dumps(lookup), encoding="utf8")
+                except OSError:
+                    pass
                 result = {
                     "isError": False,
                     "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}],

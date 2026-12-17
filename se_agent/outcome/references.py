@@ -8,11 +8,13 @@ from contextvars import ContextVar
 from .protocol import redact
 
 _sources = ContextVar("project_references", default=None)
+_audit = ContextVar("project_reads", default=None)
 HINT = (
     "材料中标有 reference 的内容是原文节选。需要精确条款、上下游细节或核实断言时，"
     "先用 project_reference 读取本次调用的原文，可按 source 和 query 搜索，或按 start 续读。"
     "可以用 ToolSearch 搜索 project_reference。预览和索引不代表完整命令或全部断言。"
-    "复核有疑问的结果时查阅对应原文。不要把节选以外的内容当作不存在。"
+    "省略 source 列目录，只传 query 可跨文档检索，指定 source 和 mode=outline 查看章节。"
+    "复核有疑问的结果时查阅对应原文。记录是历史证据，不能覆盖已确认的要求。"
 )
 
 
@@ -21,12 +23,20 @@ def current():
 
 
 @contextmanager
-def attached(sources):
+def attached(sources, audit=None):
     marker = _sources.set(redact(sources))
+    before = _audit.set(audit)
     try:
         yield
     finally:
         _sources.reset(marker)
+        _audit.reset(before)
+
+
+def collect(rows):
+    sink = _audit.get()
+    if sink and rows:
+        sink(rows)
 
 
 def schema(sources):
@@ -39,8 +49,14 @@ def schema(sources):
                 "source": {"type": "string", "enum": list(sources)},
                 "query": {
                     "type": "string",
-                    "description": "Optional literal text to locate. Omit for sequential reading.",
+                    "description": "Text to find. Without source, searches across this snapshot.",
                 },
+                "mode": {
+                    "type": "string",
+                    "enum": ["read", "outline", "hybrid", "literal", "terms"],
+                    "description": "read exact text, outline sections, or search by wording and local co-occurrence.",
+                },
+                "skip": {"type": "integer", "minimum": 0, "description": "Skip ranked results."},
                 "start": {
                     "type": "integer",
                     "minimum": 0,
@@ -59,18 +75,30 @@ def schema(sources):
 
 def read(sources, args):
     key = args.get("source")
-    if not key:
-        return dict(sources=[dict(source=name, characters=len(value)) for name, value in sources.items()])
-    if not isinstance(key, str) or key not in sources:
+    if key is not None and (not isinstance(key, str) or key not in sources):
         raise ValueError("未找到这份项目资料。省略 source 可列出本次调用可查的材料。")
-    body = sources[key]
     start = args.get("start", 0)
     length = args.get("length", 3600)
-    query = args.get("query") or ""
+    query = args.get("query", "")
     if not isinstance(query, str) or len(query) > 512:
         raise ValueError("请提供简短的原文关键词。")
     if type(start) != int or start < 0 or type(length) != int or length < 1:
         raise ValueError("start 为非负整数，length 为正整数。")
+    mode = args.get("mode", "read" if key or not query else "hybrid")
+    skip = args.get("skip", 0)
+    if type(skip) != int or skip < 0 or mode not in ("outline", "read", "literal", "hybrid", "terms"):
+        raise ValueError("请检查检索方式和翻页位置。")
+    if query and (not key or mode in ("literal", "hybrid", "terms")):
+        from ..studio.retrieval import search
+
+        return search({key: sources[key]} if key else sources, query, mode=mode, skip=skip)
+    if not key:
+        return dict(sources=[dict(source=name, characters=len(value)) for name, value in sources.items()])
+    body = sources[key]
+    if mode == "outline":
+        from ..studio.retrieval import outline
+
+        return outline(key, body, start)
     start = min(start, len(body))
     size = min(length, 16000)
     result = dict(source=key, characters=len(body))

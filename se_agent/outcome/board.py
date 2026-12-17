@@ -119,11 +119,18 @@ class Board:
 
     def put(self, run, task, attempt, kind, body):
         with self.store.tx() as db:
+            materials = body.get("_materials") if isinstance(body, dict) else None
+            if materials is not None:
+                body = {k: v for k, v in body.items() if k != "_materials"}
             clean = redact(body)
             record = db.execute(
                 "INSERT INTO outcome_journal(run,task,attempt,kind,body,created) VALUES(?,?,?,?,?,?)",
                 (run, task, attempt, kind, dump(clean), time.time()),
             )
+            if materials is not None:
+                from ..studio.knowledge import archive
+
+                archive(db, record.lastrowid, run, task, materials)
             # Publish in the same transaction. Final validation alone would hide
             # failures fixed during this attempt and all mid-flight progress.
             fields = {
@@ -161,6 +168,8 @@ class Board:
                 if clean.get("subtask_ids"):
                     payload["subtask_ids"] = clean["subtask_ids"]
                 self.store._emit(db, run, event, task, attempt, dict(payload, journal_seq=record.lastrowid))
+
+            return record.lastrowid
 
     def streamed_checks(self, attempt):
         return (

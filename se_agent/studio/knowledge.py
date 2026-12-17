@@ -1,0 +1,195 @@
+"""Project facts are versioned material, never behavioural instructions or lessons."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import zlib
+
+from ..contracts import InvalidReference, InvalidState
+from ..outcome import references
+from ..outcome.protocol import agent_task, dump, redact
+from . import documents, retrieval
+
+LABELS = {
+    "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
+    "technology": "技术规划", "workflow": "编排与验收", "agreements": "决定与开放问题",
+    "coordination": "协作变更", "handoffs": "上游结论", "instructions": "用户跟进",
+    "prior_version": "上一轮交付", "recent_failures": "最近的失败与诊断",
+    "checks": "本次实测", "regression": "回归清单", "evidence": "诊断证据",
+    "transfer": "续接记录", "test_revisions": "测试变更", "blackboard": "协作黑板",
+    "board": "协作黑板", "recent": "近期实测", "plan": "编排现场",
+}
+
+
+def _series(items):
+    return "\n".join(f"## {i}\n{v if isinstance(v, str) else dump(v)}" for i, v in enumerate(items, 1))
+
+
+def _artifacts(db, run, project):
+    return [
+        dict(task=r["task_id"], commit=r["commit_sha"], summary=r["content"], files=json.loads(r["changed_paths"]))
+        for r in db.execute(
+            "SELECT a.* FROM artifacts a JOIN runs r ON a.run_id=r.id WHERE a.run_id=? "
+            "AND r.project_id=? AND a.status='approved' ORDER BY a.rowid", (run, project)
+        )
+    ]
+
+
+def snapshot(store, run, task=None, *, project=None, pinned=None):
+    """Resolve the run's plan/spec, never the newest draft in the workspace."""
+    with store._lock:
+        db = store.db
+        binding = db.execute(
+            "SELECT r.project_id, r.plan_id, r.plan_version, p.spec_version, p.base_commit, "
+            "s.id, s.requirement_version, s.markdown, q.markdown AS requirement FROM runs r "
+            "JOIN plans p ON p.project_id=r.project_id AND p.id=r.plan_id AND p.version=r.plan_version "
+            "JOIN specifications s ON s.project_id=p.project_id AND s.version=p.spec_version AND s.id=p.spec_id "
+            "LEFT JOIN requirements q ON q.project_id=s.project_id AND q.version=s.requirement_version "
+            "WHERE r.id=?", (run,)
+        ).fetchone()
+        if not binding or (project and project != binding["project_id"]):
+            raise InvalidReference("当前项目中没有这个运行版本。")
+        project = binding["project_id"]
+        info = store.board.info(run) or {}
+        docs = documents.read_pinned(store, info) if pinned is None else pinned
+        tasks = store.plan_tasks(project, binding["plan_id"], binding["plan_version"])
+        versions = dict(
+            requirement=binding["requirement_version"], specification=binding["spec_version"],
+            workflow=binding["plan_version"], base=binding["base_commit"], run=run,
+            **(info.get("documents") or {}).get("revisions", {})
+        )
+        sources = dict(
+            requirement=binding["requirement"] or info.get("goal"),
+            specification=binding["markdown"], **docs,
+            workflow="\n".join(
+                "## " + t["id"] + " " + t["title"] + "\n" +
+                dump(dict(agent_task(t), subtasks=(info.get("subtasks") or {}).get(t["id"], [])))
+                for t in tasks
+            ),
+            agreements="\n".join(
+                "## " + name + "\n" + dump(info[key])
+                for key, name in (("decisions", "决定"), ("answers", "开放问题"), ("clarification", "反问答复"))
+                if info.get(key)
+            ),
+            handoffs=_series(_artifacts(db, run, project)),
+        )
+        actions = store.board.entries(run)
+        sources["coordination"] = _series([r["payload"] for r in actions if r["intent"] == "amend"])
+        sources["instructions"] = _series([
+            dict(task=r["task"], state=r["state"], text=r["payload"]["text"])
+            for r in actions if r["intent"] != "amend" and r["payload"].get("text") and (not task or task == r["task"])
+        ])
+        previous = info.get("parent_run")
+        if previous:
+            sources["prior_version"] = _series(_artifacts(db, previous, project))
+            if sources["prior_version"]:
+                versions["prior_version"] = previous
+        issues = db.execute(
+            "SELECT seq,task,kind,body FROM outcome_journal WHERE run=? AND (? IS NULL OR task=?) "
+            "AND (kind IN ('diagnosis','blocked') OR (kind='check' AND json_extract(body,'$.status')='failed')) "
+            "ORDER BY seq DESC LIMIT 16", (run, task, task)
+        ).fetchall()
+        sources["recent_failures"] = _series([
+            dict(seq=r["seq"], task=r["task"], kind=r["kind"], record=json.loads(r["body"])) for r in issues
+        ])
+    return redact({k: v for k, v in sources.items() if v}), versions
+
+
+def descriptor(sources, versions):
+    return [
+        dict(source=k, title=LABELS.get(k, k), version=versions.get(k),
+             characters=len(v), sha256=hashlib.sha256(v.encode()).hexdigest())
+        for k, v in sources.items()
+    ]
+
+
+def archive(db, seq, run, task, materials):
+    """Content-addressed per project. Repeated calls do not duplicate long documents."""
+    project = db.execute("SELECT project_id FROM runs WHERE id=?", (run,)).fetchone()[0]
+    manifest = {}
+    for key, text in materials.items():
+        encoded = text.encode()
+        digest = hashlib.sha256(encoded).hexdigest()
+        if not db.execute("SELECT 1 FROM studio_material WHERE project=? AND hash=?", (project, digest)).fetchone():
+            db.execute("INSERT INTO studio_material VALUES(?,?,?)", (project, digest, zlib.compress(encoded, 3)))
+        manifest[key] = digest
+    db.execute(
+        "INSERT INTO studio_contexts(seq,run,task,project,manifest) VALUES(?,?,?,?,?)",
+        (seq, run, task, project, dump(manifest))
+    )
+
+
+def audit(board, seq):
+    def record(reads):
+        with board.store.tx() as db:
+            db.execute("UPDATE studio_contexts SET reads=? WHERE seq=?", (dump(redact(reads)), seq))
+    return record
+
+
+def archived(store, run, seq, project):
+    with store._lock:
+        row = store.db.execute(
+            "SELECT c.*,j.body FROM studio_contexts c JOIN outcome_journal j ON c.seq=j.seq AND c.run=j.run "
+            "WHERE c.run=? AND c.project=? AND c.seq=?", (run, project, seq)
+        ).fetchone()
+        if not row:
+            raise InvalidReference("这次调用没有可回看的资料快照。")
+        sources = {}
+        for key, digest in json.loads(row["manifest"]).items():
+            material = store.db.execute(
+                "SELECT content FROM studio_material WHERE project=? AND hash=?", (project, digest)
+            ).fetchone()
+            if not material:
+                raise InvalidState("这次调用的资料快照不完整。")
+            sources[key] = zlib.decompress(material[0]).decode()
+    body = json.loads(row["body"])
+    return sources, body.get("versions", {}), dict(
+        seq=seq, task=row["task"], reads=json.loads(row["reads"]), action=body.get("action"),
+        prompt=body.get("text", body.get("prompt")), strategy=body.get("selection"),
+        full_chars=body.get("full_chars"), inline_chars=body.get("inline_chars"),
+        lessons=body.get("recalled", []), transfer=body.get("transfer")
+    )
+
+
+def history(store, run, task=None, before=None):
+    with store._lock:
+        rows = store.db.execute(
+            "SELECT c.seq,c.task,j.created,j.body,c.reads,j.kind FROM studio_contexts c "
+            "JOIN outcome_journal j ON c.seq=j.seq WHERE c.run=? AND (? IS NULL OR c.task=?) "
+            "AND (? IS NULL OR c.seq<?) ORDER BY c.seq DESC LIMIT 31", (run, task, task, before, before)
+        ).fetchall()
+    entries = []
+    for row in rows[:30]:
+        data = json.loads(row["body"])
+        entries.append(dict(
+            seq=row["seq"], task=row["task"], created=row["created"], action=data.get("action") or row["kind"],
+            steps=data.get("subtask_ids", []), reads=len(json.loads(row["reads"])),
+            full_chars=data.get("full_chars"), inline_chars=data.get("inline_chars"),
+            lessons=len(data.get("recalled", [])), versions=data.get("versions", {})
+        ))
+    return dict(calls=entries, before=entries[-1]["seq"] if len(rows) > 30 else None)
+
+
+def view(store, run, project, params):
+    """Resolve identifiers server-side. A URL can never name a local file."""
+    seq = int(params["seq"]) if params.get("seq") else None
+    if seq:
+        sources, versions, call = archived(store, run, seq, project)
+    else:
+        sources, versions = snapshot(store, run, params.get("task") or None, project=project)
+        call = None
+    key = params.get("source")
+    if key and key not in sources:
+        raise InvalidReference("当前快照中没有这份资料。")
+    query = params.get("query", "").strip()
+    if query:
+        return references.read(sources, dict(
+            source=key or None, query=query, mode=params.get("mode", "hybrid"), skip=int(params.get("skip", 0))
+        ))
+    if key:
+        offset = max(0, int(params.get("start", 0)))
+        if params.get("mode") == "outline":
+            return retrieval.outline(key, sources[key], offset)
+        return references.read(sources, dict(source=key, start=offset, length=12000))
+    return dict(sources=descriptor(sources, versions), versions=versions, call=call)

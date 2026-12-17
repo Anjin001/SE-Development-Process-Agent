@@ -12,7 +12,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidReference, InvalidState, NotFound
 from ..studio.briefing import Reading
-from . import references, subtasks
+from . import subtasks
 from .branches import changed, git
 from .protocol import POLICY, digest, dump, file_sha256, project_path, redact
 from .reassignment import active_attempt
@@ -246,7 +246,7 @@ def _question(pipeline, project, run, task, attempt, folder, data, info, body):
                             for k in ("check_id", "commit_sha", "kind", "status", "command", "detail")
                         }
                     )
-    reading = Reading(agent, topic=question)
+    reading = Reading(agent, topic=question).bind(board, run, task)
     prompt, metadata = reading.task_prompt(
         "这是用户向当前节点的只读提问。请查看实际文件和进度，直接回答，不改动任何文件或任务。",
         dict(
@@ -262,17 +262,17 @@ def _question(pipeline, project, run, task, attempt, folder, data, info, body):
     )
     with inspect_candidate(folder) as source:
         board.reserve(run)
-        board.put(
+        seq = board.put(
             run,
             task,
             attempt,
             "prompt",
-            dict(action="question", text=prompt, question=question, **scene, **metadata),
+            dict(action="question", text=prompt, question=question, **scene, **reading.trace(metadata)),
         )
         # Inspecting a snapshot must neither replace nor compete for the active writer's CLI slot.
         usage = board.info(run)
         with (
-            references.attached(reading.sources),
+            reading.attached(seq),
             cli_node(
                 "task",
                 run,

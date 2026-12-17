@@ -10,7 +10,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from . import assertions, continuation, references, subtasks
+from . import assertions, continuation, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -373,7 +373,7 @@ class Attempt:
     def log(self, kind, value):
         if self.scope and isinstance(value, dict):
             value = dict(value, subtask_ids=self.scope[:])
-        self.board.put(self.run, self.tid, self.aid, kind, value)
+        return self.board.put(self.run, self.tid, self.aid, kind, value)
 
     def record(self, **values):
         self.board.checkpoint(self.session, self.tid, self.stamp, **values)
@@ -434,9 +434,10 @@ class Attempt:
             common["runtime_note"] = "本机 Node.js 自检 " + runtime["guidance"]
         reading = Reading(
             self.cli,
-            topic=dump([common["task"], common["instructions"], details.get("feedback")]),
+            topic=dump([self.current or common["task"], common["instructions"], details.get("feedback"),
+                        details.get("failed_assertion"), details.get("summary")]),
             compact=(self.previous or {}).get("category") == "context",
-        )
+        ).bind(self.board, self.run, self.tid, pinned=docs)
         prompt, metadata = reading.task_prompt(
             guide,
             common,
@@ -447,14 +448,14 @@ class Attempt:
         self.board.reserve(self.run)
         if messages and label != "merge":
             metadata["instruction_ids"] = [m["request_id"] for m in messages]
-        self.log("prompt", dict(role=self.role, action=label, text=prompt, **metadata))
+        seq = self.log("prompt", dict(role=self.role, action=label, text=prompt, **reading.trace(metadata)))
         title = self.current["id"] + " · " + self.current["title"] if self.current else self.task["title"]
         self.progress("独立核对代码与实测结果" if not write else "正在处理 " + title)
         started = self.board.begin(self.run)
         try:
             usage = self.board.info(self.run)
             with (
-                references.attached(reading.sources),
+                reading.attached(seq),
                 cli_node(
                     "task",
                     self.run,

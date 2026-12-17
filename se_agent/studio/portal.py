@@ -364,6 +364,14 @@ def read(server, q):
     key = q.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if view in ("knowledge", "contexts") and row.get("run_id"):
+        from . import knowledge
+
+        run = row["run_id"]
+        if view == "contexts":
+            before = int(q["before"]) if q.get("before") else None
+            return knowledge.history(store, run, q.get("task") or None, before)
+        return knowledge.view(store, run, row["project_id"], q)
     if view == "documents":
         data = redact(documents.listing(pipeline, key, int(q["revision"]) if q.get("revision") else None))
         if not q.get("revision"):

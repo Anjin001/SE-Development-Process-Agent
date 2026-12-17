@@ -10,7 +10,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from ..studio import decisions, transfer
+from ..studio import decisions, lessons, transfer
 from . import assertions, continuation, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
@@ -912,6 +912,9 @@ class Attempt:
             change = dict(summary=summary, files=paths, commit=sha, strategy=strategy)
             if response.get("lesson"):
                 change["lesson"] = response["lesson"]
+            trials = lessons.observations(proofs, specs)
+            if trials:
+                change["trials"] = trials
             self.log("change", change)
             if asking and not specs and not corrected:
                 self.consult(response, sha, strategy)

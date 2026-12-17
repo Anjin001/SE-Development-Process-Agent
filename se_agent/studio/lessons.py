@@ -134,6 +134,42 @@ def _insert(db, project, attempt, failure, advice, evidence, tested):
     return 1
 
 
+def observations(proofs, specs):
+    """Only pair a failed probe with a later success from this invocation.
+    Do not infer ordering from random filenames, overlapping commands or prose.
+    """
+    from ..outcome.replay import operation
+
+    if not proofs:
+        return []
+    matches = {}
+    for p in proofs:
+        if (isinstance(p, dict) and isinstance(p.get("operation"), str) and isinstance(p.get("check_id"), str)
+                and p.get("status") in ("failed", "passed")
+                and isinstance(p.get("started"), (float, int)) and isinstance(p.get("finished"), (float, int))
+                and p["finished"] >= p["started"]):
+            matches.setdefault(p["operation"], []).append(p)
+    found = []
+    for spec in specs:
+        if spec.get("kind") not in ("test", "entry", "browser"):
+            continue
+        records = matches.pop(operation(spec), [])
+        if len(records) < 2:
+            continue
+        success = max(records, key=lambda p: p["finished"])
+        failures = [p for p in records if p["status"] == "failed"]
+        if not failures or success["status"] != "passed":
+            continue
+        last = max(failures, key=lambda p: p["finished"])
+        if (last["finished"] >= success["started"] or last["check_id"] == success["check_id"]
+                or not _problem(last)):
+            continue
+        found.append(dict(signature=digest(spec), problem=_problem(last),
+                          failed=last["check_id"], recovered=success["check_id"],
+                          ended=last["finished"], retried=success["started"]))
+    return found
+
+
 def learn(db, run, task, attempt):
     """Match failed operations to receipts actually approved on this commit."""
     item = db.execute(
@@ -177,6 +213,14 @@ def learn(db, run, task, attempt):
         kind, data = row["kind"], json.loads(row["body"])
         if kind == "change":
             change = {**data, "seq": row["seq"]}
+            for probe in change.get("trials") or []:
+                if (not isinstance(probe, dict) or
+                        not all(isinstance(probe.get(k), str) for k in ("signature", "failed", "recovered", "problem"))):
+                    continue
+                key = probe["signature"]
+                # A versioned failure always has priority over a local probe.
+                pending.setdefault(key, dict(key=key, seq=row["seq"], attempt=row["attempt"], trial=probe,
+                                             tried=[], alternatives=set()))
             continue
         if kind == "diagnosis":
             strategy = clean(data.get("strategy"), 220)
@@ -203,9 +247,18 @@ def learn(db, run, task, attempt):
         if data.get("status") != "passed" or not change or change.get("commit") != data.get("commit_sha"):
             continue
         for key, pos in list(pending.items()):
-            before = pos["failed"]
-            if (key != signature and signature not in pos["alternatives"]) or change["seq"] <= pos["seq"]:
+            if (key != signature and signature not in pos["alternatives"]) or change["seq"] < pos["seq"]:
                 continue
+            trial = pos.get("trial")
+            if trial:
+                # This exact operation must also pass on the frozen candidate
+                # from the same turn. A subsequent fix is a different event.
+                if key != signature or ("first" not in pos and change["seq"] != pos["seq"]):
+                    continue
+                before = dict(spec=data["spec"], detail=trial["problem"], check_id=trial["failed"],
+                              commit_sha=None, kind=data["kind"])
+            else:
+                before = pos["failed"]
             if before["check_id"] == data["check_id"]:
                 continue
             first, first_pass, fix = pos.setdefault("first", (row["seq"], data, change))
@@ -219,7 +272,7 @@ def learn(db, run, task, attempt):
                     for k in ("test_inputs", "runtime_inputs") for receipt in (first_pass, data))
             )
             changed = before["commit_sha"] not in (commit, first_pass.get("commit_sha"))
-            comparable = bool(changed and not different)
+            comparable = bool(not trial and changed and not different)
             proposal = _proposal(fix.get("lesson"))
             action = proposal.get("action") or clean(fix.get("strategy")) or clean(fix.get("summary"))
             if not action:
@@ -243,6 +296,9 @@ def learn(db, run, task, attempt):
                       "同一提交重复运行后通过，修复原因尚未证实"),
                 basis="agent" if proposal.get("action") else "change", reason=pos.get("reason", "")
             )
+            if trial:
+                evidence.update(basis="trial", trial=trial,
+                                note="同次对话内的调试先失败后通过，提交后也已复测。最初失败未冻结版本，仅供复盘，不自动推荐。")
             count += _insert(db, item["project_id"], attempt, before, guidance, evidence, row["created"])
             del pending[key]
     return count

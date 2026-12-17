@@ -312,7 +312,7 @@ function lesson(row,data){
   const line=`<div class="k-cap">${group('focus',isShared?'其他项目主动共享的摘要':p.task+' · '+p.run+' · '+stamp(row.tested))}
     <div class="k-line"><h2>${e(g.symptom)}</h2>${pill(states[row.state],active?'yes':'warn')}</div>
     <div class="k-facts">${isShared?'不含原项目的对话与文件':`版本 v${row.version} · ${row.published?'已分享脱敏摘要':'仅本项目可见'}`}</div></div>`;
-  const advice=`<div class="k-advice"><h3>${i('focus',17)} 处理办法</h3><p>${e(g.action)}</p>${simple('适用条件',g.when)}${simple('避免重复',g.avoid)}${simple('不适用于',g.exception)}${simple('检索词',g.tags)}</div>`;
+  const advice=`<div class="k-advice"><h3>${i('focus',17)} ${p.trial?'本轮处理记录':'处理办法'}</h3><p>${e(g.action)}</p>${simple('适用条件',g.when)}${simple('避免重复',g.avoid)}${simple('不适用于',g.exception)}${simple('检索词',g.tags)}</div>`;
   if(isShared)return line+advice+note('只作为排查参考。是否适用需要结合本项目重新验证。')+b('kManage','minus','不再显示这条摘要','small','data-op="dismiss"');
   const notes={candidate:p.note,disabled:'这条经验不会再进入后续提示词。',stale:'距上次复测超过半年，已停止推荐。',
     superseded:'关联成果已被替换，保留原有证据供追溯。',conflict:'同一个问题出现不同做法，已暂停推荐。选用此条会停用同一问题的其他版本。'};
@@ -323,9 +323,11 @@ function lesson(row,data){
     ${!active&&row.state!=='disabled'?b('kManage','archive','归档停用','small','data-op="disable"'):''}
     ${row.published?b('kManage','back','撤回共享','small','data-op="unpublish"'):active?b('kPublish','people','撰写共享摘要','small'):''}</div>`;
   const proof=data.sources.map(r=>{
-    const phase=r.seq===p.failed_seq?'最初失败':r.seq===p.change_seq?'对应改动':r.seq===p.verified_seq?'独立复核':r.seq===p.passed_seq?'交付候选复测':'首次转为通过';
+    const phase=r.seq===p.failed_seq?(p.trial?'同次对话的调试与改动':'最初失败'):r.seq===p.change_seq?'对应改动':r.seq===p.verified_seq?'独立复核':r.seq===p.passed_seq?'交付候选复测':'首次转为通过';
     const link=r.data.commit||r.data.commit_sha;
-    return fold(phase+' · #'+r.seq+' · '+short(link),code(r.data));
+    const data=r.seq===p.failed_seq&&p.trial?{...r.data,'调试时遇到的问题':p.trial.problem,
+      '失败记录':p.trial.failed,'再次运行通过':p.trial.recovered}:r.data;
+    return fold(phase+' · #'+r.seq+' · '+short(link),code(data));
   }).join('');
   const uses=(data.uses||[]).map(r=>`<div class="k-line k-use"><span>${e(r.task)} · ${e(r.reason)}<small>${e(outcome[r.outcome])} · ${stamp(r.created)}</small></span>
     ${r.run===s.run?.id?b('kCall','next','调用 #'+r.seq,'flat small',`data-task="${e(r.task)}" data-seq="${r.seq}"`):''}</div>`).join('');

@@ -25,7 +25,7 @@ if __name__ == "__main__":
 
 from se_agent.outcome import references
 from se_agent.outcome.protocol import redact
-from se_agent.outcome.replay import remember
+from se_agent.outcome.replay import operation, remember
 from se_agent.outcome.runner import run_check
 
 _config = ContextVar("se_project_mcp", default=None)
@@ -206,7 +206,11 @@ def call(root, parent, deadline, params):
     saved = remember(request, result)
     if saved:
         reply = {"replay": saved["replay"], **reply}
-    proof = {"name": name, "spec": result["spec"], **reply, **saved}
+    # Host-only ordering and identity. These observations are never test
+    # receipts on a committed version and do not get echoed to the model.
+    proof = {"name": name, "spec": result["spec"], **reply, **saved,
+             "operation": operation(request), "check_id": result["check_id"],
+             "started": result["started"], "finished": result["finished"]}
     out.with_suffix(".result").write_text(json.dumps(proof), encoding="utf8")
     return {
         "isError": result["status"] != "passed",

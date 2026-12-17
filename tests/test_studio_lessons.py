@@ -24,7 +24,8 @@ class Lessons(unittest.TestCase):
         self.guidance = dict(symptom="并发请求造成重复预约", when="同一时段", action="将检查与写入放入事务",
                              avoid="先读后写", exception="只读请求", tags="并发冲突")
 
-    def learn(self, num=1, *, changed=False, same=False, proposal=True, reviewed=True, altered=False, first=False):
+    def learn(self, num=1, *, changed=False, same=False, proposal=True, reviewed=True, altered=False, first=False,
+              trials=None):
         aid = self.aid if num == 1 else f"R-a{num}"
         if num != 1:
             self.db.execute("INSERT INTO attempts(id,run_id,task_id,number,state,created_at) "
@@ -34,9 +35,12 @@ class Lessons(unittest.TestCase):
             return self.board.put("R", "T1", aid, kind, value)
         failed = dict(check_id=f"failed-{num}", kind="test", status="failed", detail="重复预约 password=private",
                       spec=self.spec, tool="workbench", commit_sha="before")
-        put("check", failed)
+        if trials is None:
+            put("check", failed)
         put("diagnosis", dict(problem="发现重复", strategy="只检查缓存"))
         change = dict(summary="执行项目", commit=sha, lesson=self.guidance if proposal else None)
+        if trials:
+            change["trials"] = trials
         put("change", change)
         new = dict(self.spec, expect=None) if changed else self.spec
         if changed:
@@ -88,6 +92,51 @@ class Lessons(unittest.TestCase):
         self.board.put("R", "T1", self.aid, "check", dict(failed, check_id="second"))
         self.assertEqual(self.rows()[0]["stats"], {"recurred": 1})
         self.assertFalse(lessons.recall(self.store, "R", "T1", "重复预约", failed=[failed]))
+
+    def test_in_call_recovery_is_a_lead_not_a_recommendation_even_with_a_lesson(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from se_agent.outcome.project_tools import call
+
+        with TemporaryDirectory() as folder:
+            out = Path(folder)
+            root = out / "project"
+            root.mkdir()
+            target = root / "case.py"
+            command = ["python", "case.py"]
+            params = dict(name="project_command", arguments=dict(argv=command))
+            target.write_text("print('duplicate password=private')\nraise SystemExit(1)", "utf-8")
+            self.assertTrue(call(root, out, 0, params)["isError"])
+            target.write_text("print('one')", "utf-8")
+            self.assertFalse(call(root, out, 0, params)["isError"])
+            records = [json.loads(f.read_text("utf8")) for f in out.glob("*.result")]
+        self.spec = dict(kind="test", argv=command)
+        trials = lessons.observations(list(reversed(records)), [self.spec])
+        self.assertEqual(len(trials), 1)
+        self.assertIn("duplicate", trials[0]["problem"])
+        self.assertNotIn("private", str(trials))
+        self.assertFalse(lessons.observations(records, [dict(self.spec, expect="one")]))
+        self.assertFalse(lessons.observations(records, [dict(self.spec, cwd="other")]))
+        self.assertFalse(lessons.observations(records, [dict(self.spec, kind="inspect")]))
+        self.assertFalse(lessons.observations([dict(v, started=0) for v in records], [self.spec]))
+        self.assertFalse(lessons.observations(records[:1], [self.spec]))
+        self.learn(trials=trials, first=True)
+        row, = self.rows()
+        self.assertEqual(row["state"], "candidate")
+        self.assertEqual(row["evidence"]["trial"], trials[0])
+        self.assertFalse(row["evidence"]["comparable"])
+        self.assertEqual(self.apply("rebuild")["added"], 0)
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "并发请求造成重复预约"))
+        with self.assertRaises(InvalidState):
+            self.apply("enable", row)
+
+    def test_interactive_receipts_need_both_formal_replay_and_review(self):
+        from se_agent.outcome.protocol import digest
+        trials = [dict(signature=digest(self.spec), failed="a", recovered="b", problem="repeat")]
+        self.learn(trials=trials, reviewed=False)
+        self.assertFalse(self.rows())
+        self.learn(num=2, trials=trials, changed=True)
+        self.assertFalse(self.rows())
 
     def test_the_same_test_with_a_different_error_is_not_counted_as_a_repeat(self):
         failed = self.learn()

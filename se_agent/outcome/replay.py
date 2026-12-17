@@ -7,6 +7,18 @@ from subprocess import list2cmdline
 from .protocol import digest, redact
 
 
+def operation(spec):
+    """Match an interactive run to its exact formal command or browser steps."""
+    if not isinstance(spec, dict) or redact(spec) != spec:
+        return None
+    data = dict(spec)
+    if data.get("cwd") == ".":
+        data.pop("cwd")
+    if data.get("kind") in ("inspect", "test", "entry"):
+        data["kind"] = "command"
+    return digest(data)
+
+
 def remember(request, result):
     if result.get("status") != "passed" or redact(request) != request:
         return {}

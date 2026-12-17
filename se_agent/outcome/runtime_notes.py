@@ -84,6 +84,17 @@ def failure_hint(output):
     return ""
 
 
+def locator_hint(trace):
+    """Only the match count is transferable. Page content and entered values stay out of the hint."""
+    count = trace.get("matches_on_failure") if isinstance(trace, dict) else None
+    if type(count) is int and count > 1:
+        return (
+            f"浏览器操作失败后复查，定位条件匹配了 {count} 个元素。"
+            "先按目标记录或所在区域缩小范围，核对身份和状态后再操作。保留原断言，不要随意选择第一项。"
+        )
+    return ""
+
+
 def inherit(board, run, inputs, prior):
     """Only the current attempt and its approved input commits can supply tool history."""
     seen = {}
@@ -125,6 +136,15 @@ def update(history, task, probes, receipts):
     probes = [p for p in probes if isinstance(p, dict) and isinstance(p.get("finished"), (int, float))]
     for result in [*sorted(probes, key=lambda p: p["finished"]), *receipts]:
         spec = result.get("spec")
+        if isinstance(spec, dict) and spec.get("kind") == "browser":
+            key = result.get("operation") or operation(spec)
+            if isinstance(key, str):
+                if result.get("status") == "passed":
+                    notes.pop(key, None)
+                elif result.get("status") == "failed" and (hint := locator_hint(result.get("browser"))):
+                    notes[key] = dict(key=key, program="project_browser", task=task, tried="浏览器定位",
+                                      hint=hint, check=result.get("check_id"), passed=[])
+                    continue
         argv = spec.get("argv") if isinstance(spec, dict) else None
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
             continue

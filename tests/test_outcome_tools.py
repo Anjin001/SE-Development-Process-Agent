@@ -51,6 +51,35 @@ class ToolChecks(unittest.TestCase):
         self.assertEqual("passed", check["status"], check)
         self.assertTrue((self.root / "proof" / "screen.png").is_file())
 
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "local browser")
+    def test_ambiguous_browser_action_reports_count_without_guessing_or_replaying_data(self):
+        from se_agent.outcome import runtime_notes
+        from se_agent.studio.history import explain
+
+        page = self.src / "index.html"
+        page.write_text('<main><button>private-one</button><button>private-two</button></main>', encoding="utf8")
+        spec = dict(kind="browser", file="index.html", steps=[
+            dict(action="visible", selector="main"),
+            dict(action="click", selector="main button"),
+            dict(action="contains", selector="main", value="private-one"),
+        ])
+        result = run_check(self.src, spec, self.root / "ambiguous")
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["browser"]["matches_on_failure"], 2)
+        self.assertEqual(result["browser"]["steps_done"], 1)
+        self.assertIn("2 个元素", result["hint"])
+        self.assertIn("第 2 步", explain(result, result["detail"])["actual"])
+        notes = runtime_notes.update([], "T1", [result], [])
+        brief = str(runtime_notes.briefing(notes))
+        self.assertIn("2 个元素", brief)
+        self.assertNotIn("private-one", brief)
+        self.assertNotIn("main button", brief)
+        self.assertFalse(runtime_notes.locator_hint({"matches_on_failure": 1}))
+        page.write_text('<main><button>private-one</button></main>', encoding="utf8")
+        cleared = run_check(self.src, spec, self.root / "unique")
+        self.assertEqual(cleared["status"], "passed")
+        self.assertFalse(runtime_notes.update(notes, "T2", [], [cleared]))
+
     def test_empty_tests_and_timeouts_are_not_passes(self):
         for i, code in enumerate(["print('Ran 0 tests in 0.01s')", "import time; time.sleep(12)"]):
             (self.src / "program").write_text(code)

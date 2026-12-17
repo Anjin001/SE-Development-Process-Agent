@@ -12,7 +12,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -21,7 +21,7 @@ from uuid import uuid4
 from .branches import is_git_command, read_git
 from .protocol import Blocked, file_sha256, project_path, redact
 from .resources import active_window
-from .runtime_notes import failure_hint
+from .runtime_notes import failure_hint, locator_hint
 
 
 DEFAULT_CHECK_TIMEOUT = 120
@@ -259,6 +259,7 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
         browser = pw.chromium.launch(
             channel=os.getenv("SE_AGENT_BROWSER", "msedge" if os.name == "nt" else None), headless=True
         )
+        active_locator = None
         try:
             trace["engine"] = browser.version
             context = browser.new_context(accept_downloads=True, service_workers="block")
@@ -286,6 +287,7 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                 value = str(step.get("value", ""))
                 progress("浏览器实测 " + str(action) + " " + selector)
                 loc = page.locator(selector) if selector else None
+                active_locator = loc
                 if action == "reload":
                     page.reload()
                 elif action in ("click", "check", "uncheck"):
@@ -325,6 +327,7 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                     files.append(name)
                 else:
                     raise ValueError("未知浏览器操作 " + str(action))
+                active_locator = None
                 trace["steps_done"] += 1
                 messages.append(
                     str(action) + " " + selector + " " + ("[已填写]" if action == "fill" else value)
@@ -337,6 +340,13 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                     observed.update(fragment for fragment in expected if fragment in visible)
                 trace["matched_text"] = [fragment for fragment in expected if fragment in observed]
             return "\n".join(messages), files
+        except Exception:
+            # Measure the live page before closing it. Never click a fallback
+            # target or replace the original error if the page has gone away.
+            if active_locator is not None:
+                with suppress(Exception):
+                    trace["matches_on_failure"] = active_locator.count()
+            raise
         finally:
             try:
                 if "page" in locals() and not page.is_closed():
@@ -549,7 +559,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
         result["failure_stage"] = "evidence"
         output += "\n环境探测不能作为功能验证。"
     if result["status"] != "passed":
-        hint = failure_hint(output)
+        hint = locator_hint(result.get("browser")) or failure_hint(output)
         if hint:
             result["hint"] = hint
     log.write_text(output, "utf-8")

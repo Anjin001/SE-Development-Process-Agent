@@ -88,6 +88,8 @@ print("completed", len(sys.argv))
             (["git", "log", "--oneline"], "initial"),
             (["git", "log", "--oneline", "-20", "--", "."], "initial"),
             (["git", "log", "--oneline", "--all", "-20"], "initial"),
+            (["git", "log", "--oneline", "--graph", "-8", "--all"], "initial"),
+            (["git", "log", "--graph", "--decorate", "--topo-order"], "initial"),
             (["git", "log", "-1", "--format=%H %s"], base + " initial"),
             (["git", "diff", "--", "./"], "+after"),
             (["git", "ls-files", "--", ".\\"], name),

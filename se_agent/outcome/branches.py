@@ -110,7 +110,8 @@ def read_git(repo, argv, *, base=None):
                     project_path(repo, path)
             break
         if action == "log" and (
-            arg == "--all" or re.fullmatch(
+            arg in ("--all", "--graph", "--decorate", "--no-decorate", "--topo-order", "--date-order")
+            or re.fullmatch(
                 r"--(?:format|pretty)=(?:[\w., :()\[\]+/-]|%[HhTtPpsfbdn%]|%[ac][nNedtis]){1,180}", arg
             )
         ):

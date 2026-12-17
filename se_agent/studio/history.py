@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 from ..outcome.assertions import focus
 from ..outcome.board import parked_attempts
 from ..outcome.protocol import digest, redact
-from ..outcome.runtime_notes import failure_hint, spawn_denial
+from ..outcome.runtime_notes import failure_hint, locator_hint, spawn_denial
 from .activity import describe
 from .usage import provider_name
 
@@ -68,6 +68,17 @@ def explain(check, detail):
     kind = check.get("failure_stage")
     actual = re.search(r"^Actual value:\s*([^\n]+)", detail, re.M)
     expected = re.search(r"^Locator expected to (?:contain|have) text (.+)$", detail, re.M)
+    if advice := locator_hint(check.get("browser")):
+        trace = check["browser"]
+        done = trace.get("steps_done")
+        stage = f"第 {done + 1} 步" if type(done) is int and done >= 0 else "操作"
+        return dict(
+            title="同一定位条件找到了多个页面元素",
+            impact="这一步未能确认目标。先核对操作对象，再判断产品功能是否有问题。",
+            expected="唯一的目标元素",
+            actual=f"{stage}失败后匹配到 {trace['matches_on_failure']} 个元素",
+            advice=advice,
+        )
     if (spec.get("argv") == [] and status is None and kind == "command") or "命令请传非空参数数组" in detail:
         return dict(
             title="测试没能启动，工作台收到了一条空命令",

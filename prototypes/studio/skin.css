@@ -256,3 +256,8 @@ pre.code,.codebox{background:#f3f6fa;color:#354b66;padding:14px;border-radius:10
 .libopen:hover strong,.libopen:hover>.ico{color:var(--strong)}
 .libitem.missing .symbol,.libitem.missing small{color:var(--warn)}
 #matches .libitem{margin-top:9px}
+
+#content.view-progress{padding:0;display:flex;flex-direction:column;overflow:hidden}
+#progress-frame{width:100%;height:100%;flex:1 1 auto;display:block;border:0}
+.diabody .librarypath{margin:0}
+.diabody .libgrid{grid-template-columns:1fr}

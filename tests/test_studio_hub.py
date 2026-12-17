@@ -1,0 +1,215 @@
+"""Open previous projects in the same desktop without moving or merging their databases."""
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import test_outcome_flow as flow
+import test_studio_documents as docs
+
+from se_agent.desktop import busy, desktop_server
+from se_agent.studio import portal
+from se_agent.studio.libraries import identity
+from se_agent.workbench import source_database_lock
+from se_agent.worker import Worker
+
+
+class UnifiedHome(unittest.TestCase):
+    wire = flow.RealFlow.wire
+    wait = flow.RealFlow.wait
+    studio_wire = docs.StudioFlow.studio_wire
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.token = "e" * 64
+        self.root = self.home / "主工作台"
+        self.old = self.home / "归档" / "workbench.sqlite3"
+        self.old.parent.mkdir()
+
+    @contextmanager
+    def serving(self, root):
+        self.cli = flow.Team()
+        self.cli.api_key = None
+        self.cli.base_url = ""
+        with desktop_server(
+            root, self.token, library_home=root, worker=Worker(native_cli=self.cli)
+        ) as server:
+            self.server = server
+            self.pipeline = server.steward
+            self.studio_wire()
+            self.url = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield server
+            finally:
+                server.shutdown()
+                thread.join(4)
+
+    def call(self, path, data=None, *, chooser=False):
+        headers = {"X-SE-Desktop": self.token, "Content-Type": "application/json", "Origin": self.url}
+        if chooser:
+            headers["X-SE-Chooser"] = hashlib.sha256(("choose:" + self.token).encode()).hexdigest()
+        req = Request(
+            self.url + path, data=json.dumps(data).encode() if data is not None else None, headers=headers
+        )
+        with urlopen(req, timeout=30) as stream:
+            return json.load(stream)
+
+    def prepare(self):
+        with self.serving(self.old.parent):
+            jid = docs.StudioFlow.start(self)
+            self.wait(jid, "gate")
+            portal.configure(self.pipeline, jid, dict(title="原项目"))
+        return jid
+
+    def test_explicit_mount_reuses_the_right_workspace_and_closes_every_lock(self):
+        job = self.prepare()
+        uid = identity(self.old)
+        with self.serving(self.root) as root:
+            path = "/native/hub/attach"
+            with self.assertRaises(HTTPError) as refused:
+                self.call(path, dict(path=str(self.old)))
+            self.assertEqual(403, refused.exception.code)
+            self.assertEqual(uid, self.call(path, dict(path=str(self.old)), chooser=True)["id"])
+            api = "/lib/" + uid + "/workspace/studio"
+            with self.assertRaises(HTTPError):
+                self.call(api + "?view=projects")
+            self.assertEqual([], self.call("/workspace/studio?view=projects")["projects"])
+            rows = self.call("/native/hub/projects")["projects"]
+            self.assertEqual([job], [r["id"] for r in rows])
+            self.assertEqual(uid, rows[0]["library"])
+            self.assertEqual(job, self.call("/native/hub/usage/" + uid + "/" + job)["job"])
+            self.assertFalse(root.hub.active)
+            self.assertFalse((root.catalog.home / "Libraries").exists())
+            with source_database_lock(str(self.old)), self.assertRaises(HTTPError) as locked:
+                self.call("/native/hub/activate/" + uid, {})
+            self.assertEqual(409, locked.exception.code)
+            self.assertFalse(root.hub.active)
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                replies = list(workers.map(lambda _: self.call("/native/hub/activate/" + uid, {}), range(4)))
+            self.assertTrue(all(x["backed_up"] for x in replies))
+            self.assertEqual([uid], list(root.hub.active))
+            secondary = root.hub.get(uid)
+            self.assertTrue((Path(secondary.backup_path) / self.old.name).is_file())
+            self.assertEqual(
+                1, len(list((root.catalog.home / "Libraries").glob("*/Backups/*/workbench.sqlite3")))
+            )
+            self.assertFalse(busy(root))
+            self.call(api, dict(action="project", job=job, title="仅改旧项目"))
+            self.assertEqual("仅改旧项目", self.call(api + "?view=projects")["projects"][0]["title"])
+            self.assertEqual([], portal.library(self.pipeline))
+            self.assertEqual(1, len(self.call("/native/progress")["projects"]))
+            self.assertEqual("仅改旧项目", self.call("/native/hub/projects")["projects"][0]["title"])
+        with source_database_lock(str(self.old)):
+            self.assertTrue(self.old.is_file())
+        with self.serving(self.root):
+            self.assertEqual("仅改旧项目", self.call("/native/hub/projects")["projects"][0]["title"])
+            self.assertFalse(self.server.hub.active)
+            self.call("/native/hub/forget/" + uid, {})
+            self.assertEqual([], self.call("/native/hub/projects")["projects"])
+            self.assertTrue(self.old.is_file())
+
+    def test_same_job_id_in_two_copies_is_never_resolved_by_job_id_alone(self):
+        job = self.prepare()
+        self.root.mkdir()
+        shutil.copy2(self.old, self.root / "workbench.sqlite3")
+        with self.serving(self.root) as root:
+            uid = root.hub.attach(self.old)["id"]
+            root.hub.activate(uid)
+            path = "/lib/" + uid + "/workspace/studio"
+            self.call(path, dict(action="project", job=job, title="旧库分支", pinned=True))
+            self.call("/workspace/studio", dict(action="project", job=job, title="本机分支"))
+            self.assertEqual("本机分支", self.call("/workspace/studio?view=projects")["projects"][0]["title"])
+            self.assertEqual("旧库分支", self.call(path + "?view=projects")["projects"][0]["title"])
+            with self.assertRaises(HTTPError):
+                self.call("/lib/" + uid + "/native/hub/attach", dict(path=str(self.old)), chooser=True)
+            with self.assertRaises(HTTPError):
+                self.call(
+                    "/lib/" + ("a" * 24) + "/workspace/studio", dict(action="project", job=job, title="错误")
+                )
+            self.assertFalse(portal.library(root.steward)[0]["pinned"])
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
+    def test_single_view_new_projects_history_search_and_restart(self):
+        from playwright.sync_api import sync_playwright
+
+        old = self.prepare()
+        with sync_playwright() as runtime:
+            browser = runtime.chromium.launch(
+                channel=os.getenv("SE_AGENT_BROWSER", "msedge"), headless=True, chromium_sandbox=True
+            )
+            page = browser.new_page(
+                locale="zh-CN",
+                viewport={"width": 1024, "height": 680},
+                extra_http_headers={"X-SE-Desktop": self.token},
+            )
+            page.set_default_timeout(15000)
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.route(
+                "**/*",
+                lambda route: (
+                    route.continue_() if route.request.url.startswith(self.url + "/") else route.abort()
+                ),
+            )
+
+            def view():
+                page.goto(self.url + "/desktop#projects")
+                page.locator("#rail .brand").wait_for()
+
+            def home():
+                page.locator('#rail a[href="#projects"]').first.click()
+                page.locator("#content h1").filter(has_text="我的项目").wait_for()
+
+            def card(title):
+                return page.locator("article.projectcard").filter(has_text=title)
+
+            with self.serving(self.root) as root:
+                view()
+                for n in range(2):
+                    page.locator('#rail [data-action="new"]').click()
+                    page.fill('#panel [name="title"]', f"新项目{n + 1}")
+                    page.fill('#panel [name="goal"]', f"预约设备并查看第{n + 1}个预约结果")
+                    page.locator("#panel button[type=submit]").click()
+                    page.wait_for_url("**#w/*/home")
+                    key = page.url.partition("#w/")[2].split("/")[0]
+                    self.wait(key, "gate")
+                    home()
+                    card(f"新项目{n + 1}").wait_for()
+                    self.assertEqual(n + 1, page.locator("article.projectcard").count())
+                uid = root.hub.attach(self.old)["id"]
+                page.locator('#top [data-action="refresh"]').click()
+                card("原项目").locator("h3 a").click()
+                page.wait_for_url(f"**#w/{old}/{uid}/home")
+                page.locator('#rail a[href$="/proposal"]').first.click()
+                page.locator(".markdown").filter(has_text="验收矩阵").first.wait_for()
+                home()
+                card("新项目1").locator("h3 a").click()
+                page.wait_for_url("**#w/*/home")
+                self.assertNotIn(uid, page.url)
+                home()
+                self.assertEqual(3, page.locator(".projectcard").count())
+                page.locator("#localfilter").fill("原项目")
+                self.assertEqual(1, page.locator(".projectcard").count())
+                self.assertEqual(1, len(page.context.pages))
+                self.assertEqual(2, len(portal.library(root.steward)))
+            with self.serving(self.root):
+                view()
+                self.assertEqual(3, page.locator(".projectcard").count())
+                for title in ("新项目1", "新项目2", "原项目"):
+                    self.assertEqual(1, card(title).count())
+                self.assertFalse(self.server.hub.active)
+                self.assertEqual([], errors)
+            browser.close()

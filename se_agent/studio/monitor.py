@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 from time import time
@@ -86,7 +86,8 @@ def _detail(conn, job):
     return row
 
 
-def inspect_database(db):
+@contextmanager
+def snapshot(db):
     path = Path(db)
     if (
         not path.is_absolute()
@@ -101,6 +102,11 @@ def inspect_database(db):
         conn.execute("PRAGMA query_only=ON")
         conn.execute("PRAGMA trusted_schema=OFF")
         conn.execute("BEGIN")
+        yield conn
+
+
+def inspect_database(db):
+    with snapshot(db) as conn:
         groups = {}
         for (body,) in conn.execute("SELECT payload FROM steward_jobs ORDER BY rowid DESC"):
             job = json.loads(body)

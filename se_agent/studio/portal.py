@@ -17,68 +17,75 @@ from .activity import completion, describe
 from .activity import failed as tool_failed
 
 
+def project_cards(connection, rows, preference):
+    """Shared projection for mounted workspaces and read-only catalog snapshots."""
+    by_project = {}
+    for row in rows:
+        key = row.get("project_id") or row["id"]
+        by_project.setdefault(key, []).append(row)
+    cards = []
+    for group in by_project.values():
+        current = next((j for j in group if j["status"] not in ("completed", "cancelled")), group[0])
+        original = group[-1]
+        # Preferences survive initial project creation, which happens only after discussion.
+        config = preference("project:" + original["id"])
+        rid = current["run_id"]
+        progress, active = {}, []
+        if rid:
+            rows = connection.execute(
+                """SELECT t.task_id,t.state,p.title FROM run_tasks t
+                JOIN runs r ON r.id=t.run_id
+                LEFT JOIN plan_tasks p ON p.project_id=r.project_id AND p.plan_id=r.plan_id
+                  AND p.plan_version=r.plan_version AND p.id=t.task_id
+                WHERE t.run_id=? AND t.state!='retired' ORDER BY p.position,t.task_id""",
+                (rid,),
+            )
+            for task, state, title in rows:
+                progress[state] = progress.get(state, 0) + 1
+                if state == "running":
+                    active.append(dict(id=task, title=title or task))
+        cards.append(
+            dict(
+                id=current["id"],
+                project=current.get("project_id"),
+                title=config.get("title") or original["title"],
+                pinned=config.get("pinned", False),
+                archived=config.get("archived", False),
+                description=original["markdown"].strip()[:260],
+                created=original["created"],
+                updated=current.get("activity_at") or current["created"],
+                activity=current["activity"],
+                status=current["status"],
+                gate=current["gate"],
+                stage=current["stage"],
+                phase=current["phase"],
+                provider=current.get("outcome_provider"),
+                progress=progress,
+                active_tasks=active,
+                run=rid,
+                versions=[
+                    dict(
+                        id=j["id"],
+                        title=j["title"],
+                        phase=j["phase"],
+                        status=j["status"],
+                        run=j["run_id"],
+                        parent_release=j.get("revision_parent_release"),
+                        created=j["created"],
+                    )
+                    for j in group
+                ],
+            )
+        )
+    return cards
+
+
 def library(pipeline):
     store = pipeline.db
     with store._lock:
         rows = pipeline._all()
-        by_project = {}
-        for row in rows:
-            key = row.get("project_id") or row["id"]
-            by_project.setdefault(key, []).append(row)
-        cards = []
-        for group in by_project.values():
-            current = next((j for j in group if j["status"] not in ("completed", "cancelled")), group[0])
-            original = group[-1]
-            # Preferences survive initial project creation, which happens only after discussion.
-            config = usage.pref(store, "project:" + original["id"], {})
-            rid = current["run_id"]
-            progress, active = {}, []
-            if rid:
-                rows = store.db.execute(
-                    """SELECT t.task_id,t.state,p.title FROM run_tasks t
-                    JOIN runs r ON r.id=t.run_id
-                    LEFT JOIN plan_tasks p ON p.project_id=r.project_id AND p.plan_id=r.plan_id
-                      AND p.plan_version=r.plan_version AND p.id=t.task_id
-                    WHERE t.run_id=? AND t.state!='retired' ORDER BY p.position,t.task_id""",
-                    (rid,),
-                )
-                for task, state, title in rows:
-                    progress[state] = progress.get(state, 0) + 1
-                    if state == "running":
-                        active.append(dict(id=task, title=title or task))
-            cards.append(
-                dict(
-                    id=current["id"],
-                    project=current.get("project_id"),
-                    title=config.get("title") or original["title"],
-                    pinned=config.get("pinned", False),
-                    archived=config.get("archived", False),
-                    description=original["markdown"].strip()[:260],
-                    created=original["created"],
-                    updated=current.get("activity_at") or current["created"],
-                    activity=current["activity"],
-                    status=current["status"],
-                    gate=current["gate"],
-                    stage=current["stage"],
-                    phase=current["phase"],
-                    provider=current.get("outcome_provider"),
-                    progress=progress,
-                    active_tasks=active,
-                    run=rid,
-                    versions=[
-                        dict(
-                            id=j["id"],
-                            title=j["title"],
-                            phase=j["phase"],
-                            status=j["status"],
-                            run=j["run_id"],
-                            parent_release=j.get("revision_parent_release"),
-                            created=j["created"],
-                        )
-                        for j in group
-                    ],
-                )
-            )
+        cards = project_cards(store.db, rows, lambda owner: usage.pref(store, owner, {}))
+        by_project = {c["project"] for c in cards}
         # Some pre-steward workspaces contain only reviews.
         for pid, entry in pipeline.workspace.reviews.projects.items():
             if pid in by_project:
@@ -338,6 +345,7 @@ def read(server, q):
             capabilities=getattr(server.agent, "project_capabilities", None),
             desktop=getattr(server, "desktop", False),
             has_catalog=getattr(server, "catalog", None) is not None,
+            unified=getattr(server, "hub", None) is not None,
             selected_library=getattr(server, "database_title", ""),
             library_backup=getattr(server, "backup_path", ""),
         )
@@ -388,6 +396,10 @@ def write(server, body):
     store = pipeline.db
     action = body.get("action")
     if action == "forget_library" and getattr(server, "catalog", None):
+        if getattr(server, "hub", None):
+            from ..desktop import busy
+
+            return server.hub.forget(body.get("id"), busy)
         return server.catalog.forget(body.get("id"))
     if action == "rates":
         return usage.rates(store, body)

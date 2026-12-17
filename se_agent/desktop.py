@@ -6,6 +6,7 @@ server, database locations and test runner are left intact.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sqlite3
@@ -20,10 +21,19 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .cli_registry import Registry, discover
-from .workbench import PROTOTYPES, Handler, make_server, source_database_lock
+from .limits import MAX_JSON_BODY_BYTES
+from .workbench import (
+    PROTOTYPES,
+    Handler,
+    SourceDatabaseInUse,
+    make_server,
+    source_database_lock,
+)
 
 
 def busy(server):
+    if getattr(server, "hub", None) and server.hub.busy(busy):
+        return True
     pipeline = server.steward
     if not pipeline.db._lock.acquire(blocking=False):
         return True
@@ -43,6 +53,19 @@ class DesktopHandler(Handler):
         # No prompt fragments or repository paths in process logs.
         pass
 
+    def reject_library(self, code, message):
+        # Windows may reset a connection with an unread POST, hiding the error
+        # from the desktop. Drain only a bounded authenticated request body.
+        if self.command == "POST":
+            self.close_connection=True
+            try:
+                size=int(self.headers.get("Content-Length",0))
+                if 0 < size <= MAX_JSON_BODY_BYTES:
+                    self.rfile.read(size)
+            except ValueError:
+                pass
+        return self.respond(code, {"message": message})
+
     def route(self):
         host = f"127.0.0.1:{self.server.server_port}"
         if self.headers.get("Host") != host or not compare_digest(
@@ -51,6 +74,79 @@ class DesktopHandler(Handler):
             self.close_connection = True
             self.respond(403, {"message": "请从桌面应用访问此工作台。"})
             return
+        path = urlsplit(self.path).path
+        hub = getattr(self.server, "hub", None)
+        if hub and path.startswith("/lib/"):
+            # This handler belongs to a single request. Restore both fields for
+            # HTTP keep-alive, even when the child rejects a request.
+            match = re.fullmatch(r"/lib/([0-9a-f]{24})(/(?:workspace/.*|native/release/.*))", path)
+            if not match:
+                return self.reject_library(404, "无效的项目库地址。")
+            root, original = self.server, self.path
+            try:
+                self.server = hub.get(match[1])
+            except (ValueError, OSError):
+                return self.reject_library(409, "项目库未打开，请从项目列表重新进入。")
+            try:
+                self.path = original[len("/lib/") + 24 :]
+                return self.local_route()
+            finally:
+                self.server, self.path = root, original
+        if hub and (path.startswith("/native/hub/") or path in ("/native/progress", "/desktop/overview")):
+            return self.hub_route(hub, path)
+        self.local_route()
+
+    def hub_route(self, hub, path):
+        try:
+            if self.command == "GET":
+                if path == "/native/hub/projects":
+                    return self.respond(200, hub.cards())
+                if path == "/native/progress":
+                    from .studio.monitor import overview
+
+                    return self.respond(200, overview(hub.catalog))
+                if path == "/desktop/overview":
+                    page = (PROTOTYPES / "studio" / "monitor.html").read_bytes()
+                    return self.respond(200, page, "text/html; charset=utf-8")
+                m = re.fullmatch(r"/native/hub/usage/([a-f0-9]{24})/([a-f0-9]{32})", path)
+                if m:
+                    return self.respond(200, hub.report(m[1], m[2]))
+            if self.command == "POST":
+                if path == "/native/hub/attach":
+                    token = hashlib.sha256(("choose:" + self.server.desktop_key).encode("ascii")).hexdigest()
+                    if not compare_digest(self.headers.get("X-SE-Chooser", "").encode(), token.encode()):
+                        self.close_connection = True
+                        return self.reject_library(403, "请从桌面工作台选择本机数据库。")
+                    return self.respond(200, hub.attach(self.body()["path"]))
+                self.require_local_json()
+                m = re.fullmatch(r"/native/hub/(activate|forget)/([a-f0-9]{24})", path)
+                if m:
+                    self.body()
+                    if m[1] == "forget":
+                        return self.respond(200, hub.forget(m[2], busy))
+                    child = hub.activate(m[2])
+                    return self.respond(200, dict(id=m[2], backed_up=bool(child.backup_path)))
+            self.close_connection = True
+            return self.reject_library(404, "无效的项目库操作。")
+        except SourceDatabaseInUse:
+            return self.respond(
+                409,
+                {
+                    "code": "occupied",
+                    "message": "旧工作台仍在使用这个项目库。进度仍然可见。若要在这里接续，请先在旧窗口暂停任务并退出，再点重试。",
+                },
+            )
+        except PermissionError:
+            return self.respond(403, {"message": "请从当前桌面工作台操作。"})
+        except (ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error, OSError) as exc:
+            message = (
+                str(exc)
+                if isinstance(exc, ValueError) and str(exc).startswith(("请", "未", "历史", "工作", "这个"))
+                else "暂时无法打开项目库，请检查数据库文件和本机环境。"
+            )
+            return self.respond(400, {"message": message})
+
+    def local_route(self):
         monitor = getattr(self.server, "monitor_only", False)
         path = urlsplit(self.path).path
         if monitor:
@@ -169,11 +265,26 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
             server.RequestHandlerClass = DesktopHandler
             server.steward.output_root = profile / "Projects"
             server.catalog = None
+            server.hub = None
             if library_home:
                 from .studio.libraries import Catalog, display_name
                 from .studio.portal import library
 
                 server.catalog = Catalog(library_home, db)
+                if not external and server.catalog.default == db:
+                    from .studio.hub import LibraryHub
+
+                    def mount(destination, path):
+                        return desktop_server(
+                            destination,
+                            ticket,
+                            db=path,
+                            protect=True,
+                            library_home=library_home,
+                            worker=worker,
+                        )
+
+                    server.hub = LibraryHub(server, mount)
                 if external and protect:
                     try:
                         server.catalog.remember(db, display_name(db, library(server.steward)))
@@ -181,6 +292,8 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
                         server.catalog_notice = "本次未能记住项目库位置，仍可正常工作。"
             yield server
         finally:
+            if getattr(server, "hub", None):
+                server.hub.close()
             server.workspace.dispatch.close()
             server.server_close()
             server.workspace.database.close()

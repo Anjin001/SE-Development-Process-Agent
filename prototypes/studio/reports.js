@@ -63,7 +63,7 @@ async function renderUsage(signal,keep){
   const job=s.jobId;
   const report=await get('usage',{},signal);
   if(signal?.aborted||s.jobId!==job||s.page!=='usage')return;
-  s.reports=[report];s.rates=report.rates;
+  s.reports=[{...report,library:s.scope||''}];s.rates=report.rates;
   const list=Object.entries(report.providers);
   const main=$('#content'),y=keep?main.scrollTop:0,x=keep?$('.usagetable .scrollbox')?.scrollLeft:0;
   main.innerHTML=`<div class="page costpage">${usageHeader()}${figures(list.map(x=>x[1]))}
@@ -77,21 +77,21 @@ async function renderUsage(signal,keep){
 }
 S.renderUsage=renderUsage;V.usage=signal=>renderUsage(signal,false);
 V.cost=async signal=>{
-  const jobs=s.projects.flatMap(p=>(p.versions?.length?p.versions:[p]).filter(v=>v.id).map(v=>({...v,name:p.title})));
+  const jobs=s.projects.flatMap(p=>(p.versions?.length?p.versions:[p]).filter(v=>v.id).map(v=>({...v,name:p.title,library:p.library||''})));
   const reports=[];
   for(let j=0;j<jobs.length;j+=4){
     if(signal.aborted)return;
-    const page=await Promise.all(jobs.slice(j,j+4).map(v=>get('usage',{job:v.id},signal)));
+    const page=await Promise.all(jobs.slice(j,j+4).map(v=>v.library?request('/native/hub/usage/'+v.library+'/'+v.id,null,signal):get('usage',{job:v.id},signal)));
     reports.push(...page);
   }
-  const rates=reports[0]?.rates||await get('rates',{},signal);
+  const rates=await get('rates',{},signal);
   if(signal.aborted)return;
-  s.reports=reports;s.rates=rates;
+  s.reports=reports.map((r,n)=>({...r,library:jobs[n].library}));s.rates=rates;
   const lines=reports.flatMap((u,n)=>Object.entries(u.providers).map(([provider,r])=>({...r,provider,job:jobs[n]})));
   $('#content').innerHTML=`<div class="page costpage">${usageHeader(false)}${figures(lines)}${disclaimer}
    ${lines.length?`<div class="card usagetable"><div class="cardhead"><h3>项目与版本</h3></div><div class="scrollbox">
    <table><thead><tr><th>项目</th><th>执行器</th><th>调用</th><th>已上报 Token</th><th>估算 Token</th><th>上报积分</th><th>手工积分</th><th>上报金额</th><th>估算费用</th></tr></thead><tbody>
-   ${lines.map(r=>`<tr><td>${link(projectRoute(r.job.id,'usage'),r.job.name+' · 第 '+r.job.phase+' 轮','','usagejump')}</td>
+   ${lines.map(r=>`<tr><td>${link(projectRoute(r.job.id,'usage',r.job.library),r.job.name+' · 第 '+r.job.phase+' 轮','','usagejump')}</td>
     <td>${e(label(r.provider))}</td><td>${num(r.calls)}</td><td>${exact(r)}</td><td>${est(r)}</td><td>${num(r.credits)}</td>
     <td>${num(r.manual_credits)}</td><td>${money(r.usd,'USD')}</td><td>${money(r.price_on_estimated,r.currency)}</td></tr>`).join('')}</tbody></table>
    </div></div>`:empty('chart','还没有用量记录','在项目中启动讨论或登记实际消耗后，可在这里比较用量。',link('projects','返回项目列表','folder','btn'))}
@@ -126,7 +126,7 @@ A.exportUsage=()=>{
   };
   const rows=[['项目','轮次','执行器','来源','节点','开始时间 UTC','结束时间 UTC','结果','上报输入 Token','上报输出 Token','缓存读取','缓存写入','估算输入 Token','估算输出 Token','上报积分','上报金额 USD','手工积分','凭据说明']];
   for(const report of s.reports){
-    const p=s.projects.find(p=>p.id===report.job||p.versions?.some(v=>v.id===report.job));
+    const p=s.projects.find(p=>(p.library||'')===(report.library||'')&&(p.id===report.job||p.versions?.some(v=>v.id===report.job)));
     const prefix=[p?.title||report.job,p?.versions?.find(v=>v.id===report.job)?.phase||p?.phase];
     for(const c of report.calls)rows.push([...prefix,c.provider,c.scope,c.node,c.started,c.ended,c.error?'失败':c.ended?'已返回':'无结束记录',c.reported?.input,c.reported?.output,c.reported?.cached,c.reported?.cache_write,c.estimated?.input,c.estimated?.output,c.credits,c.usd,null,null]);
     for(const entry of report.ledger)rows.push([...prefix,entry.provider,'手工账单','',entry.created,...Array(10).fill(null),Number(entry.amount),entry.note]);
@@ -135,7 +135,7 @@ A.exportUsage=()=>{
 };
 
 const descriptions={'product-brief.md':'产品企划书','implementation-plan.md':'技术与实施规划','requirement.md':'原始需求','specification.md':'已确认的规格','workflow.json':'工作流快照','task.md':'开发任务与实测记录','source.zip':'完整源码'};
-const releaseURL=(r,f)=>'/workspace/projects/'+encodeURIComponent(r.project_id)+'/releases/'+encodeURIComponent(r.release_id)+'/files/'+encodeURIComponent(f);
+const releaseURL=(r,f)=>S.scoped('/workspace/projects/')+encodeURIComponent(r.project_id)+'/releases/'+encodeURIComponent(r.release_id)+'/files/'+encodeURIComponent(f);
 const canIterate=()=>s.job?.status==='completed'&&!s.card?.versions?.some(v=>!['completed','cancelled'].includes(v.status));
 const currentRelease=()=>s.releases?.find(r=>r.run_id===s.job.run_id)||s.run?.releases?.find(r=>r.run_id===s.job.run_id);
 function releaseRow(r,idx,all){
@@ -215,7 +215,7 @@ V.versions=async signal=>{
     area.scrollTop=focus.offsetTop+focus.offsetHeight/2-area.clientHeight/2;
   }
 };
-A.openRelease=el=>window.chrome?.webview?.postMessage({action:'release',project:s.job.project_id,release:el.dataset.id});
+A.openRelease=el=>window.chrome?.webview?.postMessage({action:'release',library:s.scope||'',project:s.job.project_id,release:el.dataset.id});
 A.iterate=el=>{
   const release=el.dataset.release?s.releases?.find(v=>v.release_id===el.dataset.release):currentRelease();
   if(!release||!canIterate())throw new Error('请查看当前版本和未完成的迭代。');

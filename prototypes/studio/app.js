@@ -13,14 +13,15 @@ const toast=(t,error=false)=>{
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>bar.className='',error?6800:3200);
 };
 const params=o=>new URLSearchParams(Object.entries(o).filter(([,v])=>v!=null)).toString();
-async function request(url,body,signal){
+const scoped=(url,scope=s.scope)=>scope&&url.startsWith('/workspace/')?'/lib/'+scope+url:url;
+async function request(url,body,signal,scope=s.scope){
   const headers={'X-Window-Id':owner};
   if(body)headers['Content-Type']='application/json';
-  const res=await fetch(url,{signal,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,headers,cache:'no-store'});
+  const res=await fetch(scoped(url,scope),{signal,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,headers,cache:'no-store'});
   const data=await res.json().catch(()=>({}));
   if(!res.ok||data.error?.code&&data.error?.message&&!data.id){
     const err=new Error(data.error?.message||data.message||'工作台暂时无法处理这次操作。');
-    err.status=res.status;err.details=data.error?.details;throw err;
+    err.status=res.status;err.code=data.code;err.details=data.error?.details;throw err;
   }
   return data;
 }
@@ -31,7 +32,14 @@ const outcome=(view,data={},signal)=>request('/workspace/outcome?'+params({view,
 const operate=(intent,data={})=>request('/workspace/outcome',{project:s.job.project_id,run:s.runId||s.job.run_id,
   intent,owner,request_id:key(),...data});
 const go=route=>{if(route===location.hash.slice(1))routeNow();else location.hash=route;};
-const projectRoute=(id,part='home')=>'w/'+id+'/'+part;
+const projectRoute=(id,part='home',scope=s.scope)=>'w/'+id+'/'+(scope?scope+'/':'')+part;
+const cardRoute=(c,part='home')=>projectRoute(c.id,part,c.library||'');
+const sameCard=(c,id,scope)=>(c.library||'')===(scope||'')&&(c.id===id||c.versions?.some(v=>v.id===id));
+const mount=(id,signal)=>id?request('/native/hub/activate/'+id,{},signal):Promise.resolve();
+const forCard=async(scope,action,data)=>{
+  await mount(scope);
+  return request('/workspace/studio',{action,...data},null,scope);
+};
 const link=(route,name,symbol='',cls='',attrs='')=>`<a class="${cls}" href="#${e(route)}" ${attrs}>${i(symbol)}<span>${e(name)}</span></a>`;
 const jump=(part,from=s.jobId)=>go(projectRoute(from,part));
 const download=(name,text,mime='text/plain;charset=utf-8')=>{
@@ -105,18 +113,20 @@ function branding(){
 const topNav=[['projects','项目列表','grid'],['activity','最近动态','history'],['cost','用量与费用','chart']];
 const subNav=[['home','项目概览','home'],['proposal','企划与规划','document'],['graph','执行画布','graph'],['artifacts','产物与测试','folder'],['versions','版本与迭代','branch'],['usage','项目用量','chart']];
 function shell(){
-  const sub=!!s.jobId, entries=sub?subNav:topNav;
+  const sub=!!s.jobId, entries=sub?subNav:s.unified?[topNav[0],['progress','进度总览','pulse'],...topNav.slice(1)]:topNav;
   const recent=s.projects.filter(c=>c.id&&!c.archived).slice(0,5);
   const cli=s.library?.provider;
   const route=p=>sub?projectRoute(s.jobId,p):p;
   const title=entries.find(x=>x[0]===s.page)?.[1]||'执行器设置';
+  const settings=s.scope?'settings/'+s.scope:'settings';
+  if(s.unified)window.chrome?.webview?.postMessage({action:'libraryTitle',name:sub?s.title+' · '+title:'研发工作台 · '+title});
   $('#rail').innerHTML=branding()+`<div class="navbody">${sub?
     `${link('projects','全部项目','back','backlink')}<div class="navlabel">工作空间</div>`:
     `<div class="railcreate">${b('new','add','新建项目','primary')}</div>`}
     <div class="navstack">${entries.map(([id,name,ic])=>link(route(id),name,ic,'navitem'+(s.page===id?' chosen':''),s.page===id?'aria-current="page"':'')).join('')}</div>
-    ${sub?`<div id="railstatus"></div>`:recent.length?`<div class="navlabel split">最近项目</div><div class="recent">${recent.map(c=>link(projectRoute(c.id),c.title,c.pinned?'star':'folder','navitem',`title="${e(c.title)}"`)).join('')}</div>`:''}
+    ${sub?`<div id="railstatus"></div>`:recent.length?`<div class="navlabel split">最近项目</div><div class="recent">${recent.map(c=>link(cardRoute(c),c.title,c.pinned?'star':'folder','navitem',`title="${e(c.title)}"`)).join('')}</div>`:''}
     </div>
-    <div class="railbottom">${link('settings','执行器设置','settings','navitem '+(s.page==='settings'?'chosen':''))}
+    <div class="railbottom">${link(settings,s.scope?'当前项目库设置':'执行器设置','settings','navitem '+(s.page==='settings'?'chosen':''))}
     <button class="profile" type="button" data-action="environment" title="查看能力自检及本机配置"><div class="cli-icon">${i('terminal',19)}</div><div><strong>${e(cli?label(cli)+' CLI':'尚未接入 CLI')}</strong>
     <small><i class="dot ${s.library?.capabilities?.ready?'green':''}"></i>${s.library?.capabilities?.ready?'已通过自检':cli?'本机执行器':'查看设置'}</small></div>${i('next',14)}</button></div>`;
   $('#top').innerHTML=`<div class="row crumb">${ib('rail','panels','展开或收起导航')}<span class="vline"></span>${sub?
@@ -131,7 +141,7 @@ function projectSummary(){
   const busy=visible.filter(c=>['running','pausing'].includes(c.status)).length;
   const decisions=visible.filter(c=>['gate','paused','failed'].includes(c.status)).length;
   const divider='<span class="middot">·</span>';
-  return visible.length?`共 ${visible.length} 个项目${divider}${busy} 个执行中${divider}${decisions} 个待处理`:s.catalog?.recent?.length?'选择下方的项目库继续工作，或在当前库新建项目。':'从一个需求开始，跟进从讨论到交付的每一步。';
+  return visible.length?`共 ${visible.length} 个项目${divider}${busy} 个执行中${divider}${decisions} 个待处理`:s.catalog?.recent?.length?'打开已有项目，或新建项目开始讨论。':'从一个需求开始，跟进从讨论到交付的每一步。';
 }
 function nextAction(c){
   if(!c.id)return '';
@@ -141,13 +151,13 @@ function nextAction(c){
   else if(c.gate==='boundary'){title='回答反问';symbol='chat';}
   else if(['paused','failed','gate'].includes(c.status)){title='查看原因';symbol='pulse';}
   else if(c.run){target='graph';title='跟进画布';symbol='graph';}
-  return link(projectRoute(c.id,target),title,symbol,'nextproject',`title="${e(c.title)} · ${title}"`);
+  return link(cardRoute(c,target),title,symbol,'nextproject',`title="${e(c.title)} · ${title}"`);
 }
 function card(c,idx,view=s.filters.view){
-  const d=`data-job="${e(c.id)}"`;
+  const d=`data-job="${e(c.id)}" data-library="${e(c.library||'')}"`;
   const p=c.progress||{},total=Object.values(p).reduce((a,v)=>a+v,0),done=p.done||0;
   const desc=c.description?.replace(/^(#+\s*|-\s+)/gm,'').replace(/\s+/g,' ').trim();
-  const route=c.id?projectRoute(c.id):'';
+  const route=c.id?cardRoute(c):'';
   const dest=c.id?`href="#${route}"`:`data-action="legacy" data-project="${e(c.project)}" href="#"`;
   const hue=['blue','azure','indigo','teal'][idx%4];
   const phase=c.status==='completed'?'已建立版本':c.gate==='boundary'?'小组反问':c.gate==='spec'?'方案确认':label(c.stage);
@@ -160,7 +170,7 @@ function card(c,idx,view=s.filters.view){
   const meter=total?`<span>${done} / ${total} 项</span>`:'';
   const count=total?`<progress max="${total}" value="${done}" aria-label="任务完成进度"></progress>`:'';
   const clock=`<span>${i('clock',14)}${e(date(c.updated))}</span>${c.pinned?i('star',14):''}`;
-  return `<article class="card projectcard ${view} ${hue}">
+  return `<article class="card projectcard ${view} ${hue}" data-library="${e(c.library||'')}">
     <div class="uniticon">${i(c.status==='completed'?'box':'folder',23)}</div>
     <div class="cardname"><h3><a ${dest} title="${e(c.title)}">${e(c.title)}</a></h3><small>${c.phase?'第 '+c.phase+' 轮':'历史库'}${c.provider?' · '+e(label(c.provider)):''}</small></div>
     ${view==='grid'?`${pins}
@@ -204,6 +214,7 @@ function currentLibrary(){
     if(!s.library?.selected_library)return '';
     return `<div class="tip row wrap"><strong>${e(s.library.selected_library)}</strong><span class="grow">工作台将更改保存在所选库中。${s.library.library_backup?'打开前已自动备份。':''}</span>${s.library.library_backup?b('dataFolder','folder','查看备份位置','small'):''}</div>`;
   }
+  if(s.unified)return s.unavailable?.length?`<div class="tip row wrap">${i('alert',15)} 有 ${s.unavailable.length} 个旧库暂时不可用，其他项目仍可使用。${b('manageLibraries','folder','查看位置','small')}</div>`:'';
   const title=catalog.external?'当前项目库':'本机默认项目库';
   return `<div class="librarypath">
     <div class="row wrap"><strong>${title}</strong>
@@ -225,6 +236,7 @@ function libraryLink(item){
       ${i('next',16)}</button>${ib('libraryMenu','more','管理快捷入口 · '+item.name,attrs)}</div>`;
 }
 function recentLibraries(){
+  if(s.unified)return '';
   const list=s.catalog?.recent;
   if(!list?.length)return '';
   return `<section class="otherlibs" aria-labelledby="libheading">
@@ -233,15 +245,43 @@ function recentLibraries(){
       <div class="libgrid">${list.map(libraryLink).join('')}</div>
     </section>`;
 }
-const libraryMatches=keyword=>(s.catalog?.recent||[]).filter(c=>(c.name+' '+c.path).toLowerCase().includes(keyword)).map(libraryLink).join('');
+const libraryMatches=keyword=>s.unified?'':(s.catalog?.recent||[]).filter(c=>(c.name+' '+c.path).toLowerCase().includes(keyword)).map(libraryLink).join('');
+V.progress=()=>{
+  if(!s.unified){go('projects');return;}
+  $('#content').innerHTML='<iframe title="进度总览" id="progress-frame" src="/desktop/overview"></iframe>';
+};
+window.addEventListener('message',event=>{
+  if(event.origin!==location.origin||event.source!==$('#progress-frame')?.contentWindow||event.data?.action!=='openProject')return;
+  const card=s.projects.find(c=>sameCard(c,event.data.id,event.data.library));
+  if(card)go(cardRoute(card,card.run?'graph':'home'));
+  else enterLibrary(event.data.library).catch(messageError);
+});
+async function enterLibrary(id){
+  if(id&&!/^[a-f0-9]{24}$/.test(id))throw new Error('请重新选择本机项目。');
+  const generation=s.generation;
+  const other=id?await request('/native/hub/projects'):await request('/workspace/studio?view=projects',null,null,'');
+  if(s.generation!==generation)return;
+  const items=other.projects.filter(c=>(c.library||'')===(id||'')&&!c.archived&&c.id);
+  if(items.length===1)return go(cardRoute(items[0]));
+  s.filters.scope='all';s.filters.keyword='';
+  go('projects');
+  if(!items.length&&id)toast('这里没有可用的活跃项目。可以在已归档或项目位置里查看。');
+}
+A.manageLibraries=()=>panel('项目位置',`<div class="diabody stack">
+  <p>新建项目保存在默认库。已加入的旧项目直接读写原库，打开前自动备份。移除入口不会删除记录。</p>
+  <div class="librarypath"><div class="row wrap"><strong>默认项目库</strong><span class="grow"></span>
+    ${b('currentFolder','folder','所在文件夹','small quiet')}${ib('copyLibrary','copy','复制默认数据库路径')}</div>
+    <div class="dbpath">${e(s.catalog?.path)}</div></div>
+  <div class="libgrid">${(s.catalog?.recent||[]).map(libraryLink).join('')}</div>
+  </div><div class="diafoot">${b('library','folder','加入已有项目','primary')}</div>`,{symbol:'folder'});
 V.projects=()=>{
   const total=s.projects.filter(c=>!c.archived).length;
   const has=s.projects.length>0;
-  const linked=!!s.catalog?.recent?.length;
+  const linked=!s.unified&&!!s.catalog?.recent?.length;
   const filters=[['all','全部'],['pinned','已置顶'],['running','执行中'],['gate','待处理'],['completed','已交付'],['archived','已归档']];
   $('#content').innerHTML=`<div class="page library"><div class="pagetitle"><div><h1>我的项目</h1>
     <p id="projectSummary">${projectSummary()}</p></div>
-    <div class="row wrap">${window.chrome?.webview?b('library','history','打开历史库'):''}${has||linked?b('new','add','新建项目','primary large'):''}</div></div>
+    <div class="row wrap">${s.unified?b('manageLibraries','settings','项目位置','quiet'):''}${window.chrome?.webview?b('library','folder',s.unified?'打开已有项目':'打开历史库'):''}${has||linked?b('new','add','新建项目','primary large'):''}</div></div>
     ${currentLibrary()}
     ${!total&&!linked?`<div class="welcome">
     <div><small>SE-AGENT  /  WORKSPACE</small><h2>从这里开始第一个项目</h2><p>把目标告诉主理人。小组会讨论方案、提出关键问题，等你确认后自动开发、联调和验收。</p>
@@ -257,15 +297,15 @@ V.projects=()=>{
 };
 V.activity=()=>{
   const jobs=s.projects.filter(c=>c.id).sort((a,b)=>b.updated-a.updated);
-  $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>最近动态</h1><p>每个项目最近一次状态变化</p></div></div><div class="card activity">${jobs.length?jobs.map(c=>`<a class="feedrow" href="#${projectRoute(c.id)}"><span class="symbol">${i('pulse')}</span><div><b>${e(c.title)}</b><p>${e(c.activity)}</p></div>${badge(c.status,statusLabel(c))}<small>${e(date(c.updated))}</small>${i('next')}</a>`).join(''):empty('clock','暂无项目活动','开始项目后，主理人会在这里同步最近进展。')}</div></div>`;
+  $('#content').innerHTML=`<div class="page"><div class="pagetitle"><div><h1>最近动态</h1><p>每个项目最近一次状态变化</p></div></div><div class="card activity">${jobs.length?jobs.map(c=>`<a class="feedrow" href="#${cardRoute(c)}"><span class="symbol">${i('pulse')}</span><div><b>${e(c.title)}</b><p>${e(c.activity)}</p></div>${badge(c.status,statusLabel(c))}<small>${e(date(c.updated))}</small>${i('next')}</a>`).join(''):empty('clock','暂无项目活动','开始项目后，主理人会在这里同步最近进展。')}</div></div>`;
 };
 function searchAll(){
   panel('搜索项目',`<div class="diabody"><label class="inputsearch wide">${i('search')}<input id="searchbox" placeholder="项目名或需求关键词" autocomplete="off" aria-label="搜索项目"></label><div id="matches"></div></div>`,{kind:'searchpanel',focus:'#searchbox'});
-  const update=()=>{$('#matches').innerHTML=s.projects.filter(c=>c.id&&(c.title+' '+c.description).toLowerCase().includes($('#searchbox').value.toLowerCase())).map(c=>`<a class="feedrow" href="#${projectRoute(c.id)}" data-action="follow"><span class="symbol">${i('folder')}</span><div><b>${e(c.title)}</b><p>${e(c.description)}</p></div>${badge(c.status,statusLabel(c))}</a>`).join('')+libraryMatches($('#searchbox').value.toLowerCase())||empty('search','没有匹配项目');};
+  const update=()=>{$('#matches').innerHTML=s.projects.filter(c=>c.id&&(c.title+' '+c.description).toLowerCase().includes($('#searchbox').value.toLowerCase())).map(c=>`<a class="feedrow" href="#${cardRoute(c)}" data-action="follow"><span class="symbol">${i('folder')}</span><div><b>${e(c.title)}</b><p>${e(c.description)}</p></div>${badge(c.status,statusLabel(c))}</a>`).join('')+libraryMatches($('#searchbox').value.toLowerCase())||empty('search','没有匹配项目');};
   $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a,#matches .libopen')?.click();};update();
 }
 function newProject(){
-  const provider=s.library?.provider;
+  const provider=(s.homeLibrary||s.library)?.provider;
   panel('新建项目',`<form data-form="new" class="dialogform">
     <div class="diabody formgrid">
     <label>项目名称 <small>可选</small><input name="title" maxlength="180" placeholder="例如，实验室设备预约系统"></label>
@@ -314,61 +354,87 @@ F.new=async(data,form)=>{
     max_calls:Number(data.max_calls),max_seconds:Number(data.minutes)*60,parallel:Number(data.parallel),
     quota_fallback:fallbackPolicy(data),group_count:Number(data.groups),guidance:data.guidance.trim(),directory:data.directory.trim(),
     repository_intent:data.intent,delivery_directory:data.delivery.trim()};
-  const job=await request('/workspace/steward',{markdown:data.goal.trim(),settings});
-  try{if(data.title.trim())await post('project',{title:data.title,job:job.id});}
+  const job=await request('/workspace/steward',{markdown:data.goal.trim(),settings},null,'');
+  try{if(data.title.trim())await forCard('','project',{title:data.title,job:job.id});}
   catch(err){toast('项目已创建，名称可在列表中修改。',true);}
-  close();s.filters.scope='all';s.filters.keyword='';go(projectRoute(job.id));
+  close();s.filters.scope='all';s.filters.keyword='';go(projectRoute(job.id,'home',''));
 };
 A.projectMenu=el=>{
-  const c=s.projects.find(c=>c.id===el.dataset.job);
+  const c=s.projects.find(c=>sameCard(c,el.dataset.job,el.dataset.library));
   if(!c)return;
-  const item=(op,sym,text)=>b('projectAction',sym,text,'menuitem',`data-job="${e(c.id)}" data-op="${op}"`);
+  const item=(op,sym,text)=>b('projectAction',sym,text,'menuitem',`data-job="${e(c.id)}" data-library="${e(c.library||'')}" data-op="${op}"`);
   popup(el,item('title','edit','重命名')+item('pinned','star',c.pinned?'取消置顶':'置顶项目')+
     item('archived','archive',c.archived?'移回项目列表':'归档项目'));
 };
 A.projectAction=async el=>{
-  const {job,op}=el.dataset;const c=s.projects.find(c=>c.id===job);
+  const {job,op,library}=el.dataset;const c=s.projects.find(c=>sameCard(c,job,library));
   if(op==='title'){
-    panel('项目名称',`<form data-form="rename"><div class="diabody"><input name="job" type="hidden" value="${e(job)}"><input name="title" required maxlength="180" value="${e(c.title)}" aria-label="项目名称"></div>${foot()}</form>`,{kind:'compact editing',focus:'[name=title]'});return;
+    panel('项目名称',`<form data-form="rename"><div class="diabody"><input name="job" type="hidden" value="${e(job)}"><input name="library" type="hidden" value="${e(library||'')}"><input name="title" required maxlength="180" value="${e(c.title)}" aria-label="项目名称"></div>${foot()}</form>`,{kind:'compact editing',focus:'[name=title]'});return;
   }
-  await post('project',{job,[op]:!c[op]});await refresh();
+  await forCard(library,'project',{job,[op]:!c[op]});await refresh();
   if(op==='archived')toast(c.archived?'项目已移回列表':'项目已归档，运行状态和历史记录保持不变。');
 };
-F.rename=async data=>{await post('project',data);close();await refresh();};
-function setNav(){
+F.rename=async ({library,...data})=>{await forCard(library,'project',data);close();await refresh();};
+function locationState(){
   const route=location.hash.slice(1).split('/');
   const work=route[0]==='w'&&/^[a-f0-9]{32}$/.test(route[1]);
-  s.jobId=work?route[1]:null;
-  s.page=work?(subNav.some(([k])=>k===route[2])?route[2]:'home'):(V[route[0]]&&['settings','projects','activity','cost'].includes(route[0])?route[0]:'projects');
-  const card=s.projects.find(c=>c.id===s.jobId||c.versions?.some(v=>v.id===s.jobId));
-  s.card=card;s.title=card?.title||'项目工作空间';
+  const scopedPage=work&&route.length===4||route[0]==='settings'&&route.length===2;
+  const scope=scopedPage?route[work?2:1]:'';
+  if((scopedPage&&!/^[a-f0-9]{24}$/.test(scope))||(work&&route.length>4))return {scope:'',job:null,page:'projects'};
+  const view=route[scope?3:2];
+  return {scope,job:work?route[1]:null,page:work?(subNav.some(([k])=>k===view)?view:'home'):
+    (V[route[0]]&&['settings','projects','progress','activity','cost'].includes(route[0])?route[0]:'projects')};
 }
 function showError(error){
-  $('#content').innerHTML=empty('alert','暂时无法读取工作台',error.message,b('refresh','repeat','重新载入'));
+  if(error.code==='occupied'){
+    const c=s.projects.find(v=>sameCard(v,s.jobId,s.scope));
+    $('#content').innerHTML=empty('history',c?.title||'项目已在旧版运行',error.message,
+      link('projects','全部项目','back','btn')+b('monitor','pulse','查看进度')+b('retryOpen','repeat','重试','primary'));
+    return;
+  }
+  $('#content').innerHTML=empty('alert','暂时无法读取工作台',error.message,link('projects','全部项目','back','btn')+b('retryOpen','repeat','重新载入'));
 }
-async function loadProjects(signal){
-  const data=await get('projects',{},signal);
+async function loadProjects(signal,scope=s.scope){
+  const read=(view,lib='')=>request('/workspace/studio?view='+view,null,signal,lib);
+  const home=await read('projects');
   if(signal?.aborted)return;
-  const catalog=data.has_catalog&&window.chrome?.webview?await get('libraries',{},signal).catch(err=>{
-    if(err.name==='AbortError')throw err;
-    return null;
-  }):null;
+  const unified=!!home.unified;
+  const [catalog,extra]=await Promise.all([
+    home.has_catalog&&(unified||window.chrome?.webview)?read('libraries'):null,
+    unified?request('/native/hub/projects',null,signal):null
+  ]);
   if(signal?.aborted)return;
-  s.library=data;s.projects=data.projects;s.catalog=catalog;
-  if(catalog&&(catalog.external||data.projects.length)){
-    const name=data.projects.length===1?data.projects[0].title:catalog.path.split(/[\\/]/).slice(-2).join(' / ');
+  const all=[...home.projects,...(extra?.projects||[])].sort((a,b)=>
+    Number(!!b.pinned)-Number(!!a.pinned)||(b.updated||0)-(a.updated||0));
+  s.unified=unified;s.projects=all;s.catalog=catalog;s.unavailable=extra?.issues||[];s.library=home;s.homeLibrary=home;
+  if(scope){
+    if(!unified||!catalog?.recent.some(v=>v.id===scope))throw new Error('找不到这个项目的位置。请在项目列表重新选择工作台主数据库。');
+    await mount(scope,signal);
+    if(signal?.aborted)return;
+    const selected=await read('projects',scope);
+    if(signal?.aborted)return;
+    s.library=selected;
+  }
+  if(!unified&&catalog&&(catalog.external||home.projects.length)){
+    const name=home.projects.length===1?home.projects[0].title:catalog.path.split(/[\\/]/).slice(-2).join(' / ');
     window.chrome.webview.postMessage({action:'libraryTitle',name});
   }
 }
 async function routeNow(){
-  const old=s.jobId;
+  const old=s.jobId,oldScope=s.scope;
   const generation=++s.generation;
   clearTimeout(timer);controller?.abort();controller=new AbortController();const signal=controller.signal;
   close();$pop.hidden=true;S.disposeView?.();S.disposeView=null;
+  const route=locationState();
+  s.jobId=route.job;s.scope=route.scope;s.page=route.page;s.routeError=false;
+  if(old!==s.jobId||oldScope!==s.scope){
+    s.runId=null;s.job=null;s.run=null;s.docs=null;s.graphState=null;s.docKind=null;s.files=null;
+    s.docOpen=null;s.releases=null;s.currentGroup=null;s.flow=null;s.inspector=null;s.card=null;
+  }
+  $('#content').innerHTML='<div class="boot"><span class="spin"></span> '+(s.scope?'正在打开原项目，保留已有记录…':'读取中…')+'</div>';
   try{
-    await loadProjects(signal);if(signal.aborted)return;
-    setNav();
-    if(old!==s.jobId){s.runId=null;s.job=null;s.run=null;s.docs=null;s.graphState=null;s.docKind=null;s.files=null;s.docOpen=null;s.releases=null;s.currentGroup=null;}
+    await loadProjects(signal,s.scope);if(signal.aborted)return;
+    s.card=s.projects.find(c=>sameCard(c,s.jobId,s.scope));s.title=s.card?.title||'项目工作空间';
     shell();
     $('#content').className='view-'+s.page;$('#content').scrollTop=0;
     $('#content').innerHTML='<div class="boot"><span class="spin"></span> 读取中…</div>';
@@ -376,9 +442,9 @@ async function routeNow(){
     if(signal.aborted)return;
     await V[s.page](signal);
   }catch(err){
-    if(!signal.aborted)showError(err);
+    if(!signal.aborted){s.routeError=true;shell();showError(err);}
   }finally{
-    if(generation===s.generation)schedule();
+    if(generation===s.generation&&!s.routeError)schedule();
   }
 }
 function schedule(){
@@ -418,16 +484,20 @@ const refresh=()=>tick(true);
 Object.assign(A,{
   new:newProject, search:searchAll, close, follow:el=>{close();go(el.hash.slice(1));},
   rail:()=>{document.body.classList.toggle('mini');localStorage.mini=document.body.classList.contains('mini')?'1':'0';},
-  environment:()=>{close();go('settings');},refresh:()=>$('.boot')||(!s.job&&s.jobId)?routeNow():refresh(),
+  retryOpen:()=>routeNow(),environment:()=>{close();go(s.scope?'settings/'+s.scope:'settings');},refresh:()=>s.routeError||$('.boot')||(!s.job&&s.jobId)?routeNow():refresh(),
   filter:el=>{s.filters.scope=el.dataset.scope;renderCards();},
   view:el=>{localStorage.cardView=s.filters.view=el.dataset.view;renderCards();},
   clearFilters:()=>{s.filters.scope='all';s.filters.keyword='';V.projects();},
-  library:()=>panel('打开历史工作台',`<div class="diabody stack">
+  library:()=>s.unified?panel('打开已有项目',`<div class="diabody stack">
+    <p>选择旧工作台的 <b>workbench.sqlite3</b>。库里的项目会和现有项目一起显示在这里，保留各自的对话、任务和历史版本。</p>
+    <div class="tip">仅选择你信任的本机文件。进入工作空间前会自动备份，未完成的任务可能恢复执行并使用额度。</div>
+    <p>如果手中只有源代码，请新建项目并选择「已有 Git 仓库」。</p>
+    </div><div class="diafoot">${b('chooseLibrary','folder','选择主数据库','primary')}</div>`,{symbol:'folder'}):panel('打开历史工作台',`<div class="diabody stack">
     <p>选择旧版工作台的主数据库，通常叫 <b>workbench.sqlite3</b>。源码、项目文件和已交付的版本会保留在原来的位置。</p>
     <div class="tip">新窗口会先在本机备份数据库与配套 CLI 记录，再继续读写原库。可以恢复的任务会自动接着运行，可能使用执行器额度。请先退出占用这个库的旧程序，只选可信的工作台文件。</div>
     <p class="muted">如果你要继续开发已有代码，请在新建项目时选择已有 Git 仓库。</p>
     </div><div class="diafoot">${b('chooseLibrary','folder','选择主数据库','primary')}</div>`,{symbol:'history'}),
-  monitor:()=>window.chrome?.webview?.postMessage({action:'monitor'}),
+  monitor:()=>s.unified?go('progress'):window.chrome?.webview?.postMessage({action:'monitor'}),
   currentFolder:()=>window.chrome?.webview?.postMessage({action:'currentFolder'}),
   defaultLibrary:()=>window.chrome?.webview?.postMessage({action:'defaultLibrary'}),
   copyLibrary:async el=>{
@@ -437,7 +507,8 @@ Object.assign(A,{
   },
   openRecent:el=>{
     const id=el.dataset.id;
-    close();window.chrome?.webview?.postMessage({action:'recentLibrary',id});
+    close();if(s.unified)return enterLibrary(id);
+    window.chrome?.webview?.postMessage({action:'recentLibrary',id});
   },
   libraryMenu:el=>{
     const d=`data-id="${e(el.dataset.id)}"`;
@@ -447,16 +518,22 @@ Object.assign(A,{
   },
   forgetLibrary:async el=>{
     const updated=await post('forget_library',{id:el.dataset.id});
-    close();s.catalog=updated;if(s.page==='projects')V.projects();
+    close();s.catalog=updated;await refresh();
     toast('已移除入口，原库和项目文件都保留在原位置。');
   },
   chooseLibrary:()=>{close();window.chrome?.webview?.postMessage({action:'library'});},
   chooseFolder:el=>window.chrome?.webview?.postMessage({action:'folder',field:el.dataset.field}),
   legacy:el=>{location.href='/?project='+encodeURIComponent(el.dataset.project);},
-  classic:()=>{location.href='/'+(s.jobId?'?discussion='+encodeURIComponent(s.jobId):'');},
+  classic:()=>{if(s.scope)return toast('当前是历史库，使用「全部项目」进入同一库的其他项目。');location.href='/'+(s.jobId?'?discussion='+encodeURIComponent(s.jobId):'');},
   copy:async el=>{const node=document.getElementById(el.dataset.for);await navigator.clipboard.writeText(node.value??node.textContent);toast('已复制');},
 });
 window.chrome?.webview?.addEventListener('message',({data})=>{
+  if(data?.action==='openLibrary'){
+    if($panel.open||$$('textarea').some(el=>el.value.trim())){
+      toast('已收到打开请求。当前编辑内容保留，返回全部项目查看。');return;
+    }
+    enterLibrary(data.id).catch(messageError);return;
+  }
   if(data?.action==='folder'){
     const el=$panel.querySelector('input[name="'+CSS.escape(data.field)+'"]');
     if(el&&data.path)el.value=data.path;
@@ -464,6 +541,6 @@ window.chrome?.webview?.addEventListener('message',({data})=>{
 });
 document.body.classList.toggle('mini',localStorage.mini==='1');
 window.addEventListener('hashchange',routeNow);
-Object.assign(S,{get,post,link,go,projectRoute,jump,request,operate,outcome,params,jobRequest,popup,panel,close,foot,toast,refresh,
+Object.assign(S,{get,post,scoped,link,go,projectRoute,jump,request,operate,outcome,params,jobRequest,popup,panel,close,foot,toast,refresh,
   messageError,activate,statusLabel,download,budgetFields,routeNow,nativeButton,fallbackFields,fallbackPolicy});
 })(Studio);

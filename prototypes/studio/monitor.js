@@ -50,6 +50,10 @@
           list.hidden=!list.hidden;toggle.setAttribute('aria-expanded',String(!list.hidden));
         });
         row.querySelector('.open-work').addEventListener('click',()=>{
+          if(window.parent!==window){
+            window.parent.postMessage({action:'openProject',id:p.id,library:p.library==='default'?'':p.library},location.origin);
+            return;
+          }
           window.chrome?.webview?.postMessage(p.library==='default'?{action:'defaultLibrary'}:{action:'recentLibrary',id:p.library});
         });
         records.set(key,row);$('#rows').append(row);

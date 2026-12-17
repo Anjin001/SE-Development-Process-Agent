@@ -55,8 +55,8 @@ function drawWires(){
 }
 function dimensions(){
   const g=paint();
-  const points=Object.values(g.coords);g.w=Math.max(340,...g.nodes.map(n=>g.coords[n.id][0]+span(n)+margin));
-  g.h=Math.max(220,...points.map(a=>a[1]+H+margin));
+  g.w=Math.max(340,...g.nodes.map(n=>g.coords[n.id][0]+span(n)+margin));
+  g.h=Math.max(220,...g.nodes.map(n=>g.coords[n.id][1]+height(n)+margin));
 }
 function transform(){
   const g=paint(),view=$('#viewport'),canvas=$('#world'),space=$('#space');if(!canvas||!view)return;
@@ -95,17 +95,64 @@ function nodeProgress(n){
   const age=S.activityTime(n),what=S.activity(n)||'正在处理';
   return age>=60?'上次更新 '+S.duration(age)+' 前 · '+what:what;
 }
+function expanded(n){
+  const g=paint();
+  return !g.snapshot&&n.steps?.items?.length&&g.expanded.has(n.id);
+}
+const height=n=>H+(expanded(n)?n.steps.items.length*55+12:0);
+function spaceForChildren(nodes,base){
+  // Expanded rows are a view preference. Never persist offsets of unrelated cards.
+  const placed=[],out={};
+  for(const n of nodes.slice().sort((a,b)=>base[a.id][1]-base[b.id][1])){
+    let [x,y]=base[n.id];
+    for(const above of placed){
+      if(x+span(n)+10>above.x&&x<above.right+10&&above.shift) y=Math.max(y,above.end+28);
+    }
+    out[n.id]=[x,y];
+    placed.push({x,right:x+span(n),end:y+height(n),shift:expanded(n)||base[n.id][1]!==y});
+  }
+  return out;
+}
+function childNodes(n){
+  if(!expanded(n))return '';
+  return `<div class="childpins">${n.steps.items.map(step=>{
+    const status=({checked:'已自测',failed:'待修复',running:'进行中',pending:'待处理'})[step.state]||'待处理';
+    return `<button type="button" class="childpin ${e(step.state)}" data-action="showStep" data-task="${e(n.id)}" data-step="${e(step.id)}" title="${e(step.id+' · '+step.title+' · '+status)}">
+      <span><b>${e(step.id)}</b><small>${status}</small></span><strong class="truncate">${e(step.title)}</strong></button>`;
+  }).join('')}</div>`;
+}
+function toggleLabel(n,summary){
+  if(!n.steps?.total||paint().snapshot)return `<span class="truncate" title="${e(summary)}">${e(summary)}</span>`;
+  const open=expanded(n),verb=open?'收起':'展开';
+  return `<button class="childtoggle" data-action="toggleSteps" data-task="${e(n.id)}" aria-expanded="${!!open}" aria-label="${verb} ${e(n.id)} 子任务" title="${e(summary)}">
+    ${i('down',14)}<span>子任务 ${n.steps.checked} / ${n.steps.total}</span>${!open&&n.steps.current?`<b>${e(n.steps.current)}</b>`:''}</button>`;
+}
+A.toggleSteps=el=>{
+  const g=paint(),id=el.dataset.task;
+  if(g.expanded.has(id))g.expanded.delete(id);else g.expanded.add(id);
+  draw();
+};
+A.allSteps=()=>{
+  const g=paint(),ids=g.nodes.filter(n=>n.steps?.total).map(n=>n.id);
+  g.expanded=new Set(ids.every(id=>g.expanded.has(id))?[]:ids);
+  draw();
+};
+A.showStep=el=>{
+  if(paint().suppress)return;
+  return S.showTask(el.dataset.task,'detail',null,null,el.dataset.step);
+};
 function tile(n){
   const g=paint(),[x,y]=g.coords[n.id], title=e(n.title),fixed=g.snapshot;
   const ctl=live()?ib('editTask','edit','编辑 '+n.id,`data-task="${n.id}"`,'editnode'):'';
-  const summary=n.state==='running'?nodeProgress(n):
+  const summary=n.steps?.total?'子任务 '+n.steps.checked+'/'+n.steps.total+(n.steps.current?' · '+n.steps.current+' '+n.steps.title:' · 查看进度'):
+    n.state==='running'?nodeProgress(n):
      n.state==='failed'?'查看问题与实测记录':n.hold?'人工接管中':
      n.state==='done'?n.passed+' / '+n.checks+' 项实测通过':n.depends_on.length?'依赖 '+n.depends_on.join('、'):'可独立开始';
   const connector=live()&&n.phase==='development'?`<button type="button" class="outlet" data-link="${n.id}" aria-label="将 ${n.id} 设为前置任务" title="点击后选择下游节点，也可拖到下游节点">${i('add',12)}</button>`:'';
-  return `<article class="tile ${e(n.state||'')} ${e(n.phase)} ${g.from===n.id?'source':''}" style="left:${x}px;top:${y}px;width:${span(n)}px" data-taskid="${n.id}">
+  return `<article class="tile ${e(n.state||'')} ${e(n.phase)} ${g.from===n.id?'source':''}" style="left:${x}px;top:${y}px;width:${span(n)}px;height:${height(n)}px" data-taskid="${n.id}">
      <div class="tiletop"><span>${i(n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code',15)} ${n.id} · ${e(label(n.phase))}</span>${!fixed?badge(n.hold?.state||n.state):''}</div>
      <button type="button" class="nodetitle" data-task="${n.id}" data-action="viewTask" title="${title}">${title}</button>
-     <div class="tilebottom"><span class="truncate" title="${e(summary)}">${e(summary)}</span>${ctl}</div>
+     <div class="tilebottom">${toggleLabel(n,summary)}${ctl}</div>${childNodes(n)}
      ${connector}
   </article>`;
 }
@@ -114,9 +161,13 @@ function draw(initial=false){
   if(!$('#tiles'))return;
   g.nodes=g.snapshot?g.snapshot.tasks:s.run.nodes;
   let base=position(g.nodes);for(const k of Object.keys(base))if(g.custom[k])base[k]=g.custom[k];
-  g.coords=base;
+  if(!g.expanded){
+    const first=g.nodes.find(n=>n.steps?.total&&['failed','running'].includes(n.state))||g.nodes.find(n=>n.steps?.total);
+    g.expanded=new Set(first?[first.id]:[]);
+  }
+  g.coords=spaceForChildren(g.nodes,base);
   $('#tiles').innerHTML=g.nodes.map(tile).join('');
-  const geometry=JSON.stringify(g.coords);
+  const geometry=JSON.stringify([g.coords,g.nodes.map(height)]);
   drawWires();if(initial||(g.autoFit&&g.geometry!==geometry))fit();else transform();
   g.geometry=geometry;
   const done=g.nodes.filter(n=>n.state==='done').length;
@@ -124,7 +175,9 @@ function draw(initial=false){
     `<strong>${done} / ${g.nodes.length}</strong> 项完成 · 并行中 ${g.nodes.filter(n=>n.state==='running').length} 项`;
   const current=s.run.plan_ref.version;
   $('#versionPicker').innerHTML=versions().map(v=>`<option value="${v.version}" ${(g.snapshot?.version||current)===v.version?'selected':''}>编排 v${v.version}${current===v.version?' · 当前':''}</option>`).join('');
-  $('#moregraph').innerHTML=`${b('reviewHistory','history','变更记录','small')}
+  const units=g.nodes.filter(n=>n.steps?.total);
+  const button=!g.snapshot&&units.length?b('allSteps','list',units.every(n=>expanded(n))?'收起子任务':'展开子任务','small'):'';
+  $('#moregraph').innerHTML=`${button}${b('reviewHistory','history','变更记录','small')}
     ${live()?b('rethink','people','技术复议','small')+b('addTask','add','加任务','primary small'):''}`;
   $('#hinttext').innerHTML=g.from?`已选择 ${e(g.from)}，点击一个开发节点建立依赖。 ${b('unselect','close','取消','small')}`:
     g.snapshot?'正在查看历史任务定义。切回当前版本可查看运行状态。':
@@ -145,7 +198,7 @@ async function saveLayout(){
 }
 function dragStart(ev){
   const g=paint(),el=ev.target.closest('.tile'),view=$('#viewport');
-  if(ev.button!==0||ev.target.closest('.editnode')||!view)return;
+  if(ev.button!==0||ev.target.closest('.editnode,.childpins,.childtoggle')||!view)return;
   const id=el?.dataset.taskid,port=ev.target.closest('[data-link]');
   const begin={x:ev.clientX,y:ev.clientY,left:view.scrollLeft,top:view.scrollTop,origin:id?g.coords[id]:null};
   let moved=false;
@@ -218,7 +271,7 @@ V.graph=()=>{
     <div class="between canvasfoot"><span id="hinttext"></span><span>${i('branch',15)} ${e(s.run.id)}</span></div></div>`;
   const run=s.run.id;
   const keep=s.graphState?.run===run?s.graphState:null;
-  s.graphState={run,nodes:s.run.nodes,custom:{...(s.flow?.positions||{})},coords:{},scale:1,snapshot:null};
+  s.graphState={run,expanded:keep?.expanded,nodes:s.run.nodes,custom:{...(s.flow?.positions||{})},coords:{},scale:1,snapshot:null};
   const view=$('#viewport');view.addEventListener('pointerdown',dragStart);
   view.addEventListener('wheel',ev=>{
     if(!ev.ctrlKey&&!ev.metaKey)return;ev.preventDefault();zoom(paint().scale*(ev.deltaY>0 ? .92 : 1.08),ev.clientX,ev.clientY);
@@ -241,7 +294,7 @@ S.refreshGraph=changed=>{
   if(!paint().snapshot){
     for(const el of $$('#tiles .tile.running')){
       const n=nodeBy(el.dataset.taskid),hint=$('.tilebottom .truncate',el);
-      if(!n||!hint)continue;
+      if(!n||!hint||n.steps?.total)continue;
       const title=nodeProgress(n);
       if(hint.title!==title){hint.title=title;hint.textContent=title;}
     }

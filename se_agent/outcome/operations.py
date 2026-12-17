@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
 from ..contracts import InvalidReference, InvalidState, NotFound
+from . import subtasks
 from .branches import changed, git
 from .protocol import POLICY, digest, dump, file_sha256, project_path, redact
 from .runner import run_check
@@ -39,12 +40,30 @@ def _active(state, policy, job):
         raise InvalidState("仅能修改本轮活动节点。历史交付可作为新版本的起点。")
 
 
+def target_step(store, state, policy, task, body):
+    latest = (state["tasks"][task]["attempts"] or [{}])[-1]
+    data = (store.board.get(latest["id"]) or {}) if latest else {}
+    steps = subtasks.outline(policy, task, data)
+    if body.get("subtasks"):
+        if steps:
+            raise InvalidState("该节点已经拆分，请选中具体子任务跟进。")
+        if body.get("intent") not in ("note", "repair") or not subtasks.definitions(task, body["subtasks"]):
+            raise InvalidReference("请填写要拆分的具体任务。")
+    if body.get("subtask"):
+        step = subtasks.find(steps, body["subtask"])
+        if not step:
+            raise InvalidReference("当前节点没有这个子任务，请核对最新安排。")
+        return step
+    return None
+
+
 def dispatch(pipeline, project, run, task, body):
     store = pipeline.db
     restart = False
     with store.tx():
         state, policy, job = identify(pipeline, project, run, task)
         _active(state, policy, job)
+        target_step(store, state, policy, task, body)
         if body.get("intent") == "return":
             _, _, folder = locate(pipeline, project, run, task)
             if folder and (folder / ".git").is_dir():
@@ -204,23 +223,45 @@ def _question(pipeline, run, task, attempt, folder, data, info, body):
     if getattr(agent, "execution_backend", None) != info["provider"]:
         raise InvalidState("本轮执行器不可用。")
     board = pipeline.db.board
+    step = subtasks.find(subtasks.outline(info, task, data), body.get("subtask"))
+    scene = {"subtask_ids": [step["id"]]} if step else {}
+    recent = data.get("last_results")
+    if step:
+        recent = []
+        with board.store._lock:
+            if step.get("check_ids"):
+                for row in board.db.execute(
+                    "SELECT body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='check' "
+                    "AND json_extract(body, '$.check_id') IN (SELECT value FROM json_each(?)) ORDER BY seq DESC LIMIT 6",
+                    (run, task, step["attempt"], dump(step["check_ids"])),
+                ):
+                    record = json.loads(row[0])
+                    recent.append(
+                        {
+                            k: record.get(k)
+                            for k in ("check_id", "commit_sha", "kind", "status", "command", "detail")
+                        }
+                    )
     prompt = "这是用户向当前节点的只读提问。请查看实际文件和进度，直接回答，不改动任何文件或任务。\n" + dump(
         redact(
             dict(
                 question=question,
                 task=task,
+                subtask=step,
                 goal=info["goal"],
                 progress=data.get("summary"),
-                recent=data.get("last_results"),
+                recent=recent,
                 board=board.shared(run),
             )
         )
     )
     with inspect_candidate(folder) as source:
         board.reserve(run)
-        board.put(run, task, attempt, "prompt", dict(action="question", text=prompt, question=question))
+        board.put(
+            run, task, attempt, "prompt", dict(action="question", text=prompt, question=question, **scene)
+        )
         result = agent.run(prompt, workdir=source, mode="ask")
-    board.put(run, task, attempt, "reply", dict(action="question", text=result))
+    board.put(run, task, attempt, "reply", dict(action="question", text=result, **scene))
     return dict(text=redact(result))
 
 
@@ -235,6 +276,8 @@ def manual(pipeline, project, run, task, body):
     with store.tx() as db:
         state, info, job = identify(pipeline, project, run, task)
         _active(state, info, job)
+        step = target_step(store, state, info, task, body)
+        scene = {"subtask_ids": [step["id"]]} if step else {}
         item, data, folder = locate(pipeline, project, run, task)
         if not folder or not item or not data.get("checkout"):
             raise InvalidState("这个节点还未准备好独立工作区。")
@@ -274,7 +317,7 @@ def manual(pipeline, project, run, task, body):
             result["folder"] = dest.name
         else:
             raise InvalidReference("操作无法识别。")
-        result = redact(dict(result, action=action, request_id=key))
+        result = redact(dict(result, action=action, request_id=key, **scene))
         with store.tx() as db:
             db.execute(
                 "UPDATE outcome_commands SET result=? WHERE run=? AND request_id=?", (dump(result), run, key)
@@ -282,7 +325,7 @@ def manual(pipeline, project, run, task, body):
             board.put(run, task, aid, "manual", result)
         return result
     except Exception as exc:
-        board.put(run, task, aid, "manual", dict(action=action, request_id=key, error=str(exc)))
+        board.put(run, task, aid, "manual", dict(action=action, request_id=key, error=str(exc), **scene))
         raise
     finally:
         with store._lock:
@@ -294,14 +337,15 @@ def manual(pipeline, project, run, task, body):
 def chat_action(pipeline, row, message, settings):
     """Only a direct address is an order. Questions always go to the read-only path."""
     match = re.fullmatch(
-        r"(?:请|麻烦你|帮我)?\s*(?:发给|交给|转给|派给|让|通知|请)\s*(T\d+)\s*"
+        r"(?:请|麻烦你|帮我)?\s*(?:发给|交给|转给|派给|让|通知|请)\s*(T\d+(?:\.\d+)?)\s*"
         r"([:：,，\s]*(?:修复|修正|修改|解决|排查|补充|重测|复验|处理|跟进|追加))(.*)",
         message,
         re.I | re.S,
     )
     if not match:
         return None
-    tid = match[1].upper()
+    focus = match[1].upper()
+    tid = focus.partition(".")[0]
     pid, rid = row["project_id"], row["run_id"]
     with pipeline.db._lock:
         state, _, _ = identify(pipeline, pid, rid, tid)
@@ -315,6 +359,7 @@ def chat_action(pipeline, row, message, settings):
         dict(
             intent="repair",
             text=message,
+            subtask=focus if "." in focus else None,
             owner="lead-local",
             version=state["plan_ref"]["version"],
             attempt_id=latest.get("id"),
@@ -329,7 +374,7 @@ def chat_action(pipeline, row, message, settings):
             else "等待节点在下个安全点读取，复验后更新结果。"
         )
         pipeline._message(
-            row["id"], "steward", tid + " 已收到修复请求 " + result["request_id"][:10] + "。" + status
+            row["id"], "steward", focus + " 已收到修复请求 " + result["request_id"][:10] + "。" + status
         )
     return pipeline.public(row["id"])
 

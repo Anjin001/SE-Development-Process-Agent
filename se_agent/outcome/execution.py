@@ -10,8 +10,8 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from . import references
-from .branches import Branch, git, is_git_command
+from . import references, subtasks
+from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
 from .evidence import (
@@ -33,6 +33,14 @@ from .protocol import (
     redact,
     stable_problem,
     unclear_review,
+)
+from .regression import (
+    approved_manifest,
+    downstream_acceptance,
+    plan_summary,
+    proof,
+    schedule,
+    selection,
 )
 from .replay import recover
 from .runner import observed_steps, run_check
@@ -56,7 +64,9 @@ produces 仅列本条命令实际新建或重新生成、需另行打包的文�
 浏览器独立启动服务时，默认在当前文件的独立副本中运行，各场景的写入不会影响其他检查。
 若要验证跨重启持久化，可在关联的检查中都写 workspace:"shared"。其他命令也可用 workspace:"isolated" 要求隔离副本。
 如需生成安装包或成品，先在 checks 中给出构建命令并用 produces 标明用户要拿到的文件，再执行依赖它的检查。
-合并回归时先执行 setup，再执行本轮其余命令和继承的上游检查。前置命令请按需列出，可先请求 inspect 或 setup 查看结果。
+每次只提出本次改动相关的验证和必要准备。优先运行能单独复现问题的单元或小范围测试，再验证受影响的交互。
+上次失败的检查和依赖由工作台优先复验。不要反复提交相同场景的微调版本。无需改动的检查会在最终集成版本上完整执行。
+构建和准备步骤请按顺序给出，前后相关的命令可用 shared 标明。改验收场景需要说明保障等效的依据。
 可用 git status 或 git diff 对照分支状态，版本写入由工作台负责。这类查询属于诊断。
 单独诊断只执行请求的命令，不触发回归。新副本会重放成功的依赖配置。不能把环境探测当作验证通过。
 浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
@@ -125,7 +135,9 @@ def normalize_checks(answer, proofs=()):
     items = answer.get("checks") or answer.get("commands") or answer.get("tests") or []
     if isinstance(items, str):
         items = [{"command": items}]
-    if not items and (answer.get("argv") or answer.get("command") or answer.get("replay")):
+    if not items and (
+        answer.get("argv") or answer.get("command") or answer.get("cmd") or answer.get("replay")
+    ):
         items = [answer]
     if isinstance(items, dict) or isinstance(items, list) and items and isinstance(items[0], str):
         items = [items]
@@ -135,6 +147,24 @@ def normalize_checks(answer, proofs=()):
             check = {"argv": check}
         if not isinstance(check, dict):
             raise ValueError("命令请按 argv 数组提供")
+        if check.get("cmd") and not (check.get("command") or check.get("argv")):
+            check = dict(check, command=check["cmd"])
+        # Some CLIs append narrative summaries to the runnable list. Never execute
+        # them as empty commands or promote the reported result to a real receipt.
+        if check.get("result") and set(check) <= {"name", "result", "exit", "db", "status"}:
+            if not check.get("db"):
+                continue
+            matching = {
+                p.get("replay")
+                for p in proofs
+                if p.get("status") == "passed"
+                and p.get("replay")
+                and (p.get("request") or {}).get("kind") == "browser"
+                and check["db"] in p["request"].get("argv", [])
+            }
+            if len(matching) != 1:
+                raise ValueError("浏览器摘要需要能唯一对应本轮实测，请提供 replay 或具体操作。")
+            check = {"replay": matching.pop()}
         check = recover(check, proofs)
         spec = {
             k: check[k]
@@ -161,6 +191,8 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("steps 和 produces 需要数组")
         if "workspace" in spec and spec["workspace"] not in ("isolated", "shared"):
             raise ValueError("workspace 可省略，或选择 isolated（独立）与 shared（连续验证）。")
+        if not spec["argv"] and spec["kind"] != "browser":
+            raise ValueError("请提供本项可执行的 argv 或已有工具调用的 replay，文字结果不能代替实测。")
         if is_git_command(spec["argv"]) and spec["kind"] != "browser":
             spec["kind"] = "inspect"
         specs.append(spec)
@@ -325,8 +357,13 @@ class Attempt:
         self.test_inputs = {}
         self.history = []
         self.role = self.task["role"]
+        self.steps = []
+        self.current = None
+        self.scope = []
 
     def log(self, kind, value):
+        if self.scope and isinstance(value, dict):
+            value = dict(value, subtask_ids=self.scope[:])
         self.board.put(self.run, self.tid, self.aid, kind, value)
 
     def record(self, **values):
@@ -376,6 +413,11 @@ class Attempt:
                 for k in ("goal", "decisions", "answers", "clarification", "entry", "browser")
             },
             instructions=[m["payload"]["text"] for m in messages],
+            instruction_targets=[
+                {"subtask": m["payload"]["subtask"], "text": m["payload"]["text"]}
+                for m in messages
+                if m["payload"].get("subtask")
+            ],
             previous_instructions=previous,
         )
         reading = Reading(
@@ -392,7 +434,8 @@ class Attempt:
         )
         self.board.reserve(self.run)
         self.log("prompt", dict(role=self.role, action=label, text=prompt, **metadata))
-        self.progress("独立核对代码与实测结果" if not write else "正在处理 " + self.task["title"])
+        title = self.current["id"] + " · " + self.current["title"] if self.current else self.task["title"]
+        self.progress("独立核对代码与实测结果" if not write else "正在处理 " + title)
         started = self.board.begin(self.run)
         try:
             usage = self.board.info(self.run)
@@ -459,6 +502,11 @@ class Attempt:
                 )
                 for check in checks:
                     self.test_inputs.update(check.get("test_inputs") or {})
+                manifest, tracked = approved_manifest(self.board.store, self.run, item, checks)
+                if manifest is not None:
+                    self.test_inputs.update(tracked)
+                    specs.extend(s for s in manifest if s["kind"] != "inspect")
+                    continue
                 specs.extend(
                     c["spec"]
                     for c in checks
@@ -507,7 +555,12 @@ class Attempt:
             )
             if old and k in old
         }
+        prior = old if old and not old.get("seed") else {}
+        self.steps = [dict(step) for step in subtasks.outline(self.policy, self.tid, prior)]
+        self.current = subtasks.find(self.steps, prior.get("current_subtask"))
         self.record(
+            subtasks=self.steps,
+            current_subtask=self.current and self.current["id"],
             workspace=str(branch.path),
             ref=branch.ref,
             inputs=self.inputs,
@@ -548,18 +601,23 @@ class Attempt:
         self.record(candidate=sha, tree=tree, paths=paths, **values)
         return tree
 
-    def check(self, tree, sha, specs):
+    def check(self, tree, sha, specs, failed=()):
+        with schedule(tree, specs, failed) as order:
+            return self.run_order(tree, sha, specs, order)
+
+    def run_order(self, tree, sha, specs, order):
         checks = []
         # Fingerprint the original candidate before executing any tool. An earlier
         # command can legitimately generate a fixture or report for a later one.
         originals = [test_inputs(tree, spec) for spec in specs]
-        for spec, tracked in zip(specs, originals):
+        for index, prepared in order:
+            spec, tracked = specs[index], originals[index]
             self.guard()
             folder = self.branch.home / "evidence" / uuid4().hex
             started = self.board.begin(self.run)
             try:
-                observed = test_inputs(tree, spec)
-                with check_tree(tree, spec) as workspace:
+                observed = test_inputs(prepared, spec)
+                with check_tree(prepared, spec) as workspace:
                     item = run_check(
                         workspace,
                         spec,
@@ -568,7 +626,7 @@ class Attempt:
                         git_repo=self.branch.path,
                         baseline=self.branch.checkout,
                     )
-                    item["workspace_mode"] = "isolated" if workspace != tree else "shared"
+                    item["workspace_mode"] = "isolated" if workspace != prepared else "shared"
                 if observed != tracked:
                     item["runtime_inputs"] = observed
                 if tracked:
@@ -651,13 +709,36 @@ class Attempt:
             )
         self.history.append(dict(consultations=advice, commit=sha))
 
+    def choose_step(self):
+        messages = self.board.pending(self.run, self.tid)
+        if not self.steps:
+            requested = next(
+                (m["payload"].get("subtasks") for m in reversed(messages) if m["payload"].get("subtasks")),
+                None,
+            )
+            self.steps = subtasks.definitions(self.tid, requested)
+        if not self.steps:
+            return
+        current = self.current and self.current["id"]
+        self.current = subtasks.focus(self.steps, messages, current)
+        self.scope = [self.current["id"]] if self.current else []
+        self.record(subtasks=self.steps, current_subtask=self.current and self.current["id"])
+        if self.current and self.current["id"] != current:
+            self.log("subtask", dict(summary=self.current["id"] + " · " + self.current["title"]))
+
     def work(self):
         self.prepare()
         branch = self.branch
         inherited = self.inherited()
         previous = self.previous or {}
         self.test_inputs.update(previous.get("test_inputs") or {})
-        required = _unique([*inherited, *previous.get("required", [])])
+        retired = [
+            old
+            for change in previous.get("test_revisions", [])
+            if change.get("explanation_source") in ("test_change", "scene")
+            for old in change.get("previous", [])
+        ]
+        required = _unique([*[s for s in inherited if s not in retired], *previous.get("required", [])])
         last_failed = previous.get("failed_checks")
         if last_failed is None:
             last_failed = [
@@ -669,9 +750,17 @@ class Attempt:
         revisions = list(previous.get("test_revisions", []))
         checked_summary = previous.get("summary")
         adjusted = None
+        step_base, step_owner = branch.head(), None
         while True:
             self.guard()
             board = self.board.shared(self.run)
+            can_defer = downstream_acceptance(board["tasks"], self.task)
+            if self.task["phase"] == "development":
+                self.choose_step()
+                if self.current:
+                    last_failed = self.current.get("failed_checks", [])
+                    if step_owner != self.current["id"]:
+                        step_base, step_owner = branch.head(), self.current["id"]
             if previous.get("category") == "context":
                 dependencies = set(self.task["depends_on"])
                 board["results"] = [r for r in board["results"] if r["task"] in dependencies]
@@ -681,6 +770,9 @@ class Attempt:
                 inputs=self.inputs,
                 checkout=branch.checkout,
                 regression=required,
+                priority_checks=last_failed,
+                full_regression=not can_defer,
+                **subtasks.context(self.steps, self.current),
                 feedback=self.request.get("retry_feedback"),
                 recent=self.history[-2:],
                 coordination=self.request.get("contract_amendments", []),
@@ -692,7 +784,14 @@ class Attempt:
             else:
                 try:
                     with collect_results() as proofs:
-                        answer = self.ask(WORK, context, label="repair" if self.history else "implement")
+                        guide = WORK
+                        if self.steps:
+                            guide += "\n" + subtasks.GUIDE
+                        elif self.task["phase"] == "development":
+                            guide += "\n如果本任务包含多件事，可随本次验证附带 subtasks（标题和最小自测的列表），以便逐项推进。已实测多项可在 completed_subtasks 列出本次覆盖的子编号。"
+                        answer = self.ask(
+                            guide, context, label="repair" if self.history or last_failed else "implement"
+                        )
                 except RepeatedToolDenial as exc:
                     sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
                     self.save_candidate(sha, paths)
@@ -706,6 +805,11 @@ class Attempt:
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")
                 continue
+            if not self.steps and self.task["phase"] == "development" and response.get("subtasks"):
+                self.steps = subtasks.definitions(self.tid, response["subtasks"])
+                self.choose_step()
+            group = subtasks.related(self.steps, self.current, response)
+            self.scope = [s["id"] for s in group]
             summary = str(response.get("summary") or response.get("reason") or self.task["title"])
             strategy = str(response.get("strategy") or response.get("test_change") or "")
             self.record(summary=summary, strategy=strategy)
@@ -774,8 +878,21 @@ class Attempt:
                     revisions.append(correction)
                     self.record(test_revisions=revisions)
                     self.log("test_change", correction)
-            all_checks = _unique(specs) if exploring else regression_checks(specs, required)
-            all_checks.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
+            manifest = _unique(specs) if exploring else regression_checks(specs, required)
+            manifest.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
+            focus = [] if exploring else last_failed
+            if focus and not any(s in manifest for s in focus):
+                focus = [s for s in specs if s["kind"] not in ("setup", "inspect")]
+            all_checks = selection(
+                manifest, specs, focus, allow_defer=can_defer and not exploring, changed=changed
+            )
+            plan = plan_summary(
+                all_checks, manifest, focus, self.task["phase"] == "verification" and not exploring
+            )
+            if exploring:
+                plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
+            self.log("check_plan", plan)
+            self.record(check_plan=plan)
             key = digest(
                 "commands",
                 # A saved command after an engine update now has different
@@ -794,7 +911,7 @@ class Attempt:
             with inspection_snapshot(branch.path, sha) as tree:
                 if tree is None:
                     raise ValueError("无法检出待验证提交")
-                records = self.check(tree, sha, all_checks)
+                records = self.check(tree, sha, all_checks, focus)
             if not exploring:
                 checked_summary = summary
             setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] == "passed"]
@@ -815,6 +932,24 @@ class Attempt:
             ]
             self.record(failed_checks=last_failed)
             problem = missing_proof(self.task, self.policy, records, sha)
+            if group and not asking:
+                files = sorted(names(branch.path, "diff", "--name-only", "--no-renames", step_base, sha))
+                for step in group:
+                    step["failed_checks"] = last_failed
+                failure = next((c.get("detail", "") for c in records if c["status"] != "passed"), "")
+                subtasks.receipt(group, records, sha, files, self.aid, summary, (failure or problem)[:1000])
+                self.record(subtasks=self.steps)
+                self.log(
+                    "subtask_result",
+                    dict(
+                        summary="、".join(self.scope) + (" · 需要修复" if problem else " · 自测通过"),
+                        commit=sha,
+                        files=files,
+                        checks=group[0]["check_ids"],
+                    ),
+                )
+                if not problem:
+                    step_base = sha
             if asking:
                 self.history.append(dict(problem=problem, checks=records, commit=sha, strategy=strategy))
                 self.consult(response, sha, strategy)
@@ -850,6 +985,14 @@ class Attempt:
                                 else:
                                     self.history.append(dict(review=reply, commit=sha))
                 continue
+            if group and any(s.get("state") != "checked" for s in self.steps):
+                self.history.clear()
+                self.current, self.scope = None, []
+                self.record(current_subtask=None)
+                continue
+            if self.steps:
+                self.current, self.scope = None, []
+                self.record(current_subtask=None)
             if self.board.pending(self.run, self.tid):
                 self.history.append(dict(previous=summary, reason="收到新的人工补充，按新要求复验"))
                 continue
@@ -861,6 +1004,8 @@ class Attempt:
                     dict(
                         paths=paths,
                         checks=records,
+                        check_plan=plan,
+                        subtasks=subtasks.brief(self.steps),
                         summary=summary,
                         changed_tests=revisions[-1]["reason"] if revisions else None,
                         test_revisions=revisions,
@@ -881,11 +1026,17 @@ class Attempt:
             if self.board.pending(self.run, self.tid):
                 continue
             self.guard()
+            if self.steps:
+                lines = [
+                    s["id"] + " " + s["title"] + " · " + s["summary"] for s in self.steps if s.get("summary")
+                ]
+                summary = "\n".join(dict.fromkeys([*lines, summary]))
             self.progress("核对实测版本并保存分支")
             branch.publish(sha)
             self.record(
                 verified=sha,
-                proof=digest(sha, records, self.inputs, paths),
+                proof=proof(sha, records, self.inputs, paths, redact(manifest)),
+                regression_manifest=manifest,
                 verified_checks=records,
                 summary=summary,
                 review=str(verdict),

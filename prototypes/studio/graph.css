@@ -59,3 +59,24 @@
 #world.distant .tiletop .badge{font-size:12px}
 #world.distant .outlet{height:20px;width:20px;right:-10px;top:54px}
 .tile .nodetitle{min-height:24px}
+
+.childtoggle{display:flex;align-items:center;gap:5px;min-height:24px;min-width:0;flex:1;border-radius:6px;font-size:12px;font-weight:600;color:#215ac9;cursor:pointer}
+.childtoggle:hover{background:#eef5ff}
+.childtoggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.childtoggle b{color:#185adb;background:#e9f1ff;border-radius:5px;padding:2px 5px;margin-left:auto}
+.childpins{display:flex;flex-direction:column;flex-shrink:0;padding:9px 0 3px 12px;position:relative}
+.childpins::before{content:'';position:absolute;left:3px;top:20px;bottom:44px;border-left:1px solid #c9d9f3}
+.childpin{display:block;position:relative;text-align:left;padding:5px 8px;border-radius:8px;height:50px;margin-bottom:5px;background:#f5f7fb;color:#4f6485;cursor:pointer;border:1px solid transparent}
+.childpin::before{content:'';position:absolute;left:-14px;width:8px;height:8px;top:7px;border-radius:50%;background:#c1cde1;border:1px solid white}
+.childpin span{display:flex;align-items:center;justify-content:space-between;font-size:11.5px}
+.childpin small{font-size:11px}
+.childpin strong{display:block;font-size:13px;margin-top:2px;font-weight:600}
+.unitpills{display:flex;flex-wrap:wrap;gap:6px}
+.unitpills button{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;color:#4f6485;background:#f5f7fb;border-radius:6px;font-size:12px;font-weight:600;border:1px solid transparent;cursor:pointer}
+.childpin.checked,.unitpills button.checked{background:#ecfaf5;color:#10765e}
+.childpin.running,.unitpills button.running{background:#eaf2ff;color:#1656cc;border-color:#a1c2ff}
+.childpin.failed,.unitpills button.failed{background:#fff2ed;color:#ac481e}
+.childpin.running::before{background:#1465f5}
+.childpin.checked::before{background:#14aa82}
+.childpin.failed::before{background:#ef7542}
+.childpin:hover,.unitpills button:hover{border-color:#77a4ff;box-shadow:0 2px 6px #2159c516}

@@ -4,7 +4,8 @@ import json
 from pathlib import PurePosixPath
 
 from ..contracts import InvalidState
-from .protocol import digest, file_sha256, project_path
+from .protocol import file_sha256, project_path
+from .regression import matches, proof
 
 
 def test_inputs(root, spec):
@@ -109,12 +110,15 @@ def check_report(store, run, task, attempt, artifacts, checks, checkout):
         (i["id"], i["version"], i["commit_sha"]) for i in inputs
     ]:
         return reject("上游已更新，请以最新提交复验。")
+    manifest = candidate.get("regression_manifest")
+    if manifest is not None and task["phase"] == "verification" and not matches(manifest, checks):
+        return reject("最终验收有未实测或与清单不符的项目")
     if (
         not sha
         or candidate.get("verified") != sha
         or not checkout
         or candidate.get("checkout") != checkout
-        or candidate.get("proof") != digest(sha, checks, inputs, item.get("changed_paths"))
+        or candidate.get("proof") != proof(sha, checks, inputs, item.get("changed_paths"), manifest)
     ):
         return reject("验证与当前候选或输入组合不匹配")
     reason = missing_proof(task, store.board.info(run["id"]), checks, sha)

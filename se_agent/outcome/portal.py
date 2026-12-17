@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState, NotFound
+from . import subtasks
 from .branches import changed, git
 from .changes import impact, temporary_tasks
 from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
@@ -75,6 +76,8 @@ def overview(pipeline, pid, rid, owner, after=0):
                     activity=task.get("activity"),
                     blockers=task["blockers"],
                     attempt=last.get("id"),
+                    steps=subtasks.progress(policy, tid, data, task["state"]),
+                    check_plan=data.get("check_plan"),
                     count=len(task["attempts"]),
                     commit=artifact.get("commit_sha") or data.get("candidate"),
                     error=last.get("error"),
@@ -178,7 +181,7 @@ def working(pipeline, pid, rid):
     return redact(dict(run=rid, nodes=result))
 
 
-def detail(pipeline, pid, rid, task, attempt, owner, after):
+def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None):
     store = pipeline.db
     board = store.board
     with store._lock:
@@ -187,12 +190,13 @@ def detail(pipeline, pid, rid, task, attempt, owner, after):
         node = state["tasks"][task]
         spec = next(t for t in store.plan_tasks(pid, ref["id"], ref["version"]) if t["id"] == task)
         item, data, folder = locate(pipeline, pid, rid, task, attempt)
-        journal = board.journal(rid, task, after=after, limit=121, attempt=attempt)
+        journal = board.journal(rid, task, after=after, limit=121, attempt=attempt, subtask=subtask)
         result = dict(
             spec=spec,
             task=node,
             attempt=item,
             checkpoint=data,
+            subtasks=subtasks.outline(policy, task, data),
             workspace=str(folder) if folder else None,
             hold=_owner(board.hold(rid, task), owner),
             impact=impact(store, rid, task),
@@ -347,7 +351,7 @@ def handle(handler):
             elif view == "working":
                 result = working(steward, pid, rid)
             elif view == "task" and task:
-                result = detail(steward, pid, rid, task, aid, owner, after)
+                result = detail(steward, pid, rid, task, aid, owner, after, q.get("subtask"))
             elif view == "tree" and task:
                 result = listing(steward, pid, rid, task, aid, q.get("path", ""))
             elif view in ("file", "download") and task:

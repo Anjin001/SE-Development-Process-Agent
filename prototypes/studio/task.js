@@ -10,10 +10,10 @@ const isLatest=t=>t.detail?.attempt?.id===node(t.id)?.attempt||(!t.detail?.attem
 const editable=t=>s.run.active&&isLatest(t);
 const held=t=>editable(t)&&t.detail.hold?.mine&&t.detail.hold.state==='held';
 const ref=t=>({task:t.id,attempt:t.detail?.attempt?.id});
-const subject=t=>({task:t.id,attempt_id:t.detail?.attempt?.id,version:s.run.plan_ref.version});
+const subject=t=>({task:t.id,attempt_id:t.detail?.attempt?.id,version:s.run.plan_ref.version,...(t.step?{subtask:t.step}:{})});
 const short=x=>e(String(x||'').slice(0,9));
 const smallText=x=>String(x??'').replace(/\s+/g,' ').slice(0,120);
-const kinds={checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
+const kinds={subtask:'开始子任务',subtask_result:'子任务实测',check_plan:'本轮要测什么',checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
 function block(title,text,id,open=false,extra=''){
   return `<details class="traceblock" ${open?'open':''}><summary>${e(title)}</summary>
   <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;
@@ -87,20 +87,23 @@ A.prompts=()=>prompts();S.prompts=prompts;
 A.refreshEvents=A.moreEvents=()=>loadEvents(s.stream);
 const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};
 const tabButtons=t=>Object.entries(tabLabels).map(([tab,name])=>b('taskTab','',name,'tab '+(tab===t.tab?'active':''),`data-tab="${tab}" aria-pressed="${tab===t.tab}"`)).join('');
-async function showTask(id,tab='detail',attempt=null,openPath=null){
+async function showTask(id,tab='detail',attempt=null,openPath=null,step=null,drafts={}){
   const n=node(id);if(!n)throw new Error('这个任务已变更，请刷新编排。');
-  const t=s.inspector={uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,logs:[],after:0,path:openPath,folder:openPath?.split('/').slice(0,-1).join('/')||'',limit:120};
+  const t=s.inspector={uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,step,drafts,logs:[],after:0,path:openPath,folder:openPath?.split('/').slice(0,-1).join('/')||'',limit:120};
   panel(id+' · '+n.title,`<div class="between nodebar"><nav class="tabs" id="nodeTabs">${tabButtons(t)}</nav><div id="tryMenu" class="row"></div></div>
-   <div id="nodebody"><div class="boot"><span class="spin"></span> 正在读取任务…</div></div><div id="nodefoot"></div>`,
+   <div id="stepscope" hidden></div><div id="nodebody"><div class="boot"><span class="spin"></span> 正在读取任务…</div></div><div id="nodefoot"></div>`,
    {kind:'inspector editing',sub:label(n.phase)+' · '+label(n.role)+' · 编排 v'+s.run.plan_ref.version,symbol:n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code'});
   s.modalId=t.uid;await readTask(t,null,true);
 }
 S.showTask=showTask;
-A.node=el=>showTask(el.dataset.task,el.dataset.tab);
+A.node=el=>showTask(el.dataset.task,el.dataset.tab,null,null,el.dataset.step||null);
 A.taskTab=async el=>{
   const t=s.inspector;
-  if(!t?.detail||!active(t))return;
+  if(!t||!active(t))return;
+  rememberDraft(t);
   t.tab=el.dataset.tab;$('#nodeTabs').innerHTML=tabButtons(t);t.fileTicket=null;
+  // A tab may be clicked while the first request is in flight. Render it on arrival.
+  if(!t.detail)return;
   $('#nodebody').scrollTop=0;$('.validation',$('#panel'))?.remove();
   await renderTab(t,true);
 };
@@ -118,12 +121,12 @@ async function readTask(t,signal,force){
   if(t.loading||!active(t))return;
   t.loading=true;
   try{
-    const d=await outcome('task',{task:t.id,attempt:t.attempt,after:t.after},signal);
+    const d=await outcome('task',{task:t.id,attempt:t.attempt,after:t.after,subtask:t.step},signal);
     if(!active(t))return;
     const events=node(t.id)?.activity;
     const activeText=Array.isArray(events)?JSON.stringify(events.slice(-6).map(a=>a.label)):S.activity(node(t.id));
     const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||t.tab==='detail'&&t.activity!==activeText||
-      d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.recent_files,prev.actions,prev.busy])!==JSON.stringify([d.hold,d.task.state,d.paths,d.recent_files,d.actions,d.busy]);
+      d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.recent_files,prev.actions,prev.busy,prev.subtasks,prev.checkpoint?.check_plan])!==JSON.stringify([d.hold,d.task.state,d.paths,d.recent_files,d.actions,d.busy,d.subtasks,d.checkpoint?.check_plan]);
     if(!changed){refreshActivity(t);return;}
     t.activity=activeText;t.detail=d;t.logs.push(...d.journal);t.after=d.journal.at(-1)?.seq||t.after;
     const choices=d.task.attempts?.slice().reverse()||[];
@@ -148,6 +151,69 @@ S.refreshDrawer=async(signal,force)=>{
 function neighbor(ids){
   return ids.map(id=>b('node','',id+' · '+(node(id)?.title||''),'small adjacent',`data-task="${e(id)}"`)).join('')||'<span class="muted">无</span>';
 }
+const statusName={running:'进行中',checked:'自测通过',failed:'待修复',pending:'待处理'};
+function selected(t){return t.detail?.subtasks?.find(v=>v.id===t.step);}
+function rememberDraft(t){
+  const form=$('#agentform');
+  if(form)t.drafts[t.step||'all']={text:form.elements.text.value,intent:form.elements.intent.value};
+}
+function stepLine(s,n,t){
+  const inProgress=s.state==='running',blocked=inProgress&&n.state==='failed',stopped=inProgress&&(n.hold||n.state==='paused');
+  const status=blocked?'遇到阻塞':stopped?'已暂停':statusName[s.state]||'待处理';
+  const link=`data-step="${e(s.id)}"`;
+  const target=(tab,symbol,title,style='small')=>b('stepTab',symbol,title,style,link+` data-tab="${tab}"`);
+  return `<article class="unitrow ${blocked?'failed':e(s.state||'pending')}" data-stepid="${e(s.id)}">
+    <div class="unithead"><b>${e(s.id)}</b><strong>${e(s.title)}</strong><span>${e(status)}</span></div>
+    ${s.acceptance&&s.acceptance!==s.title?`<p>${e(s.acceptance)}</p>`:''}
+    ${s.depends_on?`<p><small>前置</small> ${e(s.depends_on)}</p>`:''}
+    ${s.tests?`<p><small>怎么测</small> ${e(s.tests)}</p>`:''}
+    ${s.problem?`<pre class="unitproblem">${e(s.problem)}</pre>`:''}
+    ${s.summary?`<details class="unitreceipt"><summary>上次实测 ${s.passed} / ${s.checks} · 提交 ${short(s.commit)} · ${s.paths?.length||0} 个文件</summary>
+      <p>${e(s.summary)}</p>${s.shared_with?.length?`<p>与 ${e(s.shared_with.join('、'))} 一起验证</p>`:''}
+      ${s.paths?.length?`<div class="changedlist">${s.paths.map(x=>fileButton(x,'',s.attempt)).join('')}</div>`:''}</details>`:''}
+    <div class="row unitlinks">${target('chat','chat','对话跟进')}${target('tests','shield','实测记录')}
+    ${editable(t)?target('control','user','接管') : ''}</div></article>`;
+}
+function breakdown(t){
+  const d=t.detail,n=node(t.id),steps=d.subtasks||[];
+  if(!steps.length){
+    if(!editable(t)||n.phase!=='development')return '';
+    const queued=d.actions.some(a=>a.state==='queued'&&a.payload.subtasks);
+    return queued?'<div class="hint">已提交子任务，等待 Agent 读取。</div>':
+      `<div class="unitsuggest"><span>${i('list',17)} 需要分步跟进时，可在这个分支里继续拆分。</span>${b('splitSteps','add','拆成子任务','small')}</div>`;
+  }
+  if(selected(t))return stepLine(selected(t),n,t);
+  const passed=steps.filter(x=>x.state==='checked').length;
+  return `<section class="unitlist"><div class="between"><h3>子任务</h3><small>${passed} / ${steps.length} 已自测</small></div>
+    <progress value="${passed}" max="${steps.length}" aria-label="子任务自测进度"></progress>
+    ${steps.map(v=>stepLine(v,n,t)).join('')}</section>`;
+}
+function focusBar(t){
+  const step=selected(t),box=$('#stepscope');
+  if(!box)return;
+  box.hidden=!step;
+  if(!step)return;
+  const text=`<div><b>${e(step.id)}</b> ${e(step.title)}</div>${b('stepTab','list','整个节点','small',`data-tab="${t.tab==='files'?'detail':t.tab}"`)}`;
+  if(box.dataset.key!==text){box.innerHTML=text;box.dataset.key=text;}
+}
+A.stepTab=el=>{
+  const t=s.inspector;
+  rememberDraft(t);
+  return showTask(t.id,el.dataset.tab,t.attempt,null,el.dataset.step||null,t.drafts);
+};
+A.splitSteps=()=>{
+  const t=s.inspector;
+  t.tab='split';
+  $('#nodeTabs').innerHTML=tabButtons(t);
+  return renderTab(t,true);
+};
+F.stepList=async data=>{
+  const t=s.inspector,items=data.steps.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(!items.length)throw new Error('请至少填写一件想跟进的事。');
+  await intervene(t.detail.task.state==='done'?'repair':'note',
+    {subtasks:items,text:'请沿用已有分支，按下列子任务分别推进和验证。\n'+items.join('\n')},'已交给这个 Agent，保留当前分支。');
+  if(active(t))await showTask(t.id);
+};
 function summary(t){
   const d=t.detail,n=node(t.id),a=d.attempt,c=d.checkpoint;
   const error=a?.error&&a.error!=='{}'?a.error:null;
@@ -158,15 +224,17 @@ function summary(t){
   const tasks=`<div class="relations"><div><small>先完成</small>${neighbor(n.depends_on)}</div><div>${i('next',16)}</div><div><small>继续到</small>${neighbor(downstream)}</div></div>`;
   return `<div class="inspection-summary">
     <div class="stack"><div class="between"><h3>要完成的工作</h3>${badge(history?a?.state:d.hold?.state||d.task.state)}</div>
-    <p class="prewrap">${e(n.completion_condition)}</p>
-    ${text?`<div class="resultsummary"><h4>${c.verified?'已核对的成果':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''}
+    ${breakdown(t)}
+    ${n.check_plan?.summary?`<div class="planhint">${i('shield',16)}<span>${e(c.check_plan?.summary||n.check_plan.summary)}</span></div>`:''}
+    ${d.subtasks?.length?`<details class="unitreceipt"><summary>整个节点的验收条件</summary><p class="prewrap">${e(n.completion_condition)}</p></details>`:`<p class="prewrap">${e(n.completion_condition)}</p>`}
+    ${!selected(t)&&text?`<div class="resultsummary"><h4>${c.verified?'已核对的成果':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''}
     ${error?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
-    ${!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map((a,index)=>`<div><span>${e(a.label)}</span><small data-age="${index}">${e(activityTime(a))}</small></div>`).join('')}</div>`:''}
+    ${!selected(t)&&!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map((a,index)=>`<div><span>${e(a.label)}</span><small data-age="${index}">${e(activityTime(a))}</small></div>`).join('')}</div>`:''}
     <h4>前后依赖</h4>${tasks}
-    ${d.paths?.length?`<div><h4>本次变化 · ${num(d.paths.length)} 个文件</h4><div class="changedlist">${d.paths.slice(0,10).map(x=>fileButton(x)).join('')}</div></div>`:''}
+    ${!selected(t)&&d.paths?.length?`<div><h4>本次变化 · ${num(d.paths.length)} 个文件</h4><div class="changedlist">${d.paths.slice(0,10).map(x=>fileButton(x)).join('')}</div></div>`:''}
     </div>
     <aside class="taskfacts"><div class="factgroup"><h4>执行信息</h4>
-    ${[['本次尝试',a?.id||'等待调度'],['执行器',label(a?.provider||s.job.bound_provider)],['执行模型',a?.model],['开始',a&&date(a.started_at,'full')],['结束',a?.ended_at&&date(a.ended_at,'full')],['分支',c.ref||t.logs.find(r=>r.kind==='checkout'&&r.attempt===a?.id)?.body.branch],['提交',c.candidate||n.commit],['工作区',d.workspace]].filter(x=>x[1]).map(([k,v])=>`<div><small>${e(k)}</small><p>${e(v)}</p></div>`).join('')}
+    ${[['本次尝试',a?'第 '+a.number+' 次':'等待调度'],['执行器',label(a?.provider||s.job.bound_provider)],['执行模型',a?.model],['开始',a&&date(a.started_at,'full')],['结束',a?.ended_at&&date(a.ended_at,'full')],['分支',c.ref||t.logs.find(r=>r.kind==='checkout'&&r.attempt===a?.id)?.body.branch],['提交',c.candidate||n.commit],['工作区',d.workspace]].filter(x=>x[1]).map(([k,v])=>`<div><small>${e(k)}</small><p>${e(v)}</p></div>`).join('')}
     </div><div class="factgroup"><div class="between"><h4>实测记录</h4>${ib('taskTab','next','查看测试','data-tab="tests"')}</div>
       <p>${n.checks?`最近一次　${n.passed} / ${n.checks} 项通过`:'尚无实测结果'}</p></div>
     ${block('原始任务定义',d.spec,'rawTask')}</aside></div>`;
@@ -258,6 +326,11 @@ function drawFoot(t,reset){
    ${b('taskTab','chat','进入 Agent 对话','primary','data-tab="chat"')}</div>`:'';
   const list=$('select',foot);
   if(list){
+    const saved=t.drafts[t.step||'all'];
+    if(saved&&reset){
+      $('textarea',foot).value=saved.text;
+      if([...list.options].some(x=>x.value===saved.intent))list.value=saved.intent;
+    }
     if(old&&!reset)$('textarea',foot).value=old;
     list.onchange=()=>$('#chathint').textContent=({question:'读取当前项目副本后回答，会消耗一次调用',note:'送入下一次调用，保留当前执行',repair:'重开受影响节点并复验下游'})[list.value];
     list.onchange();
@@ -270,6 +343,13 @@ async function renderTab(t,reset,force=false){
   const tab=t.tab;
   body.dataset.tab=tab;
   drawFoot(t,reset);
+  focusBar(t);
+  if(tab==='split'){
+    if(reset)body.innerHTML=`<form data-form="stepList" class="operator"><label><b>把 ${e(t.id)} 拆成几件事</b><p class="hint">每行一项。可写明预期行为和最小测试。继续用当前代码和分支，已有记录保留。${t.detail.task.state==='done'?'发送后将重开此节点并复验受影响的下游。':''}</p>
+    <textarea name="steps" required rows="8" placeholder="先验证正常输入，保留精度&#10;异常输入给出可读提示，并验证原数据不变"></textarea></label>
+    <div class="row">${b('taskTab','','返回','','data-tab="detail"')}<button class="btn primary" type="submit">交给 Agent 分步推进</button></div></form>`;
+    return;
+  }
   if(tab==='files'){
     if(reset){
       body.innerHTML='<div class="nodefiles"><div id="filetree"></div><div id="fileview"></div></div>';
@@ -294,9 +374,10 @@ async function renderTab(t,reset,force=false){
   else{
     const rows=t.logs.filter(r=>tab==='chat'?['reply','prompt','human'].includes(r.kind):tab==='tests'?r.kind==='check'||r.kind==='manual'&&r.body.action==='command':true);
     const chat=tab==='chat';
-    const lead=chat?`<div class="between chatheader"><small>本节点收到的原始提示词及回复 · ${rows.length} 条</small>
+    const actions=t.detail.actions?.filter(a=>!t.step||a.payload.subtask===t.step);
+    const lead=chat?`<div class="between chatheader"><small>${t.step?e(t.step):'本节点'} 收到的原始提示词及回复 · ${rows.length} 条</small>
       ${b('nodeTools','terminal','工具调用','small')}</div>
-      ${t.detail.actions?.length?`<details class="qa"><summary>给节点的要求与处理状态</summary>${actionRows(t.detail.actions)}</details>`:''}`:'';
+      ${actions?.length?`<details class="qa"><summary>给节点的要求与处理状态</summary>${actionRows(actions)}</details>`:''}`:'';
     body.innerHTML=lead+`<div class="journalitems">${rows.map(logRow).join('')||empty(chat?'chat':tab==='tests'?'shield':'history',chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。')}</div>`+
       (t.detail.more?b('reloadNode','down','加载更多','small'):'');
   }
@@ -325,7 +406,10 @@ F.handBack=data=>intervene('return',data,'已交还，后续会重新验证。')
 F.nodeChat=async(data,form)=>{
   const value=data.text.trim();if(!value)throw new Error('请输入消息内容。');
   await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
-  if(form.isConnected&&form.elements.text.value===data.text)form.elements.text.value='';
+  if(form.isConnected&&form.elements.text.value===data.text){
+    form.elements.text.value='';
+    delete s.inspector.drafts[s.inspector.step||'all'];
+  }
   const box=$('#nodebody');if(form.isConnected&&box)box.scrollTop=box.scrollHeight;
 };
 function splitCommand(raw){
@@ -453,6 +537,8 @@ function renderArtifacts(){
   const html=rows.map(n=>`<article class="assetrow">
     <header class="between"><button class="assetname" data-action="node" data-task="${e(n.id)}"><span class="symbol">${e(n.id)}</span><b>${e(n.title)}</b></button>${badge(n.hold?.state||n.state)}</header>
     <div class="assetmeta"><span>${e(label(n.phase))} · ${n.count?'第 '+n.count+' 次尝试':'等待开始'}</span>${n.commit?`<code>${short(n.commit)}</code>`:''}</div>
+    ${n.steps?.total?`<button class="unitjump" data-action="node" data-task="${e(n.id)}"><span>子任务 ${n.steps.checked} / ${n.steps.total}</span><b>${e(n.steps.current?n.steps.current+' · '+n.steps.title:'查看分步进度')} </b>${i('next',14)}</button>`:''}
+    ${n.steps?.items?.length?`<div class="unitpills">${n.steps.items.map(x=>`<button data-action="node" data-task="${e(n.id)}" data-step="${e(x.id)}" class="${e(x.state)}" title="${e(x.title)}">${e(x.id)}</button>`).join('')}</div>`:''}
     <p>${e(smallText((n.state==='running'&&S.activity(n))||n.summary||S.activity(n)||n.completion_condition))}</p>
     <div class="assetbody">${fileSummary(n)}<div class="assettags">${n.files.slice(0,5).map(f=>fileChip(n,f)).join('')}
       ${n.fileCount>5?b('node','','另有 '+num(n.fileCount-5)+' 个','small',`data-task="${e(n.id)}" data-tab="files"`):''}</div></div>

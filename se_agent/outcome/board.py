@@ -130,6 +130,9 @@ class Board:
                 "change": ("commit", "summary", "files"),
                 "manual": ("action", "file", "command", "exit_code", "status", "error"),
                 "diagnosis": ("strategy", "problem"),
+                "check_plan": ("summary", "planned", "deferred"),
+                "subtask": ("summary",),
+                "subtask_result": ("summary", "commit", "files"),
                 "restore": ("source", "paths"),
                 "conflict": ("files",),
                 "resolution": ("files", "source"),
@@ -141,6 +144,8 @@ class Board:
             if kind in fields:
                 event = "worker.check_finished" if kind == "check" else "node." + kind
                 payload = {k: clean[k] for k in fields[kind] if k in clean}
+                if clean.get("subtask_ids"):
+                    payload["subtask_ids"] = clean["subtask_ids"]
                 self.store._emit(db, run, event, task, attempt, dict(payload, journal_seq=record.lastrowid))
 
     def streamed_checks(self, attempt):
@@ -151,12 +156,14 @@ class Board:
             is not None
         )
 
-    def journal(self, run, task=None, *, after=0, limit=100, attempt=None):
+    def journal(self, run, task=None, *, after=0, limit=100, attempt=None, subtask=None):
         with self.store._lock:
             rows = self.db.execute(
                 "SELECT * FROM outcome_journal WHERE run=? AND (? IS NULL OR task=?) "
-                "AND (? IS NULL OR attempt=?) AND seq>? ORDER BY seq LIMIT ?",
-                (run, task, task, attempt, attempt, after, min(limit, 300)),
+                "AND (? IS NULL OR attempt=?) AND seq>? "
+                "AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(outcome_journal.body, '$.subtask_ids') "
+                "WHERE value=?)) ORDER BY seq LIMIT ?",
+                (run, task, task, attempt, attempt, after, subtask, subtask, min(limit, 300)),
             )
             return [{**dict(r), "body": json.loads(r["body"])} for r in rows]
 
@@ -288,6 +295,8 @@ class Board:
                 "role": body.get("role"),
                 "repair": body.get("repair"),
                 "depends_on": body.get("depends_on"),
+                **({"subtask": body["subtask"]} if body.get("subtask") else {}),
+                **({"subtasks": body["subtasks"]} if body.get("subtasks") else {}),
                 **({"fields": body["fields"]} if body.get("fields") else {}),
                 **({"withdraw": body["withdraw"]} if body.get("withdraw") is not None else {}),
             }

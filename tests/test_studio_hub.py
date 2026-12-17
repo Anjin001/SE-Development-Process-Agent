@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import random
 import shutil
 import tempfile
 import threading
@@ -141,6 +142,68 @@ class UnifiedHome(unittest.TestCase):
                 )
             self.assertFalse(portal.library(root.steward)[0]["pinned"])
 
+    def test_random_project_switch_edit_archive_and_restart_match_reference_state(self):
+        """Mix a main project and two copies with identical job IDs. Check every operation."""
+        job = self.prepare()
+        self.root.mkdir()
+        another = self.old.parent.parent / "归档副本" / self.old.name
+        another.parent.mkdir()
+        shutil.copy2(self.old, another)
+        shutil.copy2(self.old, self.root / self.old.name)
+        uids = ["", identity(self.old), identity(another)]
+        rng = random.Random(20261217)
+        current = {(uid, job): dict(title="原项目", pinned=False, archived=False) for uid in uids}
+
+        def check():
+            actual = {}
+            for row in self.call("/workspace/studio?view=projects")["projects"]:
+                actual["", row["id"]] = row
+            for row in self.call("/native/hub/projects")["projects"]:
+                self.assertNotIn((row["library"], row["id"]), actual)
+                actual[row["library"], row["id"]] = row
+            self.assertEqual(
+                current, {k: {f: v[f] for f in ("title", "pinned", "archived")} for k, v in actual.items()}
+            )
+
+        actions = ["open"] * 25 + ["rename"] * 23 + ["pinned"] * 24 + ["archived"] * 24 + ["new"] * 4
+        rng.shuffle(actions)
+        for epoch in range(5):
+            with self.serving(self.root):
+                if not epoch:
+                    for db in (self.old, another):
+                        self.call("/native/hub/attach", dict(path=str(db)), chooser=True)
+                check()
+                for i, action in enumerate(actions[epoch * 20 : epoch * 20 + 20]):
+                    uid, jid = rng.choice(list(current))
+                    if action == "new":
+                        jid = docs.StudioFlow.start(self)
+                        self.wait(jid, "gate")
+                        uid = ""
+                    elif uid:
+                        self.call("/native/hub/activate/" + uid, {})
+                    api = ("/lib/" + uid if uid else "") + "/workspace/"
+                    if action == "open":
+                        self.assertEqual(jid, self.call(api + "steward/" + jid)["id"])
+                        rows = self.call(api + "studio?view=projects")["projects"]
+                        self.assertEqual(
+                            current[uid, jid]["title"], next(r["title"] for r in rows if r["id"] == jid)
+                        )
+                    else:
+                        if action == "new":
+                            current[uid, jid] = dict(title="", pinned=False, archived=False)
+                        values = current[uid, jid]
+                        edit = (
+                            dict(title=f"项目 · {epoch + 1}-{i} № {rng.randrange(1000)}")
+                            if action in ("rename", "new")
+                            else {action: not values[action]}
+                        )
+                        self.call(api + "studio", dict(action="project", job=jid, **edit))
+                        values.update(edit)
+                    check()
+        with self.serving(self.root):
+            check()
+            self.assertEqual(7, len(current))
+
     @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
     def test_single_view_new_projects_history_search_and_restart(self):
         from playwright.sync_api import sync_playwright
@@ -205,6 +268,22 @@ class UnifiedHome(unittest.TestCase):
                 self.assertEqual(1, page.locator(".projectcard").count())
                 self.assertEqual(1, len(page.context.pages))
                 self.assertEqual(2, len(portal.library(root.steward)))
+                rng = random.Random(2718)
+                for turn in range(20):
+                    title = rng.choice(("原项目", "新项目1", "新项目2"))
+                    page.locator("#localfilter").fill(title)
+                    self.assertEqual(1, page.locator("article.projectcard").count())
+                    target = card(title).locator("h3 a")
+                    route = target.get_attribute("href")
+                    self.assertTrue(route.startswith("#w/") and route.endswith("/home"))
+                    target.click()
+                    page.wait_for_url("**" + route)
+                    self.assertEqual(title == "原项目", uid in page.url)
+                    if turn in (4, 9, 14):
+                        page.reload()
+                        page.locator("#rail .brand").wait_for()
+                    home()
+                    self.assertEqual(1, len(page.context.pages))
             with self.serving(self.root):
                 view()
                 self.assertEqual(3, page.locator(".projectcard").count())

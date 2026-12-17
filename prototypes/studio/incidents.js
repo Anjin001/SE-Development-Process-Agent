@@ -78,8 +78,10 @@ function renderCase(x,n,tasks,canAct){
   const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>
       <div><small>当时实际情况</small><p>${e(ctx.actual)}</p></div></div>`:'';
   const batches=[...new Set(x.checks.map(c=>c.batch).filter(Boolean))].sort((a,b)=>a-b);
-  const where=batches.length>1?'第 '+batches.join('、')+' 批出现同一问题':origin(x.checks[0]);
-  const count=[x.checks[0]?.step?.join('、'),x.occurrences.length>1?x.occurrences.length+(x.attempt?' 次尝试':' 条记录'):attemptName(x.attempt),x.failed_count?'曾有 '+x.failed_count+' 项未通过':''].filter(Boolean).join(' · ');
+  const where=batches.length>1?'第 '+batches.join('、')+' 批出现相同现象':origin(x.checks[0]);
+  const repeat=x.distinct_checks===1?'同一项检查，'+x.failed_count+' 次未通过':
+    x.distinct_checks?x.distinct_checks+' 项不同检查，合计 '+x.failed_count+' 次未通过':'';
+  const count=[x.checks[0]?.step?.join('、'),x.occurrences.length>1?x.occurrences.length+(x.attempt?' 次尝试':' 条记录'):attemptName(x.attempt),repeat||(x.failed_count?'曾有 '+x.failed_count+' 项未通过':'')].filter(Boolean).join(' · ');
   const solution=fix?.empty&&fix.command?`${e(fix.task)} 把空白检查换成了可执行的测试命令 <code>${e(fix.command)}</code>。`:'';
   const records=x.occurrences.map((r,m)=>{
     const details=r.checks||[];
@@ -111,6 +113,7 @@ function renderCase(x,n,tasks,canAct){
     <dl class="receipt">
       ${context?detail('具体情况',ctx.impact):''}
       ${detail('实测批次',where)}
+      ${repeat?detail('如何区分',x.distinct_checks===1?'检查声明相同。代码版本或前置数据可能不同。':'显示的现象相同，但启动方式、步骤或断言等有差别。展开实测记录可逐次核对。'):''}
       ${detail('停止位置',position(x.checks[0]))}
       ${x.adjustment?detail('后来怎么改','第 '+x.adjustment.step+' 步改为'+x.adjustment.action+'。这条检查的启动方式'+(x.adjustment.total>1?'和其余 '+(x.adjustment.total-1)+' 步':'')+'保持不变。'):''}
       ${!x.adjustment&&!solution&&fix?.explicit&&fix.note?detail('调整依据',fix.note.length>160?fix.note.slice(0,154)+'…':fix.note):''}

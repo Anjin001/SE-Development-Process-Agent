@@ -16,6 +16,10 @@ class Explanation(unittest.TestCase):
         self.assertEqual("可预约：10", explain({}, head + "可预约：10" + tail)["actual"])
         self.assertEqual("统计", explain({}, head + "可预约：1\n可预约：2" + tail)["actual"])
         self.assertEqual("统计", explain({}, head + tail)["actual"])
+        head = "Locator expected to contain text '共有 1 条'\nActual value: 搜索\n"
+        self.assertEqual("共有 20 条", explain({}, head + "按钮共有 20 条，已筛选" + tail)["actual"])
+        repeated = head + "按钮共有 20 条，表格共有 2 条"
+        self.assertEqual("搜索", explain({}, repeated)["actual"])
         empty = "Locator expected to have text '状态'\nActual value:\nCall log:\n状态"
         self.assertEqual("未记录可见文字", explain({}, empty)["actual"])
 
@@ -130,6 +134,7 @@ class Explanation(unittest.TestCase):
         self.assertEqual(1, len(groups))
         issue = groups[0]
         self.assertEqual(3, issue["failed_count"])
+        self.assertEqual(1, issue["distinct_checks"])
         self.assertEqual(2, len(issue["occurrences"]))
         self.assertEqual(3, issue["verified"]["passed"])
         self.assertEqual("节点已通过", issue["follow"])
@@ -137,6 +142,25 @@ class Explanation(unittest.TestCase):
         self.assertIn("没有运行", issue["context"]["impact"])
         self.assertEqual([], task_issues(store, "another-run"))
         self.assertEqual([], task_issues(store, "r", "T3"))
+
+    def test_matching_messages_may_come_from_different_scenarios(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE run_tasks(run_id,task_id,state);
+            INSERT INTO run_tasks VALUES ('r','T4','running');
+            CREATE TABLE outcome_journal(seq integer primary key,run,task,attempt,kind,created,body);
+        """)
+        base = dict(kind="browser", argv=["python", "service.py"], steps=[dict(action="visible", selector="h1")])
+        for n, spec in enumerate((base, dict(base, cwd="."), dict(base, path="/other")), 1):
+            check = dict(status="failed", kind="browser", batch=n, spec=spec,
+                         detail="Locator expected to contain text '总数 9'\nActual value: 清单\n总数 10")
+            db.execute("INSERT INTO outcome_journal(run,task,attempt,kind,created,body) "
+                       "VALUES ('r','T4','T4.1','check',?,?)", (n, json.dumps(check)))
+        card, = grouped(task_issues(SimpleNamespace(db=db, _lock=RLock()), "r"))
+        self.assertEqual(3, card["failed_count"])
+        self.assertEqual(2, card["distinct_checks"])
+        self.assertEqual([3, 1, 1], [c["first_same_check"] for c in card["checks"]])
 
     def test_errors_from_one_attempt_keep_distinct_causes_and_subtask_targets(self):
         db = sqlite3.connect(":memory:")

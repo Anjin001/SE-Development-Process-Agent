@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-from ..outcome.assertions import focus
+from ..outcome.assertions import focus, normalized
 from ..outcome.board import parked_attempts
 from ..outcome.protocol import digest, redact
 from ..outcome.runtime_notes import failure_hint, locator_hint, spawn_denial
@@ -74,6 +74,14 @@ def _observed_text(text, expected):
         candidates = [line for line in lines if shape(line) == target]
         if len(candidates) == 1:
             return _compact(candidates[0], 130)
+        # Adjacent UI elements may be concatenated in a browser's text dump.
+        # Only quote a unique labelled value verbatim, excluding the call log.
+        parts = re.split(r"(\d+)", expected)
+        if len(parts) == 3 and len((parts[0] + parts[2]).strip()) > 1:
+            pattern = re.escape(parts[0]) + r"(?<!\d)\d+(?!\d)" + re.escape(parts[2])
+            found = re.findall(pattern, body)
+            if len(found) == 1:
+                return _compact(found[0], 130)
     return _compact(lines[0], 130)
 
 
@@ -345,6 +353,7 @@ def task_issues(store, run, node=None, *, job_status=None):
     states, rows, counts, parked = _result_context(store, run, node)
     groups, verified, latest, seeds, fixes = {}, {}, {}, {}, {}
     batches, signatures, plans, updates = {}, {}, {}, {}
+    first_checks = {}
     for seq, task, attempt, kind, stamp, body in rows:
         x = json.loads(body)
         if attempt in parked:
@@ -403,6 +412,9 @@ def task_issues(store, run, node=None, *, job_status=None):
             raw = _compact(x.get("detail") or x.get("error"), 20000)
             reason = raw[-780:]
             signatures[seq] = digest(spec)
+            first = None
+            if kind == "check" and spec:
+                first = first_checks.setdefault((task, digest(normalized(spec))), seq)
             explanation = explain(x, raw)
             assertion = focus([spec], [spec], [x])
             group["checks"].append(
@@ -418,6 +430,7 @@ def task_issues(store, run, node=None, *, job_status=None):
                     detail=reason,
                     step=x.get("subtask_ids") or [],
                     check_id=x.get("check_id"),
+                    first_same_check=first,
                     position=[assertion["step"], assertion["total"]] if assertion else None,
                     batch=x.get("batch") or (batches.get(attempt) if kind == "check" else None),
                     carried_from=x.get("carried_from"),
@@ -503,6 +516,11 @@ def grouped(records):
                 if x.get(k)
             }
         )
+    for card in cards.values():
+        if card["failed_count"] > 1:
+            methods = {c.get("first_same_check") for o in card["occurrences"] for c in o.get("checks", [])}
+            if None not in methods:
+                card["distinct_checks"] = len(methods)
     return list(cards.values())
 
 

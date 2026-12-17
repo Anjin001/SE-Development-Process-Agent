@@ -84,6 +84,63 @@ class OutputExpectations(unittest.TestCase):
         self.assertEqual([strict, more], regression_checks([strict], [weak, more]))
         self.assertEqual([weak, strict], regression_checks([weak], [strict]))
 
+    def test_replay_collapses_equivalent_defaults_but_runs_the_actual_command(self):
+        from se_agent.outcome.replay import operation, remember
+        from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+
+        def proof(**kw):
+            return dict(status="passed", **remember(kw, {"status": "passed"}))
+
+        spec = dict(kind="inspect", argv=["python", "sample.py"])
+        left = proof(**spec)
+        right = proof(**spec, cwd=".", timeout_seconds=DEFAULT_CHECK_TIMEOUT)
+        self.assertNotEqual(left["replay"], right["replay"])
+        self.assertEqual(operation(left["request"]), operation(right["request"]))
+        item = dict(command="python sample.py", status="passed", detail="reported success", expect="current")
+        for proofs in ([left, right, right], [right, left]):
+            check, = normalize_checks(dict(checks=[item]), proofs)
+            self.assertEqual(check["argv"], spec["argv"])
+            self.assertEqual(check["kind"], "test")
+            self.assertEqual(check["expect"], "current")
+            self.assertNotIn("status", check)
+            self.assertNotIn("detail", check)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "source"
+            root.mkdir()
+            (root / "sample.py").write_text("print('wrong')")
+            self.assertEqual("failed", run_check(root, check, Path(td) / "failed")["status"])
+            (root / "sample.py").write_text("print('current')")
+            self.assertEqual("passed", run_check(root, check, Path(td) / "done")["status"])
+
+    def test_explicit_replay_cross_checks_the_command_and_keeps_distinct_checks(self):
+        from se_agent.outcome.replay import remember
+        from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+
+        spec = dict(kind="inspect", argv=["python", "run.py"])
+
+        def proof(**kw):
+            return dict(status="passed", **remember({**spec, **kw}, {"status": "passed"}))
+
+        default, distinct = proof(), proof(timeout_seconds=DEFAULT_CHECK_TIMEOUT + 1)
+        summary = dict(command="python run.py", detail="replay " + default["replay"])
+        for different in [distinct, proof(cwd="sub"), proof(expect="other"), proof(produces=["data"])]:
+            with self.assertRaisesRegex(ValueError, "多个"):
+                normalize_checks(dict(checks=[summary]), [default, different])
+        selected = dict(summary, replay=distinct["replay"], expect="run")
+        result, = normalize_checks(dict(checks=[selected]), [default, distinct])
+        self.assertEqual(result, dict(kind="test", argv=spec["argv"],
+                                      timeout_seconds=DEFAULT_CHECK_TIMEOUT + 1, expect="run"))
+        for command in ("", None):
+            self.assertEqual([result], normalize_checks(dict(checks=[dict(selected, command=command)]), [distinct]))
+        for invalid in (dict(selected, command="python different.py"),
+                        dict(selected, command="python run.py && echo extra"),
+                        dict(selected, argv=["python", "other.py"]),
+                        dict(selected, replay="unknown")):
+            with self.assertRaises(ValueError):
+                normalize_checks(dict(checks=[invalid]), [default, distinct])
+        with self.assertRaises(ValueError):
+            normalize_checks(dict(checks=[selected]), [default, dict(distinct, status="failed")])
+
     def test_implicit_and_explicit_defaults_share_one_recheck_without_losing_behavior(self):
         from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
 

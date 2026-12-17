@@ -4,6 +4,7 @@ import re
 import shlex
 from subprocess import list2cmdline
 
+from .assertions import normalized
 from .protocol import digest, redact
 
 
@@ -11,9 +12,7 @@ def operation(spec):
     """Match an interactive run to its exact formal command or browser steps."""
     if not isinstance(spec, dict) or redact(spec) != spec:
         return None
-    data = dict(spec)
-    if data.get("cwd") == ".":
-        data.pop("cwd")
+    data = normalized(spec)
     if data.get("kind") in ("inspect", "test", "entry"):
         data["kind"] = "command"
     return digest(data)
@@ -88,10 +87,14 @@ def recover(item, proofs):
         recipe = p.get("request")
         if not recipe or p.get("status") != "passed" or not p.get("replay"):
             continue
-        if key is not None:
-            if p["replay"] != key:
+        if key is not None and p["replay"] != key:
+            continue
+        # A CLI can return both a replay ID and a human-readable command.
+        # They must identify the same measured operation. Never run the string.
+        if isinstance(cmd, str) and (cmd or key is None):
+            if not _matches(cmd.strip(), recipe):
                 continue
-        elif not _matches(cmd.strip(), recipe):
+        elif cmd and cmd != recipe.get("argv"):
             continue
         entries = dict(recipe)
         if recipe["kind"] != "browser":
@@ -102,11 +105,11 @@ def recover(item, proofs):
             continue
         if entries.get("expect_no_external") and not item.get("expect_no_external", True):
             continue
-        if key is not None and cmd and cmd != entries.get("argv"):
-            continue
         if not entries.get("cwd") or entries.get("cwd") == ".":
             entries.pop("cwd", None)
-        canonical = digest(entries)
+        # Distinct tool IDs can encode the same default directory or timeout.
+        # Keep the original requests for explicit lookup and fresh execution.
+        canonical = digest(normalized(entries))
         if canonical not in seen:
             possible[p["replay"]] = entries
             seen.add(canonical)

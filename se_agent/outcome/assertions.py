@@ -5,9 +5,11 @@ from .runner import DEFAULT_CHECK_TIMEOUT
 
 GUIDE = """
 当前分支可直接调整继承的验收声明，原开发分支未必含后来的实现。先对照需求、源码和页面实测。
-如果确认只是浏览器断言过期，可选用短写，避免重新生成整段操作。按 failed_assertion 的 step 从 1 开始计数，
+浏览器场景可按步骤修改，序号从 1 开始。failed_assertion.step 说明在哪一步发现问题。
+如果是之前点错了对象，可指定实际需要修改的较早一步，只给 step 和 selector，保留输入和后面的断言。
+如果确实是失败断言过期，可以修改该步的定位或预期，
 例如 {"summary":"保留其他步骤","test_change":{"reason":"改动依据和等效性","assertion":{"step":3,"selector":"新定位","value":"新预期"}}}。
-这会重新执行完整场景，无需抄写 checks。如确认相同操作的不同启动命令都需同一修改，可在 assertion 中加 "include_variants":true。
+这会重新执行完整场景，无需抄写 checks。选取记录时请核对身份，列表顺序可能改变。如确认相同操作的不同启动命令都需同一修改，可在 assertion 中加 "include_variants":true。
 只会更改指定位置的定位或预期。其余操作、启动命令与外部访问限制保持不变。也可给出完整验证方案。"""
 
 
@@ -53,12 +55,18 @@ def focus(failed, required, results):
         if type(n) is not int or not 0 <= n < len(steps) or browser.get("steps_total") != len(steps):
             return None
         step = steps[n]
-        if not isinstance(step, dict) or step.get("action") not in ("contains", "value", "visible", "hidden"):
+        if not isinstance(step, dict):
             return None
+        details = dict(original=step)
+        if step.get("action") not in ("contains", "value", "visible", "hidden"):
+            # A measured locator failure is actionable too. Do not repeat form inputs in a hint.
+            if type(browser.get("matches_on_failure")) is not int or not step.get("selector"):
+                return None
+            details = dict(original={k: step.get(k) for k in ("action", "selector")}, selector_only=True)
         return dict(
             step=n + 1,
             total=len(steps),
-            original=step,
+            **details,
             check=item.get("check_id"),
             same_steps=len(_variants(spec, required)),
         )
@@ -95,6 +103,27 @@ def _link(change, failed, required, results):
     return {digest(s): amended.setdefault(digest(normalized(s)), dict(s, workspace=group)) for s in original}
 
 
+def expand_replacement(answer, failed, results):
+    """Accept a full check attached to its explanation, using the normal execution path."""
+    change = answer.get("test_change")
+    if (not isinstance(change, dict) or "replacement" not in change
+            or "assertion" in change or "continue_from" in change
+            or any(answer.get(k) for k in ("checks", "tests", "commands", "command", "argv", "cmd", "replay"))):
+        return answer
+    replacement, reason = change["replacement"], change.get("reason")
+    checks = replacement if isinstance(replacement, list) else [replacement]
+    if not checks or not all(isinstance(item, dict) for item in checks):
+        return answer  # A prose replacement is not a command.
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("请说明为何要替换检查，以及如何保留原要求。")
+    key = change.get("check_id")
+    if key:
+        current = next((r for r in reversed(results or []) if failed == [r.get("spec")]), {})
+        if current.get("check_id") != key or current.get("status") != "failed":
+            raise ValueError("替代检查的编号与本次失败不符，请核对当前实测记录。")
+    return dict(answer, checks=checks, test_change=reason.strip())
+
+
 def revise(change, failed, required, target, results=()):
     """Return a replacement map, never mutate the original evidence or unrelated assertions."""
     if isinstance(change, dict) and "continue_from" in change:
@@ -108,17 +137,27 @@ def revise(change, failed, required, target, results=()):
         not target
         or not isinstance(edit, dict)
         or type(edit.get("step")) is not int
-        or edit["step"] != target["step"]
+        or not 1 <= edit["step"] <= target["step"]
         or len(failed) != 1
         or failed[0] not in required
     ):
         raise ValueError("这次实测与指定位置不一致，请核对 failed_assertion 或提交完整检查。")
-    old = target["original"]
+    steps = failed[0]["steps"]
+    observed = target["step"] - 1
+    pos = edit["step"] - 1
+    if observed >= len(steps) or any(steps[observed].get(k) != v for k, v in target["original"].items()):
+        raise ValueError("验收场景已变化，请查看当前检查。")
+    old = steps[pos]
+    # A later assertion can be the first symptom of an earlier targeting error.
+    # Let the agent name that step. Never infer a click, input or expected result.
+    if pos != observed or target.get("selector_only"):
+        if "value" in edit or not old.get("selector") or "selector" not in edit:
+            raise ValueError("如需修正操作目标，请只给该步的 step 和 selector。其他变更请提供完整检查。")
     if edit.keys() - {"step", "selector", "value", "include_variants", "action"} or (
         edit.get("action", old["action"]) != old["action"]
         or type(edit.get("include_variants", False)) is not bool
     ):
-        raise ValueError("短写只调整原断言的定位或预期。其他变更请直接给出完整检查。")
+        raise ValueError("短写只调整定位或失败断言的预期。其他变更请直接给出完整检查。")
     patch = {k: edit[k] for k in ("selector", "value") if k in edit}
     if any(not isinstance(v, str) or not v.strip() for v in patch.values()) or (
         "value" in patch and old["action"] not in ("contains", "value")
@@ -131,7 +170,6 @@ def revise(change, failed, required, target, results=()):
     corrected, amended = {}, {}
     for spec in replaced(required, selected):
         steps = list(spec["steps"])
-        pos = target["step"] - 1
         if steps[pos] != old:
             raise ValueError("验收场景已变化，请查看当前检查。")
         steps[pos] = new

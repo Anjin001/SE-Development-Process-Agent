@@ -515,10 +515,12 @@ class Attempt:
             raise
         return reply
 
-    def remember_plan(self, answer, required, proofs):
+    def remember_plan(self, answer, required, proofs, failed=()):
         """Resolve this call's replay handles before leaving its proof collection."""
         try:
-            plan = object_reply(answer)
+            plan = assertions.expand_replacement(
+                object_reply(answer), failed, self.attempt_checks or (self.previous or {}).get("last_results")
+            )
             commands = normalize_checks(plan, proofs)
             commands, _, _ = complete_scenes(commands, required, proofs)
             continuation.prepare(self, plan, commands)
@@ -891,7 +893,7 @@ class Attempt:
                             guide,
                             context,
                             label="repair" if self.history or last_failed else "implement",
-                            on_pause=lambda answer: self.remember_plan(answer, required, proofs),
+                            on_pause=lambda answer: self.remember_plan(answer, required, proofs, last_failed),
                         )
                 except RepeatedToolDenial as exc:
                     sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
@@ -901,12 +903,10 @@ class Attempt:
                     continue
             adjusted = None
             try:
-                response = object_reply(answer)
+                results = self.attempt_checks or previous.get("last_results")
+                response = assertions.expand_replacement(object_reply(answer), last_failed, results)
                 specs = normalize_checks(response, proofs)
-                corrected = assertions.revise(
-                    response.get("test_change"), last_failed, required, assertion,
-                    self.attempt_checks or previous.get("last_results"),
-                )
+                corrected = assertions.revise(response.get("test_change"), last_failed, required, assertion, results)
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")
                 continue

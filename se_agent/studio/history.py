@@ -332,6 +332,9 @@ def _assertion_updates(previous, replacement):
         if not isinstance(a, dict) or not isinstance(b, dict):
             continue
         if a.get("action") not in {"contains", "visible", "hidden", "value"}:
+            if a.get("selector") and b.get("selector") and dict(a, selector=b["selector"]) == b:
+                # A locator may include a name or a form value. Keep the summary generic.
+                changed[digest(spec)] = dict(step=n + 1, total=len(before), action="更换操作目标的定位，保留原输入和断言")
             continue
         if {k: v for k, v in a.items() if k not in ("selector", "value")} != {
             k: v for k, v in b.items() if k not in ("selector", "value")

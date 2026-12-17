@@ -107,6 +107,103 @@ class AssertionChange(unittest.TestCase):
         self.assertIsNone(focus([], self.required, []))
         self.assertIsNone(focus(self.failed, [], self.results))
 
+    def test_correct_an_earlier_target_without_rewriting_assertions_or_inputs(self):
+        from se_agent.studio.history import _assertion_updates
+
+        spec = self.failed[0]
+        results = [dict(self.results[0], browser=dict(steps_total=4, steps_done=3))]
+        hint = focus(self.failed, self.required, results)
+        before = deepcopy(spec)
+        edit = dict(reason="页面调整了排序，按标题定位目标", assertion=dict(step=3, selector="[data-id=target]"))
+        actual = revise(edit, self.failed, self.required, hint)[digest(spec)]
+        expected = deepcopy(before)
+        expected["steps"][2]["selector"] = "[data-id=target]"
+        self.assertEqual(actual, expected)
+        self.assertEqual(before, spec)
+        changed = _assertion_updates([spec], [actual])[digest(spec)]
+        self.assertEqual(changed["step"], 3)
+        self.assertNotIn("data-id", changed["action"])
+        for arg in (dict(step=0), dict(step=5), dict(value="override"), dict(action="fill"), dict(save_as="x")):
+            with self.subTest(arg=arg), self.assertRaises(ValueError):
+                revise(dict(edit, assertion={**edit["assertion"], **arg}), self.failed, self.required, hint)
+
+    def test_locating_a_failed_form_field_does_not_echo_or_overwrite_entered_data(self):
+        spec = self.failed[0]
+        spec["steps"][2] = dict(action="fill", selector="input", value="private input")
+        trace = dict(steps_total=4, steps_done=2, matches_on_failure=2)
+        hint = focus(self.failed, self.required, [dict(self.results[0], browser=trace)])
+        self.assertTrue(hint["selector_only"])
+        self.assertNotIn("private input", str(hint))
+        edit = dict(reason="表单存在两个同名输入框", assertion=dict(step=3, selector="form input"))
+        result = revise(edit, self.failed, self.required, hint)[digest(spec)]
+        self.assertEqual(result["steps"][2], dict(spec["steps"][2], selector="form input"))
+        with self.assertRaises(ValueError):
+            revise(dict(edit, assertion=dict(edit["assertion"], value="different")), self.failed, self.required, hint)
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires local Playwright")
+    def test_wrong_row_on_click_can_be_corrected_when_a_later_check_detects_it(self):
+        f = flow.RealFlow()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        original = scene([])
+        original["steps"] = [dict(action="click", selector="button:first-child"),
+                             dict(action="visible", selector="output"),
+                             dict(action="contains", selector="output", value="Selected B")]
+        attempts = []
+
+        def work(tid, folder, payload):
+            if tid != "T4":
+                return
+            if payload["action"] == "implement":
+                (folder / "index.html").write_text(
+                    '<main><button>A</button><button id="pick">B</button><output>None</output></main>'
+                    '<script>document.querySelector("main").onclick=e=>{'
+                    'document.querySelector("output").textContent="Selected "+e.target.textContent}</script>',
+                    encoding="utf8",
+                )
+                return dict(summary="核对选中记录的详情", checks=[original])
+            if payload["action"] == "repair":
+                attempts.append(payload["failed_assertion"]["step"])
+                return dict(summary="按目标记录点击，保留详情检查",
+                            test_change=dict(reason="记录顺序会变，按标识定位", assertion=dict(step=1, selector="#pick")))
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed", seconds=150)
+        self.assertEqual([3], attempts)
+        rows = f.store.board.journal(job["run_id"], "T4", limit=300)
+        seen = [r["body"] for r in rows if r["kind"] == "check" and r["body"]["kind"] == "browser"]
+        self.assertEqual([("failed", 2), ("passed", 3)],
+                         [(r["status"], r["browser"]["steps_done"]) for r in seen])
+        self.assertEqual(seen[0]["spec"]["steps"][1:], seen[1]["spec"]["steps"][1:])
+        self.assertEqual(seen[0]["commit_sha"], seen[1]["commit_sha"])
+        self.assertEqual(job["delivery"]["git_commit"], seen[1]["commit_sha"])
+        issue, = task_issues(f.store, job["run_id"], "T4")
+        self.assertEqual([3, 3], issue["checks"][0]["position"])
+        self.assertEqual(1, issue["adjustment"]["step"])
+
+    def test_full_replacement_can_travel_with_its_explanation_or_in_checks(self):
+        from se_agent.outcome.assertions import expand_replacement
+        from se_agent.outcome.execution import normalize_checks
+
+        revised = deepcopy(self.failed[0])
+        revised["steps"][0]["selector"] = "#title"
+        change = dict(reason="按记录定位", check_id="failed-scene", replacement=revised)
+        for payload in (change, dict(change, replacement=[revised])):
+            answer = dict(test_change=payload, checks=[])
+            actual = expand_replacement(answer, self.failed, self.results)
+            self.assertEqual([revised], normalize_checks(actual))
+            self.assertEqual(change["reason"], actual["test_change"])
+            self.assertEqual([], answer["checks"])
+        for other in (dict(change, check_id="superseded"), dict(change, reason="")):
+            with self.assertRaises(ValueError):
+                expand_replacement(dict(test_change=other), self.failed, self.results)
+        for original in (
+            dict(test_change=dict(change, replacement="解释替代方案")),
+            dict(test_change=change, commands=[["other"]]),
+            dict(test_change=change, checks=[self.failed[0]]),
+        ):
+            self.assertIs(original, expand_replacement(original, self.failed, self.results))
+
     def test_explicit_amendment_cannot_be_undone_by_a_cached_alias(self):
         from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
 

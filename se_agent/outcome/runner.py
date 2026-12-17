@@ -89,6 +89,15 @@ def command(root, argv):
         raise ValueError("命令请传非空参数数组，工作目录默认为当前项目")
     name, *args = argv
     launcher = os.name == "nt" and Path(name).suffix.lower() in (".cmd", ".bat", ".exe", ".com")
+    # Identify shell wrappers before looking at their flags. On Windows /c
+    # is a switch, not an attempt to read a file outside the project.
+    if "/" not in name and "\\" not in name and Path(name).stem.lower() in {
+        "cmd", "powershell", "pwsh", "bash", "sh", "zsh",
+    }:
+        raise ValueError(
+            "项目命令按参数数组直接运行，无需外层 Shell。请将可执行文件和参数分开放入 argv，"
+            "多步可拆开执行或写成项目内脚本。"
+        )
     for arg in args:
         path = arg.split("=", 1)[-1]
         if (
@@ -104,18 +113,6 @@ def command(root, argv):
     elif "/" in name or "\\" in name or (launcher and " " in name):
         exe = str(project_path(root, name.replace("\\", "/").removeprefix("./"), allow_cache=True))
     else:
-        if Path(name).stem.lower() in {
-            "cmd",
-            "powershell",
-            "pwsh",
-            "bash",
-            "sh",
-            "zsh",
-        }:
-            raise ValueError(
-                "项目命令按参数数组直接运行，无需外层 Shell。请将可执行文件和参数分开放入 argv，"
-                "多步可拆开执行或写成项目内脚本。"
-            )
         if not re.fullmatch(r"[\w.+-]+", name) or Path(name).stem.lower() in {
             "wscript",
             "cscript",

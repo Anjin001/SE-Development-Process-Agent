@@ -76,6 +76,23 @@ class Knowledge(unittest.TestCase):
         with self.assertRaises(InvalidReference):
             knowledge.snapshot(self.store, "S", project="P")
 
+    def test_journal_masking_does_not_break_the_assignment_in_a_quoted_example(self):
+        from se_agent.outcome.protocol import redact
+
+        reading = Reading(self.cli, "示例").bind(self.board, "R", "T1")
+        example = 'post -d "user=demo&password=mock-value" -v\nsecret=mock-next\n继续核对'
+        prompt, meta = reading.task_prompt("guide", dict(action="review", current_subtask="T1.1"),
+                                           dict(example=example), {})
+        self.assertNotIn("mock-", prompt)
+        self.assertEqual(redact(redact(prompt)), prompt)
+        self.assertEqual(redact("password=[已隐藏]extra"), "password=[已隐藏]")
+        seq = self.board.put("R", "T1", self.attempt, "prompt", dict(text=prompt, **reading.trace(meta)))
+        call = knowledge.view(self.store, "R", "P", dict(seq=seq))["call"]
+        self.assertEqual(call["prompt"], prompt)
+        packet = json.loads(call["prompt"].split("\n")[-1])
+        self.assertEqual(packet["current_subtask"], "T1.1")
+        self.assertIn('password=[已隐藏]" -v\nsecret=[已隐藏]\n继续核对', packet["example"])
+
     def test_hybrid_expands_from_local_evidence_and_preserves_offsets(self):
         values = dict(
             doc="## A\n报修工单 maintenance\n## B\nmaintenance ticket\n## C\n会议安排",

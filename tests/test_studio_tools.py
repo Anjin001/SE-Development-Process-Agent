@@ -155,6 +155,11 @@ print("completed", len(sys.argv))
         )
         self.assertEqual(result["status"], "failed")
         self.assertIn("argv", result["detail"])
+        for name in ("cmd", "CMD.exe"):
+            answer = self.ask("project_command", argv=[name, "/c", "dir", "/b"])
+            self.assertTrue(answer["isError"])
+            self.assertIn("argv", answer["content"][0]["text"])
+            self.assertNotIn("路径", answer["content"][0]["text"])
 
     def test_stdio_is_scoped_to_a_single_invocation(self):
         cli = CodeBuddy(self.folder / "cli.db", executable="buddycn.cmd")

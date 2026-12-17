@@ -52,8 +52,11 @@ def redact(text):
         "[密钥已隐藏]",
         text,
     )
+    # A redacted assignment can be embedded in a JSON string and then logged
+    # again. Leave the escaped closing quote, line break and next field intact.
     text = re.sub(
-        r'(?i)\b(bearer\s+|(?:api[_-]?key|access_token|password|secret|token)["\x27]?\s*[:=]\s*["\x27]?)[^\s,"\x27}]+',
+        r'(?i)\b(bearer\s+|(?:api[_-]?key|access_token|password|secret|token)["\x27]?\s*[:=]\s*["\x27]?)'
+        r'(?:\[已隐藏\](?=\\["\\bfnrt])|[^\s,"\x27}]+)',
         r"\1[已隐藏]",
         text,
     )

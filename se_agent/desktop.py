@@ -178,6 +178,7 @@ class DesktopHandler(Handler):
                     "/desktop/details.css",
                     "/desktop/highlight.js",
                     "/desktop/dialogue.js",
+                    "/desktop/incidents.js",
                     "/desktop/watchlog.js",
                     "/desktop/visual.js",
                     "/desktop/skin.css",

@@ -5,16 +5,6 @@ const {$,esc:e,icon:i,label,date,empty}=S;
 let view;
 const box=()=>$('#streambody'),panel=()=>$('#panel');
 const recent=()=>{box().scrollTop=0;$('#fresh').hidden=true;const first=$('.conversation',box());if(first)first.open=true;};
-function issues(items){
-  return items.map(x=>`<article class="casefile"><header><span class="issuekind">${i('alert',15)}${e(x.category)}</span>
-    <b>${e(label(x.task))}　${e(S.attemptName(x.attempt))}</b>
-    <span class="turnstate ${x.follow==='节点已通过'||x.follow==='后续已有回复'?'success':''}">${e(x.follow)}</span></header>
-    <p>${e(x.reason.split('\n').filter(Boolean).at(-1)?.slice(0,175))}</p>
-    <details data-fold="case-${x.scope}-${x.seq}"><summary>查看诊断与实测</summary>
-      ${[...new Set([x.reason,x.analysis,x.block].filter(Boolean))].map(v=>`<p>${e(v)}</p>`).join('')}
-      ${x.checks.map(c=>`<div class="brokencheck"><code>${e(c.command)}　${e(c.detail)}</code></div>`).join('')}</details>
-    <small>${date(x.created,'full')}</small></article>`).join('');
-}
 async function update(v,older=false){
   if(view!==v||v.busy||!panel().open)return;
   v.busy=true;
@@ -26,12 +16,14 @@ async function update(v,older=false){
     const data=await r.json();
     if(view!==v||!panel().open)return;
     const log=box(),top=log.scrollTop,height=log.scrollHeight,previous=S.folds(log);
-    $('#watchcount').textContent=data.issues.length;
+    const counts=S.issueCounts(data.issues);
+    v.problems=data.issues;
+    $('#watchcount').textContent=String(counts.open);
     if(older)v.rows.unshift(...data.events);else v.rows.push(...data.events);
     if(data.older!=null)$('#earlier').hidden=!data.older;
     const source=JSON.stringify(data.issues);
     if((all&&source!==v.snapshot)||data.events.length||!v.snapshot){
-      const html=all?issues(data.issues):v.stream==='tools'?[...v.rows].reverse().map(row=>S.eventBlock(row)).join(''):S.dialogue(v.rows,'watch',false,previous);
+      const html=all?S.issuePanel(data.issues,v.tasks):v.stream==='tools'?[...v.rows].reverse().map(row=>S.eventBlock(row)).join(''):S.dialogue(v.rows,'watch',false,previous);
       log.innerHTML=html||empty('history','暂时还没有此类记录','新记录会自动出现在最上面。');
       S.restoreFolds(log,previous);
       if(older)log.scrollTop=top;
@@ -40,7 +32,7 @@ async function update(v,older=false){
       v.snapshot=source;
     }
     const stamp=all?data.issues[0]?.created:v.rows.at(-1)?.stamp;
-    $('#watchstatus').textContent=label(data.provider)+' · '+(all?'共 '+data.issues.length+' 条，含历史问题':'已显示 '+v.rows.length+' 条')+
+    $('#watchstatus').textContent=label(data.provider)+' · '+(all?'仍需关注 '+counts.open+' 组 · 历史 '+counts.history+' 组':'已显示 '+v.rows.length+' 条')+
       (stamp?' · 最新 '+date(stamp,'full'):'');
     if(data.more&&!older)setTimeout(()=>update(v),0);
   }catch{if(view===v&&panel().open)$('#watchstatus').textContent='暂时无法刷新，保留上次读取的结果。';}
@@ -64,6 +56,12 @@ S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow')=>{
     if(act==='close')panel().close();
     if(act==='latest')recent();
     if(act==='refresh'||act==='earlier')await update(view,act==='earlier');
+    if(action==='watchCopy'){
+      const x=view.problems[+b.dataset.n];
+      const note=S.issueDraft(x,x.verified?'question':'repair');
+      try{await navigator.clipboard.writeText(note);b.textContent='已复制，可粘贴到 Agent 对话';}
+      catch{const area=document.createElement('textarea');area.value=note;area.readOnly=true;b.parentElement.append(area);area.select();}
+    }
     if(action==='copy'){
       try{await navigator.clipboard.writeText(document.getElementById(b.dataset.for).textContent);b.textContent='已复制';}
       catch{b.textContent='请手动复制';}

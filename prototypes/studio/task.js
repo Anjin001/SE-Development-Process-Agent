@@ -26,38 +26,25 @@ function defaultProvider(){
   return providers().includes(candidate)?candidate:'codebuddy';
 }
 const readScope=()=>s.run?'task':'workflow';
-function issueBrief(x){
-  const lines=String(x.reason||'').split('\n').map(v=>v.trim()).filter(Boolean);
-  let reason=lines.findLast(v=>/^(?:\w*(?:error|exception)|失败|错误)\b/i.test(v))||lines[0]||'查看本轮记录';
-  reason=reason.replace(/^AssertionError:?\s*/,'检查结果与预期不一致 · ');
-  return reason.length>190?reason.slice(0,190)+'…':reason;
-}
-function issueCard(x,n){
-  const name=nodeSafe(x.task),caption=[label(x.task),attemptName(x.attempt),name].filter(Boolean).join(' · ');
-  const isCheck=x.checks.length,seen=x.follow==='节点已通过'||x.follow==='后续已有回复';
-  const button=(tab,caption,seq='')=>b('inspectIssue',tab==='tests'?'shield':tab==='log'?'history':'chat',caption,'small',
-    `data-n="${n}" data-tab="${tab}" data-seq="${seq}"`);
-  const controls=x.attempt&&name?
-    `${button('chat','查看本轮对话')}${button('log','过程日志',x.seq)}`:button('stream','查看相关对话');
-  const checks=x.checks.map((c,i)=>`<div class="brokencheck"><div><strong>${e(c.step?.join?.('、')||'检查 '+(i+1))}</strong>
-     ${c.command?`<code>${e(c.command)}</code>`:''}${c.detail&&c.detail!==x.reason?`<p>${e(c.detail)}</p>`:''}</div>
-     ${name?button('tests','定位实测',c.seq):''}</div>`).join('');
-  const reason=issueBrief(x),extra=[x.reason,x.analysis,x.block].filter(v=>v&&v!==reason);
-  return `<article class="casefile"><header><span class="issuekind">${i('alert',15)}${e(x.category)}</span>
-    <b>${e(caption)}</b><span class="turnstate ${seen?'success':x.follow==='待跟进'?'attention':''}">${e(x.follow)}</span></header>
-    <p class="issuereason">${e(reason)}</p>${checks}
-    ${extra.length?`<details data-fold="issue-${x.scope}-${x.seq}"><summary>查看诊断和受阻原因</summary>${[...new Set(extra)].map(v=>`<p>${e(v)}</p>`).join('')}</details>`:''}
-    <div class="between"><small>${date(x.created,'full')}</small><div class="row">${controls}</div></div></article>`;
-}
-function nodeSafe(id){return s.run?.nodes?.find(n=>n.id===id)?.title||'';}
-function issueList(t){
-  return t.summary.issues.map((x,n)=>({x,n})).filter(({x})=>{
-    if(t.issue==='open')return !['节点已通过','后续已有回复'].includes(x.follow);
-    if(t.issue==='checks')return !!x.checks.length;
-    if(t.issue==='cli')return !x.attempt;
-    return true;
-  }).map(({x,n})=>issueCard(x,n)).join('')||empty('shield','这个分类暂无异常记录','已记录的失败与后续处理会显示在这里。');
-}
+const issueList=t=>S.issuePanel(t.summary.issues,s.run?.nodes,t.issue,true);
+A.issueMessage=async el=>{
+  const t=s.stream,x=t.summary.issues[+el.dataset.n];
+  if(!x||!s.run?.active)throw Error('节点已结束，请查看交付版本。');
+  const mode=el.dataset.mode;
+  t.scroll=$('#streambody').scrollTop;
+  const message=S.issueDraft(x,mode);
+  await showTask(x.task,'chat',null,null,null,{all:{text:message,intent:mode}});
+  if(!active(s.inspector))return;
+  $('#nodeTabs')?.insertAdjacentHTML('beforebegin',b('backIssues','back','返回问题','small'));
+  const form=$('#agentform');
+  if(!form){toast('当前任务未开放对话。可查阅该轮日志。',true);return;}
+  if(form.elements.intent.value!==mode){
+    form.elements.text.value='';
+    toast('此任务暂无可读取的分支。可查看本轮对话与实测。',true);return;
+  }
+  form.elements.text.focus();
+  toast('已带入失败证据，请查看草稿后发送。');
+};
 function pickStream(t,options={}){
   return prompts({scope:t.scope,provider:t.provider,node:t.node,stream:t.stream,issue:t.issue,...options});
 }
@@ -65,7 +52,7 @@ A.inspectIssue=async el=>{
   const t=s.stream,x=t.summary.issues[+el.dataset.n],{tab,seq}=el.dataset;
   if(tab==='stream')return pickStream(t,{scope:x.scope,node:x.task,stream:'full'});
   t.scroll=$('#streambody').scrollTop;
-  await showTask(x.task,tab,x.attempt);
+  await showTask(x.task,tab,x.occurrences?.[+el.dataset.occurrence]?.attempt||x.attempt);
   const inspector=s.inspector;
   if(!active(inspector))return;
   $('#nodeTabs')?.insertAdjacentHTML('beforebegin',b('backIssues','back','返回问题','small'));
@@ -83,15 +70,18 @@ A.inspectIssue=async el=>{
 A.backIssues=async()=>{
   const t=s.stream;
   await pickStream(t);
+  const older=$('.olderissues');
+  if(older)older.open=true;
   if($('#streambody'))$('#streambody').scrollTop=t.scroll||0;
 };
 function counter(t,unseen=0){
-  const box=$('#streamstatus'),info=t.summary.scopes[t.scope],n=t.summary.issues.length;
+  const box=$('#streamstatus'),info=t.summary.scopes[t.scope];
   const other=t.scope==='workflow'?'task':'workflow',peek=t.summary.scopes[other];
   const issue=t.stream==='issues',tools=t.stream==='tools';
   const stamp=issue?t.summary.issues[0]?.created:tools?t.entries.at(-1)?.stamp:info?.stamp;
-  const stats=issue?`共 ${n} 条 · 含历史问题`:tools?`已载入 ${t.entries.length} 条工具记录`:`当前 ${t.entries.length} / ${info?.count||t.entries.length} 条`;
-  $('#issuecount').textContent=String(n);
+  const counts=S.issueCounts(t.summary.issues);
+  const stats=issue?`仍需关注 ${counts.open} 组 · 历史 ${counts.history} 组`:tools?`已载入 ${t.entries.length} 条工具记录`:`当前 ${t.entries.length} / ${info?.count||t.entries.length} 条`;
+  $('#issuecount').textContent=String(counts.open);
   const alt=peek&&!issue?b('switchScope','',`${other==='task'?'开发':'讨论'} · ${date(peek.stamp,'time')}${t.alternate?' 有更新':''}`,'small quiet',`data-scope="${other}"`):'';
   box.innerHTML=`<span>${stats}${stamp?'　最近 '+date(stamp,'full'):''}</span>${alt}`;
   if(unseen>0)t.unseen+=unseen;
@@ -441,7 +431,7 @@ function drawFoot(t,reset){
 }
 async function renderTab(t,reset,force=false,older=false){
   const body=$('#nodebody');
-  const previous=body.scrollTop,near=body.scrollHeight-body.clientHeight-previous<=50;
+  const previous=body.scrollTop;
   const expanded=reset?new Map():S.folds(body);
   const lastHeight=body.scrollHeight;
   const opened=$$('details.traceblock[open] pre[id]',body).map(a=>a.id),closed=$$('details.traceblock:not([open]) pre[id]',body).map(a=>a.id);
@@ -695,7 +685,7 @@ S.refreshArtifacts=async signal=>{
     target.innerHTML=hasRelease?jobLink('versions','下载交付','download','btn primary'):jobLink('graph','查看画布','graph');
     target._hasRelease=hasRelease;
   }
-  const live=run?.nodes.some(n=>n.attempt&&['running','failed','blocked'].includes(n.state));
+  const live=run?.nodes.some(n=>n.attempt&&['running','paused','failed','blocked'].includes(n.state));
   const data=live?await outcome('working',{},signal):null;
   if(signal?.aborted||!target.isConnected||run!==s.run)return;
   s.working=data;

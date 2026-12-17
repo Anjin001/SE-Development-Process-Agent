@@ -146,7 +146,7 @@ function tile(n){
   const ctl=live()?ib('editTask','edit','编辑 '+n.id,`data-task="${n.id}"`,'editnode'):'';
   const summary=n.steps?.total?'子任务 '+n.steps.checked+'/'+n.steps.total+(n.steps.current?' · '+n.steps.current+' '+n.steps.title:' · 查看进度'):
     n.state==='running'?nodeProgress(n):
-     n.state==='failed'?'查看问题与实测记录':n.hold?'人工接管中':
+     n.state==='failed'?'查看问题与实测记录':n.state==='paused'?'已暂停 · 保留当前分支':n.hold?'人工接管中':
      n.state==='done'?n.passed+' / '+n.checks+' 项实测通过':n.depends_on.length?'依赖 '+n.depends_on.join('、'):'可独立开始';
   const connector=live()&&n.phase==='development'?`<button type="button" class="outlet" data-link="${n.id}" aria-label="将 ${n.id} 设为前置任务" title="点击后选择下游节点，也可拖到下游节点">${i('add',12)}</button>`:'';
   return `<article class="tile ${e(n.state||'')} ${e(n.phase)} ${g.from===n.id?'source':''}" style="left:${x}px;top:${y}px;width:${span(n)}px;height:${height(n)}px" data-taskid="${n.id}">

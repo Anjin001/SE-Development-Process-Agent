@@ -1,0 +1,83 @@
+/* Incident cards distinguish unmet expectations, recorded facts and possible next steps. */
+'use strict';
+((S)=>{
+const {esc:e,icon:i,date,attemptName,label,button:b}=S;
+const settled=x=>['节点已通过','后续已有回复'].includes(x.follow);
+const totals=items=>({open:items.filter(x=>!settled(x)).length,history:items.filter(settled).length});
+const titleOf=(x,tasks)=>[label(x.task),tasks?.find(n=>n.id===x.task)?.title].filter(Boolean).join(' · ');
+const detail=(term,text)=>text?`<div><dt>${e(term)}</dt><dd>${e(text)}</dd></div>`:'';
+const proof=x=>{
+  const v=x.verified;
+  if(!v)return '';
+  return `${date(v.at,'full')}　${e(attemptName(v.attempt))}${v.total?' · '+v.passed+' / '+v.total+' 项通过':''} · 已复核`;
+};
+function nextStep(x){
+  if(x.verified)return '这个节点后来已通过复核，无需重开。若成品仍有问题，可附上复现步骤再跟进。';
+  if(settled(x))return '同一节点后来已有回复。可以核对后续对话，确认原问题是否仍有影响。';
+  if(x.follow==='已有后续尝试'||x.follow==='节点执行中')return '已有后续工作，先核对最新实测，避免重复提交修复。';
+  return x.context.advice;
+}
+function draft(x,mode){
+  const info=x.context;
+  const evidence=[titleOf(x),attemptName(x.attempt),date(x.created,'full'),x.checks[0]?.step?.join('、')].filter(Boolean).join(' · ');
+  const facts=[info.title,info.expected?'预期为“'+info.expected+'”':'',info.actual?'实际为“'+info.actual+'”':'',
+    info.impact,x.checks[0]?.command?'检查命令　'+x.checks[0].command:'',x.checks[0]?.check_id?'记录 '+x.checks[0].check_id:''].filter(Boolean).join('\n');
+  const ask=mode==='question'?'请先解释哪里出了问题、影响哪些功能、是否已解决，并根据测试记录和当前代码说明下一步，不修改文件。':
+    '请先检查当前分支和这条记录，确认问题仍存在再处理。'+info.advice+' 保留其他已通过的成果，报告实际运行的检查和结果。';
+  return [evidence,facts,ask].join('\n');
+}
+function renderCase(x,n,tasks,canAct){
+  const ctx=x.context,done=settled(x),fix=x.change;
+  const jump=(tab,caption,seq='',occurrence=0)=>b('inspectIssue',tab==='tests'?'shield':tab==='log'?'history':'chat',caption,'small',
+    `data-n="${n}" data-tab="${tab}" data-seq="${seq}" data-occurrence="${occurrence}"`);
+  const target=tasks?.find(q=>q.id===x.task);
+  const inspect=canAct&&x.attempt&&target;
+  const controls=inspect?`${jump('chat','查看本轮对话')}${jump('log','过程日志',x.seq)}`:x.attempt?'':jump('stream','相关对话');
+  const action=(name,text,primary='')=>b('issueMessage',name==='question'?'chat':'send',text,'small '+primary,`data-n="${n}" data-mode="${name}"`);
+  const input=inspect&&S.state.run?.active?
+    `${action('question',done?'追问原因':'问 Agent 原因')}${done?'':action('repair','起草定向修复','primary')}`:'';
+  const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>
+      <div><small>当时实际情况</small><p>${e(ctx.actual)}</p></div></div>`:'';
+  const count=[x.occurrences.length>1?x.occurrences.length+(x.attempt?' 次尝试':' 条记录'):attemptName(x.attempt),x.failed_count?x.failed_count+' 项未通过':''].filter(Boolean).join(' · ');
+  const solution=fix?.empty&&fix.command?`${e(fix.task)} 把空白检查换成了可执行的测试命令 <code>${e(fix.command)}</code>。`:'';
+  const records=x.occurrences.map((r,m)=>{
+    const details=r.checks||[];
+    const unique=[...new Set([r.reason,r.analysis,r.block,...details.map(c=>c.detail)].filter(Boolean)
+      .flatMap(v=>v.split('\n').map(l=>l.trim()).filter(Boolean)))].join('\n');
+    return `<div class="erroroccurrence"><div class="between">
+      <b>${e(attemptName(r.attempt))}　${date(r.created,'full')}</b>
+      ${inspect?jump('log','原始日志',r.seq,m):''}</div>
+      ${details.map((c,k)=>`<div class="brokencheck"><span>${e(c.step?.join('、')||'检查 '+(k+1))}　<code>${e(c.command||'未提供可执行命令')}</code></span>
+        ${inspect?jump('tests','定位实测',c.seq,m):''}</div>`).join('')}
+      <pre>${e(unique)}</pre></div>`;
+  }).join('');
+  const key=x.scope+'-'+x.seq;
+  const content=`<header><b>${e(titleOf(x,tasks))}</b> <small>${e(count)}</small>
+    <span class="turnstate ${done?'success':'attention'}">${e(x.follow)}</span></header>
+    <h3>${e(ctx.title)}</h3><p class="impact">${e(ctx.impact)}</p>${context}
+    <dl class="receipt">
+      ${solution?`<div><dt>处理经过</dt><dd>${solution}</dd></div>`:''}
+      ${x.verified?`<div><dt>复核结果</dt><dd class="resolved">${proof(x)}</dd></div>`:''}
+      ${detail('现在怎么做',nextStep(x))}
+      ${!done&&x.follow!=='待跟进'?detail('仍失败时',ctx.advice):''}
+    </dl>
+    ${fix?.note&&!solution?`<details data-fold="change-${key}"><summary>查看 Agent 写下的检查调整说明</summary><p>${e(fix.note)}</p></details>`:''}
+    <details class="issuetrace" data-fold="proof-${key}"><summary>查看各次实测和诊断记录</summary>${records}</details>
+    <div class="between"><small>最近出现　${date(x.created,'full')}</small>
+    <div class="row wrap">${canAct?controls+input:b('watchCopy','copy','复制跟进建议','small',`data-n="${n}"`)}</div></div>`;
+  return `<article class="casefile">${content}</article>`;
+}
+function panel(items,tasks,mode='all',canAct=false){
+  const visible=items.map((x,n)=>({x,n})).filter(({x})=>mode==='checks'?x.checks.length:mode==='cli'?!x.attempt:true);
+  const open=visible.filter(({x})=>!settled(x)),history=visible.filter(({x})=>settled(x));
+  const list=rows=>rows.map(({x,n})=>renderCase(x,n,tasks,canAct)).join('');
+  const header=open.length?`<div class="neednow">${i('alert',16)} 仍需关注 ${open.length} 组</div>`:
+    `<div class="allclear">${i('ok',18)}<div><b>${mode==='all'?'当前没有待跟进的异常':'这个分类暂无待跟进项'}</b>
+    <small>${history.length?'历史记录已收起，后续状态以每组的复验结果为准。':'有新的失败或中断时，会在这里提示。'}</small></div></div>`;
+  const older=!history.length||mode==='open'?'':`<details data-fold="older-issues" class="olderissues">
+    <summary>查看历史问题 · ${history.length} 组<small>最近　${e(history[0].x.task)}　${e(history[0].x.context.title)} · ${e(history[0].x.follow)}</small></summary>
+    <div class="journalitems">${list(history)}</div></details>`;
+  return header+list(open)+older;
+}
+Object.assign(S,{issuePanel:panel,issueCounts:totals,issueDraft:draft});
+})(Studio);

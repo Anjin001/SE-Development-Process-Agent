@@ -28,7 +28,11 @@ async function loadWorkspace(signal){
     j.execution_policy==='outcome-v1'&&s.page!=='usage'?get('meter',{},signal).catch(()=>null):null
   ]);
   if(signal.aborted)return;
-  [s.run,s.docs,s.flow,s.meter]=data;renderJobHeader();
+  [s.run,s.docs,s.flow,s.meter]=data;
+  for(const n of s.run?.nodes||[])if(n.suspended){
+    n.state='paused';n.error='';n.issue=null;n.summary='已保留当前分支，继续后从检查点恢复。';
+  }
+  renderJobHeader();
 }
 async function updateWorkspace(signal,force){
   const j0=s.job, r0=s.run, d0=s.docs, f0=s.flow;
@@ -144,12 +148,13 @@ function choiceCard(){
   return '';
 }
 const chatMessage=(m,idx)=>{
-  const own=m.role==='user',text=m.text||'';
-  const long=text.length>960&&idx<s.job.messages.length-1;
+  const own=m.role==='user',text=pretty(m.text||'');
+  const long=text.length>640||text.split('\n').length>12;
+  const brief=text.replace(/^[#>*\s]+/,'').replace(/[\x60*]/g,'').replace(/\s+/g,' ').slice(0,130);
   const inner=`<div class="markdown compact">${markdown(text,'msg-'+idx).html}</div>`;
   return `<div class="message ${own?'my':''}"><div class="avatar">${own?i('user',17):'<img src="/desktop/mark.svg" width="32" height="32" alt="">'}</div>
     <div><div class="who"><b>${own?'我':m.role==='steward'?'项目主理人':e(label(m.role))}</b> <time>${date(m.time,'time')}</time></div>
-    <div class="bubble">${long?`<details><summary>${e(text.slice(0,66))}…</summary>${inner}</details>`:inner}</div></div></div>`;
+    <div class="bubble">${long?`<details data-fold="history-${idx}"><summary>${e(brief)}… <small>展开 · ${num(text.length)} 字</small></summary>${inner}</details>`:inner}</div></div></div>`;
 };
 function placeholder(j){
   if(j.gate==='boundary')return '回答小组反问，或说明你愿意留到实施时决定的部分…';
@@ -165,8 +170,9 @@ function renderChat(initial){
   const autoKey=[j.status,j.gate,j.messages.at(-1)?.time,j.confirmation?.version,j.failure?.title,j.boundary?.id,s.docs?.history?.length].join('|');
   const newMessages=body.dataset.key!==autoKey;
   if(newMessages){
-    const old=body.scrollTop;
+    const old=body.scrollTop,opened=S.folds(body);
     body.innerHTML=j.messages.map(chatMessage).join('')+choiceCard();body.dataset.key=autoKey;
+    S.restoreFolds(body,opened);
     if(!sticky)body.scrollTop=old;
     if(j.gate&&!initial&&!sticky)$('#toLatest').hidden=false;
   }

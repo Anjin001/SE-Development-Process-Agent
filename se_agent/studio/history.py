@@ -1,6 +1,7 @@
-"""Summarise recorded failures without evaluating generated content or editing an attempt."""
+"""Explain recorded failures. Reading history never evaluates a project or changes its state."""
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 
@@ -12,30 +13,158 @@ def _compact(value, limit=780):
     return str(redact(value or "")).strip()[:limit]
 
 
-def task_issues(store, run, node=None):
-    if not run:
-        return []
+def _cmd(spec):
+    argv = spec.get("argv")
+    if isinstance(argv, list):
+        return _compact(" ".join(map(str, argv)), 190)
+    return ""
+
+
+def explain(check, detail):
+    """Short labels derived from the recorded execution stage, expected value and actual value."""
+    detail = str(detail or "").strip()
+    status = check.get("exit_code")
+    spec = check.get("spec") or {}
+    kind = check.get("failure_stage")
+    actual = re.search(r"^Actual value:\s*([^\n]+)", detail, re.M)
+    expected = re.search(r"^Locator expected to (?:contain|have) text (.+)$", detail, re.M)
+    if (spec.get("argv") == [] and status is None and kind == "command") or "命令请传非空参数数组" in detail:
+        return dict(
+            title="测试没能启动，工作台收到了一条空命令",
+            impact="这项检查没有运行，无法据此判断产品功能是否正常。",
+            expected="提供可执行的测试命令",
+            actual="没有提供命令或参数",
+            advice="核对这项检查原本要验证的功能。补上等效命令并实际运行，保留原来的验收要求。",
+        )
+    if expected and actual:
+        return dict(
+            title="页面显示的文字与测试预期不同",
+            impact="浏览器已打开页面，核对文字时没有通过。",
+            expected=_compact(expected[1], 130).strip("'\""),
+            actual=_compact(actual[1], 130),
+            advice="对照需求核对页面文字，再用独立的测试数据复现，排查前一次操作是否改变了数据。",
+        )
+    if kind == "expectation" or status == 0 and "输出未包含预期内容" in detail:
+        marker = detail.partition("输出未包含预期内容")
+        wanted = marker[2].strip() or spec.get("expect") or "包含预期内容"
+        return dict(
+            title="程序运行结束，输出与测试要求没有匹配",
+            impact="程序正常退出，工作台按文字核对结果时未通过。"
+            if status == 0
+            else "需要核对实际输出和断言。",
+            expected=_compact(wanted, 140),
+            actual=_compact(marker[0].strip()[-140:], 140) or "没有收到可核对的输出",
+            advice="核对真实结果与原需求，检查空格、换行和输出格式。修正有误的断言后重测，不降低标准。",
+        )
+    if kind == "browser" or check.get("kind") == "browser":
+        return dict(
+            title="浏览器操作或页面检查未完成",
+            impact=_compact(detail[-240:]),
+            advice="查看失败步骤和截图，确认页面是否加载完成、目标元素是否存在，再复验该步骤。",
+        )
+    if kind == "artifact":
+        return dict(
+            title="没有得到符合要求的交付文件",
+            impact=_compact(detail[-180:]),
+            advice="核对生成命令、文件路径和实际内容，再验证交付物能否正常打开。",
+        )
+    if kind == "environment" or check.get("category") == "environment":
+        return dict(
+            title="运行环境缺少执行条件",
+            impact=_compact(detail[-180:]),
+            advice="在项目内检查缺失的依赖或程序，完成配置后再运行该项检查。",
+        )
+    if check.get("category") == "quota":
+        return dict(
+            title="执行器的可用额度不足",
+            impact="这次调用没有继续。已有分支仍保留。",
+            advice="核对账户额度，恢复后从检查点继续，或按已授权的备用执行器设置切换。",
+        )
+    if "Session authentication changed" in detail:
+        return dict(
+            title="执行器登录状态发生变化",
+            impact="这次调用中断，需要用有效登录继续。",
+            advice="确认当前账户能调用执行器，从已保存的分支继续。无需重做已完成节点。",
+        )
+    if "超时" in detail or "timed out" in detail.lower():
+        return dict(
+            title="执行器长时间没有返回结果",
+            impact="此次调用超时，工作台没有拿到完整回复。",
+            advice="检查分支中已落盘的改动，先验证已有成果，再从未完成的步骤继续。",
+        )
+    if "result 事件" in detail:
+        return dict(
+            title="执行器退出时没有交回完整结果",
+            impact="工作台没有收到最终回复，无法确认这一轮已完成。",
+            advice="检查登录状态、命令行版本和执行日志。从原分支核对已有改动后继续。",
+        )
+    assertion = re.search(r"^(\w*(?:Error|Exception))(:\s*[^\n]+)?$", detail, re.M)
+    label = (
+        "检查结果与预期不符"
+        if assertion and assertion[1] == "AssertionError"
+        else ("测试命令执行失败" if status is not None else "当前步骤未完成")
+    )
+    return dict(
+        title=label,
+        impact=_compact(assertion[0] if assertion else detail[-220:]),
+        advice="先对照需求、代码和这次实际结果确认原因，只修复受影响的部分并重测。",
+    )
+
+
+def _result_context(store, run, node):
     with store._lock:
         states = dict(store.db.execute("SELECT task_id,state FROM run_tasks WHERE run_id=?", (run,)))
         rows = store.db.execute(
             """SELECT seq,task,attempt,kind,created,body FROM outcome_journal
-               WHERE run=? AND (? IS NULL OR task=?) AND (
-               kind IN ('diagnosis','blocked','failed','problem','verified','checkout')
-               OR (kind IN ('check','manual') AND json_extract(body,'$.status')='failed')
-               ) ORDER BY seq""",
+             WHERE run=? AND (kind IN ('verified','test_change','repair_seed') OR ((? IS NULL OR task=?) AND
+             (kind IN ('diagnosis','blocked','failed','problem','checkout')
+               OR (kind IN ('check','manual') AND json_extract(body,'$.status')='failed'))))
+             ORDER BY seq""",
             (run, node, node),
         ).fetchall()
-    groups, verified, latest = {}, {}, {}
+        counts = {
+            a: dict(total=n, passed=k)
+            for a, n, k in store.db.execute(
+                """SELECT attempt, count(*), sum(json_extract(body,'$.status')='passed')
+             FROM outcome_journal WHERE run=? AND kind='check' GROUP BY attempt""",
+                (run,),
+            )
+        }
+    return states, rows, counts
+
+
+def task_issues(store, run, node=None):
+    if not run:
+        return []
+    states, rows, counts = _result_context(store, run, node)
+    groups, verified, latest, seeds, fixes = {}, {}, {}, {}, {}
     for seq, task, attempt, kind, stamp, body in rows:
+        x = json.loads(body)
         if kind == "verified":
-            verified[task] = seq
+            verified[task] = dict(seq=seq, at=stamp, attempt=attempt, **counts.get(attempt, {}))
             continue
         if kind == "checkout":
             latest[task] = attempt
             continue
-        x = json.loads(body)
-        # A failed test, the lead's diagnosis and a block on the same attempt are
-        # one incident. Preserve the individual failing records as direct links.
+        if kind == "repair_seed":
+            seeds[attempt] = x.get("task")
+            continue
+        if kind == "test_change":
+            changes = x.get("replacement") or []
+            prior = x.get("previous") or []
+            cmd = next((_cmd(s) for s in changes if isinstance(s, dict) and _cmd(s)), "")
+            fix = dict(
+                task=task,
+                seq=seq,
+                attempt=attempt,
+                note=_compact(x.get("reason"), 400),
+                command=cmd,
+                empty=any(isinstance(s, dict) and s.get("argv") == [] for s in prior),
+            )
+            fixes.setdefault(seeds.get(attempt) or task, []).append(fix)
+            continue
+        if x.get("category") in ("suspended", "paused", "takeover", "cancelled"):
+            continue
         group = groups.setdefault(
             (task, attempt),
             dict(
@@ -50,13 +179,27 @@ def task_issues(store, run, node=None):
         )
         group.update(seq=seq, created=stamp)
         if kind in ("check", "manual"):
-            name = x.get("command") or (x.get("spec") or {}).get("argv") or x.get("kind")
-            cmd = " ".join(map(str, name)) if isinstance(name, list) else name
-            reason = _compact(x.get("detail") or x.get("error"))
+            spec = x.get("spec") or {}
+            cmd = _cmd(spec) or _cmd(dict(argv=x.get("command")))
+            raw = _compact(x.get("detail") or x.get("error"), 20000)
+            reason = raw[-780:]
+            explanation = explain(x, raw)
             group["checks"].append(
-                dict(seq=seq, command=_compact(cmd, 190), detail=reason, step=x.get("subtask_ids", []))
+                dict(
+                    seq=seq,
+                    command=cmd,
+                    detail=reason,
+                    step=x.get("subtask_ids", []),
+                    check_id=x.get("check_id"),
+                    context=explanation,
+                )
             )
-            group.update(category="实测失败" if kind == "check" else "手动命令失败", reason=reason)
+            if len(group["checks"]) == 1:
+                group.update(
+                    category="实测失败" if kind == "check" else "手动命令失败",
+                    reason=reason,
+                    context=explanation,
+                )
         elif kind == "diagnosis":
             group["analysis"] = _compact(x.get("problem") or x.get("summary"))
         else:
@@ -69,20 +212,57 @@ def task_issues(store, run, node=None):
                     "execution": "执行中断",
                     "runtime": "执行中断",
                 }.get(x.get("category"), "执行受阻")
-    result = []
+                group["context"] = explain(x, group["block"])
     for item in groups.values():
         key = item["task"]
         item["reason"] = item["reason"] or item["analysis"] or item.get("block") or "需查看当时的过程日志。"
-        if verified.get(key, 0) > item["seq"] and states.get(key) == "done":
-            item["follow"] = "节点已通过"
+        if "context" not in item:
+            item["context"] = explain({}, item["reason"])
+        proof = verified.get(key)
+        if proof and proof["seq"] > item["seq"] and states.get(key) == "done":
+            item.update(follow="节点已通过", verified=proof)
         elif latest.get(key) and latest[key] != item["attempt"]:
             item["follow"] = "已有后续尝试"
         elif states.get(key) == "running":
             item["follow"] = "节点执行中"
         else:
             item["follow"] = "待跟进"
-        result.append(item)
-    return result
+        choices = [
+            f for f in fixes.get(key, []) if f["seq"] > item["seq"] and (not proof or f["seq"] < proof["seq"])
+        ]
+        if choices:
+            item["change"] = choices[-1]
+    return list(groups.values())
+
+
+def grouped(records):
+    """Combine identical symptoms by node and status, preserving links for every occurrence."""
+    cards = {}
+    for x in records:
+        if "context" not in x:
+            x["context"] = explain({}, x["reason"])
+        info = x["context"]
+        key = (
+            x["scope"],
+            x["task"],
+            x["follow"],
+            x["category"],
+            info["title"],
+            info.get("expected", info.get("impact")),
+            info.get("actual") if "页面" in info["title"] else "",
+        )
+        if key not in cards:
+            cards[key] = dict(x, occurrences=[], failed_count=0)
+        card = cards[key]
+        card["failed_count"] += len(x["checks"])
+        card["occurrences"].append(
+            {
+                k: x[k]
+                for k in ("attempt", "created", "seq", "checks", "reason", "analysis", "block")
+                if x.get(k)
+            }
+        )
+    return list(cards.values())
 
 
 def _time(value):
@@ -138,4 +318,5 @@ def summary(server, job, q):
         finally:
             con.close()
     result["issues"].sort(key=lambda x: (x["created"], x["seq"]), reverse=True)
+    result["issues"] = grouped(result["issues"])
     return redact(result)

@@ -318,10 +318,13 @@ class InspectUI(unittest.TestCase):
         self.assertEqual(76, box.locator(".conversation").count())
         self.assertFalse(p.locator("#prevstream").is_visible())
         p.locator('[data-stream="issues"]').click()
+        expect(p.locator(".allclear")).to_contain_text("当前没有待跟进的异常")
+        p.locator(".olderissues > summary").click()
         case = p.locator(".casefile").filter(has_text="route mismatch").first
         expect(case).to_be_visible()
         self.assertIn("节点已通过", case.inner_text())
         self.capture("issues")
+        case.locator(".issuetrace > summary").click()
         self.button("定位实测", case).first.click()
         expect(p.locator(".checkcard.located")).to_contain_text("route mismatch")
         self.button("返回问题").click()

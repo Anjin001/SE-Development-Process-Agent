@@ -23,11 +23,13 @@ function decode(s){
 }
 function requestInfo(row){
   const text=raw(row);
-  const p=decode(text)||decode(text.slice(text.lastIndexOf('\n{')+1))||{};
+  // A runtime can append tool instructions after the one-line assignment.
+  const packet=text.split('\n').findLast(line=>line.trimStart().startsWith('{')&&line.trimEnd().endsWith('}'));
+  const p=decode(text)||decode(packet)||{};
   const action=row.body?.action||p.action||'';
   const step=p.current_subtask||p.subtask?.id||'';
   const unit=Array.isArray(p.subtasks)?p.subtasks.find(st=>st.id===step):null;
-  const title=one([row.body?.question,p.question,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal]);
+  const title=one([row.body?.question,p.question,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal,S.state.run?.nodes?.find(n=>n.id===row.node)?.title]);
   const note=one([Array.isArray(p.instructions)?p.instructions.at(-1):null,p.feedback?.message,p.feedback?.problem,p.error,p.recent?.at?.(-1)?.problem]);
   const task=one([p.task?.completion_condition,p.task?.goal,p.task?.description,p.task?.objective]);
   const depends=Array.isArray(p.task?.depends_on)?p.task.depends_on.filter(x=>typeof x==='string'):[];
@@ -151,7 +153,7 @@ function round(group,prefix,first,task,expanded){
   const sub=[steps,row.attempt?attemptName(row.attempt):'',row.node&&label(row.node)!==intent?label(row.node):''].filter(Boolean);
   const result=readout(group,task);
   const reply=parts.some(r=>r.kind==='reply'),error=parts.some(r=>r.kind==='error');
-  const state=result.label||(error?'已中断':reply?'已回复':row.kind==='human'?'已记录':'仅有提示词');
+  const state=result.label||(error?'已中断':reply?'已回复':row.kind==='human'?'已记录':'尚无最终回复');
   const open=expanded.has(id)?expanded.get(id):first;
   return `<details class="conversation" data-fold="${id}" ${open?'open':''}><summary>
       <span class="twist">${i('next',15)}</span><span class="turntitle">

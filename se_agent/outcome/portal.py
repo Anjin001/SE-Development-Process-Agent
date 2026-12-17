@@ -71,6 +71,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     completion_condition=spec["completion_condition"],
                     depends_on=spec["depends_on"],
                     state=task["state"],
+                    suspended=task["state"] == "failed" and data.get("category") == "suspended",
                     hold=_owner(board.hold(rid, tid), owner),
                     summary=artifact.get("content") or data.get("summary"),
                     activity=task.get("activity"),

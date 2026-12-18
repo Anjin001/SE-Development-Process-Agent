@@ -716,7 +716,10 @@ class StewardPipeline:
             if record["run_id"]:
                 if record["status"]=="failed" and record["stage"] == "develop":
                     evidence = self._evidence(record)
-                    if evidence and evidence[0]["reason"]:
+                    # A failed executor self-check is newer than the worker error
+                    # that triggered the switch. Keep its actionable diagnosis visible.
+                    capability_error = (record.get("failure") or {}).get("category") == "capability"
+                    if evidence and evidence[0]["reason"] and not (capability_error and record.get("error")):
                         item = evidence[0]
                         output["error"] = f"{item['task']}：{item['reason']}"
                 run = self.workspace.run(record["project_id"], record["run_id"])

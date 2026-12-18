@@ -149,6 +149,41 @@ class Adapters(unittest.TestCase):
         self.assertEqual(len(PROVIDERS), len(calls))
         self.assertTrue(all(c["reported"]["input"] == 342 and c["reported"]["output"] == 49 for c in calls))
 
+    def test_codex_effort_persists_for_selected_and_fallback_clients(self):
+        from se_agent.outcome.executors import bound_client
+        from types import SimpleNamespace
+
+        exe = self.root / ("codex.exe" if os.name == "nt" else "codex")
+        exe.touch()
+        model = "gpt-6.2-sol"
+        self.config.handle(dict(action="save", key="codex", path=str(exe), model=model, effort="medium"), None)
+        saved = Registry(self.db)
+        self.assertIsNone(saved.state.get("default"))
+        self.assertEqual("medium", next(t for t in saved.tools() if t["key"] == "codex")["effort"])
+        self.assertEqual("", saved.effort("qwen"))
+        with self.assertRaises(ValueError):
+            saved.handle(dict(action="save", key="codex", effort="medium --extra"), None)
+        with patch.dict(os.environ, {"SE_AGENT_CODEX_REASONING_EFFORT": "low"}):
+            pool = SimpleNamespace(runtime_factory=lambda key: factory(saved, str(self.db), key))
+            cli = bound_client(pool, dict(provider="codex", authorized=True, model=model))
+            for mode, sandbox in [("ask", "read-only"), ("craft", "workspace-write")]:
+                args = cli._arguments(mode=mode)[0]
+                self.assertIn('model_reasoning_effort="medium"', args)
+                self.assertEqual(model, args[args.index("--model") + 1])
+                self.assertEqual(sandbox, args[args.index("--sandbox") + 1])
+            saved.handle(dict(action="select", key="codex"), None)
+            if all(find_spec(name) for name in ("langgraph", "autogen_agentchat")):
+                server = make_server(0, str(self.db))
+                try:
+                    self.assertIn('model_reasoning_effort="medium"', server.agent._arguments(mode="craft")[0])
+                finally:
+                    server.workspace.dispatch.close()
+                    server.server_close()
+                    server.workspace.database.close()
+            saved.handle(dict(action="save", key="codex", effort=""), None)
+            reset = factory(Registry(self.db), str(self.db), "codex")
+            self.assertIn('model_reasoning_effort="low"', reset._arguments(mode="ask")[0])
+
     def test_paths_models_and_recovery_from_removed_program(self):
         for key in PROVIDERS:
             self.select(key)
@@ -248,6 +283,19 @@ class Adapters(unittest.TestCase):
                 p.locator(".clienttile[data-key=opencode]").filter(has_text="默认").wait_for()
                 self.assertEqual("test/provider", Registry(self.db).model("opencode"))
                 self.assertEqual("qwen", api.agent.execution_backend)
+                tab("codex")
+                form = p.locator("form:visible")
+                form.locator('[name=model]').fill("gpt-6.2-sol")
+                form.locator('[name=effort]').select_option("medium")
+                form.locator('[type=submit]').click()
+                p.get_by_text("已保存设置，重启应用后生效。", exact=True).wait_for()
+                p.reload()
+                tab("codex")
+                self.assertEqual("medium", form.locator("[name=effort]").input_value())
+                self.assertEqual("gpt-6.2-sol", form.locator("[name=model]").input_value())
+                self.assertEqual("opencode", Registry(self.db).state["default"])
+                tab("qwen")
+                self.assertFalse(form.locator("[name=effort]").count())
                 p.set_viewport_size({"width": 900, "height": 700})
                 self.assertTrue(p.locator(".clientlist").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                 self.assertFalse(errors, errors)

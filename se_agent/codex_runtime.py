@@ -9,6 +9,8 @@ from .cli_workbench import codex_cli
 
 class Codex(CodeBuddy):
     model = "Codex CLI"
+    effort_levels = ("low", "medium", "high")
+    reasoning_effort = ""
     execution_backend = "codex"
 
     def __init__(self, database_path, executable=None):
@@ -30,8 +32,8 @@ class Codex(CodeBuddy):
         backend = os.getenv("SE_AGENT_CODEX_WINDOWS_SANDBOX")
         if os.name == "nt" and backend in {"elevated", "unelevated"}:
             args.extend(["-c", "windows.sandbox=" + json.dumps(backend)])
-        effort = os.getenv("SE_AGENT_CODEX_REASONING_EFFORT", "low")
-        if effort in ("low", "medium", "high"):
+        effort = self.reasoning_effort or os.getenv("SE_AGENT_CODEX_REASONING_EFFORT", "low")
+        if effort in self.effort_levels:
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])
         args.extend(["exec", "--json", "--skip-git-repo-check", "--sandbox",
                      "workspace-write" if mode == "craft" else "read-only"])

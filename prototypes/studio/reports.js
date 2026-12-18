@@ -264,6 +264,9 @@ V.settings=async signal=>{
         <input type="hidden" name="key" value="${r.key}">
         <label>程序路径<input name="path" spellcheck="false" value="${e(r.manual)}" placeholder="${e(r.path||'留空自动检测，或填写已安装的程序完整路径')}"></label>
         <label>模型标识<input name="model" spellcheck="false" value="${e(r.model)}" placeholder="${e(r.model_hint)}" ${r.model_editable?'':'disabled'}></label>
+        ${r.key==='codex'?`<label>思考强度<select name="effort">
+          ${[['','沿用启动设置'],['low','低 · low'],['medium','中 · medium'],['high','高 · high']].map(([value,label])=>`<option value="${value}" ${r.effort===value?'selected':''}>${label}</option>`).join('')}
+        </select></label><p class="hint">用于本工作台中的 Codex 调用，包括额度用完后切换到 Codex 的任务。</p>`:''}
         <p class="hint">${r.key==='trae'?'使用 TRAE Code CLI 2.0 的 traecli 命令。':r.key==='opencode'?'模型可填写供应商和模型标识，例如 provider/model。':''}${r.model_editable?'沿用本机客户端登录。保存路径和模型不会调用模型。':'请在客户端直接选择模型。'}</p>
         <div class="row wrap"><button type="submit" class="btn small">保存设置</button>${b('connectTest','pulse','测试连接','small',`data-key="${r.key}"`)}
         ${b('prefer','check','设为默认','primary small',`data-key="${r.key}"`)}</div>
@@ -291,7 +294,7 @@ A.chooseClient=el=>{
   for(const button of $$('.clienttile'))button.setAttribute('aria-pressed',button===el?'true':'false');
   for(const form of $$('.clientedit'))form.hidden=form.dataset.client!==s.configKey;
 };
-const readClient=el=>({key:el.dataset.key,path:el.form.elements.path.value.trim(),model:el.form.elements.model.value.trim()});
+const readClient=el=>({key:el.dataset.key,path:el.form.elements.path.value.trim(),model:el.form.elements.model.value.trim(),effort:el.form.elements.effort?.value});
 F.path=async data=>{s.configKey=data.key;await config('save',data);await refresh();toast('已保存设置，重启应用后生效。');};
 A.prefer=async el=>{
   s.configKey=el.dataset.key;

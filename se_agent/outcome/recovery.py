@@ -156,7 +156,13 @@ def resume(pipeline, row, run):
         raise InvalidState("运行预算已用完。请先调整本轮预算。")
     with store.tx() as db:
         if info.get("fallback") and category(info.get("stop_reason", "")) == "quota":
-            # Leave the old provider suspended until the switch is acknowledged.
+            # An explicit Continue after a failed probe allows one new check.
+            # The exhausted provider stays suspended throughout the retry.
+            if (row["status"] == "failed" and info.get("deferred_fallback")
+                    and info.get("fallback_probe_attempted")):
+                from .executors import _write
+
+                _write(db, run["id"], fallback_probe_attempted=False)
             return
         db.execute("UPDATE outcome_runs SET stop_reason='' WHERE run=?", (run["id"],))
         for t in run["tasks"].values():

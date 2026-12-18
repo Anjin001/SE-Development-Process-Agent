@@ -825,7 +825,7 @@ def make_server(port=8008, db="data/workbench.sqlite3", worker=None, *, codebudd
             binary = discover(key, manual)
             if manual and not binary:
                 raise AgentError("已保存的 CLI 路径不可用，请检查 " + str(registry.path))
-            server.codebuddy = client(key, events[key], binary, registry.model(key))
+            server.codebuddy = client(key, events[key], binary, registry.model(key), registry.effort(key))
         server.agent = None if missing_cli else server.codebuddy or getattr(worker,'native_cli',None) or configured_agent()
         if server.codebuddy and worker is None:
             worker = Worker(native_cli=server.codebuddy)

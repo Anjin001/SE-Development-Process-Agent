@@ -38,7 +38,7 @@ def model_name(value):
     return value.strip()
 
 
-def client(key, database, binary, model=""):
+def client(key, database, binary, model="", effort=""):
     from .codebuddy_runtime import CodeBuddy
     from .codex_runtime import Codex
 
@@ -48,12 +48,16 @@ def client(key, database, binary, model=""):
     if key not in ("codebuddy", "codex"):
         raise ValueError("此执行器还没有可用的命令行适配器。")
     cli = (Codex if key == "codex" else CodeBuddy)(database, **({"executable": binary} if binary else {}))
+    if key == "codex" and effort:
+        if effort not in Codex.effort_levels:
+            raise ValueError("请从列表选择 Codex 思考强度。")
+        cli.reasoning_effort = effort
     if model:
         if key == "codebuddy" and cli.executable.stem.lower() == "buddycn":
             raise ValueError("CodeBuddy CN 桌面入口沿用客户端所选模型。请在客户端切换。")
         cli.model_id = model
         cli.model = TOOLS[key][0] + " · " + model
-        cli.selection = (model, "")
+        cli.selection = (model, effort if key == "codex" else "")
     return cli
 
 
@@ -91,6 +95,9 @@ class Registry:
     def model(self, key):
         return self.state.get("models", {}).get(key, "")
 
+    def effort(self, key):
+        return self.state.get("codex_effort", "") if key == "codex" else ""
+
     def tools(self):
         entries = []
         for key, (name, commands) in TOOLS.items():
@@ -105,6 +112,7 @@ class Registry:
                     manual=manual,
                     path=found,
                     model=self.model(key),
+                    effort=self.effort(key),
                     commands=commands,
                     model_editable=not cn,
                     model_hint=(
@@ -144,19 +152,28 @@ class Registry:
                 if action in ("probe", "select") and key not in SUPPORTED:
                     raise ValueError("仅支持检测路径，尚未接入调用协议")
                 model = model_name(body.get("model", self.model(key)))
+                effort = self.effort(key)
+                if key == "codex":
+                    from .codex_runtime import Codex
+
+                    effort = body.get("effort", effort)
+                    if effort != "" and effort not in Codex.effort_levels:
+                        raise ValueError("请从列表选择 Codex 思考强度。")
                 if key == "codebuddy" and Path(found).stem.lower() == "buddycn":
                     if body.get("model"):
                         raise ValueError("CodeBuddy CN 桌面入口请在客户端选择模型。")
                     model = ""
                 if action == "probe":
                     with TemporaryDirectory() as tmp:
-                        cli = client(key, Path(tmp) / "test.sqlite3", found, model)
+                        cli = client(key, Path(tmp) / "test.sqlite3", found, model, effort)
                         if cli("connection_probe", {}).get("ok") is not True:
                             raise ValueError("CLI 未返回预期结果")
                     return {"ok": True, "key": key}
                 if not self.path:
                     raise ValueError("临时内存工作台不保存配置")
                 updated = {**self.state, key: manual, "models": {**self.state.get("models", {}), key: model}}
+                if key == "codex":
+                    updated["codex_effort"] = effort
                 if action == "select":
                     updated["default"] = key
                 temp = self.path.with_suffix(".tmp")

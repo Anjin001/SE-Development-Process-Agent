@@ -78,6 +78,33 @@ class Deferred(unittest.TestCase):
         self.assertEqual("codex", info["provider"])
         self.assertIs(self.pipeline.agent(), self.cli)
 
+    def test_explicit_resume_after_failed_spare_probe_rechecks_before_switch(self):
+        from unittest.mock import patch
+        from se_agent.outcome.executors import probe
+
+        def fail(tid, path, payload):
+            if tid == "T3" and payload["action"] == "implement":
+                raise AgentError("CodeBuddy 积分已耗尽")
+
+        self.cli.fail = fail
+        with patch("se_agent.outcome.executors.probe", return_value=dict(
+            ready=False, error="临时项目写入失败"
+        )) as first:
+            key = self.begin(quota_fallback=OPTION)
+            failed = self.wait(key, "failed")
+            self.assertIn("临时项目写入失败", failed["error"])
+            self.assertEqual(first.call_count, 1)
+            self.assertEqual("codebuddy", self.store.board.info(failed["run_id"])["provider"])
+            self.assertFalse(self.spare.calls)
+        with patch("se_agent.outcome.executors.probe", wraps=probe) as again:
+            self.pipeline.chat(key, "已修复命令环境，继续当前任务", command="continue")
+            done = self.wait(key, "completed")
+            self.assertEqual(again.call_count, 1)
+        self.assertEqual(failed["run_id"], done["run_id"])
+        self.assertEqual(OPTION, self.store.board.info(done["run_id"])["switched_executor"])
+        self.assertEqual(("T3", "repair"), self.spare.events[0])
+        self.assertFalse(any(t in ("T1", "T2") for t, action in self.spare.events))
+
     def test_credit_exhaustion_before_run_selects_only_this_job(self):
         old = self.cli.run
 

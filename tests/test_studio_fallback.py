@@ -5,6 +5,7 @@ import unittest
 import test_outcome_flow as flow
 
 from se_agent.agent_client import AgentError
+from se_agent.codebuddy_runtime import CodeBuddy
 from se_agent.contracts import InvalidReference
 from se_agent.outcome.executors import fallback_policy
 from se_agent.outcome.protocol import category
@@ -60,7 +61,10 @@ class Deferred(unittest.TestCase):
     def test_credit_exhaustion_at_integration_keeps_work(self):
         def fail(tid, p, payload):
             if tid == "T3" and payload["action"] == "implement":
-                raise AgentError("CodeBuddy 积分已耗尽")
+                event = dict(is_error=True, subtype="error_during_execution",
+                             result="已定位到问题，下一步修改保存逻辑。",
+                             errors=["The current usage limit does not allow this request."])
+                raise AgentError(CodeBuddy._failure_message(1, event))
 
         self.cli.fail = fail
         key = self.begin(quota_fallback=OPTION)

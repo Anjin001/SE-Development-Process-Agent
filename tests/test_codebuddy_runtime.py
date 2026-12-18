@@ -203,6 +203,41 @@ time.sleep(60)
             with self.assertRaises(CodeBuddyRecoveryRequired):
                 self._wire_cli("import sys,time; sys.stdin.readline(); time.sleep(30)", [])
 
+    def test_error_event_keeps_partial_reply_but_reports_provider_diagnostic(self):
+        from se_agent.agent_client import AgentError
+        from se_agent.outcome.protocol import category
+
+        events = []
+        with self.assertRaises(AgentError) as failure:
+            self._wire_cli("""
+import json, sys
+sys.stdin.readline()
+print(json.dumps(dict(type='result', subtype='error_during_execution', is_error=True,
+                      result='I have located the issue. Next I will fix it.',
+                      errors=['The current usage limit does not allow this request.'])), flush=True)
+sys.exit(1)
+""", events)
+        self.assertEqual("quota", category(failure.exception))
+        self.assertIn("usage limit", str(failure.exception))
+        self.assertIn("Next I will", events[-1][1]["result"])
+
+    def test_diagnostic_wins_over_quota_text_in_partial_progress(self):
+        from se_agent.outcome.protocol import category
+
+        for errors, expected in (
+            (["Authentication required. Please use /login"], "login"),
+            (["connection reset"], "network"),
+            ([{"message": "connection reset", "other": "not for display"}], "network"),
+        ):
+            with self.subTest(errors=errors):
+                event = dict(is_error=True, result="Read usage limit in the docs", errors=errors)
+                failure = self.runtime._failure_message(1, event)
+                self.assertEqual(expected, category(failure))
+                self.assertNotIn("not for display", failure)
+        for errors in (None, [], ["", None, {}]):
+            event = dict(is_error=True, result="connection reset", errors=errors)
+            self.assertEqual("network", category(self.runtime._failure_message(1, event)))
+
     def test_error_result_with_exit_zero_reports_login(self):
         event = {"is_error": True, "errors": ["Authentication required. Please use /login"]}
         self.assertIn("/login", self.runtime._failure_message(0, event))

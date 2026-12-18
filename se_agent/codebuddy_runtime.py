@@ -619,7 +619,14 @@ class CodeBuddy:
     def _failure_message(code, final):
         event = final or {}
         errors = event.get("errors")
-        detail = event.get("result") or (errors[0] if isinstance(errors, list) and errors else "")
+        # A failed stream can end with the agent's unfinished answer in result.
+        # Keep that text in the event log, but classify the actual provider error.
+        diagnostics = []
+        for item in errors if isinstance(errors, list) else [errors]:
+            message = item.get("message") if isinstance(item, dict) else item
+            if isinstance(message, str) and message.strip():
+                diagnostics.append(message.strip())
+        detail = " ".join(diagnostics) or event.get("result") or ""
         if "authentication required" in str(detail).lower():
             return "CodeBuddy CLI 尚未登录，请在本机运行 codebuddy，输入 /login 完成授权后重试。"
         if not detail and not final:

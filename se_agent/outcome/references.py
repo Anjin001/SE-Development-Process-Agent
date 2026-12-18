@@ -45,6 +45,9 @@ def schema(sources):
     names = "、".join(k + " " + LABELS[k] for k in sources if k in LABELS)
     return {
         "name": "project_reference",
+        # Only this tool reads the redacted snapshot for the current call.
+        # Do not apply these hints to commands or browser actions.
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "description": "Read the exact pinned project document, omitted execution record or command list. Omit source for an index. No file paths or shell commands.",
         "inputSchema": {
             "type": "object",

@@ -289,6 +289,11 @@ class ReadingList(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 result = [json.loads(line)["result"] for line in proc.stdout.splitlines()]
                 self.assertEqual(["project_reference"], [x["name"] for x in result[0]["tools"]])
+                hints = result[0]["tools"][0]["annotations"]
+                self.assertIs(hints["readOnlyHint"], True)
+                self.assertIs(hints["openWorldHint"], False)
+                for action in project_tools.TOOLS:
+                    self.assertFalse(action.get("annotations", {}).get("readOnlyHint"))
                 self.assertFalse(result[1]["isError"])
                 content = json.loads(result[1]["content"][0]["text"])
                 self.assertIn("只有本轮能读", content["text"])

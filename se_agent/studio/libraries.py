@@ -31,11 +31,19 @@ class Catalog:
     index does not open any referenced DB, boot another worker, or run recovery.
     """
 
-    def __init__(self, home, current):
+    def __init__(self, home, current, *, preview_index=None):
         self.home = Path(home).resolve()
         self.folder = self.home / "RecentLibraries"
         self.current = Path(current).resolve()
         self.default = self.home / "workbench.sqlite3"
+        # A portable workstation may ship a separate, machine-local index.
+        # It supplements the same main library and never changes its write target.
+        self.preview_index = None
+        if preview_index:
+            folder = Path(preview_index) / identity(self.default)
+            if (folder.is_absolute() and not folder.drive.startswith("\\\\")
+                    and folder.is_dir() and folder.resolve() == folder):
+                self.preview_index = folder
 
     def _file(self, uid):
         if not isinstance(uid, str) or not re.fullmatch("[0-9a-f]{24}", uid):
@@ -65,7 +73,9 @@ class Catalog:
 
     def _entry(self, uid):
         file = self._file(uid)
-        if file.is_symlink() or file.stat().st_size > 32768:
+        if not file.exists() and self.preview_index and not file.with_suffix(".hidden").exists():
+            file = self.preview_index / "RecentLibraries" / file.name
+        if file.is_symlink() or file.resolve() != file or file.stat().st_size > 32768:
             raise ValueError("工作台快捷入口无效。")
         raw = json.loads(file.read_text(encoding="utf8"))
         database = Path(raw["path"])
@@ -82,16 +92,22 @@ class Catalog:
 
     def listing(self):
         records = []
-        try:
-            for file in self.folder.glob("*.json"):
-                if file.stem == identity(self.current):
-                    continue
-                try:
-                    records.append(self._entry(file.stem))
-                except (ValueError, KeyError, TypeError, OSError, RuntimeError):
-                    continue
-        except OSError:
-            pass  # The current library must remain usable even if the index is offline.
+        seen = {identity(self.current)}
+        folders = [self.folder]
+        if self.preview_index:
+            folders.append(self.preview_index / "RecentLibraries")
+        for folder in folders:
+            try:
+                for file in folder.glob("*.json"):
+                    if file.stem in seen:
+                        continue
+                    seen.add(file.stem)
+                    try:
+                        records.append(self._entry(file.stem))
+                    except (ValueError, KeyError, TypeError, OSError, RuntimeError):
+                        continue
+            except OSError:
+                pass  # An offline index must not hide other libraries.
         records.sort(key=lambda x: x["opened"], reverse=True)
         return dict(path=str(self.current), external=self.default != self.current, recent=records)
 
@@ -105,5 +121,12 @@ class Catalog:
         raise ValueError("未找到原工作台，请重新选择主数据库。")
 
     def forget(self, uid):
-        self._file(uid).unlink(missing_ok=True)
+        file = self._file(uid)
+        if self.preview_index and (self.preview_index / "RecentLibraries" / file.name).is_file():
+            self.folder.mkdir(parents=True, exist_ok=True)
+            try:
+                file.with_suffix(".hidden").touch(exist_ok=False)
+            except FileExistsError:
+                pass
+        file.unlink(missing_ok=True)
         return self.listing()

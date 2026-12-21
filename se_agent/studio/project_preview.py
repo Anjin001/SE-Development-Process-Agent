@@ -92,8 +92,12 @@ class ProjectPreviews:
         scope = hashlib.sha256(f"{identity(db)}:{job}:{version}".encode()).hexdigest()[:24]
         path = local_path(self.home / "Links" / (scope + ".json"))
         saved = {}
-        if path.is_file() and path.stat().st_size < 65536:
-            saved = json.loads(path.read_text("utf8"))
+        source = path
+        index = getattr(self.catalog, "preview_index", None)
+        if index and not source.exists():
+            source = local_path(index / "ProjectPreviews" / "Links" / path.name)
+        if source.is_file() and source.stat().st_size < 65536:
+            saved = json.loads(source.read_text("utf8"))
         return scope, path, saved
 
     def _context(self, body):

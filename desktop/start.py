@@ -12,7 +12,7 @@ if __name__ == "__main__":
     try:
         from se_agent.desktop import main
 
-        main()
+        main(preview_index=root.parent / "PreviewIndex")
     except BaseException as exc:
         print("ERROR " + str(exc).replace("\n", " ")[:550], flush=True)
         traceback.print_exc()

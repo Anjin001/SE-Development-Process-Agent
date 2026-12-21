@@ -213,6 +213,45 @@ class ProjectPreviewTest(unittest.TestCase):
         self.assertTrue(item["matched"])
         self.assertFalse(item["preferred"])
 
+    def test_machine_index_cannot_replace_the_main_database_or_a_user_choice(self):
+        from desktop import build
+
+        portable = self.root / "portable"
+        index = portable / "PreviewIndex"
+        folder = index / identity(self.db)
+        old = self.root / "archive.sqlite3"
+        self.add_project(old)
+        book = Catalog(folder, self.db)
+        book.remember(old, "历史成品")
+        original = self.root / "original.html"
+        original.write_text("preview", "utf8")
+        seed = ProjectPreviews(folder, self.db, book)
+        self.addCleanup(seed.close)
+        seed.bind(self.args, original)
+        catalog = Catalog(self.root, self.db, preview_index=index)
+        service = ProjectPreviews(self.root, self.db, catalog)
+        self.addCleanup(service.close)
+        before = file_sha256(self.db)
+        self.assertEqual(catalog.current, self.db)
+        self.assertEqual(catalog.location(identity(old)), str(old))
+        self.assertEqual(len(catalog.listing()["recent"]), 1)
+        self.assertFalse(Catalog(self.root / "other", old, preview_index=index).listing()["recent"])
+        self.assertTrue(service.handle(dict(self.args, op="inspect"))["local"])
+        self.assertFalse((self.root / "ProjectPreviews").exists())
+        service.handle(dict(self.args, op="unlink"))
+        self.assertFalse(service.handle(dict(self.args, op="inspect"))["local"])
+        self.assertTrue(seed.handle(dict(self.args, op="inspect"))["local"])
+        catalog.remember(old, "用户名称")
+        self.assertEqual([r["name"] for r in catalog.listing()["recent"]], ["用户名称"])
+        self.assertEqual(catalog.forget(identity(old))["recent"], [])
+        self.assertTrue(old.is_file())
+        self.assertEqual(before, file_sha256(self.db))
+        (portable / "manual.txt").write_text("public", "utf8")
+        archive = self.root / "release.zip"
+        build.archive(portable, archive)
+        with ZipFile(archive) as z:
+            self.assertEqual(z.namelist(), ["SE-Agent/manual.txt"])
+
     def test_verified_directory_keeps_saves_and_rejects_replaced_receipts(self):
         self.publish({"program.exe": "original"})
         entry = self.choice()["id"]

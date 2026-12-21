@@ -259,7 +259,7 @@ def protect_library(database, profile):
 
 
 @contextmanager
-def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, library_home=None):
+def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, library_home=None, preview_index=None):
     if not re.fullmatch(r"[0-9a-f]{64}", ticket):
         raise ValueError("应用启动凭据无效，请重新打开工作台。")
     profile = Path(profile).resolve()
@@ -287,7 +287,7 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
                 from .studio.libraries import Catalog, display_name
                 from .studio.portal import library
 
-                server.catalog = Catalog(library_home, db)
+                server.catalog = Catalog(library_home, db, preview_index=preview_index)
                 if not external and server.catalog.default == db:
                     from .studio.hub import LibraryHub
 
@@ -298,6 +298,7 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
                             db=path,
                             protect=True,
                             library_home=library_home,
+                            preview_index=preview_index,
                             worker=worker,
                         )
 
@@ -323,7 +324,7 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
 
 
 @contextmanager
-def monitor_server(home, ticket):
+def monitor_server(home, ticket, *, preview_index=None):
     from .studio.libraries import Catalog
 
     if not re.fullmatch(r"[0-9a-f]{64}", ticket):
@@ -331,7 +332,7 @@ def monitor_server(home, ticket):
     with ThreadingHTTPServer(("127.0.0.1", 0), DesktopHandler) as server:
         server.desktop_key = ticket
         server.monitor_only = True
-        server.catalog = Catalog(home, Path(home) / "workbench.sqlite3")
+        server.catalog = Catalog(home, Path(home) / "workbench.sqlite3", preview_index=preview_index)
         yield server
 
 
@@ -355,7 +356,7 @@ def take_control_pipe():
     return control
 
 
-def main():
+def main(*, preview_index=None):
     import argparse
 
     parser = argparse.ArgumentParser()
@@ -374,10 +375,11 @@ def main():
     if args.monitor:
         if not args.library_home or args.db or args.protect or args.verify_runtime:
             raise ValueError("进度总览不接受项目数据库参数。")
-        service = monitor_server(args.library_home, ticket)
+        service = monitor_server(args.library_home, ticket, preview_index=preview_index)
     else:
         service = desktop_server(
-            args.profile, ticket, db=args.db, protect=args.protect, library_home=args.library_home
+            args.profile, ticket, db=args.db, protect=args.protect, library_home=args.library_home,
+            preview_index=preview_index,
         )
     with service as server:
         if args.verify_runtime:

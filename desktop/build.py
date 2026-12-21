@@ -184,6 +184,8 @@ def archive(out, dest):
         raise ValueError("Place the distribution archive outside the application folder.")
     with ZipFile(dest, "x", ZIP_DEFLATED, compresslevel=5) as zipfile:
         for path in sorted(out.rglob("*")):
+            if path.relative_to(out).parts[0].casefold() == "previewindex":
+                continue  # Machine-local paths and preview bindings are never part of a distribution.
             if path.is_file() and "__pycache__" not in path.parts and path.suffix not in {".pyc", ".pyo"}:
                 zipfile.write(path, Path("SE-Agent") / path.relative_to(out))
     print("zip", dest, filehash(dest))

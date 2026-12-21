@@ -11,6 +11,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -74,6 +75,65 @@ class UnifiedHome(unittest.TestCase):
             self.wait(jid, "gate")
             portal.configure(self.pipeline, jid, dict(title="原项目"))
         return jid
+
+    def test_preview_is_desktop_only_and_paths_require_the_native_chooser(self):
+        job = self.prepare()
+        file = self.home / "demo.html"
+        file.write_text("demo", "utf8")
+        path = "/native/project-preview"
+        data = dict(job=job, path=str(file))
+        with self.serving(self.root) as server:
+            server.catalog.remember(self.old, "原项目")
+            data["library"] = identity(self.old)
+            with self.assertRaises(HTTPError) as denied:
+                self.call(path, data)
+            self.assertNotEqual(200, denied.exception.code)
+            self.assertFalse(self.call(path, dict(data, op="inspect"))["choices"])
+            with self.assertRaises(HTTPError) as denied:
+                urlopen(Request(self.url + path), timeout=4)
+            self.assertEqual(403, denied.exception.code)
+            self.assertTrue(self.call(path, data, chooser=True)["ok"])
+            result = self.call(path, dict(data, op="inspect"))
+            entry = result["choices"][0]
+            self.assertEqual(entry["kind"], "page")
+            with patch("se_agent.studio.preview_runtime.open_external") as opened:
+                self.call(path, dict(data, op="open", path="unused.exe", entry=entry["id"]))
+                opened.assert_called_once_with(file)
+                server.monitor_only = True
+                with self.assertRaises(HTTPError) as blocked:
+                    self.call(path, dict(data, op="open", entry=entry["id"]))
+                self.assertEqual(blocked.exception.code, 405)
+                self.assertEqual(opened.call_count, 1)
+                server.monitor_only = False
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
+    def test_card_always_opens_the_chooser_before_a_single_preview(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        job = self.prepare()
+        file = self.home / "demo.html"
+        file.write_text("demo", "utf8")
+        with self.serving(self.root) as server, sync_playwright() as runtime:
+            server.catalog.remember(self.old, "原项目")
+            server.previews.bind(dict(job=job, library=identity(self.old)), file)
+            browser = runtime.chromium.launch(channel=os.getenv("SE_AGENT_BROWSER", "msedge"), headless=True)
+            page = browser.new_page(viewport={"width": 1024, "height": 680},
+                                    extra_http_headers={"X-SE-Desktop": self.token})
+            page.add_init_script("window.chrome.webview=Object.assign(new EventTarget(),{postMessage() {}})")
+            with patch("se_agent.studio.preview_runtime.open_external") as opened:
+                page.goto(self.url + "/desktop")
+                for _ in range(2):
+                    page.locator('[data-action="projectPreview"]').first.click()
+                    expect(page.locator(".pv-version")).to_have_count(1)
+                    expect(page.locator(".pv-entry")).to_contain_text("demo.html")
+                    expect(page.locator(".pv-heading")).to_contain_text("本机预览")
+                    opened.assert_not_called()
+                    page.keyboard.press("Escape")
+                page.locator('[data-action="projectPreview"]').first.click()
+                page.locator('[data-action="previewOpen"]').click()
+                expect(page.locator(".pv-result")).to_contain_text("已请求")
+                opened.assert_called_once_with(file)
+            browser.close()
 
     def test_explicit_mount_reuses_the_right_workspace_and_closes_every_lock(self):
         job = self.prepare()

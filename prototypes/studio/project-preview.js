@@ -1,0 +1,172 @@
+/* Project previews are explicit, release-bound choices. Polling and navigation never launch a product. */
+'use strict';
+((S)=>{
+const {$,state:s,esc:e,button:b,icon:i,panel,actions:A,request}=S;
+const bridge=window.chrome?.webview;
+const labels={app:'Windows 程序',page:'网页',pdf:'PDF',guide:'使用说明与示例',server:'本地网站'};
+const buttons={app:'打开程序',page:'打开网页',pdf:'查看 PDF',guide:'查看示例',server:'启动并打开'};
+const source={product:'成品',bundle:'成品包',source:'源码包',local:'本机文件'};
+const call=(op,ctx,props={})=>request('/native/project-preview',{op,...ctx,...props});
+const units=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+let current;
+S.previewButton=(job,library='',release='',cls='small')=>!job||!bridge?'':b('projectPreview','play','预览项目','projectPreview '+cls,
+  `data-job="${e(job)}" data-library="${e(library||'')}" data-release="${e(release)}" title="选择版本，直接打开成品"`);
+const alive=x=>x===current&&x.body.isConnected&&$('#panel').open;
+const context=(x,v)=>({library:x.ctx.library,job:v.job,release:v.release,original:v.kind==='release'});
+const loading=text=>`<div class="pv-wait" role="status"><span class="spin"></span>${e(text)}</div>`;
+const errorView=message=>`<div class="pv-warning">${i('alert',17)}<span>${e(message)}</span></div>`;
+function row(v,n){
+  const status=v.kind==='local'?'本机预览':v.kind==='release'?'已交付':'尚未交付';
+  const goal=v.goal?.split(/[。！？\n]/)[0]?.trim()||'';
+  const time=v.created&&Number.isFinite(+v.created)?new Date(v.created*1000).toLocaleString('zh-CN',
+    {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'';
+  const detail=v.kind==='local'?v.label:v.kind==='release'?(time?time+' 发起':v.commit||v.release):'可添加本机成品';
+  return `<button type="button" class="pv-version" aria-pressed="false" data-action="previewPick" data-index="${n}" title="${e(v.goal||detail)}">
+   <span><strong>第 ${e(v.phase)} 轮</strong><em class="pv-${v.kind}">${status}</em></span>
+   ${goal?`<span class="pv-goal">${e(goal)}</span>`:''}
+   <small>${e(detail)}</small></button>`;
+}
+async function list(x,focus){
+  x.body.innerHTML=loading('读取可预览版本…');
+  try{
+    const {versions}=await call('versions',x.ctx);
+    if(!alive(x))return;
+    x.versions=versions;
+    if(!versions.length)throw new Error('没有找到当前项目，请刷新项目列表。');
+    const chosen=focus||x.ctx;
+    const hit=versions.findIndex(v=>v.job===chosen.job&&(!chosen.release||v.release===chosen.release)&&
+      (!chosen.kind||chosen.kind===v.kind));
+    x.body.innerHTML=`<nav class="pv-list" aria-label="预览版本"><div class="pv-eyebrow">选择版本</div>${versions.map(row).join('')}</nav>
+       <div class="pv-main" tabindex="-1" aria-live="polite"></div>`;
+    await pick(x,Math.max(0,hit));
+  }catch(err){
+    if(alive(x))x.body.innerHTML=errorView(err.message)+b('previewReload','repeat','重试','small');
+  }
+}
+function entryCard(v,n){
+  const title=v.entry.split('/').at(-1)||v.package;
+  const isWeb=['page','server'].includes(v.kind);
+  const desc=`${source[v.origin]}${v.zipped?' · 自动解压':''} · ${units(v.size)}${v.check?' · 检查 '+v.check:''}`;
+  const info=[v.entry,v.package].filter(Boolean).join('  ·  ');
+  const attr=`data-index="${n}"`;
+  return `<section class="pv-entry"><div class="pv-entry-title"><span class="pv-icon">${i(v.kind==='guide'?'document':isWeb?'panels':'box',21)}</span>
+    <div><strong title="${e(info)}">${e(title)}</strong>
+    <div class="pv-kind">${labels[v.kind]}${v.matched?'<span>与交付包一致</span>':''}${v.running?'<span>运行中</span>':v.preferred?'<span>上次打开</span>':''}</div></div></div>
+    <small>${e(desc)} · <code>${e(v.digest)}</code></small>
+    <div class="row wrap">${b('previewOpen','play',v.running?(isWeb?'重新打开':'查看运行状态'):buttons[v.kind],'primary small',attr)}
+    ${v.running&&isWeb?b('previewStop','pause','停止预览','small',attr):''}
+    ${b('previewFolder','folder','所在目录','small quiet',attr)}</div>
+    <div class="pv-result" aria-live="polite"></div></section>`;
+}
+function footer(x){
+ const v=x.v;
+ const notice=v.kind==='local'?'本机入口只对这一版生效。':v.kind==='pending'?'尚未发布，可添加可用的本机试用版。':'预览不会重新开发或改变验收记录。';
+ x.footer.innerHTML=`<small class="grow">${notice}</small>
+    ${v.kind==='local'?b('previewUnlink','','移除入口','small quiet'):''}
+    ${b('previewBind','folder',v.kind==='local'?'更换文件':'添加本机成品','small')}`;
+}
+async function pick(x,n){
+  const v=x.versions[n];
+  if(!v||x.busy)return;
+  const ticket=++x.seq;
+  x.v=v;x.options=[];x.request=null;
+  for(const el of x.body.querySelectorAll('.pv-version'))el.setAttribute('aria-pressed',String(+el.dataset.index===n));
+  $('.pv-version[aria-pressed=true]',x.body)?.scrollIntoView({block:'nearest',inline:'nearest'});
+  const main=$('.pv-main',x.body);
+  main.innerHTML=loading('核对本轮成品和启动入口…');
+  footer(x);
+  try{
+    const info=await call('inspect',context(x,v));
+    if(!alive(x)||ticket!==x.seq)return;
+    x.options=info.choices.sort((a,b)=>Number(b.matched)-Number(a.matched)||Number(b.preferred)-Number(a.preferred)||b.check-a.check);
+    const caption=v.kind==='local'?'本机预览':v.kind==='pending'?'本轮进度':'正式交付';
+    const warning=info.issue||info.note||(v.kind==='local'&&!v.release?'此版本尚未完成全部验收。':'');
+    const runNotice=x.options.some(c=>['app','server'].includes(c.kind))?
+       '程序将在本机运行。只打开你信任的成品。':
+       x.options.some(c=>c.kind==='page')?'将在系统浏览器打开，保留当前工作台。':'';
+    main.innerHTML=`<div class="pv-heading"><h3>第 ${e(v.phase)} 轮 · ${caption}</h3>
+      <small>${v.kind==='release'?e(v.release):''}</small></div>
+      ${warning?errorView(warning):''}
+      ${runNotice?`<p class="pv-sub">${runNotice}</p>`:''}
+      ${x.options.length>1?`<p class="pv-sub">${x.options.some(c=>c.matched)?'已标出与原交付包内容一致的入口，其他构建也可试用。':'本轮有多个成品，可按检查编号和校验值区分。'}</p>`:''}
+      ${x.options.map(entryCard).join('')||(!info.issue?`<div class="pv-none">${i('box',32)}<strong>这一轮还没有可直接打开的成品</strong>
+        <small>可以选择其他轮次，或添加已生成的 ZIP、EXE、HTML 或 PDF。添加入口不会把这轮标记为通过。</small></div>`:'')}`;
+    main.scrollTop=0;
+  }catch(err){if(alive(x)&&ticket===x.seq)main.innerHTML=errorView(err.message)+b('previewReload','repeat','重试','small');}
+}
+function showGuide(x,guide){
+ const main=$('.pv-main',x.body);
+ const tabs=guide.examples.map((t,n)=>`<button type="button" class="btn small" data-example="${n}">${e(t.name.split('/').at(-1))}</button>`).join('');
+ main.innerHTML=`<div class="between"><h3>使用说明与示例</h3>${b('previewBack','back','返回入口','small quiet')}</div>
+   <p class="pv-sub">本工具没有独立窗口。以下是包内示例，未执行命令。</p>
+   ${tabs?`<div class="row wrap pv-samples">${tabs}</div><div class="pv-table"></div>`:''}
+   ${guide.text?S.readText('README.md',guide.text,'preview-guide'):`<pre>${e(guide.files.join('\n'))}</pre>`}`;
+ function example(n){
+   const t=guide.examples[n];
+   for(const btn of main.querySelectorAll('[data-example]'))btn.setAttribute('aria-pressed',String(+btn.dataset.example===n));
+   $('.pv-table',main).innerHTML=`<table>${t.rows.map(row=>`<tr>${row.map(c=>`<td>${e(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+ }
+ for(const btn of main.querySelectorAll('[data-example]'))btn.onclick=()=>example(+btn.dataset.example);
+ if(tabs)example(0);
+ main.scrollTop=0;
+}
+async function run(el,op){
+  const x=current,entry=x?.options[+el.dataset.index];
+  if(!entry||!alive(x)||x.busy)return;
+  const wrap=el.closest('.pv-entry'),msg=$('.pv-result',wrap);
+  x.busy=true;x.root.setAttribute('aria-busy','true');
+  msg.innerHTML=loading(op==='stop'?'正在停止预览…':entry.zipped?'校验成品并准备本地副本…':'准备本轮成品…');
+  try{
+    const result=await call(op,context(x,x.v),{entry:entry.id,confirm:op==='open'});
+    if(!alive(x))return;
+    if(op==='stop'){
+      x.busy=false;await pick(x,x.versions.indexOf(x.v));return;
+    }
+    if(op==='folder'){msg.textContent='已请求打开所在目录。';return;}
+    if(result.guide){showGuide(x,result.guide);return;}
+    if(result.url){
+      msg.innerHTML=`<div class="pv-good">${i('ok',16)}本机预览中 · <code>${e(result.url)}</code></div><small>关闭这个面板后仍可使用。停止预览或退出工作台时会关闭服务。</small>`;
+      if(!entry.running){
+        entry.running=true;el.innerHTML=i('play',16)+'重新打开';
+        el.insertAdjacentHTML('afterend',b('previewStop','pause','停止预览','small',`data-index="${el.dataset.index}"`));
+      }
+      if(result.temporary_port)msg.insertAdjacentHTML('beforeend',errorView('原地址正被占用，已用临时地址打开。浏览器里上次保存的进度可能暂时不可见，原记录仍在原地址。'));
+    }else{
+      msg.textContent=result.already_open?'这个程序已经在运行，请查看任务栏或系统托盘。':result.running?'程序已启动。请在程序自己的窗口或托盘中退出。':'已请求系统打开此成品。';
+    }
+  }catch(err){
+    if(alive(x))msg.innerHTML=errorView(err.message);
+  }finally{x.busy=false;x.root.removeAttribute('aria-busy');}
+}
+A.projectPreview=async el=>{
+  const {job,library='',release=''}=el.dataset;
+  const card=s.projects.find(t=>(t.library||'')===library&&(t.id===job||t.versions?.some(v=>v.id===job)));
+  panel('预览项目','<div class="pv-layout"></div><div class="diafoot pv-footer"></div>',
+    {kind:'project-preview',symbol:'play',sub:card?.title||s.title||'选择要打开的版本'});
+  current={root:$('#panel'),body:$('.pv-layout'),footer:$('.pv-footer'),ctx:{job,library,release},seq:0,busy:false};
+  await list(current,release?{job,release,kind:'release'}:undefined);
+};
+A.previewPick=el=>pick(current,+el.dataset.index);
+A.previewOpen=el=>run(el,'open');
+A.previewFolder=el=>run(el,'folder');
+A.previewStop=el=>run(el,'stop');
+A.previewBack=()=>pick(current,current.versions.indexOf(current.v));
+A.previewReload=()=>list(current,current.v);
+A.previewUnlink=async()=>{
+  const x=current;if(x.busy)return;
+  await call('unlink',context(x,x.v));
+  if(alive(x))await list(x,{job:x.v.job,release:x.v.release});
+};
+A.previewBind=()=>{
+  const x=current;if(x.busy||!x.v)return;
+  x.request=crypto.randomUUID();
+  bridge.postMessage({action:'previewChoose',request:x.request,job:x.v.job,release:x.v.release,library:x.ctx.library});
+};
+bridge?.addEventListener('message',async ev=>{
+ const x=current,m=ev.data;
+ if(!x||!alive(x)||m?.action!=='previewChosen'||m.request!==x.request)return;
+ x.request=null;
+ if(m.error){S.toast(m.error,true);return;}
+ if(m.bound)await list(x,{job:x.v.job,release:x.v.release,kind:'local'});
+});
+})(Studio);

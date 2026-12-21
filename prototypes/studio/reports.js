@@ -169,7 +169,8 @@ function releaseRow(r,idx,all){
     <div class="card versionbox">
       <div class="between wrap"><div class="row wrap">${sum}${current?badge('completed','当前查看'):''}
         <small>${parent?'从 '+e(parent.run_id)+' 迭代':r.parent_release?'上版 '+e(r.parent_release):'起始版本'}</small></div>
-        <div class="row wrap">${delivery?file(delivery,bundle?'下载成品包':'下载成品','small primary'):''}
+        <div class="row wrap">${S.previewButton?.(version?.id,s.scope,r.release_id,'small primary')||''}
+        ${delivery?file(delivery,bundle?'下载成品包':'下载成品','small'):''}
         ${names.includes('source.zip')&&all.some(other=>other!==r&&other.release_files?.includes('source.zip'))?b('compare','branch','对比版本','small',`data-target="${e(r.release_id)}"`):''}
         ${names.length?b('inspectRelease','folder','检查文件','small',`data-release="${e(r.release_id)}"`):''}
         ${source&&names.includes(source)?file(source,'下载源码',delivery?'small':'small primary'):''}

@@ -75,6 +75,10 @@ class DesktopHandler(Handler):
             self.respond(403, {"message": "请从桌面应用访问此工作台。"})
             return
         path = urlsplit(self.path).path
+        if path == "/native/project-preview" and not getattr(self.server, "monitor_only", False):
+            from .studio.project_preview import route
+
+            return route(self)
         if path == "/native/progress/records" and self.command == "GET":
             from .studio.monitor import live_history
 
@@ -303,7 +307,13 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
                         server.catalog.remember(db, display_name(db, library(server.steward)))
                     except (OSError, ValueError, sqlite3.Error, TypeError, KeyError):
                         server.catalog_notice = "本次未能记住项目库位置，仍可正常工作。"
-            yield server
+            from .studio.project_preview import ProjectPreviews
+
+            server.previews = ProjectPreviews(library_home or profile, db, server.catalog)
+            try:
+                yield server
+            finally:
+                server.previews.close()
         finally:
             if getattr(server, "hub", None):
                 server.hub.close()

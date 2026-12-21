@@ -132,7 +132,7 @@ function shell(){
   $('#top').innerHTML=`<div class="row crumb">${ib('rail','panels','展开或收起导航')}<span class="vline"></span>${sub?
     `${link('projects','项目')}${i('next',14)}<b title="${e(s.title)}">${e(s.title)}</b>${i('next',14)}<span>${e(title)}</span>`:
     `<span>本地工作台</span>${i('next',14)}<b>${e(title)}</b>`}</div>
-    <div class="row gap12"><button class="quick" data-action="search">${i('search',15)}<span>搜索项目</span><kbd>Ctrl K</kbd></button>
+    <div class="row gap12">${sub?S.previewButton?.(s.jobId,s.scope,'','small topPreview')||'':''}<button class="quick" data-action="search">${i('search',15)}<span>搜索项目</span><kbd>Ctrl K</kbd></button>
     <div id="topactions"></div>${s.catalog&&window.chrome?.webview?ib('monitor','pulse','进度总览 · 查看各项目库'):''}${ib('refresh','repeat','刷新数据')}</div>`;
   document.title=(sub?s.title+' · ':'')+title+' · SE-Agent';
 }
@@ -177,10 +177,10 @@ function card(c,idx,view=s.filters.view){
       <p class="excerpt" title="${e(desc)}">${e(desc||'用户需求')}</p>
       <div class="cardprogress" title="${e(about)}"><div class="between">
         <div class="row">${tag}<span class="phase">${e(active||'查看历史')}</span>${more}</div>${meter}</div>${count}</div>
-      <div class="cardbottom">${clock}<span class="grow"></span>${nextAction(c)}</div>`:
+      <div class="cardbottom">${clock}<span class="grow"></span>${nextAction(c)}${S.previewButton?.(c.id,c.library)||''}</div>`:
     `<div class="badgerow">${tag}</div>
       <div class="cardprogress"><div class="between"><span class="phase">${e(phase||'查看历史')}</span>${meter}</div>${count}</div>
-      <div class="cardbottom">${clock}</div>${pins}`}</article>`;
+      <div class="cardbottom">${clock}${S.previewButton?.(c.id,c.library)||''}</div>${pins}`}</article>`;
 }
 function renderCards(){
   const {scope,keyword,view}=s.filters;

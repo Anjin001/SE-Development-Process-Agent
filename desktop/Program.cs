@@ -332,6 +332,8 @@ namespace SeAgent
                     }
                 } else if (msg["action"]=="library"&&!Program.Verify) {
                     await ChooseLibrary();
+                } else if (msg["action"]=="previewChoose"&&!Program.Verify) {
+                    await ChoosePreview(msg);
                 } else if (msg["action"]=="currentFolder"&&!Program.Verify) {
                     OpenFolder(Path.GetDirectoryName(CurrentDatabase));
                 } else if (msg["action"]=="defaultLibrary"&&!Program.Verify) {
@@ -406,6 +408,43 @@ namespace SeAgent
                 }
             }
         }
+        async Task ChoosePreview(Dictionary<string,string> msg)
+        {
+            string request=msg["request"];
+            bool bound=false;
+            string error="";
+            try {
+                using(var dialog=new OpenFileDialog()) {
+                    dialog.Title="为这一轮选择本机成品 · 只记录位置，不修改交付文件";
+                    dialog.Filter="可预览的成品|*.exe;*.zip;*.html;*.htm;*.pdf";
+                    dialog.CheckFileExists=true;
+                    dialog.RestoreDirectory=true;
+                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                    using(var client=new WebClient()){
+                        client.Proxy=null;
+                        client.Encoding=Encoding.UTF8;
+                        client.Headers.Add("X-SE-Desktop",key);
+                        client.Headers.Add("X-SE-Chooser",Program.Hash("choose:"+key));
+                        client.Headers.Add("Content-Type","application/json");
+                        var data=new {library=msg["library"],job=msg["job"],release=msg["release"],path=dialog.FileName};
+                        await client.UploadStringTaskAsync(new Uri(authority+"/native/project-preview"),"POST",json.Serialize(data));
+                        bound=true;
+                    }
+                }
+            } catch(WebException ex) {
+                error="无法添加此入口。请检查项目版本和文件是否完整。";
+                if(ex.Response!=null)using(var reader=new StreamReader(ex.Response.GetResponseStream(),Encoding.UTF8)){
+                    var response=json.Deserialize<Dictionary<string,object>>(reader.ReadToEnd());
+                    object detail;
+                    if(response.TryGetValue("error",out detail) && detail is Dictionary<string,object>)
+                        error=(string)((Dictionary<string,object>)detail)["message"];
+                }
+            } finally {
+                var web=view.CoreWebView2;
+                if(!stopping && !IsDisposed && web!=null && Local(web.Source) && new Uri(web.Source).AbsolutePath=="/desktop")
+                    web.PostWebMessageAsJson(json.Serialize(new {action="previewChosen",request=request,bound=bound,error=error}));
+            }
+        }
         async Task ChooseLibrary()
         {
             using(var dialog=new OpenFileDialog()){
@@ -466,6 +505,25 @@ namespace SeAgent
                 using(var file=File.Create(Path.Combine(Program.Profile,"project-list.png"))){
                     await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
                 }
+                bool previewChecked=false;
+                if(await web.ExecuteScriptAsync("!!document.querySelector('#cards .projectcard')")=="true") {
+                    await web.ExecuteScriptAsync("document.querySelector('#cards .projectPreview')?.click()");
+                    for(int n=0;n<80;n++) {
+                        await Task.Delay(150);
+                        if(await web.ExecuteScriptAsync(@"!!document.querySelector(
+                            '#panel[open] .pv-version[aria-pressed=true]') &&
+                            !!document.querySelector('#panel[open] .pv-heading')")=="true") {
+                            previewChecked=true;
+                            break;
+                        }
+                    }
+                    if(!previewChecked)throw new Exception("未能在预览项目中选择版本。");
+                    using(var file=File.Create(Path.Combine(Program.Profile,"project-preview.png"))){
+                        await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+                    }
+                    await web.ExecuteScriptAsync("document.querySelector('#panel .diahead [data-action=close]').click()");
+                    await Task.Delay(200);
+                }
                 await web.ExecuteScriptAsync("document.querySelector('[data-action=new]').click()");
                 await Task.Delay(340);
                 string form=await web.ExecuteScriptAsync("!!document.querySelector('#panel[open] [data-form=new] textarea[name=goal]')");
@@ -481,7 +539,7 @@ namespace SeAgent
                 if(!denied)throw new Exception("缺少桌面会话标识的访问未被阻止。");
                 File.WriteAllText(Path.Combine(Program.Profile,"self-check.json"),json.Serialize(new {
                     projectList=json.DeserializeObject(state),newProject=true,sessionBound=denied,idle=!(bool)status["busy"],
-                    webview=web.Environment.BrowserVersionString
+                    webview=web.Environment.BrowserVersionString,previewChooser=previewChecked
                 }));
                 Close();
             }catch(Exception ex){Abort(ex.Message);}

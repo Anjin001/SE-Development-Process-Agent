@@ -2,11 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 import test_outcome_flow as flow
 import test_studio_ui as studio
+
 from se_agent.contracts import InvalidState
 from se_agent.outcome import questions
 
@@ -14,14 +15,18 @@ from se_agent.outcome import questions
 def prepare(f, teams=None):
     original = f.cli.run
     topics = [
-        dict(question="预约待批时，别人能否占用这个时段？", options=["锁定时段", "仍可预约其他设备"],
+        dict(question="预约待批时，别人能否占用这个时段？", impact="两个人可能同时拿到同一台设备。", options=["锁定时段", "允许候补，首位被驳回后顺延"],
              recommendation="保留该时段以免重复预约。", groups=teams if teams is not None else ["A"]),
         dict(question="报表能否包含申请人的电话？", options=["不导出电话", "只保留尾号"],
              recommendation="默认仅导出设备与时间。", groups=[]),
     ]
     f.reviews = []
+    f.consultations = []
 
     def review(prompt, workdir=None, mode="ask", progress=None):
+        if "用户在企划反问中先咨询" in prompt:
+            f.consultations.append(json.loads(prompt.splitlines()[-1]))
+            return "占用时段能避免冲突，审批过慢时会增加等待。"
         if prompt.startswith("# 小组反问"):
             value = json.loads(prompt.splitlines()[-1])
             f.reviews.append(value)
@@ -38,6 +43,75 @@ class Interview(unittest.TestCase):
     setUp = flow.RealFlow.setUp
     close_server = flow.RealFlow.close_server
     wait = flow.RealFlow.wait
+
+    def test_ask_before_deciding_is_budgeted_and_does_not_approve_or_rewrite(self):
+        job = prepare(self)
+        key = job["id"]
+        before = self.pipeline._read(key)
+        current = self.pipeline.chat(key, "锁定时段有什么代价？", "ask_boundary", confirmation=job["confirmation"])
+        after = self.pipeline._read(key)
+        self.assertEqual(after["planning_calls"], before["planning_calls"] + 1)
+        self.assertEqual(after["drafts"], before["drafts"])
+        self.assertEqual(current["gate"], "boundary")
+        self.assertEqual(current["confirmation"], job["confirmation"])
+        self.assertFalse(current["boundary_answers"])
+        self.assertEqual(self.consultations[0]["current_questions"], current["boundary"])
+        self.assertIn("增加等待", current["messages"][-1]["text"])
+        with self.assertRaises(InvalidState):
+            self.pipeline.chat(key, "再解释一下", "ask_boundary", confirmation={})
+        self.assertEqual(len(self.consultations), 1)
+
+    def test_unchanged_group_keeps_its_work_when_only_an_unrelated_topic_is_answered(self):
+        job = prepare(self)
+        self.pipeline.chat(job["id"], "第 2 项　不导出电话", "answer_boundary",
+                           settings={"topic_replies": ["", "不导出电话"]}, confirmation=job["confirmation"])
+        ready = self.wait(job["id"], "gate")
+        self.assertEqual(ready["boundary_answers"][0]["groups"], [])
+        self.assertEqual(self.cli.events.count(("A", "draft")), 1)
+        self.assertEqual(self.cli.events.count(("B", "draft")), 1)
+
+    def test_late_consultation_cannot_replace_a_decision_from_another_window(self):
+        job = prepare(self)
+        key, confirmation = job["id"], job["confirmation"]
+        original = self.cli.run
+
+        def concurrent_reply(prompt, **kwargs):
+            if "用户在企划反问中先咨询" in prompt:
+                self.pipeline.chat(key, "锁定到审批结束，不导出电话", "answer_boundary",
+                                   confirmation=confirmation)
+                return "这条迟到的解释不应写入新阶段。"
+            return original(prompt, **kwargs)
+
+        self.cli.run = concurrent_reply
+        with self.assertRaisesRegex(InvalidState, "其他窗口"):
+            self.pipeline.chat(key, "如何安排？", "ask_boundary", confirmation=confirmation)
+        latest = self.wait(key, "gate")
+        self.assertEqual(latest["gate"], "spec")
+        self.assertEqual(latest["boundary_answers"][0]["answer"], "锁定到审批结束，不导出电话")
+        self.assertFalse(any("迟到的解释" in m["text"] for m in latest["messages"]))
+
+    def test_partial_batch_keeps_only_explicit_answers_and_reports_impact(self):
+        job = prepare(self)
+        issue = job["boundary"]
+        self.assertIn("同一台", issue["topics"][0]["impact"])
+        with self.assertRaises(InvalidState):
+            self.pipeline.chat(job["id"], "第 1 项　锁定时段可行吗？", "answer_boundary",
+                               settings={"topic_replies": ["锁定时段", ""]},
+                               confirmation=job["confirmation"])
+        with self.assertRaises(InvalidState):
+            self.pipeline.chat(job["id"], "第 1 项　锁定时段", "answer_boundary",
+                               settings={"topic_replies": ["锁定时段", "导出电话"]},
+                               confirmation=job["confirmation"])
+        self.pipeline.chat(job["id"], "第 1 项　锁定时段", "answer_boundary",
+                           settings={"topic_replies": ["锁定时段", ""]}, confirmation=job["confirmation"])
+        ready = self.wait(job["id"], "gate")
+        history = ready["boundary_answers"]
+        self.assertEqual(list(questions.answered_topics(history)),
+                         [dict(question=issue["topics"][0]["question"], answer="锁定时段")])
+        pending = questions._issue({"questions":issue["topics"]}, {"groups":[{"id":"A"}]},
+                                   [{"id":"A"}], history, "followup")
+        self.assertEqual(pending["question"], issue["topics"][1]["question"])
+        self.assertNotIn("topics",pending)
 
     def test_one_revision_for_independent_decisions_and_no_duplicate_answers(self):
         job = prepare(self)
@@ -102,6 +176,11 @@ class InterviewUI(unittest.TestCase):
         f, p = self.fixture, self.page
         job = prepare(f)
         self.visit("w/" + job["id"] + "/home")
+        p.locator("#compose").fill("锁定时段有什么代价？")
+        p.locator("#leadQuestion").click()
+        p.get_by_text("占用时段能避免冲突，审批过慢时会增加等待。", exact=False).first.wait_for()
+        self.assertEqual(f.pipeline.public(job["id"])["confirmation"], job["confirmation"])
+        self.assertTrue(p.locator(".decision").is_visible())
         p.locator("#compose").fill("沿用其他约定")
         self.tap("batchAnswer")
         first = p.locator(".boundaryItem").first

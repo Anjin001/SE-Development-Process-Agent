@@ -4203,9 +4203,12 @@ class StewardPipeline:
         if not isinstance(message, str) or not message.strip() or len(message.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InvalidReference("请输入给主理人的消息（最多 1 MB（UTF-8））。")
         message = message.strip()
+        if command == "ask_boundary":
+            from .outcome.questions import consult
+            return consult(self, key, message, confirmation)
         if command == "answer_boundary":
             from .outcome.questions import answer
-            return answer(self,key,message,confirmation)
+            return answer(self,key,message,confirmation,settings)
         if command == "answer_spec_return":
             return self._answer_spec_return(key, message, settings, confirmation)
         with self.db._lock:

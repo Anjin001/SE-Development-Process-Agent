@@ -207,6 +207,8 @@ def answer(cli, stage, context, guide, workdir):
     instruction = PROMPTS.get(stage) or guide
     if stage == "synthesize":
         instruction += (
+            " 合并前对照用户原话和逐项答复。空白不是同意，反问不是结论，选项中的附加条件也不是用户要求。"
+            "即使各组一致，也要指出遗漏的关键使用场景、互斥目标或有歧义的验收结果，说明会影响谁。"
             ' 可以保留待验证的假设或非关键问题。用条目 {"question":"具体问题与验证时机","blocking":false} 表示可以边做边确定。'
             "影响产品承诺且没有可逆方案的重大分歧再标记 blocking 为 true。不要把未定事项列作已确认决定。"
         )

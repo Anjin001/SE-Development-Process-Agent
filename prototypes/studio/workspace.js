@@ -99,7 +99,7 @@ function leadText(){
   const j=s.job;
   if(j.status==='completed')return '已交付第 '+j.phase+' 轮成果';
   if(j.decisions_waiting?.length)return j.decision_wait?'有产品取舍需要你决定':'独立分支继续执行，有一项取舍待讨论';
-  if(j.gate==='boundary')return '小组发现一项需要你决定的产品行为';
+  if(j.gate==='boundary')return j.boundary?.topics?.length?'小组整理了几项需要你决定的产品行为':'小组发现一项需要你决定的产品行为';
   if(isSpec(j))return s.docs?.documents?.product?'两份文档已整理好，请确认产品方案':'产品方案已整理好，请核对后继续';
   if(j.status==='paused')return '进度已保存，可以继续执行';
   if(j.status==='failed')return j.failure?.title||'执行遇到问题，已保留现场';
@@ -130,11 +130,12 @@ function choiceCard(){
   if(j.gate==='boundary'&&q){
     if(q.topics?.length)return `<section class="decision">
       <div class="between"><div class="row blue">${i('people')}<b>小组反问 · ${q.topics.length} 项</b></div><small>可以一起回答</small></div>
-      <ol class="boundaryList">${q.topics.map(t=>`<li>${e(t.question)}</li>`).join('')}</ol>
+      <ol class="boundaryList">${q.topics.map(t=>`<li>${e(t.question)}${t.impact?`<small class="questionImpact">${e(t.impact)}</small>`:''}</li>`).join('')}</ol>
       <div class="row wrap">${b('batchAnswer','edit','逐项答复','primary small')}<small>也可以在下方直接说出你的决定。</small></div>
     </section>`;
     return `<section class="decision"><div class="between"><div class="row blue">${i('people')}<b>小组反问</b></div><small>${q.groups?.length?e(q.groups.join('、'))+' 组':'保留已有方案'}</small></div>
       <h3>${e(q.question)}</h3>
+      ${q.impact?`<p class="questionImpact"><b>为什么要确认　</b>${e(q.impact)}</p>`:''}
       ${q.options?.length?`<div class="answers">${q.options.map((v,n)=>`<button type="button" data-action="pick" data-n="${n}"><span>${n+1}</span>${e(v)}</button>`).join('')}</div>`:''}
       ${q.recommendation?`<p><b>主理人建议　</b>${e(q.recommendation)}</p>`:''}
       <div class="row wrap">${q.recommendation?b('pick','','按建议填写','small','data-n="recommend"'):''}${b('pick','clock','留到实施时验证','small','data-n="later"')}<small>可直接输入自己的决定。</small></div>
@@ -173,7 +174,7 @@ const chatMessage=(m,idx)=>{
 };
 function placeholder(j){
   if(j.decision_wait)return '可先和主理人讨论。点「确认决定」后才会继续执行…';
-  if(j.gate==='boundary')return '回答小组反问，或说明你愿意留到实施时决定的部分…';
+  if(j.gate==='boundary')return '写下你的决定。还没想好时，输入问题并点「先问主理人」…';
   if(j.clarification||j.spec_return?.question)return '请补充你的决定…';
   if(isSpec(j))return '希望方案如何调整？发送后主理人会起草修订版。';
   if(j.status==='completed')return '描述下一轮要增加、调整或移除的功能…';
@@ -194,8 +195,12 @@ function renderChat(initial){
   }
   const input=$('#compose');input.placeholder=placeholder(j);
   const coordinating=S.leadActive()&&!j.decision_wait;
-  $('#leadQuestion').hidden=!coordinating;
-  $('#chatbox').classList.toggle('coordinating',coordinating);
+  const consulting=j.gate==='boundary',ask=$('#leadQuestion');
+  ask.hidden=!coordinating&&!consulting;
+  ask.textContent=consulting?'先问主理人':'只问情况';
+  ask.title=consulting?'只解释选项和影响。保留问题与草稿，不提交决定':'只分析情况，不派发或修改任务';
+  $('#chatbox').classList.toggle('coordinating',coordinating||consulting);
+  $('#chatbox .keys').textContent=consulting?'Enter 提交答复　Shift + Enter 换行':'Enter 发送　Shift + Enter 换行';
   $('#submitText').textContent=coordinating?'交给主理人':j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
   $('#statuspanel').innerHTML=statusPanel();
   $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
@@ -266,6 +271,7 @@ A.batchAnswer=()=>{
   const memo=JSON.parse(sessionStorage.getItem(batchKey(j,q))||'{}');
   const cards=q.topics.map((v,k)=>`<section class="boundaryItem" data-no="${k}">
     <h3><small>${k+1} / ${q.topics.length}</small>${e(v.question)}</h3>
+    ${v.impact?`<p class="questionImpact"><b>为什么要确认　</b>${e(v.impact)}</p>`:''}
     ${v.options?.length?`<div class="answers">${v.options.map((opt,n)=>`<button type="button" data-action="pickMany" data-n="${n}"><span>${n+1}</span>${e(opt)}</button>`).join('')}</div>`:''}
     ${v.recommendation?`<p><b>主理人建议　</b>${e(v.recommendation)}</p>`:''}
     <div class="row wrap">${v.recommendation?b('pickMany','','按建议填写','small','data-n="recommend"'):''}${b('pickMany','clock','留到实施时验证','small','data-n="later"')}</div>
@@ -294,7 +300,7 @@ F.batchAnswer=async(data,form)=>{
   const parts=q.topics.map((v,k)=>data['choice'+k].trim()?`第 ${k+1} 项　${data['choice'+k].trim()}`:'').filter(Boolean);
   if(data.other.trim())parts.push(data.other.trim());
   if(!parts.length)throw new Error('请先填写你的决定，或说明哪些事项留待实施。');
-  await chat(parts.join('\n'),'answer_boundary');
+  await chat(parts.join('\n'),'answer_boundary',{topic_replies:q.topics.map((_,k)=>data['choice'+k].trim())});
   sessionStorage.removeItem(batchKey(j,q));
   sessionStorage.removeItem('draft-'+j.id);
   if(form.isConnected&&s.jobId===j.id){close();$('#compose').value='';A.latest();}
@@ -324,7 +330,7 @@ F.chat=async({text},form,button)=>{
     await S.openDiscussion(j.decisions_waiting[0].uid,t);return;
   }
   if(j.status==='completed'){await S.startIteration(t);}
-  else if(j.gate==='boundary')await chat(t,'answer_boundary');
+  else if(j.gate==='boundary')await chat(t,button?.id==='leadQuestion'?'ask_boundary':'answer_boundary');
   else if(j.spec_return?.question)await chat(t,'answer_spec_return',{handoff_id:j.spec_return.handoff_id,question:j.spec_return.question});
   else if(isSpec(j))await chat(t,'revise');
   else if(S.leadActive())await S.askLead(t,button?.id==='leadQuestion');

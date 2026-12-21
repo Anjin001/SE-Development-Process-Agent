@@ -8,13 +8,14 @@ from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidState
 from .dialog import invoke
 from .protocol import digest, dump, object_reply, redact
+from .questions import answered_topics
 
 REVIEW = """各组方案已汇总。请代表本组阅读争议与其他方案，直接用简短的话说明建议、依据和对用户的影响。
 可认同另一组，可以提出新做法。不得推翻用户已回答的问题，不必打分、填表或选择预设选项。"""
 MODERATE = """请主理人归纳各组意见。遵守用户原始目标和已回答的问题。
 纯内部实现分歧、已经明确的行为，可以直接确定做法，返回 {"choice":"做法","reason":"理由"}。
-涉及实质产品边界、权限、数据丢失或相互矛盾的目标，且还没有用户决定时，只问一个具体问题。
-返回 {"question":"要请用户决定什么","recommendation":"建议与影响","options":["可选做法"]}。选项可省略。"""
+企划阶段逐一核实仍未回答的产品分歧。用一个具体反例说明哪两个目标不能同时满足，指出各选择会改变什么。
+此处只讨论传入的这一项。返回 {"question":"要请用户决定什么","impact":"场景和后果","recommendation":"建议和理由","options":["可选做法"]}。选项可省略。"""
 
 
 def _review(pipeline, cli, row, marker, group, context):
@@ -87,7 +88,7 @@ def _choices(pipeline, row, agent, review, issue):
             return "".join(str(text).split()).rstrip("?？。")
 
         previous = next(
-            (a for a in reversed(answers) if normalized(a["question"]) == normalized(question)), None
+            (a for a in reversed(list(answered_topics(answers))) if normalized(a["question"]) == normalized(question)), None
         )
         if previous:
             question, choice = "", previous["answer"]
@@ -107,6 +108,7 @@ def _choices(pipeline, row, agent, review, issue):
                 question=question,
                 groups=list(views),
                 recommendation=suggestion,
+                impact=str(verdict.get("impact") or "").strip(),
                 options=[str(v) for v in options] if isinstance(options, list) else [],
                 source_version=spec["version"],
                 source="deliberation",

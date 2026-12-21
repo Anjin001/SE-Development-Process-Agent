@@ -149,3 +149,4 @@ textarea.doceditor{height:53vh;font-family:var(--mono);line-height:1.85}
 .undo-scope summary{cursor:pointer;color:#195ac7}
 .undo-scope details p{margin-top:10px}
 @media(max-width:720px){#topactions .undo-repair svg{display:none}#topactions:has(.undo-repair) .badge{display:none}.undo-scope li{grid-template-columns:30px 1fr}.undo-scope li code{grid-column:2;justify-self:start}}
+.decision .questionImpact,.boundaryItem .questionImpact{display:block;margin:4px 0 8px;color:#506988;white-space:normal;overflow-wrap:anywhere;line-height:1.65}

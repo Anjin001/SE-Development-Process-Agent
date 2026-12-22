@@ -10,7 +10,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from ..studio import decisions, lessons, transfer
+from ..studio import assignment, decisions, lessons, transfer
 from . import assertions, continuation, instructions, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
@@ -460,12 +460,17 @@ class Attempt:
             guide += "\nrecent_tools 是本轮实测的环境限制和已跑通的例子。先核对是否适用，优先借用可行方法，保留断言并在本次提交复测。"
         if write and runtime.get("guidance"):
             common["runtime_note"] = "本机 Node.js 自检 " + runtime["guidance"]
+        brief = assignment.prepare(
+            self.policy, self.task, entries=entries, step=self.current, resolutions=resolutions,
+            instructions=common["instructions"],
+        ) if write else None
         reading = Reading(
             self.cli,
-            topic=dump([self.current or common["task"], common["instructions"], details.get("feedback"),
+            topic=dump([self.current or common["task"], common["instructions"], brief and brief["message"], details.get("feedback"),
                         details.get("failed_assertion"), details.get("summary")]),
             compact=(self.previous or {}).get("category") == "context",
         ).bind(self.board, self.run, self.tid, pinned=docs)
+        reading.assignment = brief
         if reading.enabled and label in ("implement", "repair"):
             reading.sources["tool_help"] = instructions.TOOL_DETAILS
         transfer.for_call(self, reading)

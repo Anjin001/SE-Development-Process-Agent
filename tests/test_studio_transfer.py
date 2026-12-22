@@ -41,7 +41,7 @@ class TeamProcess(unittest.TestCase):
                 return json.dumps(dict(
                     agreements=["共享入口由联调分支验证"],
                     tasks=[
-                        dict(id="ui", title="填写表单"), dict(id="api", title="创建预约"),
+                        dict(id="ui", title="填写表单", brief="先验证表单能保留输入"), dict(id="api", title="创建预约"),
                         dict(id="both", role="integrate", title="提交一次预约", depends_on=["ui", "api"]),
                         dict(id="receipt", title="显示结果", depends_on=["both"]),
                     ],
@@ -67,6 +67,9 @@ class TeamProcess(unittest.TestCase):
             ])
         f.cli.fail = work
         job = f.wait(f.begin(), "completed", seconds=170)
+        first = next(r for r in f.store.board.journal(job["run_id"], "T1") if r["kind"] == "prompt")
+        self.assertIn("先验证表单能保留输入", first["body"]["text"])
+        self.assertEqual(first["body"]["selection"]["assignment"]["origin"], "planner")
         self.assertEqual(seen["T3"]["task"]["role"], "integrate")
         self.assertEqual(len(seen["T3"]["inputs"]), 2)
         self.assertEqual(seen["T4"]["inputs"][0]["task_id"], "T3")

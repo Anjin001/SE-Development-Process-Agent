@@ -12,6 +12,7 @@ from ..outcome.protocol import agent_task, dump, redact
 from . import documents, retrieval
 
 LABELS = {
+    "assignment": "本次任务简报",
     "tool_help": "命令和协作示例",
     "concepts": "项目别名", "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
     "technology": "技术规划", "workflow": "编排与验收", "agreements": "决定与开放问题", "resolutions": "用户补充决定",

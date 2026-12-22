@@ -211,6 +211,7 @@ class Reading:
         self.read_budget = getattr(cli, "prompt_char_budget", None)
         self.pressure = False
         self.recalled = []
+        self.assignment = None
         self.lesson_signals = []
         self.transfer = None
 
@@ -391,6 +392,12 @@ class Reading:
         return result
 
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
+        if self.assignment:
+            self.versions["assignment"] = self.assignment["version"]
+            self.catalog["assignment"] = dump(self.assignment)
+            if self.enabled:
+                self.sources["assignment"] = self.catalog["assignment"]
+            guide += "\n\n" + self.assignment["message"]
         if self.board and common.get("action") in ("implement", "repair", "diagnosis", "merge"):
             from . import lessons
 
@@ -446,7 +453,7 @@ class Reading:
         prompt = self.guide(guide) + "\n" + dump(redact({**common, **material}))
         if not self.sources and not self.board:
             return prompt, {}
-        if before <= len(prompt) and not self.board:
+        if before <= len(prompt) and not self.board and not self.assignment:
             self.sources.clear()
             return plain, {}
         # Baseline: equivalent information with companion documents inline.
@@ -457,6 +464,7 @@ class Reading:
                 equivalent[k] = self.catalog[src]
         comparable = len(guide) + 1 + len(dump(redact(equivalent)))
         self.selection = dict(
+            assignment=self.assignment,
             dedup=dedup,
             reason="上次上下文不足，优先保留当前问题" if self.compact else
                    "历史实测与回归清单较长，优先保留失败和当前步骤" if self.pressure else

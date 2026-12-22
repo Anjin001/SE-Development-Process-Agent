@@ -7,6 +7,7 @@ from ..agent_client import inspection_snapshot
 from ..contracts import InvalidState
 from ..schedule import _topological
 from ..studio.briefing import Reading
+from ..studio.assignment import capture
 from ..studio.retrieval import concepts
 from . import references
 from .branches import git
@@ -38,6 +39,9 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 若用户和工程团队对同一概念有不同叫法，可附 concepts（每组为同义表达数组）帮助检索，避免将相关但有区别的概念混为一谈。
 按需给出 agreements 说明共享约定、变更影响和回退办法。开放问题写清在哪项工作中验证，不用等待内部决定。
 任务可用 requirement_ids、decision_ids、open_item_ids 关联实际涉及的条目，引用提供的编号；不确定可省略。
+为执行者写一小段自然语言 brief。交代承接哪个成果、用户操作后应看到什么、此刻最需要验证的风险。让执行者自己决定实现。
+沿用确认的原意，区分环境前置、可降级路径与未实测条件。无需复制整份企划、历史讨论或测试清单。
+有跨模块和交付注意事项时可分别写 integration_brief、acceptance_brief，避免把最终验收压给开发节点。
 补齐打包、使用说明和全产品操作验证可交由集成、验收承担。迭代时尽量复用既有实现，保留未改变的行为。
 返回简短对象 {"tasks":[{"id":"a","title":"具体功能","acceptance":"可观察结果","tests":"怎么验证","depends_on":[],
 "subtasks":[{"title":"一个具体行为","acceptance":"成功和边界结果","tests":"最小验证方法"}]}],
@@ -370,6 +374,7 @@ def plan_job(pipeline, row, cli):
         store._insert_plan(db, pid, plan)
         settings = dict(
             policy=POLICY,
+            task_briefs=capture(proposal, tasks),
             agreements=redact(proposal.get("agreements") or []),
             concepts=concepts(redact(proposal.get("concepts"))),
             subtasks={t["id"]: t["subtasks"] for t in tasks if t.get("subtasks")},

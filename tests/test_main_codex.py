@@ -33,6 +33,19 @@ class MainCodexTests(TestCase):
             args,_ = self.cli._arguments(mode=mode)
             self.assertEqual(args[args.index("--sandbox")+1],permission)
 
+    def test_standalone_cli_uses_own_runtime_and_preserves_restrictions(self):
+        embedded = self.db.with_name("embedded.exe")
+        env = dict(CODEX_APP_RUNTIME_CLI_PATH=str(embedded), CODEX_APP_TOOLS_PIPE_PATH="app",
+                   CODEX_WINDOWS_REGISTERED_CORE="app", CODEX_MCP_PARENT_BINDING="app",
+                   CODEX_SESSION_ID="parent", CODEX_PERMISSION_PROFILE="profile",
+                   CODEX_SANDBOX_NETWORK_DISABLED="1", CODEX_HOME="user", SE_AGENT_API_KEY="local")
+        with mock.patch.dict(os.environ, env, clear=True):
+            child = self.cli._environment(self.exe)
+            self.assertEqual(child, dict(CODEX_PERMISSION_PROFILE="profile",
+                                         CODEX_SANDBOX_NETWORK_DISABLED="1", CODEX_HOME="user"))
+            self.assertEqual(self.cli._environment(embedded), {k:v for k,v in env.items() if k!="SE_AGENT_API_KEY"})
+            self.assertEqual(os.environ["CODEX_SESSION_ID"], "parent")
+
     def test_history(self):
         stream = [json.dumps(e) + "\n" for e in [
             dict(type="thread.started",thread_id="a"*32),

@@ -35,6 +35,23 @@ class ToolChecks(unittest.TestCase):
         cli.run = lambda *a, **k: "ok"
         self.assertFalse(probe(cli, refresh=True, browser=False)["ready"])
 
+    def test_incomplete_file_probe_explains_the_failure_without_echoing_the_marker(self):
+        cli = ProbeCLI()
+        markers = []
+
+        def cannot_write(prompt, *, workdir, mode):
+            markers.append((Path(workdir) / "input.txt").read_text())
+            return "无法创建项目进程\n" + markers[-1]
+
+        cli.run = cannot_write
+        result = probe(cli, browser=False)
+        self.assertFalse(result["ready"])
+        self.assertTrue(result["read"])
+        self.assertFalse(result["write"])
+        self.assertIn("无法创建项目进程", result["error"])
+        self.assertIn("answer.txt", result["error"])
+        self.assertNotIn(markers[0], result["error"])
+
     @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "local browser")
     def test_browser(self):
         result = probe(ProbeCLI())

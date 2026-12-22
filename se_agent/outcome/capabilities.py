@@ -130,7 +130,18 @@ def probe(cli, *, refresh=False, browser=True, progress=lambda *_: None):
                     and answer.read_text("utf8").strip() == key
                 )
                 if not result["read"] or not result["write"]:
-                    raise Blocked("capability", "已连接，但未能在临时项目读写并回读文件")
+                    missing = []
+                    if not result["read"]:
+                        missing.append("未能从回复核对 input.txt 中的随机内容")
+                    if not result["write"]:
+                        missing.append("answer.txt 缺失或写入内容不一致")
+                    explanation = redact(" ".join(str(reply).replace(key, "〔自检内容〕").split()))[:220]
+                    raise Blocked(
+                        "capability",
+                        "执行器已连接。" + "。".join(missing) + "。"
+                        + ("执行器回复　" + explanation + "。" if explanation else "")
+                        + "请在执行器设置中核对 CLI 路径与项目读写能力，完成自检后从当前步骤恢复。",
+                    )
                 check = run_check(
                     root, {"argv": ["python", "check.py"], "expect": key}, Path(temp) / "command"
                 )
@@ -142,7 +153,8 @@ def probe(cli, *, refresh=False, browser=True, progress=lambda *_: None):
                     result["isolation"] = check_boundary(temp, root)
                     if not result["isolation"]:
                         raise Blocked(
-                            "isolation", "项目命令没有通过相邻目录隔离检查。请在专用的本地用户目录中运行。"
+                            "isolation", "项目命令没有通过相邻目录隔离检查。请核对临时目录 TEMP、TMP 的访问权限，"
+                            "使用当前用户的专用目录并重新自检。"
                         )
                     result["node_runtime"] = node_info(temp)
                 result["ready"] = True

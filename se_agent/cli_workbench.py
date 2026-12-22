@@ -53,6 +53,26 @@ def codex_cli():
     return which("codex.exe") or which("codex")
 
 
+def codex_environment(executable, environ=None):
+    """An independently installed CLI cannot use the parent app's private IPC.
+
+    Use the selected installation's own runtime. Preserve user configuration,
+    login, managed permission and network settings. Do not alter the parent.
+    """
+    env = dict(os.environ if environ is None else environ)
+    env.pop("SE_AGENT_API_KEY", None)
+    host = env.get("CODEX_APP_RUNTIME_CLI_PATH")
+    if host and Path(host).resolve() != Path(executable).resolve():
+        for key in (
+            "CODEX_APP_RUNTIME_CLI_PATH", "CODEX_APP_TOOLS_PIPE_PATH", "CODEX_WINDOWS_REGISTERED_CORE",
+            "CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+            "CODEX_MCP_PARENT_BINDING", "CODEX_MCP_PARENT_PID",
+            "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID",
+        ):
+            env.pop(key, None)
+    return env
+
+
 def git(repo, *args):
     result = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.hooksPath=" + os.devnull,
                              "-c", "user.name=SE-Agent", "-c", "user.email=se-agent@localhost", *args],
@@ -342,14 +362,8 @@ class CliWorkbench:
             if isinstance(prior, dict) and prior.get("executable") == executable:
                 args.extend(["resume", prior["id"]])
             args.append("-")
-            process_env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-            process_env.pop("SE_AGENT_API_KEY", None)
-            if os.environ.get("SE_AGENT_CODEX_EXECUTABLE"):
-                for name in ("CODEX_APP_RUNTIME_CLI_PATH", "CODEX_APP_TOOLS_PIPE_PATH", "CODEX_PERMISSION_PROFILE",
-                             "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID",
-                             "CODEX_TASK_WORKSPACE_VERIFYING_IDENTITY", "CODEX_WINDOWS_REGISTERED_CORE",
-                             "CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"):
-                    process_env.pop(name, None)
+            process_env = codex_environment(executable)
+            process_env["PYTHONUNBUFFERED"] = "1"
             with subprocess.Popen(args, cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
                                   env=process_env) as process:

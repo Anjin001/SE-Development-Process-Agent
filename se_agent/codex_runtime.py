@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from threading import Lock
 from .codebuddy_runtime import CodeBuddy, AgentConfigurationError, SESSION
-from .cli_workbench import codex_cli
+from .cli_workbench import codex_cli, codex_environment
 
 
 class Codex(CodeBuddy):
@@ -25,6 +25,10 @@ class Codex(CodeBuddy):
 
     def catalog(self, refresh=False):
         return {"models": [], "source": "Codex CLI 本机默认配置"}
+
+    @staticmethod
+    def _environment(executable):
+        return codex_environment(executable)
 
     def _arguments(self, *, mode, session=None, permissions=()):
         from .outcome.project_tools import codex_flags

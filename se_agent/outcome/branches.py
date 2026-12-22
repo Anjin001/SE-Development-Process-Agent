@@ -5,12 +5,13 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryFile
 from uuid import uuid4
 
 from .protocol import Blocked, cached, file_sha256, project_path
 
 
-def git(root, *args, check=True, raw=False, input_bytes=None, timeout=90):
+def git(root, *args, check=True, raw=False, input_bytes=None, timeout=90, stdin=None, stdout=None):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     p = subprocess.run(
@@ -32,14 +33,38 @@ def git(root, *args, check=True, raw=False, input_bytes=None, timeout=90):
         cwd=root,
         env=env,
         input=input_bytes,
-        capture_output=True,
+        stdin=stdin,
+        stdout=subprocess.PIPE if stdout is None else stdout,
+        stderr=subprocess.PIPE,
         timeout=timeout,
     )
     if p.returncode and check:
         raise ValueError(p.stderr.decode("utf8", "replace") or "Git 无法完成操作 " + str(args[0]))
     if not check:
         return p
-    return p.stdout if raw else p.stdout.decode("utf8").rstrip("\n")
+    if stdout is None:
+        return p.stdout if raw else p.stdout.decode("utf8").rstrip("\n")
+
+
+def _copy_commits(source, destination, commits):
+    """Copy only the selected histories between independent local object stores.
+
+    Using the containing branch as a fetch ref can import later work. A direct
+    pack has no remote transport, reuses no source links and streams via a
+    private temporary file so binary-heavy projects don't occupy Python RAM.
+    """
+    commits = list(dict.fromkeys(commits))
+    if not commits or any(not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha) for sha in commits):
+        raise Blocked("isolation", "无效的项目提交编号")
+    request = "".join(sha + "\n" for sha in commits).encode("ascii")
+    try:
+        with TemporaryFile(dir=destination.parent) as pack:
+            git(source, "--no-replace-objects", "pack-objects", "--revs", "--stdout",
+                input_bytes=request, stdout=pack)
+            pack.seek(0)
+            git(destination, "index-pack", "--stdin", stdin=pack)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("导入本机项目提交失败（" + "、".join(sha[:10] for sha in commits) + "）" + str(exc)) from exc
 
 
 def is_git_command(argv):
@@ -225,10 +250,8 @@ class Branch:
         info.mkdir(exist_ok=True)
         with (info / "exclude").open("a", encoding="utf8") as stream:
             stream.write("\n/.se-local/\n")
-        # Older releases and a previously merged checkout may be ancestors,
-        # not advertised tips. Fetch their containing local refs and use only
-        # the immutable IDs captured for this attempt.
-        refs = set()
+        # Authorize the exact selected commits by reachability, even for
+        # older releases that are no longer branch tips.
         for commit in [self.base, *self.commits]:
             if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
                 raise Blocked("isolation", "无效的上游提交编号")
@@ -243,8 +266,7 @@ class Branch:
             ).splitlines()
             if not choices:
                 raise Blocked("isolation", "上游提交已不在项目分支或版本中，请检查历史版本。")
-            refs.add(choices[0])
-        git(self.path, "fetch", "--no-tags", "-q", str(self.repo), *sorted(refs))
+        _copy_commits(self.repo, self.path, [self.base, *self.commits])
         for commit in [self.base, *self.commits]:
             validate_tree(self.path, commit)
         git(self.path, "checkout", "-q", "-b", self.ref, self.base)
@@ -271,9 +293,9 @@ class Branch:
         if not old or previous["checkout"] == self.base:
             return
         commit = previous["checkout"]
-        git(self.path, "fetch", "--no-tags", "-q", str(old), "HEAD")
-        if git(self.path, "merge-base", "--is-ancestor", commit, "FETCH_HEAD", check=False).returncode:
+        if git(old, "merge-base", "--is-ancestor", commit, "HEAD", check=False).returncode:
             raise Blocked("isolation", "上次工作副本已经脱离保存的合并基线。")
+        _copy_commits(old, self.path, [commit])
         validate_tree(self.path, commit)
         if git(self.path, "merge-base", "--is-ancestor", self.base, commit, check=False).returncode:
             raise Blocked("isolation", "上次工作副本没有继承本轮基线。")
@@ -318,12 +340,12 @@ class Branch:
         sha = previous["seed"]["sha"]
         if not old or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
             raise Blocked("isolation", "找不到原任务的候选快照。")
-        git(self.path, "fetch", "--no-tags", "-q", str(old), "HEAD")
-        for base, tip in ((previous["checkout"], sha), (sha, "FETCH_HEAD")):
-            if git(self.path, "merge-base", "--is-ancestor", base, tip, check=False).returncode:
+        for base, tip in ((previous["checkout"], sha), (sha, "HEAD")):
+            if git(old, "merge-base", "--is-ancestor", base, tip, check=False).returncode:
                 raise Blocked("isolation", "原候选已脱离本轮分支基线。")
         if self.checkout != previous["checkout"]:
             raise Blocked("isolation", "修复任务的输入版本已经改变。")
+        _copy_commits(old, self.path, [sha])
         validate_tree(self.path, sha)
         paths = sorted(names(self.path, "diff", "--name-only", "--no-renames", self.checkout, sha))
         if paths:

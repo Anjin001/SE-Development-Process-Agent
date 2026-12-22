@@ -131,6 +131,7 @@ class ToolChecks(unittest.TestCase):
         selected = git(self.src, "rev-parse", "HEAD")
         data.write_text("newer")
         git(self.src, "commit", "-qam", "unrelated edit")
+        newer = git(self.src, "rev-parse", "HEAD")
         branch = Branch(
             self.src,
             dict(
@@ -145,6 +146,42 @@ class ToolChecks(unittest.TestCase):
         self.assertEqual(selected, branch.head())
         self.assertEqual("selected", (branch.path / "example").read_text())
         self.assertEqual("newer", data.read_text())
+        self.assertNotEqual(git(branch.path, "cat-file", "-e", newer, check=False).returncode, 0)
+        self.assertFalse((branch.path / ".git/objects/info/alternates").exists())
+
+    def test_private_copy_imports_each_pinned_tip_without_a_remote_or_shared_objects(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from se_agent.outcome.branches import Branch, git
+
+        git(self.src, "init", "-q")
+        (self.src / "input.txt").write_text("base")
+        git(self.src, "add", ".")
+        git(self.src, "commit", "-qm", "base")
+        base = git(self.src, "rev-parse", "HEAD")
+        tips = []
+        for name in ("left", "right"):
+            git(self.src, "checkout", "-qb", name, base)
+            (self.src / name).write_text(name)
+            git(self.src, "add", "--", name)
+            git(self.src, "commit", "-qm", name)
+            tips.append(dict(commit_sha=git(self.src, "rev-parse", "HEAD")))
+
+        def materialize(n):
+            branch = Branch(self.src, dict(base_commit=base, run_id="RUN-01",
+                            task={"id": "T3"}, attempt_id=f"T3.{n}", inputs=tips))
+            branch.init()
+            branch.merge(self.fail)
+            self.assertEqual(git(branch.path, "remote"), "")
+            self.assertFalse((branch.path / ".git/objects/info/alternates").exists())
+            for name in ("left", "right"):
+                self.assertEqual((branch.path / name).read_text(), name)
+            git(branch.path, "fsck", "--no-dangling")
+            return branch.path
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            paths = list(pool.map(materialize, range(3)))
+        self.assertEqual(len(set(paths)), 3)
+        self.assertFalse((self.src / "left").exists())
 
     def test_parallel_allocation_checks_real_parent(self):
         from concurrent.futures import ThreadPoolExecutor

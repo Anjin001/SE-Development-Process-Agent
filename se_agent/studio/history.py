@@ -112,6 +112,14 @@ def explain(check, detail):
             actual="没有提供命令或参数",
             advice="核对这项检查原本要验证的功能。补上等效命令并实际运行，保留原来的验收要求。",
         )
+    if kind == "declaration":
+        return dict(
+            title="检查命令需要调整，程序还没启动",
+            impact="工作台在启动前退回了命令。尚无这项功能的测试结果。",
+            expected="能在独立副本里运行的工具名或项目相对路径",
+            actual=_compact(detail, 180),
+            advice="由当前节点修正启动方式，保留原断言后复测。若环境确实缺少工具，再请主理人协调可用方案。",
+        )
     if check.get("status") == "blocked" and kind == "environment":
         command = _cmd(spec) or _cmd(dict(argv=check.get("command")))
         if detail.startswith("找不到指定工具"):
@@ -424,7 +432,9 @@ def task_issues(store, run, node=None, *, job_status=None):
                 dict(
                     seq=seq,
                     created=stamp,
-                    category="执行受阻"
+                    category="检查未启动"
+                    if x.get("failure_stage") == "declaration"
+                    else "执行受阻"
                     if x.get("status") == "blocked"
                     else "实测失败"
                     if kind == "check"

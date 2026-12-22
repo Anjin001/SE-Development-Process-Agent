@@ -28,6 +28,10 @@ DEFAULT_CHECK_TIMEOUT = 120
 CHECK_KINDS = ("setup", "inspect", "test", "entry", "browser")
 
 
+class CommandDeclarationError(ValueError):
+    """The command was rejected before launch. Ask for a portable declaration."""
+
+
 def executable_check(spec):
     """Map command labels to the existing executor; never mutate an approved receipt."""
     if spec.get("kind") not in ("build", "command"):
@@ -103,26 +107,56 @@ def remaining_window():
 
 def command(root, argv):
     if not isinstance(argv, list) or not argv or any(not isinstance(a, str) or "\0" in a for a in argv):
-        raise ValueError("命令请传非空参数数组，工作目录默认为当前项目")
+        raise CommandDeclarationError("命令请传非空参数数组，工作目录默认为当前项目")
     name, *args = argv
+    if not name.strip():
+        raise CommandDeclarationError("argv 第一项需要可执行的工具名或项目内脚本路径")
     launcher = os.name == "nt" and Path(name).suffix.lower() in (".cmd", ".bat", ".exe", ".com")
+    # A drive-qualified Windows tool or a slash option is not a portable
+    # command declaration. Reject it without touching the named file. The
+    # worker can replace the declaration without changing the isolation policy.
+    if launcher and re.match(r"^[a-zA-Z]:[/\\]", name):
+        raise CommandDeclarationError(
+            "尚未启动。复测副本不接受本机工具的绝对路径。请用 PATH 中的工具名或项目内的相对入口，"
+            "由项目构建脚本检测可用工具。保留原测试范围，替换旧命令时用 test_change 说明依据。"
+        )
     # Identify shell wrappers before looking at their flags. On Windows /c
     # is a switch, not an attempt to read a file outside the project.
     if "/" not in name and "\\" not in name and Path(name).stem.lower() in {
         "cmd", "powershell", "pwsh", "bash", "sh", "zsh",
     }:
-        raise ValueError(
+        if os.name == "nt" and Path(name).stem.lower() in ("powershell", "pwsh"):
+            raise CommandDeclarationError(
+                '请直接传项目脚本和参数，例如 argv=["scripts/build.ps1","Debug"]。'
+                "工作台从项目内以 -File 启动脚本，遵守本机执行策略，不接收外层 Shell 或策略覆盖参数。"
+            )
+        raise CommandDeclarationError(
             "项目命令按参数数组直接运行，无需外层 Shell。请将可执行文件和参数分开放入 argv，"
             "多步可拆开执行或写成项目内脚本。"
         )
     for arg in args:
         path = arg.split("=", 1)[-1]
+        if os.name == "nt" and re.fullmatch(r"/[A-Za-z][\w.-]*(?::[^/\\]*)?", arg):
+            raise CommandDeclarationError(
+                "尚未启动。以 / 开头的参数无法和根目录路径区分。请用工具支持的等价选项或项目内的构建脚本，"
+                "业务文件仍须使用项目相对路径。"
+            )
         if (
             re.match(r"^(?:[a-zA-Z]:|/|\\|~[/\\])", path)
             or ".." in path.replace("\\", "/").split("/")
             or any(part.lower() in (".git", ".ssh", ".env") for part in path.replace("\\", "/").split("/"))
         ):
             raise Blocked("isolation", "命令参数只能使用项目内路径")
+    if os.name == "nt" and Path(name).suffix.lower() == ".ps1":
+        # Run an existing project file via -File, never an expression or a
+        # policy override. Arguments following the script belong to the script.
+        script = project_path(root, name.replace("\\", "/").removeprefix("./"), allow_cache=True)
+        if not script.is_file():
+            raise FileNotFoundError("找不到项目脚本 " + name)
+        shell = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
+        if not shell:
+            raise FileNotFoundError("本机没有可用的 PowerShell")
+        return [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(script), *args]
     if name in ("python", "python3", "pip", "pip3"):
         exe = sys.executable
         if name in ("pip", "pip3"):
@@ -538,6 +572,9 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
             dest.parent.mkdir(exist_ok=True, parents=True)
             shutil.copyfile(source, dest)
         result["status"] = "passed"
+    except CommandDeclarationError as exc:
+        result.update(failure_stage="declaration", execution="not_started")
+        detail = str(exc)
     except Blocked:
         raise
     except Exception as exc:

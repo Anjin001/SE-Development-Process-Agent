@@ -20,6 +20,30 @@ class RuntimeFeedback(unittest.TestCase):
         self.project.mkdir()
 
     @unittest.skipUnless(os.name == "nt", "Tests native Windows launchers")
+    def test_unportable_windows_tool_declarations_fail_before_launch_and_can_be_revised(self):
+        from unittest.mock import patch
+        from se_agent.studio.history import explain
+
+        invalid = [
+            [r"C:\toolchain\compiler.exe", "/nologo"],
+            ["compiler", "/nologo", "code.src"],
+            ["compiler", "/target:winexe"],
+            ["  "],
+        ]
+        with patch("se_agent.outcome.runner.shutil.which", side_effect=AssertionError("tool lookup")):
+            for i, argv in enumerate(invalid):
+                r = run_check(self.project, argv, self.base / ("invalid" + str(i)))
+                self.assertEqual((r["status"], r["failure_stage"], r["execution"], r["exit_code"]),
+                                 ("failed", "declaration", "not_started", None))
+                self.assertTrue(r["detail"])
+                diagnosis = explain(r, r["detail"])
+                self.assertIn("没启动", diagnosis["title"])
+                self.assertIn("复测", diagnosis["advice"])
+        for i, arg in enumerate([r"C:\personal\notes.txt", "../sibling/file", ".ssh/key", "/private/file"]):
+            with self.assertRaises(Blocked):
+                run_check(self.project, ["python", arg], self.base / ("unsafe" + str(i)))
+
+    @unittest.skipUnless(os.name == "nt", "Tests native Windows launchers")
     def test_local_batch_runs_from_project_by_name_and_rejects_unsafe_inputs(self):
         (self.project / "launch-local.cmd").write_bytes(b"@echo off\r\n@echo project-ok %1\r\n")
         (self.project / "启动 应用.bat").write_bytes((self.project / "launch-local.cmd").read_bytes())
@@ -33,6 +57,30 @@ class RuntimeFeedback(unittest.TestCase):
         with self.assertRaises(Blocked):
             run_check(self.project, ["../launch-local.cmd"], self.base / "outside")
         self.assertFalse((self.base / "unexpected").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Tests native Windows launchers")
+    def test_powershell_launches_only_an_existing_project_script_as_a_file(self):
+        from se_agent.outcome.runner import command
+
+        name = "工具/启动 脚本.ps1"
+        script = self.project / name
+        script.parent.mkdir()
+        script.write_text("Write-Output $args[0]\n", encoding="utf8")
+        arg = "literal value & next"
+        actual = command(self.project, [name, arg])
+        self.assertEqual(actual[actual.index("-File") + 1:], [str(script.resolve()), arg])
+        self.assertIn("-NoProfile", actual)
+        self.assertNotIn("-ExecutionPolicy", actual)
+        with self.assertRaises(Blocked):
+            command(self.project, ["../outside.ps1"])
+        with self.assertRaises(FileNotFoundError):
+            command(self.project, ["missing.ps1"])
+        with self.assertRaisesRegex(ValueError, "argv"):
+            command(self.project, ["powershell.exe", "-Command", "Get-ChildItem"])
+        with self.assertRaisesRegex(ValueError, "执行策略"):
+            command(self.project, ["pwsh", "-ExecutionPolicy", "Bypass", "-File", name])
+        result = run_check(self.project, dict(argv=[name, arg], expect=arg), self.base / "proof")
+        self.assertEqual("passed", result["status"], result["detail"])
 
     @unittest.skipUnless(
         os.name == "nt" and os.getenv("SE_AGENT_CLI_UI_TEST"), "Uses Edge and a Windows batch file"

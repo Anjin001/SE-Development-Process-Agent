@@ -3,6 +3,7 @@
 import re
 
 from ..outcome.protocol import dump, redact
+from ..synthesis import render_spec_markdown
 
 
 def _unique(items):
@@ -14,6 +15,44 @@ def _unique(items):
                 repeated.add(key)
             found[key] = row
     return {k: v for k, v in found.items() if k not in repeated}
+
+
+def planning_view(inputs, notes, sources):
+    """Share literal copies in the planner's read view without editing the signed record."""
+    if sources is None:
+        return inputs
+    decisions, answers = inputs.get("decisions"), inputs.get("answers")
+    if not isinstance(decisions, list) or not isinstance(answers, list):
+        return inputs
+    view = dict(inputs)
+    plan = inputs.get("plan")
+    if isinstance(plan, str) and plan and isinstance(notes, str):
+        try:
+            rendered = render_spec_markdown({"markdown": inputs["requirement"]}, decisions, answers, notes)
+        except (KeyError, AttributeError, TypeError):
+            # A legacy specification may not have all the fields needed to rebuild it.
+            rendered = None
+        reference = dict(reference="specification", from_fields=["requirement", "decisions", "answers"])
+        if notes:
+            reference["notes"] = notes
+        if rendered == plan and len(dump(reference)) < len(dump(plan)):
+            sources["specification"] = redact(plan)
+            view["plan"] = reference
+    iteration = inputs.get("iteration")
+    changes = iteration.get("changes") if isinstance(iteration, dict) else None
+    if isinstance(changes, list) and changes:
+        known = _unique(decisions)
+        revised = []
+        for change in changes:
+            matches = [key for key, row in known.items() if row.get("choice") == change]
+            if isinstance(change, str) and change and len(matches) == 1:
+                change = dict(see_choice=matches[0])
+            revised.append(change)
+        compact = dict(iteration, changes=revised, reference="iteration")
+        if len(dump(compact)) < len(dump(iteration)):
+            sources["iteration"] = dump(redact(iteration))
+            view["iteration"] = compact
+    return view
 
 
 def links(decisions, proposed=None):

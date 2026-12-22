@@ -301,6 +301,25 @@ class Reading:
         self.sources[name] = raw
         return dict(reference=name, **extract(raw, self.topic, limit))
 
+    def planning_prompt(self, guide, context, documents, *, review=False):
+        """Budget document excerpts after counting this proposal, corrections and decisions."""
+        if not documents:
+            return self.guide(guide) + "\n" + dump(redact(context))
+        confirmed = context["confirmed"] if review else context
+        target = self.read_budget if type(self.read_budget) is int and self.read_budget > 0 else 24000
+        remaining = target - len(guide) - len(HINT) - len(dump(redact(context))) - 64
+        parts = {}
+        # Short documents give their unused space to the longer one. Excerpts
+        # always have an addressable original, even when the proposal is large.
+        for name, value in sorted(documents.items(), key=lambda kv: len(kv[1])):
+            share = remaining // (len(documents) - len(parts))
+            part = self.document(name, value, min(6400, max(1200, share)))
+            remaining -= len(dump(redact({name: part})))
+            parts[name] = part
+        confirmed = dict(confirmed, documents=parts)
+        view = dict(context, confirmed=confirmed) if review else confirmed
+        return self.guide(guide) + "\n" + dump(redact(view))
+
     def chapters(self, material):
         refs = {
             "product": "product",

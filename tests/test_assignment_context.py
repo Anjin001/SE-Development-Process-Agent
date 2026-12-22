@@ -18,6 +18,53 @@ def decision(key, choice=None):
 
 
 class PromptViews(unittest.TestCase):
+    def test_planner_only_replaces_reproducible_copies_and_keeps_human_notes(self):
+        from se_agent.synthesis import render_spec_markdown
+
+        text = "保留可迁移的项目资源。" * 60
+        notes = "只在用户明确操作时覆盖。"
+        decisions = [decision("D1", text), decision("D2")]
+        requirement = "编辑离线项目"
+        plan = render_spec_markdown(dict(markdown=requirement), decisions, [], notes)
+        changes = [text, text + "另有例外。"]
+        original = dict(requirement=requirement, plan=plan, decisions=decisions, answers=[],
+                        iteration=dict(changes=changes, reason="用户修订"))
+        untouched = copy.deepcopy(original)
+        sources = {}
+        view = obligations.planning_view(original, notes, sources)
+        self.assertEqual(view["plan"]["notes"], notes)
+        self.assertEqual(view["decisions"], decisions)
+        self.assertEqual(view["iteration"]["changes"], [{"see_choice": "D1"}, changes[1]])
+        self.assertEqual(sources[view["plan"]["reference"]], plan)
+        self.assertEqual(json.loads(sources["iteration"]), original["iteration"])
+        self.assertEqual(original, untouched)
+        self.assertIs(obligations.planning_view(original, notes, None), original)
+        edited = dict(original, plan=plan + "\n额外交互约定")
+        self.assertEqual(obligations.planning_view(edited, notes, {})["plan"], edited["plan"])
+        for another in (decision("D1"), decision("D3", text)):
+            ambiguous = dict(original, decisions=decisions + [another])
+            self.assertEqual(obligations.planning_view(ambiguous, notes, {})["iteration"], original["iteration"])
+        legacy = dict(original, decisions=[{"id": "old"}])
+        self.assertEqual(obligations.planning_view(legacy, notes, {}), legacy)
+
+    def test_planning_and_review_use_their_own_remaining_document_space(self):
+        docs = dict(product="# 项目\n" + "需要离线编辑。\n\n" * 1600, technology="原型可替换。")
+        context = dict(requirement="离线编辑", decisions=[decision("A")], answers=[])
+        proposal = {"tasks": [{"brief": "完整交接" * 1300}]}
+        review = dict(confirmed=context, proposal=proposal)
+        reader = Reading(SimpleNamespace(supports_references=True, prompt_char_budget=8700), topic="离线编辑")
+        prompt = reader.planning_prompt("拆分", context, docs)
+        checked = reader.planning_prompt("审查", review, docs, review=True)
+        a, b = (json.loads(s.splitlines()[-1]) for s in (prompt, checked))
+        self.assertEqual(a["documents"]["technology"], docs["technology"])
+        self.assertEqual(b["proposal"], proposal)
+        self.assertEqual(b["confirmed"]["decisions"], context["decisions"])
+        self.assertLess(len(dump(b["confirmed"]["documents"])), len(dump(a["documents"])))
+        self.assertEqual(reader.sources["product"], docs["product"])
+        self.assertNotIn("documents", context)
+        inline = Reading(SimpleNamespace()).planning_prompt("拆分", context, docs)
+        self.assertEqual(json.loads(inline.splitlines()[-1])["documents"], docs)
+
     def test_serialized_budget_protects_live_facts_and_keeps_oversize_text_retrievable(self):
         important = dict(action="repair", confirmed=dict(goal="保持全部功能", decisions=["支持离线"]),
                          task=dict(id="T9", depends_on=["T8"]), instructions=["用户补充"],

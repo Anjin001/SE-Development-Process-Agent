@@ -8,7 +8,7 @@ from ..contracts import InvalidState
 from ..schedule import _topological
 from ..studio.briefing import Reading
 from ..studio.assignment import capture
-from ..studio.obligations import links
+from ..studio.obligations import links, planning_view
 from ..studio.retrieval import concepts
 from . import references
 from .branches import git
@@ -299,13 +299,14 @@ def plan_job(pipeline, row, cli):
         feedback=row.get("plan_checkpoint"),
     )
     reading = Reading(cli, topic=dump([inputs["requirement"], inputs["decisions"], inputs["iteration"]]))
+    inputs = planning_view(inputs, spec.get("notes_markdown", ""), reading.sources if reading.enabled else None)
     if paths:
         reading.repository(target["repo"], parent)
         if reading.code.get("files"):
             inputs["repository"]["index"] = reading.code
+    pinned = {}
     if documents:
         pinned = read_pinned(store, {"documents": documents, "job": key})
-        inputs["documents"] = {k: reading.document(k, v, 6400) for k, v in pinned.items()}
         inputs["planning_note"] = (
             "将产品企划和用户答复落实到各任务验收。将技术规划作为协作起点，发现冲突可复议。"
             "非阻塞问题保留验证时机，不能自动变成前置审批。避免为了分工把小功能切成许多互相等待的节点。"
@@ -317,23 +318,23 @@ def plan_job(pipeline, row, cli):
         feedback = ""
         while True:
 
-            def ask(guide, context, name):
+            def ask(guide, context, name, *, review=False, documents=None):
                 if pipeline._current_status(key) != "running":
                     raise InvalidState("已暂停编排")
                 from .dialog import invoke
 
                 progress(name)
+                prompt = reading.planning_prompt(guide, context, documents, review=review)
                 with references.attached(reading.sources):
-                    return invoke(
-                        cli, reading.guide(guide) + "\n" + dump(redact(context)), workdir=source, mode="ask"
-                    )
+                    return invoke(cli, prompt, workdir=source, mode="ask")
 
-            reply = ask(PLAN_GUIDE, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作")
+            reply = ask(PLAN_GUIDE, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作", documents=pinned)
             try:
                 proposal = object_reply(reply)
                 tasks = normalize(proposal, requirement, spec)
                 answer = ask(
-                    PLAN_REVIEW, dict(confirmed=inputs, proposal=proposal), "独立复核可行性和遗漏的用户行为"
+                    PLAN_REVIEW, dict(confirmed=inputs, proposal=proposal), "独立复核可行性和遗漏的用户行为",
+                    review=True, documents=pinned,
                 )
                 if str(answer).strip() not in ("通过", "可行") and unclear_review(answer):
                     answer = ask(

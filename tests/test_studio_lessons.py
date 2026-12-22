@@ -9,6 +9,7 @@ from se_agent.contracts import InvalidReference, InvalidState
 from se_agent.outcome.protocol import dump
 from se_agent.store import Store
 from se_agent.studio import lessons
+from se_agent.studio import working_memory
 from se_agent.studio.briefing import Reading
 from test_studio_knowledge import seed
 
@@ -76,6 +77,40 @@ class Lessons(unittest.TestCase):
 
     def rows(self, project="P"):
         return lessons.listing(self.store, project)["lessons"]
+
+    def test_working_memory_folds_repeats_scopes_notes_and_expires_closed_faults(self):
+        for strategy in ("探测窗口", "核对运行环境"):
+            self.board.put("R", "T1", self.aid, "diagnosis",
+                           dict(problem="输入窗口不可用 password=private", strategy=strategy))
+        self.board.put("R", "T1", self.aid, "change", dict(working_note="输入窗口需交互桌面", commit="tested"))
+        self.assertEqual(working_memory.recent(self.db, "run2"), [])
+        rows = working_memory.recent(self.db, "R")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[-1]["occurrences"], 2)
+        self.assertEqual(rows[-1]["tried"], ["核对运行环境", "探测窗口"])
+        self.assertNotIn("private", dump(rows))
+        self.assertFalse(working_memory.relevant("T2", "填写预约表单", rows, []))
+        self.assertEqual(len(working_memory.relevant("T2", "处理输入窗口", rows, [])), 2)
+        call = Reading(SimpleNamespace(supports_references=True), topic="输入窗口").bind(self.board, "R", "T1")
+        prompt, _ = call.task_prompt("guide", dict(action="repair"), {}, {})
+        self.assertIn("核对运行环境", prompt)
+        self.assertFalse(call.recalled)
+        self.board.put("R", "T1", self.aid, "verified", dict(commit="tested"))
+        left, = working_memory.recent(self.db, "R")
+        self.assertEqual(left["commit"], "tested")
+
+    def test_candidate_supplies_only_matching_private_symptoms_and_never_an_action(self):
+        failed = self.learn(changed=True)
+        incident, = lessons.incident_index(self.db, "P")
+        self.assertNotIn("private", dump(incident))
+        self.assertNotIn(self.guidance["action"], dump(incident))
+        self.assertFalse(list(lessons.incident_index(self.db, "other")))
+        self.assertFalse(working_memory.relevant("T1", "重复预约", [], [incident]))
+        clues = working_memory.relevant("T1", "重复预约", [], [incident], failures=[failed])
+        self.assertEqual(clues[0]["layer"], "unverified")
+        self.assertFalse(lessons.recall(self.store, "R", "T1", "重复预约", failed=[failed]))
+        self.apply("disable", self.rows()[0])
+        self.assertFalse(list(lessons.incident_index(self.db, "P")))
 
     def apply(self, op, row=None, project="P", **kwargs):
         return lessons.manage(self.store, project,

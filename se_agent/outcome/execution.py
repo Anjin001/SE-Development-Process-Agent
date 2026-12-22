@@ -980,6 +980,8 @@ class Attempt:
             change = dict(summary=summary, files=paths, commit=sha, strategy=strategy)
             if response.get("lesson"):
                 change["lesson"] = response["lesson"]
+            if isinstance(response.get("working_note"), str) and response["working_note"].strip():
+                change["working_note"] = lessons.clean(response["working_note"], 540)
             trials = lessons.observations(proofs, specs)
             if trials:
                 change["trials"] = trials

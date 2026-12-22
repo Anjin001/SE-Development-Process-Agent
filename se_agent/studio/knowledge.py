@@ -9,9 +9,10 @@ import zlib
 from ..contracts import InvalidReference, InvalidState
 from ..outcome import references
 from ..outcome.protocol import agent_task, dump, redact
-from . import documents, obligations, retrieval
+from . import documents, lessons, obligations, retrieval, working_memory
 
 LABELS = {
+    "working_memory": "本轮工作记忆", "incident_index": "项目待核实线索",
     "decision_history": "相对父版本的决定变化", "decision_links": "决定关联与变更说明",
     "assignment": "本次任务简报",
     "tool_help": "命令和协作示例",
@@ -113,6 +114,10 @@ def snapshot(store, run, task=None, *, project=None, pinned=None):
         sources["recent_failures"] = _series([
             dict(seq=r["seq"], task=r["task"], kind=r["kind"], record=json.loads(r["body"])) for r in issues
         ])
+        for key, rows in (("working_memory", working_memory.recent(db, run)),
+                          ("incident_index", list(lessons.incident_index(db, project)))):
+            if rows:
+                sources[key] = "\n".join(dump(item) for item in rows)
     return redact({k: v for k, v in sources.items() if v}), versions
 
 

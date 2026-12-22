@@ -442,6 +442,33 @@ def _published(db, project):
                        guidance=public)
 
 
+def incident_index(db, project):
+    """Recall a previous symptom without endorsing an unverified fix.
+
+    This private index contains no proposed actions. It cannot be published
+    and does not count as a recommendation in the lesson effectiveness stats.
+    """
+    rows = db.execute(
+        "SELECT * FROM studio_lessons WHERE project=? AND state='candidate' "
+        "ORDER BY tested DESC LIMIT 80", (project,)
+    )
+    seen = set()
+    for row in rows:
+        if row["family"] in seen or _age(row) > 180 or not _trusted(db, row):
+            continue
+        proof = _mapping(row["evidence"])
+        symptom = clean(proof.get("failed"), 235)
+        if not symptom or not proof.get("failed_seq"):
+            continue
+        inactive = db.execute("SELECT 1 FROM studio_lessons WHERE project=? AND family=? AND "
+                              "state IN ('disabled','conflict','active')", (project, row["family"])).fetchone()
+        if inactive:
+            continue
+        seen.add(row["family"])
+        yield dict(observation=symptom, reason=clean(proof.get("note"), 128), run=proof["run"],
+                   task=proof["task"], seq=proof["failed_seq"], lesson=row["id"], commit=proof.get("original"))
+
+
 def _pool(db, project):
     for row in db.execute("SELECT * FROM studio_lessons WHERE project=? AND state='active'", (project,)):
         if _status(db, row) != "active":

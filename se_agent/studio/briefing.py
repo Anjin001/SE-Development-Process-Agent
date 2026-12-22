@@ -8,7 +8,7 @@ import json
 from ..outcome.protocol import dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
-from . import obligations
+from . import obligations, working_memory
 from .retrieval import aliases, blocks as _blocks, terms as _terms
 
 
@@ -212,6 +212,7 @@ class Reading:
         self.read_budget = getattr(cli, "prompt_char_budget", None)
         self.pressure = False
         self.recalled = []
+        self.memory = []
         self.assignment = None
         self.lesson_signals = []
         self.transfer = None
@@ -406,6 +407,16 @@ class Reading:
             for item in details.get("recent") or []:
                 if isinstance(item, dict) and item.get("checks"):
                     recent.extend(item["checks"])
+            def notes(name):
+                return [json.loads(line) for line in self.catalog.get(name, "").split("\n") if line]
+
+            self.memory = working_memory.relevant(
+                self.task_id, self.topic, notes("working_memory"), notes("incident_index"),
+                failures=recent, budget=740 if self.compact else 1250,
+            )
+            if self.memory:
+                common = dict(common, working_memory=self.memory)
+                guide += "\n" + working_memory.NOTE
             self.recalled = lessons.recall(self.board.store, self.run, self.task_id, self.topic, failed=recent)
             if self.recalled:
                 self.lesson_signals = lessons.signals(recent)
@@ -474,6 +485,7 @@ class Reading:
                 equivalent[k] = self.catalog[src]
         comparable = len(guide) + 1 + len(dump(redact(equivalent)))
         self.selection = dict(
+            memory=self.memory,
             decision_context=precedence,
             assignment=self.assignment,
             dedup=dedup,

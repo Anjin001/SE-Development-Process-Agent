@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import threading
 import unittest
 from pathlib import Path
@@ -61,6 +62,45 @@ class ConsultationTests(unittest.TestCase):
         self.fixture.setUp()
         self.team = self.fixture.cli
         self.board = self.fixture.store.board
+
+    def test_steward_can_propose_a_fallback_without_touching_the_requesters_branch(self):
+        seen = []
+
+        def responder(note, folder, mode):
+            seen.append((note["target"], mode))
+            (folder / "discard-me").write_text("only in the temporary snapshot")
+            return "使用已有入口验证同一用户行为，保留测试。"
+
+        def handle(tid, path, data):
+            if tid != "T3":
+                return None
+            if not seen:
+                (path / "page.py").write_text("path='/booking'\n")
+                (path / "flow.py").write_text(
+                    "import page, service\nassert service.routes.get(page.path)=='ok'\nprint('booked')\n"
+                )
+                command = [r"C:\toolchain\python.exe", "flow.py"] if os.name == "nt" else ["bash", "-c", "python flow.py"]
+                return dict(checks=[command], consult="环境受限，哪种做法可以保留原验收？")
+            self.assertIn("使用已有入口", str(data["recent"]))
+            return dict(summary="核对真实预约流程", checks=[["python", "flow.py"]],
+                        test_change="改用可移植的工具名，保留同一入口、数据与断言。")
+
+        self.team.fail = handle
+        coordinate(self.team, responder)
+        job = self.fixture.wait(self.fixture.begin(), "completed")
+        self.assertEqual([("steward", "ask")], seen)
+        rows = self.board.journal(job["run_id"], "T3")
+        prompt = next(r["body"]["prompt"] for r in rows if r["kind"] == "consult_request")
+        self.assertIn("你是项目主理人", prompt)
+        self.assertIn("用户要求", prompt)
+        self.assertIn("不修改文件", prompt)
+        self.assertNotIn("你是被咨询节点的协作 Agent", prompt)
+        checks = [r["body"] for r in rows if r["kind"] == "check"]
+        self.assertEqual(["failed", "passed"], [c["status"] for c in checks])
+        self.assertEqual("not_started", checks[0]["execution"])
+        self.assertEqual("declaration", checks[0]["failure_stage"])
+        self.assertIn("booked", checks[1]["detail"])
+        self.assertFalse(any((p / "discard-me").exists() for p in self.team.roots.values()))
 
     def test_evidence_drives_the_question_and_advice_never_replaces_validation(self):
         asked, attempts = route_question(self.team)

@@ -34,13 +34,20 @@ class RepeatedToolDenial(AgentError):
     """A non-interactive shell is unavailable. Continue via project tools."""
 
 
+def message_blocks(event):
+    """A provider can stream plain status text between structured tool events."""
+    message = event.get("message") if isinstance(event, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return content if isinstance(content, list) else []
+
+
 class ShellAccess:
     def __init__(self):
         self.pending = {}
         self.denied = set()
 
     def observe(self, event):
-        for entry in (event.get("message") or {}).get("content", []) or []:
+        for entry in message_blocks(event):
             if not isinstance(entry, dict):
                 continue
             if entry.get("type") == "tool_use" and entry.get("id"):
@@ -653,7 +660,7 @@ class CodeBuddy:
                     state["last_activity"] = monotonic()
                 self._record(target, kind, data)
             if progress and kind == "cli" and isinstance(data, dict):
-                for item in (data.get("message") or {}).get("content", []):
+                for item in message_blocks(data):
                     if not isinstance(item, dict):
                         continue
                     from .studio.activity import describe, completion

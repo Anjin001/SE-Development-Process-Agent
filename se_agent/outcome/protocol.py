@@ -168,7 +168,7 @@ def category(error):
         ("context", r"context[_ ](?:length|window)|too many tokens|上下文.{0,4}(过长|超限)"),
         (
             "network",
-            r"\b429\b|timeout|timed out|rate[_ ]limit|connection reset|ECONNRESET|超时|断线|网络中断|限流",
+            r"\b429\b|timeout|timed out|rate[_ ]limit|connection reset|ECONNRESET|workspace routing discovery failed|超时|断线|网络中断|限流",
         ),
         (
             "environment",

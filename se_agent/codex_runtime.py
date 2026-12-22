@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from threading import Lock
 from .codebuddy_runtime import CodeBuddy, AgentConfigurationError, SESSION
-from .cli_workbench import codex_cli, codex_environment
+from .cli_workbench import codex_cli, codex_environment, codex_error_text
 
 
 class Codex(CodeBuddy):
@@ -63,15 +63,18 @@ class Codex(CodeBuddy):
             if not isinstance(event, dict):
                 continue
             kind = event.get("type")
-            item = event.get("item") or {}
+            item = event["item"] if isinstance(event.get("item"), dict) else {}
             if kind == "thread.started":
                 thread = event.get("thread_id")
-            elif kind == "item.completed" and item.get("type") == "agent_message":
+            elif kind == "item.completed" and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                 answer = item.get("text", "")
             elif kind == "turn.completed":
                 completed = True
             elif kind in ("turn.failed", "error"):
-                error = (event.get("error") or {}).get("message") or event.get("message")
+                error = codex_error_text(event) or error
+                if kind == "turn.failed":
+                    completed = False
+                    answer = ""
             elif kind == "item.started" and item.get("type") in ("command_execution", "file_change", "mcp_tool_call"):
                 event["message"] = {"content":[{"type":"tool_use","name":item["type"],"input":item}]}
             yield json.dumps(event)

@@ -8,6 +8,7 @@ import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 from ..agent_client import AgentError
+from ..codebuddy_runtime import message_blocks
 from ..contracts import DomainError, InvalidReference, InvalidState, NotFound
 from ..outcome.changes import amend
 from ..outcome.operations import _active, identify
@@ -280,7 +281,7 @@ def transcript(server, row, q):
             wanted = {
                 entry.get("tool_use_id")
                 for _, _, _, body, _ in data[:40]
-                for entry in ((json.loads(body).get("message") or {}).get("content") or [])[:1]
+                for entry in message_blocks(json.loads(body))[:1]
                 if isinstance(entry, dict) and isinstance(entry.get("tool_use_id"), str)
             }
             if wanted:
@@ -308,13 +309,9 @@ def transcript(server, row, q):
                 kind = "error" if payload.get("is_error") else "reply"
                 payload = payload.get("result") or payload.get("errors") or "没有返回正文"
             else:
-                content = (
-                    (payload.get("message") or {}).get("content")
-                    if isinstance(payload.get("message"), dict)
-                    else None
-                )
+                content = message_blocks(payload)
                 if payload.get("type") == "item.completed":
-                    item = payload.get("item") or {}
+                    item = payload["item"] if isinstance(payload.get("item"), dict) else {}
                     failed = item.get("status") in ("failed", "error") or item.get("exit_code") not in (
                         0,
                         None,

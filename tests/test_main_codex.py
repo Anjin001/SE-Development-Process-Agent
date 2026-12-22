@@ -60,6 +60,44 @@ class MainCodexTests(TestCase):
         history=self.cli.conversation(("task","RUN-01","T1"))
         self.assertEqual([e["body"] for e in history["events"]],["测试","已完成"])
 
+    def test_plain_reconnect_notification_in_a_live_task_preserves_the_stream(self):
+        from se_agent.codebuddy_runtime import ShellAccess
+
+        notice = dict(type="error", message="Reconnecting... 2/5 (workspace routing discovery failed)")
+        ShellAccess().observe(notice)
+        progress = []
+        events = [
+            dict(type="thread.started", thread_id="run"),
+            notice,
+            dict(type="diagnostic", message={"content": None}),
+            dict(type="item.started", item=dict(type="command_execution", command="python test.py")),
+            dict(type="item.completed", item=dict(type="agent_message", text="继续执行")),
+            dict(type="turn.completed"),
+        ]
+        with mock.patch("se_agent.codebuddy_runtime.subprocess.Popen") as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.stdout = [json.dumps(row) for row in events]
+            proc.wait.return_value = 0
+            with cli_node("task", "RUN-01", "T1"):
+                answer = self.cli.run("核对当前分支", workdir=self.db.parent, mode="craft", progress=progress.append)
+        self.assertEqual(answer, "继续执行")
+        self.assertTrue(progress)
+        self.assertEqual(popen.call_count, 1)
+
+    def test_unrecovered_disconnect_never_promotes_a_partial_answer(self):
+        from se_agent.outcome.protocol import category
+
+        message = "workspace routing discovery failed"
+        for payload in [dict(error=message), dict(error={"message": message}), dict(error=None, message=message)]:
+            stream = [dict(type="item.completed",item=dict(type="agent_message",text="partial")),
+                      dict(type="turn.failed", **payload)]
+            event = json.loads(list(self.cli._events(map(json.dumps, stream)))[-1])
+            self.assertTrue(event["is_error"])
+            self.assertEqual(event["result"], message)
+            self.assertEqual(category(self.cli._failure_message(1, event)), "network")
+        self.assertEqual(category("unauthorized: " + message), "login")
+        self.assertEqual(category("usage limit: " + message), "quota")
+
     def test_incomplete_turn(self):
         event = json.loads(list(self.cli._events(['{"type":"turn.failed","error":{"message":"failed"}}']))[-1])
         self.assertTrue(event["is_error"])

@@ -45,6 +45,15 @@ def command_payload(command):
     return decoded if isinstance(decoded, str) else payload
 
 
+def codex_error_text(event):
+    """Extract either the reconnect notice or the final structured transport error."""
+    error = event.get("error")
+    for value in (error.get("message") if isinstance(error, dict) else error, event.get("message")):
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
 def codex_cli():
     configured = os.environ.get("SE_AGENT_CODEX_EXECUTABLE")
     if configured:
@@ -404,10 +413,12 @@ class CliWorkbench:
             except json.JSONDecodeError:
                 self._event(run, node, "stdout", line.rstrip())
                 continue
+            if not isinstance(event, dict):
+                continue
             kind = event.get("type", "")
-            item = event.get("item", {})
+            item = event["item"] if isinstance(event.get("item"), dict) else {}
             if kind == "turn.failed":
-                message = event.get("error", {}).get("message", "")
+                message = codex_error_text(event)
                 if isinstance(message, str) and "usage limit" in message.lower():
                     failure = "CLI 达到用量限制。当前节点与已完成的实跑记录已保留。"
             if kind == "thread.started" and event.get("thread_id"):

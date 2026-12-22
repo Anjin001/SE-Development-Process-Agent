@@ -96,6 +96,29 @@ class StudioFlow(unittest.TestCase):
         with self.assertRaises(InvalidState):
             documents.edit(self.pipeline, job, {**edit, "confirmation": updated})
 
+    def test_preconfirm_revision_sends_current_edited_companions_and_keeps_history(self):
+        wire = self.studio_wire()
+        job = self.start()
+        first = self.wait(job, "gate")
+        edited = "# 接入说明\n\n优先核对已有导入器，不破坏旧项目。"
+        previous = documents.edit(self.pipeline, job, dict(
+            kind="technology", content=edited, confirmation=first["confirmation"]
+        ))
+        start = len(wire.prompts)
+        self.pipeline.chat(job, "增加取消本人预约的操作", "revise")
+        second = self.wait(job, "gate")
+        self.assertEqual(second["gate"], "spec")
+        self.assertNotEqual(second["confirmation"], previous)
+        changed = [json.loads(p.splitlines()[-1]) for p in wire.prompts[start:]
+                   if p.startswith(documents.OVERVIEW)]
+        self.assertEqual(len(changed), 2)
+        for data in changed:
+            self.assertEqual(data["prior_technical_plan"], edited)
+            self.assertIn("验收矩阵", data["prior_product"])
+            self.assertIn("取消本人", data["iteration"]["reason"])
+            self.assertNotIn("handoff_id", data["iteration"])
+        self.assertEqual(documents.listing(self.pipeline, job, previous["documents"]["technology"])["content"], edited)
+
     def test_revision_with_prose_updates_two_documents_and_preserves_release(self):
         from se_agent.outcome.iterations import begin
 

@@ -12,6 +12,8 @@ OVERVIEW = """你是项目团队的主理人。依据本轮真实需求、讨论
 使用普通 Markdown 标题、短段落、清单及适合对照的表格，自主选择章节，不要用代码围栏包住全文。
 直接输出文档正文，不写开场白、写作说明或泛泛的模板。内容具体到本项目的页面、操作、数据和结果。
 用户原话和已经给出的决定优先。区分承诺、建议、假设和未知信息，不杜撰市场数字、已运行的测试或用户授权。
+若提供前版企划或技术规划，延续未受影响的内容，包括手工补充。对照最新决定同步修订受影响的场景和验收方法。
+分清本轮实际交付条件和未来发布建议。需要额外机器、外部账号或人工操作时，标明验证条件和未测风险，不擅自增加阻塞项。
 允许保留开放问题，注明后续由谁在什么条件下验证、暂用的可逆方案和影响。可推迟的事项不挡住当前工作。
 把企划阶段的每项决定落实到对应场景与验收结果。标明被否决的解释和原因，避免后续开发重新引入。未答项不要写成用户选择。
 这是编写文档的非交互会话，只用提供的材料，不操作文件或运行命令。
@@ -99,9 +101,15 @@ def create_pair(pipeline, row, cli):
         spec = review["specification"]
         bound = binding(row, spec)
         documents = select(store, key, bound)
+    feedback = row.get("spec_return") or {}
+    iteration = row.get("revision_intake") or feedback or None
+    if isinstance(iteration, dict):
+        iteration = {k: v for k, v in iteration.items() if k not in (
+            "handoff_id", "created_at", "pending", "base_documents", "requested_by"
+        )}
     materials = dict(
         goal=row["markdown"],
-        iteration=row.get("revision_intake") or row.get("spec_return"),
+        iteration=iteration,
         guidance=row["settings"].get("guidance"),
         answers=row.get("boundary_answers", []),
         intake=row.get("intake_answers", []),
@@ -109,9 +117,13 @@ def create_pair(pipeline, row, cli):
         open_questions=spec["open_items"],
         notes=spec.get("notes_markdown"),
     )
+    prior = {}
     if row.get("revision_base_run"):
         parent_policy = store.board.info(row["revision_base_run"]) or {}
         prior = read_pinned(store, parent_policy)
+    if feedback.get("base_documents") and feedback.get("revised_version") == spec["version"]:
+        prior.update(read_pinned(store, dict(job=key, documents=feedback["base_documents"])))
+    if prior:
         materials["prior_product"] = prior.get("product")
         materials["prior_technical_plan"] = prior.get("technology")
     for kind, title in TITLES.items():

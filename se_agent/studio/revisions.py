@@ -8,7 +8,7 @@ from ..outcome import references
 from ..outcome.dialog import invoke
 from ..outcome.protocol import dump, object_reply, redact
 from .briefing import Reading
-from .documents import binding, read_pinned, select
+from .documents import binding, read_pinned, revision_map, select
 
 REVIEW = """你是迭代项目的独立评审。比较本轮目标、原始需求、父版本的决定与文档。
 只指出这次变更实际涉及的行为、可能的冲突、保留范围和需要回归的用户路径。
@@ -198,6 +198,9 @@ def revise(pipeline, row, cli, review):
                 "pending": False,
                 "changes": result["applied"],
                 "revised_version": saved["version"],
+                # On a pre-confirmation edit there may be no release yet. Keep
+                # exactly the documents read during review, including user edits.
+                "base_documents": {"binding": binding(row, spec), "revisions": revision_map(local)} if local else None,
             },
             summary=pipeline._summary(saved),
         )

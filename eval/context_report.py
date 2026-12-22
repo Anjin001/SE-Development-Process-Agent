@@ -30,6 +30,26 @@ def _lookup(stats, reads):
             stats["other"] += 1
 
 
+def _dispatch(db, run):
+    """Count run-level events separately from node actions. Never infer actors from chat text."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(events)")}
+    if not {"run_id", "type", "payload"} <= columns:
+        return None
+    result = {"paused": Counter(), "resumed": Counter()}
+    for kind, raw in db.execute(
+        "SELECT type,payload FROM events WHERE run_id=? AND type IN ('run.paused','run.resumed')", (run,)
+    ):
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            data = None
+        origin = data.get("origin") if isinstance(data, dict) else None
+        if origin not in ("operator", "system", "api", "repair", "decision", "revision"):
+            origin = "unknown"
+        result[kind.split(".")[1]][origin] += 1
+    return {k: dict(v) for k, v in result.items()}
+
+
 def report(path, run):
     """The run id is local to this DB. Do not construct a workbench service or run migrations."""
     uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
@@ -102,7 +122,7 @@ def report(path, run):
             for key, value in (selection.get("parts") or {}).items():
                 parts[key] += _size(value)
         return dict(
-            run=run, state=state, release_receipts=receipts, tasks=tasks, actions=actions,
+            run=run, state=state, release_receipts=receipts, tasks=tasks, actions=actions, dispatch=_dispatch(db, run),
             context=dict(stats), brief_origins=dict(brief), characters=dict(lengths),
             largest_fields=dict(parts.most_common(8)), check_records=dict(outcomes), events=dict(events),
         )

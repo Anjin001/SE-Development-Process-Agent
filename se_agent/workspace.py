@@ -953,7 +953,7 @@ class Workspace:
             if task_id is not None and not dispatched:
                 raise InvalidState("当前任务无法派发，请刷新状态后再试。")
         elif action in ("pause", "resume"):
-            self.database.set_dispatch(run_id, action == "pause")
+            self.database.set_dispatch(run_id, action == "pause", origin="api")
         elif action == "retry":
             note = body.get("note", "")
             if not isinstance(note, str) or len(note) > 1000:

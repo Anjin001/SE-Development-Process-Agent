@@ -115,7 +115,7 @@ class Board:
             if db.execute(
                 "SELECT 1 FROM runs WHERE id=? AND dispatch='active' AND state='active'", (run,)
             ).fetchone():
-                self.store.set_dispatch(run, True)
+                self.store.set_dispatch(run, True, origin="system")
 
     def put(self, run, task, attempt, kind, body):
         with self.store.tx() as db:

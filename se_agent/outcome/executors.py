@@ -230,6 +230,6 @@ def switch(pipeline, run, info):
             if task["state"] == "failed" and not store.board.hold(rid, task["task_id"]):
                 store.retry(rid, task["task_id"], note="已切换执行器，从中断现场继续。")
         if run["dispatch"] == "paused":
-            store.set_dispatch(rid, False)
+            store.set_dispatch(rid, False, origin="system")
         pool.project_runtimes[rid] = pool.spares.pop(rid)
     return True

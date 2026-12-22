@@ -1,5 +1,6 @@
 """Pause exactly at a call boundary or between checks, using real Git, commands and SQLite."""
 
+import json
 import threading
 import unittest
 from types import SimpleNamespace
@@ -77,6 +78,13 @@ class ResumeCandidate(unittest.TestCase):
         f.pipeline.chat(self.key, "继续", "continue")
         job = f.wait(self.key, "completed")
         self.assertEqual(self.run_id, job["run_id"])
+        with f.store._lock:
+            sources = [(kind, json.loads(payload).get("origin")) for kind, payload in f.store.db.execute(
+                "SELECT type,payload FROM events WHERE run_id=? AND type IN ('run.paused','run.resumed') ORDER BY seq",
+                (self.run_id,),
+            )]
+        self.assertIn(("run.paused", "operator"), sources)
+        self.assertIn(("run.resumed", "operator"), sources)
         rows = f.store.board.journal(self.run_id, "T3", limit=200)
         latest = [row for row in rows if row["attempt"] != self.first]
         verified = next(row for row in latest if row["kind"] == "verified")

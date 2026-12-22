@@ -481,7 +481,7 @@ class StewardPipeline:
                     if record["run_id"]:
                         run = self.db.snapshot(record["run_id"])
                         if run["state"] == "active" and run["dispatch"] == "active":
-                            self.db.set_dispatch(run["id"], True)
+                            self.db.set_dispatch(run["id"], True, origin="system")
                         elif run["state"] == "active":
                             record.pop("recover_after_restart",None)
                     for route in record.get("race_progress", {}).values():
@@ -3581,7 +3581,7 @@ class StewardPipeline:
             raise InvalidState("真实开发已暂停。配置模型 API 后，可以从当前开发任务继续。")
         if run["dispatch"] == "paused" and run["mode"] != "manual":
             with self.db.tx():
-                self.db.set_dispatch(rid, False)
+                self.db.set_dispatch(rid, False, origin="system")
         can_advance = any(task["state"] in ("ready", "running", "review") for task in run["tasks"].values())
         environment_failures = []
         workbench_failures = []
@@ -4064,12 +4064,12 @@ class StewardPipeline:
                            note=note, actor_id="steward")
         self._event(key, f"{id_} {'已通过主理复核' if verdict == 'approve' else '被主理退回'}", note)
 
-    def _pause_run(self, row):
+    def _pause_run(self, row, *, origin="system"):
         if row["run_id"]:
             with self.db.tx():
                 run = self.db.snapshot(row["run_id"])
                 if run["state"] == "active" and run["dispatch"] == "active":
-                    self.db.set_dispatch(run["id"], True)
+                    self.db.set_dispatch(run["id"], True, origin=origin)
 
 
     def continue_after_arbitration(self, project_id, run_id, issue, *, automatic=False):
@@ -4115,7 +4115,7 @@ class StewardPipeline:
                 self._update(row["id"], retries=retries)
             if waiting:
                 if run["dispatch"] == "paused":
-                    self.db.set_dispatch(run_id, False)
+                    self.db.set_dispatch(run_id, False, origin="system" if automatic else "operator")
                 self._update(row["id"], status="running", error=None, failure=None, gate=None,
                              activity=f"{target} 接手修复", activity_at=time(), timeout=0)
             self._message(row["id"], "steward", f"{target} 接手修复，{source} 将在原运行中复验。\n"
@@ -4164,7 +4164,7 @@ class StewardPipeline:
             run = self.workspace.action(row["project_id"], run_id, "retry", body)
             if run["mode"] == "auto":
                 if run["dispatch"] == "paused":
-                    self.db.set_dispatch(run_id, False)
+                    self.db.set_dispatch(run_id, False, origin="repair")
                 retries = dict(row.get("retries", {}))
                 retries.pop(task_id, None)
                 receipt = f"{task_id} 已提交修复要求，正在恢复执行"
@@ -4489,7 +4489,7 @@ class StewardPipeline:
                 return self.public(key)
             with self.db.tx():
                 self._update(key, status="pausing")
-                self._pause_run(row)
+                self._pause_run(row, origin="operator")
             self._message(key, "steward", "已停止派发新任务；已发出的调用会收尾，之后停在当前检查点。")
         elif intent in ("continue","retry"):
             feedback = row.get("spec_return", {})
@@ -4656,7 +4656,7 @@ class StewardPipeline:
             if row["status"] not in ("completed","cancelled"):
                 row.update(status="cancelled", activity="已切换到下一轮", timeout=0, gate=None)
                 self._save(row)
-        self._pause_run(row)
+        self._pause_run(row, origin="revision")
 
     def set_budget(self, key, body):
         """Keep the same limits through discussion, planning, execution and repairs."""

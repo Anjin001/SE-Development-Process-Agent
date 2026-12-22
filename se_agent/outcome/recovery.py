@@ -171,7 +171,7 @@ def resume(pipeline, row, run):
             if t["state"] == "failed" and store.board.ready(run["id"], t["task_id"]):
                 store.retry(run["id"], t["task_id"], note="用户已请求恢复，先检查上次中断时的现场和环境。")
         if run["dispatch"] == "paused":
-            store.set_dispatch(run["id"], False)
+            store.set_dispatch(run["id"], False, origin="operator")
 
 
 def _diagnose(pipeline, cli, run, task, error):
@@ -514,7 +514,7 @@ def resume_interrupted(pipeline):
                 pipeline._save(row)
                 continue
             if run and run["state"] == "active" and run["dispatch"] == "paused":
-                pipeline.db.set_dispatch(run["id"], False)
+                pipeline.db.set_dispatch(run["id"], False, origin="system")
             row.update(status="running", activity="服务重启，核对已保存的分支、操作和发布记录。", timeout=0)
             pipeline._save(row)
             pipeline._event(key, row["activity"])

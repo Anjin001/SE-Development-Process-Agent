@@ -155,7 +155,7 @@ def pause_if_waiting(pipeline, run):
         job = pipeline._read(store.board.info(run)["job"])
         if job["status"] != "running" or state["dispatch"] != "active":
             return
-        store.set_dispatch(run, True)
+        store.set_dispatch(run, True, origin="decision")
         pipeline._update(job["id"], status="paused", decision_wait=True, timeout=0, error=None, failure=None,
                          activity="有产品取舍待确认，已保留其他分支的进度。")
 
@@ -257,7 +257,7 @@ def _continue(pipeline, state, policy, job, *, repair=False):
             pipeline._update(job["id"], decision_wait=False, activity="已保存讨论结果，等待恢复运行。")
         return False
     if state["dispatch"] == "paused":
-        pipeline.db.set_dispatch(state["id"], False)
+        pipeline.db.set_dispatch(state["id"], False, origin="decision")
     pipeline._update(job["id"], status="running", decision_wait=False, gate=None,
                      activity="按确认的决定继续复验" if repair else "沿用原来的方案继续执行",
                      error=None, failure=None, timeout=0)

@@ -1497,7 +1497,7 @@ class Store:
             self._emit(db, run_id, "run.stopped")
             self._bump(db, run_id)
 
-    def set_dispatch(self, run_id, paused):
+    def set_dispatch(self, run_id, paused, *, origin=None):
         with self.tx() as db:
             run, _ = self._task_map(db, run_id)
             if run["state"] != "active":
@@ -1506,7 +1506,8 @@ class Store:
                        ("paused" if paused else "active", run_id))
             if paused:      # the contract clears unconsumed manual slots
                 db.execute("DELETE FROM dispatch_queue WHERE run_id=?", (run_id,))
-            self._emit(db, run_id, "run.paused" if paused else "run.resumed")
+            self._emit(db, run_id, "run.paused" if paused else "run.resumed",
+                       payload={"origin": origin} if origin else None)
             self._bump(db, run_id)
             return self.snapshot(run_id)
 

@@ -49,6 +49,29 @@ class ContextReport(unittest.TestCase):
             record(9, "prompt", run="R2")
             db.commit()
 
+    def test_explicit_control_sources_do_not_guess_legacy_events_or_expose_payloads(self):
+        self.assertIsNone(report(self.path, "R1")["dispatch"])
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE events(run_id,type,payload)")
+            db.executemany("INSERT INTO events VALUES(?,?,?)", [
+                ("R1", "run.paused", json.dumps(dict(origin="system", detail="PRIVATE"))),
+                ("R1", "run.paused", json.dumps(dict(origin="operator"))),
+                ("R1", "run.resumed", json.dumps(dict(origin="operator"))),
+                ("R1", "run.resumed", json.dumps(dict(origin="PRIVATE"))),
+                ("R1", "run.resumed", "{}"),
+                ("R1", "run.paused", None),
+                ("R1", "run.paused", "incomplete"),
+                ("R1", "run.started", "{}"),
+                ("R2", "run.resumed", json.dumps(dict(origin="operator"))),
+            ])
+            db.commit()
+        value = report(self.path, "R1")
+        self.assertEqual(value["dispatch"], {
+            "paused": {"system": 1, "operator": 1, "unknown": 2},
+            "resumed": {"operator": 1, "unknown": 2},
+        })
+        self.assertNotIn("PRIVATE", json.dumps(value))
+
     def test_consultations_count_their_reads_and_unlaunched_checks_are_not_replays(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("INSERT INTO outcome_journal VALUES(10,'R1','consult_request',?)",

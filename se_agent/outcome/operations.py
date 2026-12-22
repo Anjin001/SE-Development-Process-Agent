@@ -93,7 +93,7 @@ def dispatch(pipeline, project, run, task, body):
                 and state["mode"] == "auto"
             ):
                 if state["dispatch"] == "paused":
-                    store.set_dispatch(run, False)
+                    store.set_dispatch(run, False, origin="repair")
                 pipeline._update(
                     job["id"],
                     status="running",

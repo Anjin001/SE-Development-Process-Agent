@@ -151,9 +151,9 @@ class Router:
             if expected is not None and expected != snapshot["revision"]:
                 raise VersionConflict(current_revision=snapshot["revision"])
             if action == "pause":
-                return 200, self.store.set_dispatch(run_id, True)
+                return 200, self.store.set_dispatch(run_id, True, origin="api")
             if action == "resume":
-                return 200, self.store.set_dispatch(run_id, False)
+                return 200, self.store.set_dispatch(run_id, False, origin="api")
             if action == "step":
                 self.store.step(run_id)
                 handed = self.store.claim(run_id, "manual")

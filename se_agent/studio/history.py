@@ -112,6 +112,14 @@ def explain(check, detail):
             actual="没有提供命令或参数",
             advice="核对这项检查原本要验证的功能。补上等效命令并实际运行，保留原来的验收要求。",
         )
+    if spec.get("desktop") == "isolated" and check.get("execution") == "not_started":
+        return dict(
+            title="独立测试桌面未能启动",
+            impact="这次没有运行项目命令，窗口和操作结果仍待验证。",
+            expected="在独立后台桌面运行界面检查",
+            actual=_compact(detail, 130),
+            advice="核对命令和 Windows 登录会话是否支持独立桌面与作业限制。保留原验收项，环境可用后再测。",
+        )
     if kind == "declaration":
         return dict(
             title="检查命令需要调整，程序还没启动",
@@ -433,7 +441,7 @@ def task_issues(store, run, node=None, *, job_status=None):
                     seq=seq,
                     created=stamp,
                     category="检查未启动"
-                    if x.get("failure_stage") == "declaration"
+                    if x.get("failure_stage") == "declaration" or x.get("execution") == "not_started"
                     else "执行受阻"
                     if x.get("status") == "blocked"
                     else "实测失败"

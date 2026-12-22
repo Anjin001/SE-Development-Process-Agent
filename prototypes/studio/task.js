@@ -391,6 +391,7 @@ function browserFacts(r){
     ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
 }
 function checkNote(c){
+  if(c.spec?.desktop==='isolated'&&c.execution==='not_started')return '独立桌面未启动。请查看命令声明和当前 Windows 会话，确认隔离环境可用后再测。';
   if(c.hint)return c.hint;
   if(c.failure_stage==='declaration')return '检查未启动。工作台已退回命令，需由节点调整启动方式并按原要求复测。';
   const found={expectation:'检查预期未满足。程序已正常退出，需对照实际输出、页面和原需求核实断言。',browser:'浏览器操作或页面检查未完成。请对照失败步骤、实测截图和启动日志。',command:'项目命令未完成。核对退出码、测试失败信息和执行环境。',artifact:'产物检查未通过。请核对构建输出和准备交付的文件。',environment:'运行环境缺少所需的程序或依赖。',evidence:'本次调用没有提供有效的功能验证。',log:'日志超过本次记录上限。'}[c.failure_stage];
@@ -401,6 +402,7 @@ function checkNote(c){
 function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard" data-check-seq="${r.seq}">
+    ${c.execution==='windows-isolated-desktop'?'<p class="smallmeta">独立后台桌面 · 可验证窗口和控件行为。实体键鼠与前台焦点需要另行实测。</p>':''}
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
     ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'沿用'+e(c.carried_from):'本批提出'}</p>`:''}
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}

@@ -70,7 +70,11 @@ TOOLS = [
         "description": "Run an immediate diagnostic, test or setup command in this project. Returns actual exit code and output. Do not start servers here.",
         "inputSchema": {
             "type": "object",
-            "properties": {"argv": _ARGS, "cwd": _CWD, "timeout_seconds": {"type": "integer"}},
+            "properties": {
+                "argv": _ARGS, "cwd": _CWD, "timeout_seconds": {"type": "integer"},
+                "desktop": {"enum": ["isolated"], "type": "string",
+                            "description": "Windows only. Map GUI windows on a private inactive test desktop."},
+            },
             "required": ["argv"],
         },
     },

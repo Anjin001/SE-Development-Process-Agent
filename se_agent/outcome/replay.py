@@ -101,7 +101,7 @@ def recover(item, proofs):
             entries["kind"] = item.get("kind") or "test"
         if item.get("cwd", entries.get("cwd", ".")) != entries.get("cwd", "."):
             continue
-        if any(k in item and item[k] != entries.get(k) for k in ("file", "path", "steps", "kind")):
+        if any(k in item and item[k] != entries.get(k) for k in ("file", "path", "steps", "kind", "desktop")):
             continue
         if entries.get("expect_no_external") and not item.get("expect_no_external", True):
             continue

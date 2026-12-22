@@ -136,6 +136,9 @@ class Security(C.Structure):
 
 U.CreateWindowStationW.restype = P
 U.CreateWindowStationW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, P]
+U.GetProcessWindowStation.restype = P
+U.GetProcessWindowStation.argtypes = []
+U.GetUserObjectInformationW.argtypes = [P, C.c_int, P, W.DWORD, P]
 U.SetProcessWindowStation.argtypes = [P]
 U.CreateDesktopW.restype = P
 U.CreateDesktopW.argtypes = [W.LPCWSTR, P, P, W.DWORD, W.DWORD, P]
@@ -143,31 +146,42 @@ A.ConvertSidToStringSidW.argtypes = [P, P]
 A.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [W.LPCWSTR, W.DWORD, P, P]
 
 
-def station(token, sid):
+def station(token, sid, *, desktop=False):
+    """Select a private station by default, or a fresh non-input desktop for GUI checks."""
     name = "SE" + os.urandom(8).hex()
     owner = C.create_string_buffer(1024)
     total = W.DWORD()
     need(A.GetTokenInformation(token, 1, owner, C.sizeof(owner), C.byref(total)))
     text = W.LPWSTR()
     need(A.ConvertSidToStringSidW(Sid.from_buffer(owner).value, C.byref(text)))
-    descriptor = "D:(A;;GA;;;" + text.value + ")(A;;GA;;;" + sid + ")"
+    # The restricted SID only needs read/control of objects, menus, window
+    # creation and enumeration on its new desktop. No hooks or desktop switch.
+    access = "0x000200C7" if desktop else "GA"
+    prefix = "D:P" if desktop else "D:"
+    descriptor = prefix + "(A;;GA;;;" + text.value + ")(A;;" + access + ";;;" + sid + ")"
     K.LocalFree(text)
     sd = P()
     need(A.ConvertStringSecurityDescriptorToSecurityDescriptorW(descriptor, 1, C.byref(sd), None))
-    sa = Security(C.sizeof(Security), sd, True)
-    # Let Windows allocate a non-interactive station. The caller's desktop
-    # and the default station's permissions never change. All handles are
-    # owned by this short-lived helper.
-    ws = U.CreateWindowStationW(None, 0, 0x10000000, C.byref(sa))
-    need(ws)
-    need(U.SetProcessWindowStation(ws))
-    title = C.create_unicode_buffer(512)
-    U.GetUserObjectInformationW.argtypes = [P, C.c_int, P, W.DWORD, P]
-    need(U.GetUserObjectInformationW(ws, 2, title, C.sizeof(title), C.byref(total)))
-    desk = U.CreateDesktopW(name, None, None, 0, 0x10000000, C.byref(sa))
-    need(desk)
-    K.LocalFree(sd)
-    return C.create_unicode_buffer(title.value + "\\" + name)
+    sa = Security(C.sizeof(Security), sd, not desktop)
+    try:
+        # Windows can map visible windows only on its interactive station.
+        # Never switch desktops, change the station ACL or inherit a handle
+        # to the desktop. The short-lived launcher owns the new objects.
+        if desktop:
+            ws = U.GetProcessWindowStation()
+            need(ws)
+        else:
+            ws = U.CreateWindowStationW(None, 0, 0x10000000, C.byref(sa))
+            need(ws)
+            need(U.SetProcessWindowStation(ws))
+        title = C.create_unicode_buffer(512)
+        need(U.GetUserObjectInformationW(ws, 2, title, C.sizeof(title), C.byref(total)))
+        if desktop and title.value.casefold() != "winsta0":
+            raise OSError("当前 Windows 会话没有可创建独立测试桌面的窗口站。")
+        need(U.CreateDesktopW(name, None, None, 0, 0x10000000, C.byref(sa)))
+        return C.create_unicode_buffer(title.value + "\\" + name)
+    finally:
+        K.LocalFree(sd)
 
 
 def private_dacl(child, principal):
@@ -210,6 +224,7 @@ class ExtendedLimits(C.Structure):
 K.CreateJobObjectW.restype = P
 K.CreateJobObjectW.argtypes = [P, W.LPCWSTR]
 K.SetInformationJobObject.argtypes = [P, C.c_int, P, W.DWORD]
+K.QueryInformationJobObject.argtypes = [P, C.c_int, P, W.DWORD, P]
 K.AssignProcessToJobObject.argtypes = [P, P]
 K.TerminateJobObject.argtypes = [P, W.UINT]
 K.ResumeThread.argtypes = [P]
@@ -243,7 +258,19 @@ def job_object():
     return obj
 
 
-def run(base, command, private_runtime=None):
+def guard_desktop(job):
+    # JobObjectBasicUIRestrictions: USER handles, both clipboard directions,
+    # system parameters, display settings, atoms, desktop changes, logoff.
+    # Some nested jobs disallow this. Fail before launching any project code.
+    requested = W.DWORD(0xFF)
+    actual = W.DWORD()
+    need(K.SetInformationJobObject(job, 4, C.byref(requested), C.sizeof(requested)))
+    need(K.QueryInformationJobObject(job, 4, C.byref(actual), C.sizeof(actual), None))
+    if actual.value != requested.value:
+        raise OSError("无法确认独立桌面的作业限制。")
+
+
+def run(base, command, private_runtime=None, *, desktop=False):
     root = Path(base).resolve(strict=True)
     cwd = Path.cwd().resolve(strict=True)
     if root == Path(root.anchor) or not cwd.is_relative_to(root) or not (root / ".se-local").is_dir():
@@ -268,8 +295,10 @@ def run(base, command, private_runtime=None):
         need(A.CreateRestrictedToken(token, 1, 0, None, 0, None, len(table), table, C.byref(child)))
         private_dacl(child, table[0].value)
         startup = Start(size=C.sizeof(Start), flags=0x100)
-        desktop = station(token, scope)
-        startup.desktop = C.addressof(desktop)
+        if desktop:
+            guard_desktop(job)
+        target = station(token, scope, desktop=desktop)
+        startup.desktop = C.addressof(target)
         startup.stdin = K.GetStdHandle(-10)
         startup.stdout = K.GetStdHandle(-11)
         startup.stderr = K.GetStdHandle(-12)
@@ -316,7 +345,8 @@ def run(base, command, private_runtime=None):
 
 
 if __name__ == "__main__":
-    root = sys.argv[1]
+    desktop = sys.argv[1] == "--isolated-desktop"
+    root, *command = sys.argv[2 if desktop else 1:]
     runtime = Path(sys.executable).resolve().parent
     packaged = (
         runtime.name == "runtime"
@@ -324,7 +354,8 @@ if __name__ == "__main__":
         and (runtime.parent / "SE-Agent.exe").is_file()
     )
     try:
-        raise SystemExit(run(root, sys.argv[2:], runtime if packaged else None))
+        raise SystemExit(run(root, command, runtime if packaged else None, desktop=desktop))
     except (ValueError, OSError) as error:
-        sys.stderr.buffer.write(("无法启动隔离的项目命令。" + str(error) + "\n").encode("utf8", "replace"))
+        reason = "无法启动独立测试桌面。" if desktop else "无法启动隔离的项目命令。"
+        sys.stderr.buffer.write((reason + str(error) + "\n").encode("utf8", "replace"))
         raise SystemExit(126) from None

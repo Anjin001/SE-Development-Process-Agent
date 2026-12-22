@@ -210,8 +210,10 @@ def stop_child(proc):
 
 
 @contextmanager
-def process(root, argv, env, output):
+def process(root, argv, env, output, *, desktop=False):
     args = command(root, argv)
+    if desktop and os.name != "nt":
+        raise CommandDeclarationError("此环境不支持 Windows 独立测试桌面，未运行该命令。")
     if os.name == "nt":
         package = Path(__file__).resolve().with_name("windows_child.py")
         base = Path(env["HOME"]).parent
@@ -224,7 +226,8 @@ def process(root, argv, env, output):
             if entry.is_relative_to(root):
                 args[0] = ".\\" + str(entry.relative_to(root))
             args = [str(system), "/d", "/c", *args]
-        args = [sys.executable, "-I", "-S", "-B", str(package), str(base), *args]
+        flags = ["--isolated-desktop"] if desktop else []
+        args = [sys.executable, "-I", "-S", "-B", str(package), *flags, str(base), *args]
     proc = subprocess.Popen(
         args,
         cwd=root,
@@ -516,6 +519,9 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
     try:
         with log.open("wb") as output:
             remaining_window()
+            desktop = "desktop" in spec
+            if desktop and (spec["desktop"] != "isolated" or kind == "browser" or is_git_command(argv)):
+                raise CommandDeclarationError('desktop 仅支持普通命令使用 "isolated" 独立测试桌面。')
             if kind == "inspect" and is_git_command(argv):
                 result["execution"] = "branch"
                 if subdir != "." or outputs:
@@ -527,7 +533,9 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                 detail, names = browser_check(cwd, spec, env, folder, output, progress, result["browser"])
                 result.update(exit_code=0, downloads=names)
             else:
-                with process(cwd, argv, env, output) as proc:
+                with process(cwd, argv, env, output, desktop=desktop) as proc:
+                    if desktop:
+                        result["execution"] = "windows-isolated-desktop"
                     deadline = time.monotonic() + timeout
                     with log.open("rb") as stream:
                         while proc.poll() is None:
@@ -544,6 +552,12 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                                 if log.stat().st_size > 32 * 1024 * 1024:
                                     raise ValueError("控制台输出已超过 32 MB，请改用精简日志后复验。")
                         result["exit_code"] = proc.returncode
+        if desktop and result["exit_code"] == 126:
+            with log.open("rb") as stream:
+                if stream.read(128).startswith("无法启动独立测试桌面。".encode()):
+                    phase = "environment"
+                    result.update(execution="not_started", exit_code=None)
+                    raise OSError("项目命令未启动。请核实 Windows 会话和作业限制。")
         if result["exit_code"] != 0:
             raise ValueError("命令退出码 " + str(result["exit_code"]))
         phase = "expectation"

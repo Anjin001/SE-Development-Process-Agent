@@ -152,6 +152,7 @@ def normalize_checks(answer, proofs=()):
                 "cwd",
                 "timeout_seconds",
                 "workspace",
+                "desktop",
                 "expect_no_external",
             )
             if k in check

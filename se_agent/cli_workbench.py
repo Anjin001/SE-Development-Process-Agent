@@ -10,6 +10,8 @@ import tempfile
 from threading import RLock, Thread, Timer
 from uuid import uuid4
 
+from .cli_records import command_line
+
 
 PLAN = {
     "type": "object", "additionalProperties": False,
@@ -60,6 +62,23 @@ def codex_cli():
         binary = Path(configured)
         return str(binary.resolve()) if binary.is_file() else None
     return which("codex.exe") or which("codex")
+
+
+def codex_windows_flags():
+    """Keep PowerShell in the project even when a parent directory is not listable.
+
+    The legacy Windows shell may silently start at the drive root despite a
+    correct process cwd. Let the CLI choose MXC when supported. This is a
+    per-process backend preference, separate from the turn's read/write policy.
+    """
+    if os.name != "nt":
+        return []
+    backend = os.getenv("SE_AGENT_CODEX_WINDOWS_SANDBOX", "").strip().lower()
+    if backend in {"elevated", "unelevated", "mxc"}:
+        return ["-c", "windows.sandbox=" + json.dumps(backend)]
+    if backend:
+        return []  # 'inherit' and unknown settings keep the user's CLI config.
+    return ["-c", "features.prefer_mxc=true"]
 
 
 def codex_environment(executable, environ=None):
@@ -123,7 +142,7 @@ class CliWorkbench:
 
     def _event(self, run, node, kind, text):
         self._query("INSERT INTO events(run,node,kind,text) VALUES (?,?,?,?)",
-                    (run["id"], node, kind, str(text)))
+                    (run["id"], node, kind, command_line(kind, str(text))))
 
     def _load(self, key):
         if not isinstance(key, str) or not RUN_ID.fullmatch(key):
@@ -148,7 +167,10 @@ class CliWorkbench:
             run["busy"] = key in self.alive
         rows = self._query("SELECT seq,node,kind,text,time FROM events WHERE run=? AND seq>? ORDER BY seq LIMIT 500",
                            (key, after))
-        run["events"] = [dict(zip(("seq", "node", "kind", "text", "time"), row)) for row in rows]
+        run["events"] = [
+            dict(seq=seq, node=node, kind=kind, text=command_line(kind, text), time=stamp)
+            for seq, node, kind, text, stamp in rows
+        ]
         check = run.get("release_check")
         if check and check["status"] == "running" and not run["busy"]:
             check.update(status="failed", message="上次复验中断，可以重新运行。")
@@ -358,10 +380,7 @@ class CliWorkbench:
             output = Path(tmp) / "result.json"
             contract = Path(tmp) / "schema.json"
             contract.write_text(json.dumps(schema), encoding="utf-8")
-            args = [executable]
-            sandbox_backend = os.environ.get("SE_AGENT_CODEX_WINDOWS_SANDBOX")
-            if os.name == "nt" and sandbox_backend in {"elevated", "unelevated"}:
-                args.extend(["-c", "windows.sandbox=" + json.dumps(sandbox_backend)])
+            args = [executable, *codex_windows_flags()]
             effort = os.environ.get("SE_AGENT_CODEX_REASONING_EFFORT")
             if effort in {"low", "medium", "high"}:
                 args.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])

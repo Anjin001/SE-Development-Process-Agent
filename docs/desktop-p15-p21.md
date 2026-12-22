@@ -75,6 +75,16 @@
 
 可在主理人和开发节点的资料中检索 `tool_help`，查找 `setup`、`inspect`、`test_change` 等用法。协商记录会区分请求的环境、实际执行的环境和失败阶段，便于判断该改产品、改测试还是调整运行条件。
 
+## Windows 上的 CLI 工作目录
+
+Windows 有时会把 PowerShell 启动在盘符根目录，即使底层进程已经在正确的项目目录。这时相对路径搜索可能误列出其他文件。工作台启动 Codex 时会优先选择 [Windows 原生进程隔离 MXC](https://developers.openai.com/codex/windows/)，由 CLI 根据设备与托管策略判断是否可用。开发仍使用工作区写入权限，复核仍然只读。这个偏好只对当前进程生效。
+
+设置 `SE_AGENT_CODEX_WINDOWS_SANDBOX=inherit` 可完全沿用本机 CLI 配置。也可以明确指定 `mxc`、`elevated` 或 `unelevated`。目录异常时应中止该串命令，使用工作区内的完整路径定位文件。只读复核使用导出的源码副本，副本中没有 Git 历史。
+
+要单独核对本机环境，可把 `TEMP` 和 `TMP` 指向项目所在盘的测试目录，设 `SE_AGENT_CODEX_SANDBOX_TEST=1` 后运行 `python -m unittest discover -s tests -p test_main_codex.py -k WindowsDirectoryTests`。测试用本机 CLI 的 `sandbox` 子命令检查相对路径、Git 和两种权限，不请求模型。
+
+工作台的 CLI 对话记录省略超过 131,072 个字符的单次终端输出，保留命令、退出码和原字符数。历史数据仅在读取时处理。这个限制不影响完整提示词、模型回复、用量统计或工作台独立实测的日志。它也不会缩短模型在原调用中已经看到的内容。
+
 ## Windows 桌面程序如何复测
 
 普通命令仍用独立的非交互式窗口站。程序能够启动，窗口却可能始终不可见。需要核对原生窗口、控件事件或打包后的界面时，Agent 可以在对应命令中加 `"desktop":"isolated"`。配置会保存在实测记录里，重放时继续使用。文件副本与桌面环境可以分别选择。

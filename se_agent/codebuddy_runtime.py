@@ -14,6 +14,7 @@ from time import monotonic
 from uuid import uuid4
 
 from .agent_client import AgentConfigurationError, AgentError, EvaluationFormatError, _INSTRUCTIONS
+from .cli_records import command_record
 
 _scope = ContextVar("workbench_cli_node", default=None)
 _preview = ContextVar("codebuddy_preview", default=None)
@@ -232,7 +233,7 @@ class CodeBuddy:
 
     def _record(self, target, kind, value):
         from .outcome.protocol import redact
-        value = redact(value)
+        value = redact(command_record(value) if kind == "cli" else value)
         self._query("INSERT INTO node_events(scope,owner,node,kind,body) VALUES (?,?,?,?,?)",
                     (*target, kind, json.dumps(value, ensure_ascii=False)))
 
@@ -288,8 +289,12 @@ class CodeBuddy:
                     "quiet_seconds": quiet,
                     "quiet_warning": bool(state and not state.get("waiting") and quiet >= CLI_QUIET_SECONDS),
                     "recovery_pending": recovery and not state,
-                    "children": [entry[0] for entry in rows], "events": [{"seq": seq, "node": node, "kind": kind, "body": redact(json.loads(body)), "time": stamp}
-                               for seq, node, kind, body, stamp in events],
+                    "children": [entry[0] for entry in rows],
+                    "events": [
+                        dict(seq=seq, node=node, kind=kind, time=stamp,
+                             body=redact(command_record(json.loads(body)) if kind == "cli" else json.loads(body)))
+                        for seq, node, kind, body, stamp in events
+                    ],
                     "active": bool(state), "waiting": bool(state and state["waiting"]),
                     "pending_takeover": bool(state and state["pause"] and not state["waiting"]),
                     "workspace": state.get("workspace") if state and state["waiting"] else None}

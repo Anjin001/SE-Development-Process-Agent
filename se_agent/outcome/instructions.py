@@ -54,11 +54,11 @@ def terminal_context(cli, folder, *, write):
     """Bind a Windows Codex turn to the same directory passed to the CLI."""
     if sys.platform != "win32" or getattr(cli, "execution_backend", None) != "codex":
         return {}, ""
-    hint = "\nPowerShell 可能在其他目录，请以 workspace_root 为准，使用该目录下的完整路径。"
+    hint = "\nPowerShell 先核对 $PWD 与 workspace_root。目录不符或切换失败就停止该命令串，改用项目内的完整路径。"
     if write:
         hint += "用 git -C 核对提交，无法定位时用 inspect。checks 仍用项目相对路径。"
     else:
-        hint += "本次仅可查阅当前副本。"
+        hint += "当前为只读源码副本，没有 .git，直接查阅文件和实测记录。"
     return {"workspace_root": Path(folder).resolve(strict=True).as_posix()}, hint
 
 

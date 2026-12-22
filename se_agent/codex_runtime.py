@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from threading import Lock
 from .codebuddy_runtime import CodeBuddy, AgentConfigurationError, SESSION
-from .cli_workbench import codex_cli, codex_environment, codex_error_text
+from .cli_workbench import codex_cli, codex_environment, codex_error_text, codex_windows_flags
 
 
 class Codex(CodeBuddy):
@@ -32,10 +32,7 @@ class Codex(CodeBuddy):
 
     def _arguments(self, *, mode, session=None, permissions=()):
         from .outcome.project_tools import codex_flags
-        args = [str(self.executable), *codex_flags()]
-        backend = os.getenv("SE_AGENT_CODEX_WINDOWS_SANDBOX")
-        if os.name == "nt" and backend in {"elevated", "unelevated"}:
-            args.extend(["-c", "windows.sandbox=" + json.dumps(backend)])
+        args = [str(self.executable), *codex_flags(), *codex_windows_flags()]
         effort = self.reasoning_effort or os.getenv("SE_AGENT_CODEX_REASONING_EFFORT", "low")
         if effort in self.effort_levels:
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])

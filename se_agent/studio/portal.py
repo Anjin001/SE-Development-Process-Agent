@@ -8,6 +8,7 @@ import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 from ..agent_client import AgentError
+from ..cli_records import command_record
 from ..codebuddy_runtime import message_blocks
 from ..contracts import DomainError, InvalidReference, InvalidState, NotFound
 from ..outcome.changes import amend
@@ -305,6 +306,7 @@ def transcript(server, row, q):
             title = "这次调用已中断"
             payload = payload.get("message") if isinstance(payload, dict) else payload
         if kind == "cli":
+            payload = command_record(payload)
             if payload.get("type") == "result":
                 kind = "error" if payload.get("is_error") else "reply"
                 payload = payload.get("result") or payload.get("errors") or "没有返回正文"

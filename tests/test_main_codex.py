@@ -33,6 +33,74 @@ class MainCodexTests(TestCase):
             args,_ = self.cli._arguments(mode=mode)
             self.assertEqual(args[args.index("--sandbox")+1],permission)
 
+    def test_windows_preference_keeps_role_permissions_and_explicit_settings(self):
+        from se_agent.cli_workbench import codex_windows_flags
+
+        with mock.patch("se_agent.cli_workbench.os") as platform:
+            platform.name = "nt"
+            platform.getenv.return_value = ""
+            for mode, policy in (("ask", "read-only"), ("craft", "workspace-write")):
+                args, _ = self.cli._arguments(mode=mode)
+                self.assertIn("features.prefer_mxc=true", args[:args.index("exec")])
+                self.assertEqual(policy, args[args.index("--sandbox") + 1])
+            for backend in ("mxc", "elevated", "unelevated"):
+                platform.getenv.return_value = backend
+                self.assertEqual(["-c", f'windows.sandbox="{backend}"'], codex_windows_flags())
+            for backend in ("inherit", "unknown"):
+                platform.getenv.return_value = backend
+                self.assertEqual([], codex_windows_flags())
+            platform.name = "posix"
+            platform.getenv.return_value = ""
+            self.assertEqual([], codex_windows_flags())
+
+    def test_large_commands_are_compact_in_storage_and_in_both_history_views(self):
+        from types import SimpleNamespace
+        from se_agent.cli_records import MAX_COMMAND_CHARS, command_line, command_record
+        from se_agent.studio.portal import transcript
+        from se_agent.studio.usage import UsageIndex
+
+        target = ("task", "RUN-01", "T1")
+        text = "outside.txt\n" * (MAX_COMMAND_CHARS // 10)
+        record = dict(type="item.completed", item=dict(type="command_execution", command="list",
+                                                       exit_code=1, aggregated_output=text))
+        original = json.dumps(record)
+        # Simulate a row written by an older build. Reading it must not rewrite the database.
+        self.cli._query("INSERT INTO node_events(scope,owner,node,kind,body) VALUES (?,?,?,?,?)",
+                        (*target, "cli", original))
+        self.cli._record(target, "cli", record)
+        server = SimpleNamespace(usage_index=UsageIndex({"codex": self.db}))
+        query = dict(provider="codex", node="T1", scope="task", stream="tools")
+        page = transcript(server, dict(run_id="RUN-01"), query)
+        self.assertEqual(["error", "error"], [row["kind"] for row in page["events"]])
+        for view in (self.cli.events(target), page):
+            self.assertEqual(2, len(view["events"]))
+            self.assertNotIn("outside.txt", str(view))
+            for row in view["events"]:
+                item = row["body"]["item"]
+                self.assertEqual(("list", 1, len(text)), (item["command"], item["exit_code"], item["output_omitted_chars"]))
+        old, new = self.cli._query("SELECT body FROM node_events ORDER BY seq")
+        self.assertEqual(old[0], original)
+        self.assertNotIn("outside.txt", new[0])
+        self.assertEqual(text, record["item"]["aggregated_output"])
+        self.assertNotIn("outside.txt", command_line("cli", original))
+        self.assertEqual(original, command_line("prompt", original))
+        blank = dict(item=dict(record["item"], aggregated_output=" " * len(text)))
+        self.assertEqual("", command_record(blank)["item"]["aggregated_output"])
+
+    def test_ordinary_output_full_prompts_replies_and_usage_remain_intact(self):
+        from se_agent.cli_records import MAX_COMMAND_CHARS, command_record
+
+        output = "文" * MAX_COMMAND_CHARS
+        for event in (dict(item=dict(type="command_execution", aggregated_output=output)),
+                      dict(type="turn.completed", usage=dict(input_tokens=2000000)),
+                      dict(type="result", result=output + "末尾")):
+            self.assertIs(event, command_record(event))
+        target = ("task", "RUN-01", "T2")
+        self.cli._record(target, "prompt", output + "任务")
+        self.cli._record(target, "cli", dict(type="result", result=output + "回答"))
+        self.assertEqual([output + "任务", output + "回答"],
+                         [row["body"] for row in self.cli.conversation(target)["events"]])
+
     def test_standalone_cli_uses_own_runtime_and_preserves_restrictions(self):
         embedded = self.db.with_name("embedded.exe")
         env = dict(CODEX_APP_RUNTIME_CLI_PATH=str(embedded), CODEX_APP_TOOLS_PIPE_PATH="app",
@@ -136,6 +204,47 @@ class RegistryBrowserTest(TestCase):
                 server.workspace.dispatch.close()
                 server.server_close()
                 server.workspace.database.close()
+
+
+@unittest.skipUnless(os.name == "nt" and os.getenv("SE_AGENT_CODEX_SANDBOX_TEST") == "1",
+                     "opt in to a local Codex Windows sandbox check without a model")
+class WindowsDirectoryTests(TestCase):
+    def test_real_shell_starts_in_project_and_respects_each_role(self):
+        import shutil
+        import subprocess
+        from se_agent.cli_workbench import codex_cli, codex_environment, codex_windows_flags
+
+        client, shell = codex_cli(), shutil.which("pwsh.exe") or shutil.which("powershell.exe")
+        self.assertTrue(client and shell, "需要本机 Codex CLI 和 PowerShell")
+        # Never run a relative command if PowerShell and the native cwd disagree.
+        probe = r"""
+        $ErrorActionPreference = "Stop"
+        if ($PWD.Path -ne [Environment]::CurrentDirectory) { exit 41 }
+        if ((Get-Content -Raw -LiteralPath './input.txt') -ne 'project') { exit 42 }
+        $files = git ls-files -- input.txt
+        if ($LASTEXITCODE -ne 0 -or $files -ne 'input.txt') { exit 43 }
+        try { Set-Content -LiteralPath './answer.txt' -Value 'written' -Encoding ASCII }
+        catch { Write-Output 'WRITE_REJECTED' }
+        Write-Output 'READ_OK'
+        """
+        for profile, writable in ((":workspace", True), (":read-only", False)):
+            with self.subTest(profile=profile), TemporaryDirectory() as directory:
+                root = Path(directory).resolve() / "project data" / "source"
+                root.mkdir(parents=True)
+                (root / "input.txt").write_text("project", encoding="ascii")
+                subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+                subprocess.run(["git", "add", "--", "input.txt"], cwd=root, check=True)
+                result = subprocess.run(
+                    [client, *codex_windows_flags(), "sandbox", "--include-managed-config",
+                     "--permission-profile", profile, "--cd", str(root), "--", shell,
+                     "-NoProfile", "-NonInteractive", "-Command", probe],
+                    cwd=root, env=codex_environment(client), stdin=subprocess.DEVNULL,
+                    capture_output=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+                self.assertEqual(0, result.returncode, result.stderr[-512:])
+                self.assertIn(b"READ_OK", result.stdout)
+                self.assertEqual(not writable, b"WRITE_REJECTED" in result.stdout)
+                self.assertEqual(writable, (root / "answer.txt").is_file())
 
 
 class ManagedExecutionTests(TestCase):

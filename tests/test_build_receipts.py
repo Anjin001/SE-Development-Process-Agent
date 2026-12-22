@@ -8,6 +8,42 @@ from se_agent.outcome.runner import run_check
 
 
 class BuildDeclarations(unittest.TestCase):
+    def test_partial_recheck_preserves_prior_output_and_shared_fixtures(self):
+        from se_agent.outcome.regression import selection
+
+        prepare = dict(kind="setup", argv=["python", "setup.py"])
+        fixture = dict(kind="test", argv=["python", "seed.py"])
+        scene = dict(kind="browser", argv=[], file="index.html", steps=[dict(action="visible", selector="h1")])
+        build = dict(kind="test", argv=["python", "package.py"], produces=["output.zip"])
+        open_app = dict(kind="entry", argv=["python", "verify.py"])
+        later = dict(kind="test", argv=["python", "report.py"], produces=["report.txt"])
+        inherited = [prepare, fixture, scene, build, open_app, later]
+        for request in (open_app, dict(open_app, desktop="isolated"), dict(open_app, timeout_seconds=270)):
+            with self.subTest(request=request):
+                manifest = regression_checks([request], inherited, priority=[open_app])
+                checks = selection(manifest, [request], [open_app], allow_defer=True)
+                self.assertEqual(checks[:4], [prepare, fixture, build, request])
+                self.assertLess(checks.index(request), checks.index(later))
+                self.assertEqual(checks.count(build), 1)
+                self.assertIn(scene, manifest)
+        retired = regression_checks([open_app], [prepare, fixture, build], priority=[open_app])
+        self.assertEqual(retired, [prepare, fixture, build, open_app])
+        self.assertEqual(regression_checks([open_app, build], [build, open_app]), [open_app, build])
+
+    def test_repair_rebuilds_artifact_before_running_consumer_in_a_fresh_directory(self):
+        build = dict(kind="test", argv=["python", "assemble.py"], produces=["release.txt"])
+        launch = dict(kind="entry", argv=["python", "start.py"], expect="current release")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "source"
+            root.mkdir()
+            (root / "assemble.py").write_text("from pathlib import Path\nPath('release.txt').write_text('current release')")
+            (root / "start.py").write_text("from pathlib import Path\nprint(Path('release.txt').read_text())")
+            manifest = regression_checks([launch], [build, launch], priority=[launch])
+            self.assertEqual(len(manifest), 2)
+            for i, spec in enumerate(manifest):
+                result = run_check(root, spec, root.parent / str(i))
+                self.assertEqual(result["status"], "passed", result["detail"])
+
     def test_replay_label_never_implies_success_or_discards_requirements(self):
         original = dict(kind="test", argv=["python", "compile.py"], timeout_seconds=120)
         proof = dict(replay="51b89e8d61d1", status="passed", request=original)

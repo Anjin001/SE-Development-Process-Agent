@@ -38,6 +38,7 @@ from .protocol import (
 from .regression import (
     approved_manifest,
     downstream_acceptance,
+    independent,
     legacy_placeholder,
     linked,
     plan_summary,
@@ -301,8 +302,35 @@ def regression_checks(requested, inherited, *, priority=()):
         key = digest(assertions.normalized(spec))
         if key not in remaining or spec in priority:
             remaining[key] = spec
-    # Don't combine differently ordered steps within an Agent's own sequence.
-    return _unique([*requested, *remaining.values()])
+    # A partial retry runs from a fresh checkout. An entry script can read a
+    # generated file without naming it on the command line. Keep the original
+    # shared prefix through the last omitted producer before that consumer.
+    # Use command identity for ordering only, never for evidence or deduping.
+    def location(spec):
+        return digest(spec["kind"], spec.get("argv"), spec.get("cwd", "."), spec.get("file"), spec.get("path"))
+
+    before = {}
+    boundary = 0
+    for index, spec in enumerate(inherited):
+        before.setdefault(location(spec), boundary)
+        if spec.get("produces") and digest(assertions.normalized(spec)) in remaining:
+            boundary = index + 1
+    # A documented replacement may have retired the last failed declaration.
+    for failed in priority:
+        before.setdefault(location(failed), boundary)
+    result = []
+    cursor = 0
+    for spec in requested:
+        end = before.get(location(spec), 0) if spec.get("workspace") != "clean" else 0
+        for prior in inherited[cursor:end]:
+            if not independent(prior):
+                item = remaining.pop(digest(assertions.normalized(prior)), None)
+                if item is not None:
+                    result.append(item)
+        cursor = max(cursor, end)
+        result.append(spec)
+    # Do not reorder the Agent's own sequence or drop unrelated obligations.
+    return _unique([*result, *remaining.values()])
 
 
 def isolated_check(spec):

@@ -102,21 +102,21 @@ def _dependencies(path, content, paths, names, symbols):
                 target = names.get(local) or names.get(short)
             if target and target != path and target not in seen:
                 seen.add(target)
-                yield f"{path}:{number} → {target} · 路径"
+                yield True, f"{path}:{number} → {target} · 路径"
         module = MODULE.match(line)
         if module:
             key = module[1].replace(".", "/")
             target = names.get(key) or names.get(key.split("/")[-1])
             if target and target != path and target not in seen:
                 seen.add(target)
-                yield f"{path}:{number} → {target} · 模块"
+                yield True, f"{path}:{number} → {target} · 模块"
+        if len(seen) >= 100:
+            continue  # A long directory of symbols shouldn't hide later literal asset paths.
         for word in WORD.findall(line):
             target = symbols.get(word)
             if target and target != path and (target, word) not in seen:
                 seen.add((target, word))
-                yield f"{path}:{number} → {target} · {word}"
-        if len(seen) >= 100:
-            break
+                yield False, f"{path}:{number} → {target} · {word}"
 
 
 def build(repo, commit):
@@ -157,14 +157,24 @@ def build(repo, commit):
             code.append(f"## {name}\n" + " · ".join(found))
         else:
             assets.append(f"{name} · {size} B · {sha[:10]}")
+    inferred = []
     for name, body in text.items():
-        for edge in _dependencies(name, body, paths, names, symbols):
-            edges.append(edge)
+        for direct, edge in _dependencies(name, body, paths, names, symbols):
+            # A matched path is stronger evidence than a shared identifier.
+            # Bound both buffers independently of traversal order.
+            if direct:
+                edges.append(edge)
+            elif len(inferred) < MAX_EDGES:
+                inferred.append(edge)
+            else:
+                limited = True
             if len(edges) >= MAX_EDGES:
                 limited = True
                 break
         if len(edges) >= MAX_EDGES:
             break
+    limited |= len(edges) + len(inferred) > MAX_EDGES
+    edges.extend(inferred[:MAX_EDGES - len(edges)])
     info = dict(commit=commit, files=len(rows), scanned=len(text), declarations=len(code),
                 references=len(edges), limited=limited)
     header = f"提交 {commit}。按名称和文本匹配，可能漏报或误报，需核对源码和实际打包结果。\n"
@@ -175,9 +185,27 @@ def build(repo, commit):
     return maps, info
 
 
+def _symbol_terms(name):
+    separated = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
+    return terms(name) | terms(separated) if separated != name else terms(name)
+
+
+def _declared_match(path, line, keys):
+    common = keys.intersection(_symbol_terms(path))
+    hits = []
+    for symbol in line.split(" · "):
+        match = keys.intersection(_symbol_terms(symbol.rpartition("@")[0]))
+        if match:
+            hits.append((sum(map(len, match)), symbol))
+            common.update(match)
+    # Put the actual matched declarations first, even for files with long symbol lists.
+    selected = [s for _, s in sorted(hits, key=lambda pair: -pair[0])[:4]]
+    return common, " · ".join([path, *selected]) if hits else path
+
+
 def matches(maps, topic, budget=520):
     """Surface a few leads for terminals without the lookup capability as well."""
-    keys = terms(topic)
+    keys = _symbol_terms(topic)
     if not keys:
         return []
     options = []
@@ -187,14 +215,22 @@ def matches(maps, topic, budget=520):
             if line.startswith("## "):
                 path = line[3:]
                 continue
-            lead = path + " · " + line if path else line
-            common = keys.intersection(terms(lead[:1200]))
+            if name == "code_map" and path:
+                common, lead = _declared_match(path, line, keys)
+            else:
+                lead = line
+                common = keys.intersection(terms(lead[:1200]))
             if common:
                 score = sum(len(word) for word in common) / (len(lead) ** 0.25)
+                if name == "dependency_map":
+                    score *= 0.75
                 options.append((score, lead))
     hints = []
     for _, lead in sorted(options, key=lambda pair: -pair[0]):
-        lead = lead if len(lead) <= 170 else lead[:165] + "…"
+        if len(lead) > 170:
+            path, _, first = lead.partition(" · ")
+            focus = first.split(" · ")[0]
+            lead = "…" + path[-(165 - min(len(focus), 100)):] + (" · " + focus[:100] if focus else "")
         if len(lead) <= budget:
             hints.append(lead)
             budget -= len(lead)

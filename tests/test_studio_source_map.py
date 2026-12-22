@@ -62,6 +62,32 @@ class SourceMap(unittest.TestCase):
         with self.assertRaises(ValueError):
             source_map.build(self.root, "--all")
 
+    def test_a_late_symbol_is_visible_with_its_path_and_line_in_the_prompt(self):
+        declarations = ["def unrelated_function_%03d(): pass" % i for i in range(92)]
+        declarations.extend(["def exportFrameSequence(): pass", "def 保存字幕(): pass"])
+        commit = self.commit({"src/studio.py": "\n".join(declarations)})
+        maps, _ = source_map.build(self.root, commit)
+        for query, expected in [("exportFrameSequence", "exportFrameSequence@93"),
+                                ("frame sequence", "exportFrameSequence@93"), ("保存字幕", "保存字幕@94")]:
+            hints = source_map.matches(maps, query)
+            self.assertTrue(hints, query)
+            self.assertIn("src/studio.py", hints[0])
+            self.assertIn(expected, hints[0])
+            self.assertLessEqual(sum(map(len, hints)), 520)
+        self.assertEqual([], source_map.matches(maps, "unindexedXYZ"))
+
+    def test_resource_links_survive_a_busy_index_even_for_files_near_the_end(self):
+        commit = self.commit({
+            "a.py": "def play(): pass\ndef pause(): pass\n",
+            "b.py": "play()\npause()\n", "media/铃.bin": b"\0sound",
+            "z.py": 'banner = "media/铃.bin"\n'
+        })
+        with patch.object(source_map, "MAX_EDGES", 1):
+            maps, info = source_map.build(self.root, commit)
+        self.assertTrue(info["limited"])
+        self.assertEqual(info["references"], 1)
+        self.assertIn("z.py:1 → media/铃.bin", maps["dependency_map"])
+
     def test_ambiguous_symbol_is_not_a_dependency_and_index_failure_is_not_a_gate(self):
         commit = self.commit({"one.py": "def ambiguous(): pass", "two.py": "def ambiguous(): pass",
                               "consumer.py": "ambiguous()"})

@@ -312,6 +312,35 @@ class ScopedRun(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         self.work = configure(f.cli)
 
+    def test_handoff_keeps_build_outputs_when_the_next_agent_only_repeats_the_command(self):
+        f = self.fixture
+        build = ["python", "generate.py"]
+
+        def work(tid, folder, data):
+            if tid == "T1" and data.get("current_subtask") == "T1.2":
+                (folder / "show.py").write_text("from value import value\nprint(value())\n")
+                return dict(summary="生成并检查结果", checks=[
+                    build, dict(kind="entry", argv=["python", "show.py"], expect="10000000000000001")
+                ])
+            reply = self.work(tid, folder, data)
+            if tid == "T1":
+                (folder / "generate.py").write_text(
+                    "from value import value\nwith open('out.txt', 'x') as f: f.write(str(value()))\n"
+                )
+                reply["checks"].append(dict(kind="test", argv=build, produces=["out.txt"]))
+            return reply
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed")
+        journal = f.store.board.journal(job["run_id"], "T1")
+        builds = [r["body"] for r in journal if r["kind"] == "check" and r["body"]["command"] == build]
+        self.assertEqual([b["subtask_ids"] for b in builds], [["T1.1"], ["T1.2"]])
+        for record in builds:
+            self.assertEqual(record["status"], "passed")
+            self.assertEqual(record["spec"]["produces"], ["out.txt"])
+            self.assertIn("out.txt", [file["name"] for file in record["files"]])
+        self.assertTrue(any("沿用已有输出声明" in r["body"]["summary"] for r in journal if r["kind"] == "check_plan"))
+
     def test_sibling_keeps_the_build_for_node_close_and_final_acceptance(self):
         f = self.fixture
         ordinary = configure(f.cli, third=True)

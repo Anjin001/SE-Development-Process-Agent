@@ -3,11 +3,73 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from se_agent.outcome.execution import normalize_checks, regression_checks
+from se_agent.outcome.execution import complete_build_outputs, normalize_checks, regression_checks
 from se_agent.outcome.runner import run_check
 
 
 class BuildDeclarations(unittest.TestCase):
+    def test_matching_build_revalidates_inherited_files_once_in_fresh_directory(self):
+        build = dict(kind="test", argv=["python", "compile.py"], timeout_seconds=180)
+        checked = dict(build, kind="build", cwd=".", produces=["app.bin"])
+        pack = dict(kind="test", argv=["python", "pack.py"], produces=["release.bin"])
+        requested = [build, pack]
+        resolved = complete_build_outputs(requested, [checked, pack])
+        plan = regression_checks(resolved, [checked, pack])
+        self.assertEqual(plan, [dict(build, produces=["app.bin"]), pack])
+        self.assertNotIn("produces", build)
+        self.assertEqual(checked["kind"], "build")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "work"
+            root.mkdir()
+            # A repeated build in the same checkout must fail, just as a
+            # noninteractive compiler can refuse to overwrite a full target.
+            (root / "compile.py").write_text("with open('app.bin', 'xb') as f: f.write(b'current')")
+            (root / "pack.py").write_text(
+                "from pathlib import Path\nPath('release.bin').write_bytes(Path('app.bin').read_bytes())"
+            )
+            for i, spec in enumerate(plan):
+                receipt = run_check(root, spec, Path(td) / str(i))
+                self.assertEqual(receipt["status"], "passed", receipt["detail"])
+                self.assertIn(spec["produces"][0], [f["name"] for f in receipt["files"]])
+            self.assertEqual((root / "release.bin").read_bytes(), b"current")
+            (root / "compile.py").write_text("print('no output this time')")
+            missing = run_check(root, plan[0], Path(td) / "unchanged")
+            self.assertEqual(missing["status"], "failed")
+
+    def test_unambiguous_outputs_only_and_no_change_to_deliberate_sequences(self):
+        request = dict(kind="test", argv=["compile"])
+        prior = dict(request, produces=["server.bin"])
+        alternate = dict(request, produces=["client.bin"])
+        self.assertEqual(complete_build_outputs([request], [prior, alternate]), [request])
+        self.assertEqual(complete_build_outputs([request], [prior, prior]), [prior])
+        self.assertEqual(complete_build_outputs([request], [dict(prior, produces=[{}])]), [request])
+        for different in (
+            dict(request, produces=[]), alternate, dict(request, timeout_seconds=90), dict(request, cwd="sub"),
+            dict(request, expect="report"), dict(request, network="offline"), dict(request, desktop="isolated"),
+            dict(request, workspace="shared"), dict(request, kind="entry"),
+        ):
+            self.assertEqual(complete_build_outputs([different], [prior]), [different])
+        for repeated in ([request, prior], [prior, request], [request, dict(request, cwd=".")]):
+            self.assertEqual(complete_build_outputs(repeated, [prior]), repeated)
+
+    def test_inherited_deadline_variant_cannot_move_packaging_ahead_of_requested_build(self):
+        seed = dict(kind="test", argv=["prepare"], produces=["inputs"])
+        build = dict(kind="test", argv=["compile", "--overwrite"], produces=["app"])
+        pack = dict(kind="test", argv=["archive"], produces=["release.zip"])
+        verify = dict(kind="entry", argv=["launch"])
+        for seconds in (None, 240):
+            with self.subTest(seconds=seconds):
+                old, current = pack, dict(pack, timeout_seconds=240)
+                if seconds:
+                    old, current = current, old
+                # Earlier revisions appended a changed build command after
+                # otherwise valid packaging checks. Preserve both deadlines.
+                history = [seed, old, current, verify, build]
+                plan = regression_checks([build, current, verify], history, priority=[old])
+                self.assertEqual(plan, [seed, build, current, verify, old])
+                self.assertEqual(regression_checks([verify], [seed, build, old, verify]),
+                                 [seed, build, old, verify])
+
     def test_partial_recheck_preserves_prior_output_and_shared_fixtures(self):
         from se_agent.outcome.regression import selection
 

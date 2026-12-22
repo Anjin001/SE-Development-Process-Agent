@@ -1,5 +1,6 @@
 """Work on the actual branch, measure, repair, review. No file or framework contract."""
 
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from shutil import copytree
@@ -268,6 +269,34 @@ def complete_scenes(requested, inherited, proofs=()):
     return proposed, required, list(fixed.values())
 
 
+def complete_build_outputs(requested, inherited):
+    """Run a matching build once, retaining the files to verify on this checkout."""
+
+    def signature(spec):
+        key = assertions.normalized(executable_check(spec))
+        key.pop("produces", None)
+        return digest(key)
+
+    # Only fill an omission. A different assertion, deadline, working directory
+    # or isolation mode makes a different request. Never infer new file names.
+    candidates = {}
+    for spec in inherited:
+        files = spec.get("produces")
+        if isinstance(files, list) and files and all(isinstance(f, str) and f for f in files):
+            candidates.setdefault(signature(spec), set()).add(tuple(files))
+    if not candidates:
+        return requested
+    counts = Counter(map(signature, requested))
+    resolved = []
+    for spec in requested:
+        key = signature(spec)
+        outputs = candidates.get(key, ())
+        if spec["kind"] == "test" and "produces" not in spec and counts[key] == 1 and len(outputs) == 1:
+            spec = dict(spec, produces=list(next(iter(outputs))))
+        resolved.append(spec)
+    return resolved
+
+
 def regression_checks(requested, inherited, *, priority=(), unrun=()):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
@@ -317,11 +346,19 @@ def regression_checks(requested, inherited, *, priority=(), unrun=()):
     def location(spec):
         return digest(spec["kind"], spec.get("argv"), spec.get("cwd", "."), spec.get("file"), spec.get("path"))
 
+    # A deadline variant of a requested producer is still a distinct check,
+    # but it isn't a missing prerequisite. Pulling it to the front can run a
+    # packager before the new build that supplies its inputs.
+    def producer(spec):
+        return digest({k: v for k, v in assertions.normalized(spec).items() if k != "timeout_seconds"})
+
+    supplied = {producer(s) for s in requested if s.get("produces")}
     before = {}
     boundary = 0
     for index, spec in enumerate(inherited):
         before.setdefault(location(spec), boundary)
-        if spec.get("produces") and digest(assertions.normalized(spec)) in remaining:
+        if (spec.get("produces") and producer(spec) not in supplied
+                and digest(assertions.normalized(spec)) in remaining):
             boundary = index + 1
     # A documented replacement may have retired the last failed declaration.
     for failed in priority:
@@ -1125,6 +1162,9 @@ class Attempt:
                 self.log("test_change", revision)
                 self.record(test_revisions=revisions)
                 placeholders = []
+            resolved = specs if exploring else complete_build_outputs(specs, required)
+            filled_outputs = specs != resolved
+            specs = resolved
             manifest = _unique(specs) if exploring else regression_checks(
                 specs, required, priority=last_failed, unrun=unrun if can_defer else (),
             )
@@ -1155,6 +1195,8 @@ class Attempt:
             )
             if exploring:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
+            if filled_outputs:
+                plan["summary"] += "。相同构建沿用已有输出声明，在本次提交重新生成并核验文件"
             if pending:
                 plan["continued"] = len(pending)
                 plan["summary"] += f"。本批接着跑上次未执行的 {len(pending)} 项"

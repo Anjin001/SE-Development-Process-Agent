@@ -157,7 +157,7 @@ function list(){
       tag=r.reason?reasons[r.reason]:r.version?'v'+r.version:'';
     }else if(m.tab==='calls'){
       icon=r.action==='repair'?'sliders':r.action==='review'?'shield':'send';head=r.task+' · '+(verbs[r.action]||r.action);
-      sub=[r.steps?.join('、'),date(r.created),r.reads?'查阅 '+r.reads+' 次':''].filter(Boolean).join(' · ');tag='#'+r.seq;
+      sub=[r.steps?.join('、'),date(r.created),r.reads?'请求资料 '+r.reads+' 次':''].filter(Boolean).join(' · ');tag='#'+r.seq;
     }else if(m.tab==='handoff'){
       icon=r.event==='blocked'?'alert':'branch';head=(r.subtask_ids?.join('、')||r.task)+' · '+events[r.event];
       sub=date(r.created,'time')+' · '+ell(r.title,32);tag=r.candidate?short(r.candidate).slice(0,7):'';
@@ -294,15 +294,18 @@ const stageBrief=(st,call,registry)=>{
     result+=wrap('这次用到的代码版本',
       `<div class="k-tags">${pill(num(repo.files)+' 个文件')}${pill(num(repo.references)+' 条可能的引用')}${repo.limited?pill('部分索引','warn'):''}</div>
       <div class="k-tags">${refs.map(r=>srcButton(r.source,0,e(r.title),'btn small')).join('')}</div>
+      ${repo.hints?.length?'<div class="k-hints">'+simple('随提示词提供的定位线索',repo.hints.join('\n'))+'</div>':''}
       <p class="k-muted">按该提交的名称和路径匹配，未提交改动不在其中。请对照源码和实测核实。</p>`,
       pill(short(repo.commit)));
+  }else if(repo?.unavailable){
+    result+=note('这次没有生成源码索引。Agent 仍可直接查看项目，没有索引不代表项目里没有文件。');
   }
   return result;
 };
 F.kSnapshotSearch=async d=>{
   const x=m, target=$('#k-snapshot-hits'),seq=x.id,q=d.q.trim();
-  if(!q){target.textContent='';return;}
   const ticket=++x.ticket;
+  if(!q){target.textContent='';return;}
   const data=await get('knowledge',{query:q,seq,mode:'hybrid'},x.signal);
   if(!valid(x)||ticket!==x.ticket||!target.isConnected)return;
   target.innerHTML=data.hits.length?data.hits.map(hit=>{
@@ -316,6 +319,9 @@ function call(row,data){
   const title=name=>data.sources.find(r=>r.source===name)?.title||name;
   const listed=Object.entries(st.parts||{}).sort(([,a],[,b])=>b-a).slice(0,6);
   const read=data.call.reads||[];
+  const content=read.filter(r=>r.found!==false&&(r.hits?.length||r.end>r.start));
+  const misses=read.filter(r=>r.found===false).length;
+  const countText='请求 '+num(read.length)+' 次，返回正文 '+num(content.length)+' 次'+(misses?'，未命中 '+num(misses)+' 次':'')+'。目录与章节导航单独记录。';
   const items=read.map(r=>{
     const k=r.source,why=[r.query?'查找「'+ell(r.query,40)+'」':'',r.found===false?'没有匹配':r.end!=null?num(r.end-r.start)+' 字符':r.mode==='outline'?'查看章节':r.mode==='index'?'查看资料目录':r.hits?.length?'返回 '+num(r.hits.length)+' 个相关段落':r.query?'没有匹配':'查看资料'].filter(Boolean).join(' · ');
     return `<div class="k-lookup"><span>${date(r.at,'time')}</span><div>${k?srcButton(k,r.start,e(title(k)),'btn flat small'):''}${e(why)}
@@ -323,20 +329,21 @@ function call(row,data){
   }).join('');
   const card=(name,value)=>`<div><small>${name}</small><b>${num(value)}</b></div>`;
   const linked=data.sources.map(src=>{
-    const readByTool=read.some(r=>r.source===src.source&&r.end>r.start);
+    const direct=content.some(r=>r.source===src.source&&r.end>r.start);
+    const hit=content.some(r=>r.hits?.some(h=>h.source===src.source));
     return srcButton(src.source,0,`<div>${i('document',15)}<span>${e(src.title)} ${src.version?'<small>v'+e(String(src.version).length>16?short(src.version):src.version)+'</small>':''}</span></div>
-      <small>${readByTool?'已查阅 · ':''}${num(src.characters)} 字符</small>`);
+      <small>${direct?'已查阅 · ':hit?'检索命中 · ':''}${num(src.characters)} 字符</small>`);
   }).join('');
   const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom)}</b><p>${e(l.action)}</p><small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
   return `<div class="k-cap">${group('send','调用 #'+row.seq+' · '+stamp(row.created))}
     <div class="k-line"><h2>${e(row.task)} · ${e(verbs[c.action]||c.action||'协作讨论')}</h2>${toTask(row.task,row.steps?.[0])}</div>
     <div class="k-facts">${e(titleFor(row.task))} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
-    <div class="k-metrics">${card('提示词字符',c.inline_chars)}${card('可追溯资料',data.sources.length)}${card('实际查阅次数',read.length)}${card('引用经验',c.lessons?.length||0)}</div>
+    <div class="k-metrics">${card('提示词字符',c.inline_chars)}${card('可追溯资料',data.sources.length)}${card('返回正文次数',content.length)}${card('引用经验',c.lessons?.length||0)}</div>
     ${st.reason?note(st.reason+(st.aliases?.length?'。同时检索 '+st.aliases.join('、'):'')+'。字符数不等于计费令牌。'):''}
     ${stageBrief(st,c,data.sources)}
     ${fold('查看完整提示词',code(c.prompt||''))}
     ${results?wrap('本次带入的经验',results):''}
-    ${items?wrap('实际查阅',items):note(c.access==='inline'?'这个执行器使用直接附带的材料，未开启按需查阅。':'没有记录到资料工具调用。正文中直接提供的内容不另计查阅。')}
+    ${items?wrap('实际查阅',note(countText)+items):note(c.access==='inline'?'这个执行器使用直接附带的材料，未开启按需查阅。':'没有记录到资料工具调用。正文中直接提供的内容不另计查阅。')}
     ${listed.length?wrap('哪些内容占用了上下文',listed.map(([key,len])=>`<div class="k-bar"><span>${e(sections[key]||key)}</span><progress max="${listed[0][1]}" value="${len}"></progress><small>${num(len)} 字符</small></div>`).join('')+`<p class="k-muted">同类内容全部传入约 ${num(c.full_chars)} 字符，实际传入 ${num(c.inline_chars)} 字符。</p>`):''}
     ${c.transfer?fold('交接摘要',code(c.transfer)):''}
     ${wrap('当时的资料快照',`<form class="k-search" data-form="kSnapshotSearch"><div>${i('search',16)}

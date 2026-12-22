@@ -58,8 +58,9 @@
 #k-snapshot-hits .k-source{display:block;overflow-wrap:anywhere}
 #k-snapshot-hits .k-source p{margin:3px 0 0}
 .k-brief{background:#f5f9ff;border-radius:10px;border-inline-start:3px solid #366cea;padding:12px 16px;line-height:1.7}
-.k-brief .k-kv{display:block;white-space:pre-wrap}
-.k-brief .k-kv small{display:block;color:#2459ac;font-weight:600;margin-bottom:4px}
+.k-brief .k-kv,.k-hints .k-kv{display:block;white-space:pre-wrap}
+.k-brief .k-kv small,.k-hints .k-kv small{display:block;color:#2459ac;font-weight:600;margin-bottom:4px}
+.k-hints .k-kv>div{font:13px/1.7 Consolas,monospace}
 #k-tools .k-search input:focus{border-color:#83aef8}
 #k-list,#k-detail{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cbd7e9 transparent}
 #k-list{padding:0 9px 12px}

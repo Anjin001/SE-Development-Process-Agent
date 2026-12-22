@@ -124,7 +124,13 @@ class KnowledgeUI(unittest.TestCase):
                     avoid="重复改写已经通过的计算模块", exception="输入校验本身出错时先修复输入",
                 )
             if references.current():
-                references.collect([dict(source="requirement", start=0,end=8,at=1700000000,mode="read")])
+                references.collect([
+                    dict(source="requirement", start=0, end=8, at=1700000000, mode="read"),
+                    dict(at=1700000001, mode="search", query="预约", found=True,
+                         hits=[dict(source="specification", start=0)]),
+                    dict(at=1700000002, mode="read", query="未知词条", found=False),
+                    dict(at=1700000003, mode="index"),
+                ])
             return result
         self.team.fail = reply
         key = f.begin()
@@ -145,8 +151,12 @@ class KnowledgeUI(unittest.TestCase):
         p.locator(".k-cap h2").filter(has_text="修复问题").wait_for()
         self.shot("k-calls")
         self.assertIn("实际查阅",p.locator("#k-detail").inner_text())
+        self.assertIn("请求 4 次，返回正文 2 次，未命中 1 次", p.locator("#k-detail").inner_text())
+        self.assertIn("检索命中", p.locator('.k-sources [data-source="specification"]').inner_text())
+        self.assertIn("已查阅", p.locator('.k-sources [data-source="requirement"]').inner_text())
         self.assertIn("上下文分配",p.locator("#k-detail").inner_text())
         p.locator("#k-detail .k-brief").wait_for()
+        self.assertIn("show.py", p.locator("#k-detail .k-hints").inner_text())
         search = p.get_by_label("搜索此次调用的快照")
         search.fill("预约")
         search.press("Enter")

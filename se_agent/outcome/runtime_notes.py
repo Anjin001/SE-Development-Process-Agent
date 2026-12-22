@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import shutil
+import sys
 from pathlib import Path
 
 from .protocol import redact
@@ -73,13 +74,38 @@ def spawn_denial(output):
     return re.search(r"\bspawn(?:Sync)?(?:[ \t]+([^\r\n]{1,180}?))?[ \t]+(EPERM|EACCES)\b", output)
 
 
-def failure_hint(output):
+def missing_module(output):
+    quoted = re.search(r"""(?:Cannot find (?:module|package)|No module named) ['"]([^'"\n]+)['"]""", output)
+    if quoted:
+        return quoted[1]
+    # Python's -m diagnostic usually omits quotes, unlike an import traceback.
+    plain = re.search(r"No module named ([\w.-]+)\b", output)
+    return plain[1] if plain else ""
+
+
+def failure_hint(output, argv=None):
     match = spawn_denial(output)
     if match:
         name = (match[1] or "").replace("\\", "/").rsplit("/", 1)[-1][:60]
         return (
             f"系统拒绝启动子进程{' ' + name if name else ''}（{match[2]}）。可把目标命令直接交给工作台，"
             "也可检查子进程能否直接输出。需要核对输出时保留断言，不能用跳过检查代替实测。"
+        )
+    if (isinstance(argv, list) and argv and argv[0] in ("python", "python3", "pip", "pip3")
+            and "No module named" in output and missing_module(output)):
+        # The runner maps these aliases to its own executable. Only describe a
+        # PATH difference when observed here. Never search the user's packages.
+        on_path = shutil.which("python")
+        distinct = False
+        if on_path:
+            try:
+                distinct = not Path(on_path).samefile(sys.executable)
+            except OSError:
+                pass
+        return (
+            "复测使用启动工作台的 Python 解释器。"
+            + ("当前 PATH 中的 python 指向另一程序，两边的模块可能不同。" if distinct else "")
+            + "请用 inspect 核对项目依赖与命令入口。可按项目配置依赖或验证已安装的独立工具，再保留原断言复测。"
         )
     return ""
 

@@ -18,6 +18,28 @@ def decision(key, choice=None):
 
 
 class PromptViews(unittest.TestCase):
+    def test_latest_inspection_answer_stays_inline_and_snapshot_keeps_previous_output(self):
+        def record(key, state):
+            cmd = ["tool", key]
+            return dict(spec={"argv": cmd}, command=cmd, status=state, detail=key * 800,
+                        cwd="disposable/location", files=[{"name": "output.log"}], exit_code=0)
+
+        records = [dict(diagnostics=[record("earlier", "passed"), record("error", "failed")]),
+                   dict(diagnostics=[record("requested", "passed")])]
+        original = copy.deepcopy(records)
+        sources = {}
+        view, stats = context_budget.fit(dict(recent=records), sources, 600, 0, enabled=True)
+        self.assertEqual(records, original)
+        self.assertIn("recent", stats["moved"])
+        self.assertEqual(json.loads(sources[view["recent"]["reference"]]), original)
+        older, current = view["recent"]["summary"]
+        self.assertEqual(current["diagnostics"][0]["detail"], "requested" * 800)
+        self.assertNotIn("cwd", current["diagnostics"][0])
+        self.assertNotIn("command", current["diagnostics"][0])
+        self.assertEqual(current["diagnostics"][0]["spec"]["argv"], ["tool", "requested"])
+        self.assertEqual(older["diagnostics"][1]["detail"], "error" * 800)
+        self.assertLess(len(older["diagnostics"][0]["detail"]), 500)
+
     def test_planner_only_replaces_reproducible_copies_and_keeps_human_notes(self):
         from se_agent.synthesis import render_spec_markdown
 

@@ -99,6 +99,34 @@ class RuntimeFeedback(unittest.TestCase):
         self.assertEqual("passed", result["status"], result["detail"])
         self.assertEqual(1, result["browser"]["steps_done"])
 
+    def test_missing_python_module_distinguishes_the_runner_from_another_interpreter(self):
+        import sys
+        from unittest.mock import patch
+
+        from se_agent.outcome import runtime_notes as notes
+        from se_agent.studio.history import explain
+
+        package = "unavailable_se_agent_probe_package"
+        different = self.base / "other interpreter"
+        different.write_text("placeholder for comparing file identity")
+        output = "python: No module named " + package
+        with patch.object(notes.shutil, "which", return_value=str(different)):
+            hint = notes.failure_hint(output, ["python", "-m", package])
+        self.assertIn("PATH", hint)
+        self.assertNotIn(str(self.base), hint)
+        self.assertFalse(notes.failure_hint(output, ["unrelated"]))
+        with patch.object(notes.shutil, "which", return_value=sys.executable):
+            self.assertNotIn("PATH", notes.failure_hint(output, ["python"]))
+        self.assertEqual(notes.missing_module("Cannot find module 'node-module'"), "node-module")
+        self.assertEqual(notes.missing_module("No module named 'module.sub'"), "module.sub")
+        result = run_check(self.project, ["python", "-m", package], self.base / "missing-module")
+        self.assertEqual("failed", result["status"])
+        self.assertIn(package, result["detail"])
+        self.assertIn("解释器", result["hint"])
+        diagnosis = explain(result, result["detail"])
+        self.assertIn(package, diagnosis["impact"])
+        self.assertEqual(result["hint"], diagnosis["advice"])
+
     def test_permission_denied_does_not_become_a_success_or_hide_original_output(self):
         (self.project / "test.py").write_text(
             "print('Error: spawnSync git EPERM')\nraise SystemExit(1)\n", "utf8"

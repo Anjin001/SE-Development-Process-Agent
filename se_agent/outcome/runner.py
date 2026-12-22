@@ -611,7 +611,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
         result["failure_stage"] = "evidence"
         output += "\n环境探测不能作为功能验证。"
     if result["status"] != "passed":
-        hint = locator_hint(result.get("browser")) or failure_hint(output)
+        hint = locator_hint(result.get("browser")) or failure_hint(output, argv if result["exit_code"] else None)
         if hint:
             result["hint"] = hint
     log.write_text(output, "utf-8")

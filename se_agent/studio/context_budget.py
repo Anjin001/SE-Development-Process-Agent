@@ -29,7 +29,7 @@ def _recent(rows):
     if not isinstance(rows, list):
         return rows
     result = []
-    for row in rows:
+    for index, row in enumerate(rows):
         if not isinstance(row, dict):
             return rows
         item = dict(row)
@@ -38,6 +38,19 @@ def _recent(rows):
             item["earlier"] = dict(total=len(older), recent=_recent(older[:2]))
         if "checks" in item:
             item["checks"] = _checks(item["checks"])
+        diagnostics = item.get("diagnostics")
+        if isinstance(diagnostics, list) and all(isinstance(d, dict) for d in diagnostics):
+            # Give the requester the actual answer. Disposable paths, log file
+            # manifests and repeated argv are available in the original snapshot.
+            reduced = []
+            for record in diagnostics:
+                kept = {k: v for k, v in record.items() if k not in ("cwd", "files", "started", "finished")}
+                if isinstance(kept.get("spec"), dict) and kept.get("command") == kept["spec"].get("argv"):
+                    kept.pop("command", None)
+                if index + 1 < len(rows) and kept.get("status") == "passed" and kept.get("detail"):
+                    kept["detail"] = _preview(kept["detail"], 380)
+                reduced.append(kept)
+            item["diagnostics"] = reduced
         for key in ("problem", "previous", "reason"):
             if key in item:
                 item[key] = _preview(item[key], 740)

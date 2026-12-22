@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 from ..outcome.assertions import focus, normalized
 from ..outcome.board import parked_attempts
 from ..outcome.protocol import digest, redact
-from ..outcome.runtime_notes import failure_hint, locator_hint, spawn_denial
+from ..outcome.runtime_notes import failure_hint, locator_hint, missing_module, spawn_denial
 from .activity import describe
 from .usage import provider_name
 
@@ -187,13 +187,13 @@ def explain(check, detail):
             actual=_compact(marker[0].strip()[-140:], 140) or "没有收到可核对的输出",
             advice="核对真实结果与原需求，检查空格、换行和输出格式。修正有误的断言后重测，不降低标准。",
         )
-    missing = re.search(r"""(?:Cannot find (?:module|package)|No module named) ['"]([^'"\n]+)['"]""", detail)
+    missing = missing_module(detail)
     if missing and status not in (0, None):
-        name = PurePosixPath(missing[1].replace("\\", "/")).name
+        name = PurePosixPath(missing.replace("\\", "/")).name
         return dict(
             title="运行时找不到所需模块",
             impact="执行命令时无法加载 " + _compact(name, 120) + "，这次结果不能验证目标行为。",
-            advice="确认模块在测试副本中可用，检查文件是否已纳入提交、路径是否正确，或补齐项目依赖再重试。",
+            advice=check.get("hint") or "确认模块在测试副本中可用，检查文件是否已纳入提交、路径是否正确，或补齐项目依赖再重试。",
         )
     if kind == "browser" or check.get("kind") == "browser":
         return dict(

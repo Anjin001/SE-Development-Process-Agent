@@ -13,7 +13,7 @@ const ref=t=>({task:t.id,attempt:t.detail?.attempt?.id});
 const subject=t=>({task:t.id,attempt_id:t.detail?.attempt?.id,version:s.run.plan_ref.version,...(t.step?{subtask:t.step}:{})});
 const short=x=>e(String(x||'').slice(0,9));
 const smallText=x=>String(x??'').replace(/\s+/g,' ').slice(0,120);
-const kinds={instructions_pending:'先处理新要求',continue_checks:'恢复实测',subtask:'开始子任务',subtask_result:'子任务实测',check_plan:'本轮要测什么',checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
+const kinds={instructions_pending:'先处理新要求',continue_checks:'恢复实测',subtask:'开始子任务',subtask_result:'子任务实测',check_plan:'本轮要测什么',check_stage:'修复已通过，继续验收',checkout:'准备独立分支',change:'保存候选改动',verified:'核对结果',manual:'人工操作',review:'复核',merge:'分支合并',failed:'执行失败',problem:'遇到问题',retry:'调整策略',strategy:'处理策略',diagnosis:'主理人诊断'};
 function block(title,text,id,open=false,extra=''){
   return `<details class="traceblock" ${open?'open':''}><summary>${e(title)}</summary>
   <div class="textblock">${ib('copy','copy','复制完整内容',`data-for="${e(id)}"`)}<pre id="${e(id)}">${e(pretty(text))}</pre></div>${extra}</details>`;

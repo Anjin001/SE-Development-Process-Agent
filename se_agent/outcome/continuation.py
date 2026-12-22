@@ -39,7 +39,7 @@ def prepare(attempt, response, specs, reserved=None):
     if any(spec.get("kind") not in ("test", "entry", "browser") for spec in specs):
         return
     # After a check has started, the revision and the test change have already been recorded.
-    fields = ["summary", "reason", "strategy", "completed_subtasks"]
+    fields = ["summary", "reason", "strategy", "completed_subtasks", "check_order"]
     if reserved is None:
         fields += ["subtasks", "test_change"]
     plan = {k: response[k] for k in fields if k in response}

@@ -410,7 +410,9 @@ class InspectUI(unittest.TestCase):
             expect(case).to_be_visible()
             selection.select_option("all")
             expect(case).to_be_visible()
-            board.put(run, "T3", attempt, "check_plan", dict(planned=1))
+            board.put(run, "T3", attempt, "check_plan", dict(
+                planned=1, merged_deadlines=[dict(position=1, seconds=30, original=[30, 60])]
+            ))
             board.put(run, "T3", attempt, "check", dict(status="passed", spec=dict(argv=["python", "check.py"])))
             self.tap("refreshEvents")
             expect(case.locator(".issuenext")).to_contain_text("1 / 1 项实测通过，等待复核")
@@ -442,6 +444,7 @@ class InspectUI(unittest.TestCase):
             expect(turn.locator(".turnstate")).to_have_text("本批 1 / 1 通过")
             receipt = turn.locator(".receipt")
             expect(receipt).to_contain_text("早先实测")
+            expect(receipt).to_contain_text("相同命令按较短时限执行，少跑 1 次")
             expect(receipt).to_contain_text("1 项未通过")
             expect(receipt).not_to_contain_text("还需处理")
             expect(receipt.get_by_role("button", name="看实测", exact=True)).to_have_attribute(

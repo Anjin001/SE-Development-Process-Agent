@@ -17,6 +17,19 @@ def failure_text(check):
     return _brief(check.get("hint") or check.get("detail"), 620)
 
 
+def acceptance_progress(data):
+    """Distinguish a partial green batch from a completed recheck after a pause."""
+    notes = []
+    previous = data.get("failed_checks") or []
+    results = data.get("last_results") or []
+    if previous and results and all(c.get("status") == "passed" for c in results):
+        notes.append(f"最近通过的是部分检查，仍有 {len(previous)} 项待确认修复结果")
+    waiting = data.get("unrun_checks") or []
+    if waiting:
+        notes.append(f"上次请求中有 {len(waiting)} 项尚未执行，工作台会接着验证")
+    return "。".join(notes)
+
+
 def build(attempt, *, event="progress", problem=None):
     board, task = attempt.board, attempt.task
     data = board.get(attempt.aid) or {}
@@ -73,6 +86,10 @@ def build(attempt, *, event="progress", problem=None):
         next_action = "核对各子任务的衔接和剩余验收项"
     else:
         next_action = task["completion_condition"]
+    if task.get("phase") == "verification" and event != "verified":
+        progress = acceptance_progress(data)
+        if progress:
+            next_action += "。" + progress
     return redact(dict(
         event=event, task=attempt.tid, title=task["title"], goal=task["completion_condition"],
         attempt=attempt.aid, restored_from=prev.get("attempt"), base=attempt.request["base_commit"],

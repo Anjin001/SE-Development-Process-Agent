@@ -12,7 +12,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import assignment, decisions, lessons, transfer
-from . import assertions, continuation, instructions, runtime_notes, subtasks
+from . import acceptance, assertions, continuation, instructions, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -297,7 +297,7 @@ def complete_build_outputs(requested, inherited):
     return resolved
 
 
-def regression_checks(requested, inherited, *, priority=(), unrun=()):
+def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=False):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
     def operation(spec):
@@ -319,9 +319,9 @@ def regression_checks(requested, inherited, *, priority=(), unrun=()):
     priority = [executable_check(s) for s in priority]
     # A resumed check can request the second half alone. Keep matched linked
     # members in the inherited order, after their original setup and first half.
-    links = {digest(assertions.normalized(s)) for s in inherited if linked(s)}
-    if links:
-        requested = [s for s in requested if not linked(s) or digest(assertions.normalized(s)) not in links]
+    anchored = {digest(assertions.normalized(s)) for s in inherited if preserve or linked(s)}
+    if anchored:
+        requested = [s for s in requested if digest(assertions.normalized(s)) not in anchored]
     proposed = {}
     for check in requested:
         proposed.setdefault(operation(check), []).append(check)
@@ -454,6 +454,7 @@ class Attempt:
         self.unfinished = None
         self.batch = 0
         self.check_sources = {}
+        self.acceptance_plan = None
         self.requested = set()
         self.steps = []
         self.current = None
@@ -699,6 +700,7 @@ class Attempt:
                 "test_revisions",
                 "last_results",
                 "failed_checks",
+                "unrun_checks",
                 "diagnostic_evidence",
                 "summary",
                 "strategy",
@@ -756,6 +758,10 @@ class Attempt:
         return tree
 
     def check(self, tree, sha, specs, failed=(), *, responsive=False):
+        if self.acceptance_plan:
+            # The two phases are already ordered. Do not delay a targeted
+            # isolated case behind the rest of the acceptance batch.
+            failed = ()
         later = recheck_tail(specs, sha, self.attempt_checks, self.requested) if failed else ()
         with schedule(tree, specs, failed, later=later) as order:
             return self.run_order(tree, sha, specs, order, responsive=responsive)
@@ -775,6 +781,12 @@ class Attempt:
                     self.test_inputs.update(source or {})
                 self.record(test_inputs=self.test_inputs)
                 raise _NewInstructions(len(checks))
+            plan = self.acceptance_plan
+            if plan and len(checks) == plan["focused"]:
+                note = f"修复复测 {len(checks)} 项通过，继续核对剩余 {plan['remaining']} 项"
+                self.record(check_plan=dict(plan, stage="remaining", summary=note))
+                self.log("check_stage", dict(summary=note, completed=len(checks), remaining=plan["remaining"]))
+                self.progress(note)
             folder = self.branch.home / "evidence" / uuid4().hex
             started = self.board.begin(self.run)
             try:
@@ -811,6 +823,8 @@ class Attempt:
                 self.board.charge(self.run, started)
             item.update(commit_sha=sha, tool="workbench", folder=folder.name, inputs=self.inputs)
             item["batch"] = self.batch
+            if plan:
+                item["acceptance_stage"] = "repair" if len(checks) < plan["focused"] else "remaining"
             runtime_notes.explain_isolation(item, checks)
             fingerprint = digest(spec)
             if fingerprint not in self.requested:
@@ -1165,8 +1179,13 @@ class Attempt:
             resolved = specs if exploring else complete_build_outputs(specs, required)
             filled_outputs = specs != resolved
             specs = resolved
+            final_batch = self.task["phase"] == "verification" and not exploring and not asking
+            preserve = final_batch and (
+                response.get("check_order") == "preserve"
+                or any(c.get("workspace") == "shared" or linked(c) for c in [*specs, *required])
+            )
             manifest = _unique(specs) if exploring else regression_checks(
-                specs, required, priority=last_failed, unrun=unrun if can_defer else (),
+                specs, required, priority=last_failed, unrun=unrun if can_defer else (), preserve=preserve,
             )
             manifest.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             focus = [] if exploring else last_failed
@@ -1185,14 +1204,27 @@ class Attempt:
             pending = [] if exploring else [
                 s for s in manifest if s not in specs and digest(assertions.normalized(s)) in unrun
             ]
+            acceptance_batch = self.acceptance_plan = None
+            requested = specs
+            if final_batch:
+                acceptance_batch = acceptance.plan_batch(
+                    manifest, specs, focus, pending, repairing=bool(focus or pending or self.history),
+                    preserve=preserve,
+                )
+                manifest = acceptance_batch.checks
+                requested, focus, pending = acceptance_batch.requested, acceptance_batch.failed, acceptance_batch.pending
             all_checks = selection(
-                manifest, [*specs, *pending], focus, allow_defer=can_defer and not exploring, changed=changed,
+                manifest, [*requested, *pending], focus, allow_defer=can_defer and not exploring, changed=changed,
                 intermediate=intermediate,
             )
             plan = plan_summary(
                 all_checks, manifest, focus, self.task["phase"] == "verification" and not exploring,
                 intermediate=intermediate,
             )
+            if acceptance_batch:
+                acceptance_batch.describe(plan)
+                if acceptance_batch.focused:
+                    self.acceptance_plan = plan
             if exploring:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
             if filled_outputs:
@@ -1218,7 +1250,7 @@ class Attempt:
                 # A request received after this reply cannot have influenced its checks.
                 coordination_key([item for item in actions if item["state"] != "queued"]),
             )
-            self.requested = {digest(spec) for spec in specs}
+            self.requested = {digest(spec) for spec in requested}
             fingerprint = (
                 key, sha, frozenset(self.requested),
                 tuple((item["request_id"], item["state"]) for item in actions),
@@ -1259,7 +1291,7 @@ class Attempt:
                     with inspection_snapshot(branch.path, sha) as tree:
                         if tree is None:
                             raise ValueError("无法检出待验证提交")
-                        records = self.check(tree, sha, all_checks, focus, responsive=responsive)
+                        records = self.check(tree, sha, all_checks, () if preserve else focus, responsive=responsive)
             except _NewInstructions as interruption:
                 self.unfinished = None
                 completed_count = interruption.args[0]
@@ -1289,6 +1321,15 @@ class Attempt:
                 if asking:
                     self.consult(response, sha, strategy)
                 continue
+            if self.acceptance_plan and not share:
+                if records and records[-1]["status"] != "passed":
+                    phase = "修复复测" if len(records) <= plan["focused"] else "后续验收"
+                    note = f"{phase}未通过，本批已执行 {len(records)} / {len(all_checks)} 项"
+                    plan = dict(plan, stage="stopped", summary=note)
+                elif len(records) == len(all_checks):
+                    note = f"修复复测 {plan['focused']} 项、后续验收 {plan['remaining']} 项均通过，交由独立复核"
+                    plan = dict(plan, stage="checked", summary=note)
+                self.record(check_plan=plan)
             last_failed = [
                 c["spec"]
                 for c in records
@@ -1299,7 +1340,7 @@ class Attempt:
                 # Failure-first execution can reorder a batch. Compare actual
                 # identities, never a slice based on the number of results.
                 ran = {digest(assertions.normalized(c["spec"])) for c in records}
-                for spec in _unique([*specs, *pending]):
+                for spec in _unique([*requested, *pending]):
                     identity = digest(assertions.normalized(spec))
                     if spec["kind"] not in ("inspect", "setup") and identity not in ran:
                         unrun.append(identity)
@@ -1344,6 +1385,11 @@ class Attempt:
                 detail = failed_check.get("detail", "")
                 if failed_check.get("hint"):
                     detail = failed_check["hint"] + "\n" + detail
+                if failed_check.get("acceptance_stage") == "repair":
+                    detail += (
+                        f"\n修复复测在第 {len(records)} 项停下，其余 {len(all_checks) - len(records)} 项还未执行。"
+                        '若本项需要其他准备，请在 checks 中列在它前面，或用 check_order:"preserve" 保留原验收顺序。'
+                    )
                 if failed_check.get("workspace_note"):
                     detail = failed_check["workspace_note"] + "\n" + detail
                     if failed_check.get("workspace_previous"):

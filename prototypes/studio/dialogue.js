@@ -128,6 +128,7 @@ function collect(rows){
         group.checks.push(x);
       }
       if(kind==='check_plan')startBatch(group,x);
+      if(kind==='check_stage'&&group.plan)group.plan={...group.plan,summary:x.summary,stage:'remaining'};
       if(kind==='instructions_pending')group.yielded=x.summary;
       if(kind==='change'||kind==='subtask_result'){
         if(Array.isArray(x.files))group.files=x.files;
@@ -139,6 +140,21 @@ function collect(rows){
     }
   }
   return turns.reverse();
+}
+function acceptanceInfo(plan,failed,complete){
+  if(!plan)return '';
+  const parts=[];
+  if(plan.focused){
+    const stage=failed?.acceptance_stage||plan.stage;
+    const state=complete?'已测完':failed?(stage==='remaining'?'后续验收未通过':'修复复测未通过')
+      :stage==='remaining'?'正在继续验收':'先验证修复';
+    parts.push(`复测 ${num(plan.focused)} 项，再验收 ${num(plan.remaining)} 项 · ${state}`);
+  }
+  if(Array.isArray(plan.merged_deadlines)){
+    const saved=plan.merged_deadlines.reduce((n,d)=>n+Math.max(0,(d?.original?.length||1)-1),0);
+    if(saved)parts.push(`相同命令按较短时限执行，少跑 ${num(saved)} 次`);
+  }
+  return parts.length?`<div><dt>验收安排</dt><dd>${e(parts.join('。'))}</dd></div>`:'';
 }
 function readout(group,task){
   const {checks,files,plan,step,sha,problem,previous}=group;
@@ -163,7 +179,8 @@ function readout(group,task){
   const issue=reason?`<div><dt>当时问题</dt><dd class="attention">${e(clip(reason,220))}</dd></div>${scope}`:'';
   const history=previous?`<div><dt>早先实测</dt><dd>${num(previous.count)} 项检查${previous.failed?'，'+num(previous.failed)+' 项未通过':''}
     ${task?b('jumpCheck','next',previous.failed?'看早先失败':'看早先实测','quiet small',`data-seq="${previous.seq}"`):''}</dd></div>`:'';
-  const html=changes||metrics||issue||history?`<dl class="receipt">${changes}${metrics}${issue}${history}</dl>`:'';
+  const schedule=acceptanceInfo(plan,failed,complete);
+  const html=changes||metrics||issue||history||schedule?`<dl class="receipt">${changes}${metrics}${schedule}${issue}${history}</dl>`:'';
   return {html,label:group.yielded?'先处理新要求':label,status};
 }
 function round(group,prefix,first,task,expanded){

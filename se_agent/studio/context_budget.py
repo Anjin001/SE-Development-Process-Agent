@@ -7,6 +7,8 @@ priority checks or test changes merely to fit a number.
 
 from __future__ import annotations
 
+import json
+
 from ..outcome.protocol import dump
 from .transfer import failure_text
 
@@ -56,7 +58,34 @@ def _open_failures(items, recent):
     return result
 
 
-def _recent(rows):
+def _originals(checks, sources):
+    """Read the unabridged values behind a history index, never a different turn."""
+    if not isinstance(checks, dict) or not isinstance(checks.get("reference"), str):
+        return {}
+    try:
+        raw = json.loads(sources[checks["reference"]])
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return {}
+    if not isinstance(raw, list):
+        return {}
+    return {(r["check_id"], r["commit_sha"]): r["detail"]
+            for r in raw if isinstance(r, dict) and r.get("status") == "failed"
+            and all(isinstance(r.get(k), str) and r[k] for k in ("check_id", "commit_sha", "detail"))}
+
+
+def _prior_excerpt(entry, originals):
+    record = entry.get("record") if isinstance(entry, dict) else None
+    if not isinstance(record, dict) or record.get("status") != "failed":
+        return entry
+    key = record.get("check_id"), record.get("commit_sha")
+    if not all(isinstance(v, str) for v in key) or key not in originals:
+        return entry
+    if isinstance(record.get("detail"), str) and len(record["detail"]) > 620:
+        return dict(entry, record=dict(record, detail=_preview(record["detail"], 620)))
+    return entry
+
+
+def _recent(rows, sources):
     if not isinstance(rows, list):
         return rows
     result = []
@@ -66,17 +95,34 @@ def _recent(rows):
         item = dict(row)
         if isinstance(item.get("earlier"), list):
             older = item["earlier"]
-            item["earlier"] = dict(total=len(older), recent=_recent(older[:2]))
+            item["earlier"] = dict(total=len(older), recent=_recent(older[:2], sources))
         if "checks" in item:
             item["checks"] = _checks(item["checks"])
         if isinstance(item.get("problem"), str):
             # A failure may also carry a separate diagnosis. Remove only
             # verbatim copies of the log, keeping the surrounding explanation.
+            originals = _originals(row.get("checks"), sources)
             for record in _failures(row):
                 detail = record.get("detail")
                 if isinstance(detail, str) and len(detail) > 128:
                     note = "见检查 " + str(record["check_id"])
-                    item["problem"] = item["problem"].replace(detail, note)
+                    # The index may have already clipped the middle of this log.
+                    # A matching prefix/suffix alone cannot identify the failure.
+                    key = (record["check_id"], record.get("commit_sha"))
+                    raw = originals.get(key) if isinstance(key[1], str) else None
+                    if raw and len(raw) > 128 and raw in item["problem"]:
+                        item["problem"] = item["problem"].replace(raw, note)
+                    else:
+                        item["problem"] = item["problem"].replace(detail, note)
+            if originals and index + 1 < len(rows):
+                # Previous failures keep their command, identity, symptom and
+                # final error. The most recent failure keeps the longer excerpt.
+                checks = item["checks"]
+                entries = checks.get("unresolved_or_unknown")
+                if isinstance(entries, list):
+                    item["checks"] = dict(checks, unresolved_or_unknown=[
+                        _prior_excerpt(entry, originals) for entry in entries
+                    ])
         diagnostics = item.get("diagnostics")
         if isinstance(diagnostics, list) and all(isinstance(d, dict) for d in diagnostics):
             # Give the requester the actual answer. Disposable paths, log file
@@ -125,7 +171,7 @@ def _board(value, task):
     return result
 
 
-def _choices(data):
+def _choices(data, sources):
     """Only optional sources participate. Relevance decides which excerpt stays."""
     role = data.get("action")
     task = data.get("task")
@@ -136,7 +182,20 @@ def _choices(data):
             yield key, _board(data[key], task), 0
     for key in ("previous", "history", "recent"):
         if data.get(key):
-            yield key, _recent(data[key]), 1
+            yield key, _recent(data[key], sources), 1
+    if role == "repair":
+        # The first draft of a technical agreement and navigation hints can be
+        # looked up. Keep current coordination, user decisions and task inline.
+        if data.get("initial_agreements"):
+            yield "initial_agreements", {}, 2
+        code = data.get("repository_index")
+        if isinstance(code, dict) and code.get("hints"):
+            yield "repository_index", {k: v for k, v in code.items() if k != "hints"}, 2
+        memories = data.get("working_memory")
+        if isinstance(memories, list) and all(isinstance(m, dict) for m in memories):
+            yield "working_memory", [
+                {k: _preview(v, 110) if k == "observation" else v for k, v in m.items()} for m in memories
+            ], 2
     if isinstance(data.get("handoff"), dict):
         handoff = data["handoff"]
         view = {k: handoff[k] for k in (
@@ -174,7 +233,7 @@ def fit(data, sources, target, prefix, *, enabled):
     stats = dict(target=target, initially=before, moved=[])
     if enabled and before > target:
         choices = []
-        for name, small, priority in _choices(data):
+        for name, small, priority in _choices(data, sources):
             original = data[name]
             if small == original:
                 continue

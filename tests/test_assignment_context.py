@@ -48,6 +48,55 @@ class PromptViews(unittest.TestCase):
         self.assertEqual(context_budget.fit(material, {}, 50000, 0, enabled=True)[0], original)
         self.assertEqual(context_budget.fit(material, {}, 1, 0, enabled=False)[0], original)
 
+    def test_dedup_uses_the_original_log_before_the_two_views_are_clipped(self):
+        from se_agent.studio.briefing import _check
+
+        sources, rows = {}, []
+        for seq in (1, 2):
+            detail = f"日志开头 {seq} " + "输出" * 1100 + f" 错误行 {seq}"
+            step = dict(check_id=f"c{seq}", status="failed", commit_sha=f"sha{seq}", detail=detail)
+            name = f"recent_{seq}"
+            sources[name] = dump([step])
+            view = dict(reference=name, unresolved_or_unknown=[dict(record=_check(step), index=1)])
+            rows.append(dict(problem="其他诊断\n" + detail + "\n保留原断言", checks=view))
+        original = copy.deepcopy(rows)
+        view, _ = context_budget.fit(dict(recent=rows), sources, 800, 0, enabled=True)
+        previous, current = view["recent"]["summary"]
+        self.assertEqual(current["problem"], "其他诊断\n见检查 c2\n保留原断言")
+        self.assertEqual(current["checks"], rows[-1]["checks"])
+        self.assertLess(len(dump(previous)), len(dump(current)))
+        for n, row in enumerate([previous, current], 1):
+            self.assertEqual(dump(row).count(f"错误行 {n}"), 1)
+            self.assertIn(f"日志开头 {n}", dump(row))
+        self.assertEqual(rows, original)
+        self.assertEqual(json.loads(sources["recent"]), original)
+        self.assertIn(detail, json.loads(sources["recent_2"])[0]["detail"])
+        # Never cross-reference an unseen or differently bound log.
+        for replacement in ("not json", dump([dict(step, commit_sha="other")]),
+                            dump([dict(step, check_id="different")]), dump([dict(step, status="passed")]),
+                            dump([dict(step, detail=detail.replace("输出", "改变", 1))])):
+            sources = {"recent_2": replacement}
+            prompt, _ = context_budget.fit(dict(recent=rows[-1:]), sources, 10, 0, enabled=True)
+            self.assertNotIn("见检查 c2", dump(prompt))
+            self.assertIn("保留原断言", dump(prompt))
+
+    def test_repair_keeps_decisions_and_live_instructions_before_navigation_hints(self):
+        live = dict(action="repair", instructions=["复测时保留这个边界"], confirmed={"goal": "原目标" * 120},
+                    coordination=["最新协作结论"], priority_checks=[dict(argv=["tool", "entry"])])
+        material = dict(live, initial_agreements=["早期的技术建议" * 90],
+                        working_memory=[dict(observation="之前见过的现象" * 110, tried="实测过的替代办法")],
+                        repository_index=dict(commit="sha", files=30, hints=["可按需查阅的路径" * 130]))
+        sources = {"working_memory": "先前的索引"}
+        sent, _ = context_budget.fit(material, sources, 700, 0, enabled=True)
+        self.assertEqual({k: sent[k] for k in live}, live)
+        for name in ("working_memory", "initial_agreements", "repository_index"):
+            self.assertEqual(json.loads(sources[sent[name]["reference"]]), material[name])
+        self.assertIn("实测过的替代办法", dump(sent["working_memory"]))
+        self.assertEqual(sent["repository_index"]["commit"], "sha")
+        self.assertEqual(sources["working_memory"], "先前的索引")
+        self.assertEqual(context_budget.fit(material, {}, 1, 0, enabled=False)[0], material)
+        self.assertEqual(context_budget.fit(material, {}, 50000, 0, enabled=True)[0], material)
+
     def test_unrelated_failure_notes_survive_similar_or_unidentified_checks(self):
         detail = "保留原因" * 90
         records = [dict(problem=detail, checks=[dict(status=status, detail=detail, check_id=key)])

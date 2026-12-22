@@ -174,7 +174,7 @@ const chatMessage=(m,idx)=>{
   const brief=text.replace(/^[#>*\s]+/,'').replace(/[\x60*]/g,'').replace(/\s+/g,' ').slice(0,130);
   const inner=`<div class="markdown compact">${markdown(text,'msg-'+idx).html}</div>`;
   return `<div class="message ${own?'my':''}"><div class="avatar">${own?i('user',17):'<img src="/desktop/mark.svg" width="32" height="32" alt="">'}</div>
-    <div><div class="who"><b>${own?'我':m.role==='steward'?'项目主理人':e(label(m.role))}</b> <time>${date(m.time,'time')}</time></div>
+    <div><div class="who"><b>${own?'我':e(S.roleLabel(m.role))}</b> <time>${date(m.time,'time')}</time></div>
     <div class="bubble">${long?`<details data-fold="history-${idx}"><summary>${e(brief)}… <small>展开 · ${num(text.length)} 字</small></summary>${inner}</details>`:inner}</div></div></div>`;
 };
 function placeholder(j){

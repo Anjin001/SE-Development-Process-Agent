@@ -211,10 +211,11 @@ const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',
 const tabButtons=t=>Object.entries(tabLabels).map(([tab,name])=>b('taskTab','',name,'tab '+(tab===t.tab?'active':''),`data-tab="${tab}" aria-pressed="${tab===t.tab}"`)).join('');
 async function showTask(id,tab='detail',attempt=null,openPath=null,step=null,drafts={}){
   const n=node(id);if(!n)throw new Error('这个任务已变更，请刷新编排。');
+  const owner=(n.phase==='development'&&n.role==='integrate'?'阶段联调 · ':'')+(S.roleLabel(n.role)||label(n.phase));
   const t=s.inspector={uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,step,drafts,logs:[],after:0,path:openPath,folder:openPath?.split('/').slice(0,-1).join('/')||'',limit:120};
   panel(id+' · '+n.title,`<div class="between nodebar"><nav class="tabs" id="nodeTabs">${tabButtons(t)}</nav><div id="tryMenu" class="row"></div></div>
    <div id="stepscope" hidden></div><div id="nodebody"><div class="boot"><span class="spin"></span> 正在读取任务…</div></div><div id="nodefoot"></div>`,
-   {kind:'inspector editing',sub:label(n.phase)+' · '+label(n.role)+' · 编排 v'+s.run.plan_ref.version,symbol:n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code'});
+   {kind:'inspector editing',sub:owner+' · 编排 v'+s.run.plan_ref.version,symbol:n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code'});
   s.modalId=t.uid;await readTask(t,null,true);
 }
 S.showTask=showTask;

@@ -222,6 +222,14 @@ class PromptViews(unittest.TestCase):
         self.assertIn(instructions.ACCEPT, repair)
         self.assertNotIn("project_reference", repair)
 
+    def test_lookup_finds_terms_from_worker_and_extended_command_help(self):
+        sources = {"tool_help": instructions.TOOL_HELP}
+        for word in ("checks", "setup", "inspect", "test_change", "desktop", "network", "workspace", "consult"):
+            with self.subTest(word=word):
+                reply = references.read(sources, {"source": "tool_help", "query": word})
+                self.assertTrue(reply["found"])
+                self.assertIn(word, reply["text"])
+
     def test_only_literal_question_answer_pairs_become_local_references(self):
         d = decision("D")
         answered = dict(id="Q1", decision_id="D", resolution=d["choice"], question=d["scope"], blocking=True)

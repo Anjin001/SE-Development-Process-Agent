@@ -98,6 +98,7 @@ def _check(item):
         ]
         summary["assertions"] = assertions if len(dump(assertions)) < 630 else _clip(dump(assertions), 580)
     for k in ("kind", "status", "exit_code", "commit_sha", "downloads", "check_id", "tool", "hint",
+              "execution", "failure_stage", "requested", "network_evidence",
               "batch", "carried_from", "workspace_mode", "workspace_note", "shared_predecessors"):
         if k in item:
             summary[k] = item[k]
@@ -121,6 +122,8 @@ def _check(item):
         ]
     if item.get("detail"):
         summary["detail"] = _clip(str(item["detail"]), 360 if item.get("status") == "passed" else 1450)
+    elif item.get("result"):
+        summary["result"] = _clip(str(item["result"]), 360 if item.get("status") == "passed" else 1450)
     return summary
 
 

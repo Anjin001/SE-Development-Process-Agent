@@ -503,8 +503,8 @@ class Attempt:
         ).bind(self.board, self.run, self.tid, pinned=docs)
         reading.assignment = brief
         reading.repository(self.branch.path, details.get("commit"), self.source_cache)
-        if reading.enabled and label in ("implement", "repair"):
-            reading.sources["tool_help"] = instructions.TOOL_DETAILS
+        if reading.enabled:
+            reading.sources["tool_help"] = instructions.TOOL_HELP
         transfer.for_call(self, reading)
         if self.task["phase"] == "development" and self.task["role"] == "integrate":
             guide += "\n这是阶段联调。针对已合入的上游，尽早跑通关键链路、处理契约偏差并留下可复验入口，后续分支从此版本继续。"

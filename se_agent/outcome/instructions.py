@@ -41,6 +41,14 @@ workspace:"isolated" 单独复制，workspace:"clean" 从当前提交重新导�
 历史指令供核对，按最新有效补充继续。修改检查时说明替代办法仍能发现原来的错误，保留用户要求。"""
 
 
+# A lookup by a protocol term must also find the short instructions the worker
+# saw. Keep one canonical source without repeating it in the inline prompt.
+TOOL_HELP = COMMANDS + "\n" + TOOL_DETAILS
+WINDOWS_CHECKS = ('Windows 命令复测按需选 "desktop":"isolated" 显示后台窗口，'
+                  '"network":"offline" 用零网络能力的 AppContainer 隔离进程。'
+                  '两者可合用。主机网卡状态不代表进程联网权限。')
+
+
 def work(task, *, repairing, references, browser):
     phase = task.get("phase")
     if phase == "verification":
@@ -60,7 +68,7 @@ def work(task, *, repairing, references, browser):
     else:
         notes.append("命令细节、浏览器操作和协作示例见 project_reference 中的 tool_help。")
         if sys.platform == "win32":
-            notes.append('Windows 命令复测按需选 "desktop":"isolated" 显示后台窗口，"network":"offline" 用零网络能力的 AppContainer 隔离进程。两者可合用。主机网卡状态不代表进程联网权限。')
+            notes.append(WINDOWS_CHECKS)
         if browser:
             notes.append('网页检查用 browser，动态服务通过 PORT 或 {port} 传入端口。双击本地页面用 file，按实际交互设置 steps。')
     return "\n".join(notes)

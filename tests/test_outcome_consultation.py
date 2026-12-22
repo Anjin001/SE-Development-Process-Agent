@@ -7,6 +7,10 @@ import threading
 import unittest
 from pathlib import Path
 
+from se_agent.outcome import references
+from se_agent.outcome.consultation import _facts
+from se_agent.studio.briefing import _check
+
 try:
     from . import test_outcome_flow as flow
 except ImportError:
@@ -55,6 +59,23 @@ def route_question(team):
     return asked, attempts
 
 
+class ConsultationEvidence(unittest.TestCase):
+    def test_requested_checks_and_environment_refusal_survive_compaction(self):
+        item = dict(status="failed", kind="entry", command=["python", "test.py"], exit_code=None,
+                    spec=dict(network="offline", desktop="isolated"), execution="not_started",
+                    failure_stage="environment", detail="container unavailable")
+        row = _check(_facts([item])[0])
+        self.assertEqual(row["requested"], item["spec"])
+        self.assertEqual(row["execution"], "not_started")
+        self.assertEqual(row["failure_stage"], "environment")
+        self.assertEqual(row["result"], "container unavailable")
+        self.assertNotIn("network_evidence", row)
+        proof = dict(mode="offline", isolation="windows-appcontainer", capabilities=0)
+        done = dict(item, status="passed", execution="windows-isolated-desktop", network=proof,
+                    exit_code=0, detail="entered", failure_stage=None)
+        self.assertEqual(_check(_facts([done])[0])["network_evidence"], proof)
+
+
 class ConsultationTests(unittest.TestCase):
     def setUp(self):
         self.fixture = flow.RealFlow()
@@ -65,9 +86,14 @@ class ConsultationTests(unittest.TestCase):
 
     def test_steward_can_propose_a_fallback_without_touching_the_requesters_branch(self):
         seen = []
+        self.team.supports_references = True
 
         def responder(note, folder, mode):
             seen.append((note["target"], mode))
+            self.assertIn("tool_help", references.current())
+            self.assertIn("inspect", references.current()["tool_help"])
+            self.assertEqual(note["checks"][0]["execution"], "not_started")
+            self.assertEqual(note["checks"][0]["failure_stage"], "declaration")
             (folder / "discard-me").write_text("only in the temporary snapshot")
             return "使用已有入口验证同一用户行为，保留测试。"
 

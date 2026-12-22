@@ -1,10 +1,12 @@
 """Optional, read-only handoffs. A question never has to wait for another worker's slot."""
 
 import json
+import sys
 
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import cli_node
 from ..studio.briefing import Reading
+from . import instructions
 from .branches import git
 from .reassignment import active_attempt
 from .protocol import Blocked, agent_task, digest, dump, redact, stable_problem
@@ -36,14 +38,19 @@ def parse(message, default):
 
 
 def _facts(checks):
-    return [
-        dict(
-            command=c.get("command"),
-            status=c.get("status"),
-            result=str(c.get("detail") or "")[-1800:],
-        )
-        for c in checks or []
-    ]
+    facts = []
+    for c in checks or []:
+        row = dict(command=c.get("command"), status=c.get("status"), result=str(c.get("detail") or "")[-1800:])
+        row.update({k: c[k] for k in ("kind", "failure_stage", "execution", "exit_code") if k in c})
+        # A request for isolation is distinct from a verified launch.
+        spec = c.get("spec") or {}
+        requested = {k: spec[k] for k in ("workspace", "desktop", "network") if k in spec}
+        if requested:
+            row["requested"] = requested
+        if c.get("network"):
+            row["network_evidence"] = c["network"]
+        facts.append(row)
+    return facts
 
 
 def _peer(worker, tid):
@@ -141,6 +148,13 @@ def confer(worker, request, fallback, sha, strategy):
     reading = Reading(worker.cli, topic=question).bind(board, worker.run, worker.tid)
     reading.repository(repo, source)
     guide = ADVISE.format(role=STEWARD if tid == "steward" else PEER)
+    if reading.enabled:
+        reading.sources["tool_help"] = instructions.TOOL_HELP
+        guide += "\n可查 project_reference 的 tool_help 核对提问方能请求哪些检查。可用选项不代表已实测。"
+    elif sys.platform == "win32":
+        guide += "\n提问方可选的复测方式如下。" + instructions.WINDOWS_CHECKS
+    if any(x.get("source") == worker.tid and x.get("target") == tid for x in context["previous"]):
+        guide += "\n结合上次答复和新增证据判断卡点是否变化。若原建议还无法执行，指出具体障碍，给出可验证的替代步骤或所需的外部条件。"
     prompt, metadata = reading.task_prompt(guide, {"action": "consultation"}, context, {})
     worker.guard()
     with inspection_snapshot(repo, source) as folder:

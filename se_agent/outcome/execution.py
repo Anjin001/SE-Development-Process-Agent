@@ -1380,14 +1380,17 @@ def execute(worker, req, session, progress, started_at):
         message = redact(str(exc)) or type(exc).__name__
         if attempt:
             state.update(checkout_commit=attempt.branch.checkout, validation_checks=attempt.attempt_checks)
-            attempt.log("blocked", dict(category=kind, reason=message))
             pending = continuation.save(attempt) if kind == "suspended" else None
-            attempt.record(
-                failure=message, category=kind, **({"unfinished_checks": pending} if pending else {})
-            )
-            transfer.record(attempt, "blocked", message)
-            if kind in ("login", "permission", "quota", "budget", "capability"):
-                attempt.board.suspend(attempt.run, message)
+            # Check the lease before publishing a failure. A stale process must
+            # not mark the replacement worker as blocked or suspend its run.
+            with attempt.board.store.tx():
+                attempt.record(
+                    failure=message, category=kind, **({"unfinished_checks": pending} if pending else {})
+                )
+                attempt.log("blocked", dict(category=kind, reason=message))
+                transfer.record(attempt, "blocked", message)
+                if kind in ("login", "permission", "quota", "budget", "capability"):
+                    attempt.board.suspend(attempt.run, message)
         return worker._result(
             req,
             "failed",

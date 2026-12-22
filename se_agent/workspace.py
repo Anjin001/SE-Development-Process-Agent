@@ -17,7 +17,7 @@ import re
 import threading
 from uuid import uuid4
 
-from .contracts import DomainError, InvalidReference, InvalidState, NotFound, VersionConflict
+from .contracts import DomainError, InvalidReference, InvalidState, NotFound, StaleAttempt, VersionConflict
 from .planner import decompose_tasks
 from .team_plan import fallback_modules, profile_support_issue, project_profile, required_desktop_outputs, static_page_assets
 from .cli_delivery_contract import cli_plan_conflict
@@ -466,6 +466,10 @@ class Dispatch:
                     result = worker.execute(dict(request, **context), progress=milestone, session=session)
                 else:
                     result = worker.execute(request)
+        except StaleAttempt:
+            # The lease expired or the scheduler already assigned a successor.
+            # A late exception cannot become a second result for the old attempt.
+            return
         except Exception as exc:
             logging.exception("Worker failed before completing attempt %s", request["attempt_id"])
             result = dict(attempt_id=request["attempt_id"], status="failed", artifacts=[],

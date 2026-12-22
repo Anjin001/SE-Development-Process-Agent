@@ -30,6 +30,21 @@ from test_synthesis import handoff
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_a_late_worker_cannot_submit_a_second_failure_after_lease_expiry(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock, patch
+
+        from se_agent.contracts import StaleAttempt
+        from se_agent.workspace import Dispatch
+
+        dispatch, worker = Mock(), Mock()
+        worker.execute.side_effect = StaleAttempt()
+        with patch("se_agent.workspace.observe_requests", return_value=nullcontext()), patch("logging.exception") as log:
+            Dispatch._execute(dispatch, "run", {"attempt_id": "T1.1"}, worker)
+        worker.execute.assert_called_once()
+        dispatch.database.submit.assert_not_called()
+        log.assert_not_called()
+
     def test_local_workbench_downloads_only_registered_release_files(self):
         with tempfile.TemporaryDirectory() as folder, make_server(0, ":memory:") as app:
             project = app.store.create(handoff())["id"]

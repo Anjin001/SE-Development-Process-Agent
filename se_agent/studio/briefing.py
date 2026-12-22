@@ -7,6 +7,7 @@ from collections import Counter
 from ..outcome.protocol import dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
+from . import obligations
 from .retrieval import aliases, blocks as _blocks, terms as _terms
 
 
@@ -412,6 +413,10 @@ class Reading:
         plain = guide + "\n" + dump(redact(full))
         before = len(plain)
         role = common.get("action")
+        dedup = {}
+        if "confirmed" in common:
+            confirmed, dedup = obligations.concise(common["confirmed"], self.sources if self.enabled else None)
+            common = dict(common, confirmed=confirmed)
         target = 30000 if role in ("review", "diagnosis") else 24000
         if type(self.read_budget) is int and self.read_budget > 0:
             target = self.read_budget
@@ -452,6 +457,7 @@ class Reading:
                 equivalent[k] = self.catalog[src]
         comparable = len(guide) + 1 + len(dump(redact(equivalent)))
         self.selection = dict(
+            dedup=dedup,
             reason="上次上下文不足，优先保留当前问题" if self.compact else
                    "历史实测与回归清单较长，优先保留失败和当前步骤" if self.pressure else
                    "按当前任务、用户跟进和验收目标选择资料",

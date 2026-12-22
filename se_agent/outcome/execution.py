@@ -11,7 +11,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import decisions, lessons, transfer
-from . import assertions, continuation, runtime_notes, subtasks
+from . import assertions, continuation, instructions, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -49,52 +49,6 @@ from .regression import (
 from .replay import displayed, old_displays, recover, restore_displays, unpack
 from .runner import CHECK_KINDS, executable_check, observed_steps, run_check
 
-WORK = """你负责当前独立分支，可查阅并修改项目里的源码、测试、依赖、资源和配置，包括跨模块修复。
-分支内自行选择和新增文件及目录。交付时由工作台记录实际变更清单，无需申请目录或自行申报源码路径。
-解决实际故障后，可在回复中附上 lesson 简述适用条件、先前误区、处理与例外，沿用原检查复验。无需填写模板。
-遵守已确认的用户行为。实现方法由你决定。不要改 Git、密钥、项目外文件或系统配置。
-开发仅为本任务自测，集成负责合并、补联调与复验，验收从真实入口验证全部用户要求。
-先看当前提交与 handoff，沿用已验证的成果。给下游说明使用方法、接口变更、未决风险和复现路径。
-以用户的正常路径尽早试用最小版本。按变更影响选择单元、组件或跨模块验证，有问题先定位到具体行为。
-验收时从原需求独立选择容易遗漏的场景。多个入口承诺同一行为时，用不同于示例的数据核对每个入口的实际结果，考虑无匹配项和已有数据。
-交付前按真实使用环境检查首次启动、数据保留、更新和故障恢复中适用的部分，并记录已知限制。
-结合黑板核对本分支的职责与前置成果，不替并行同伴从零重做相同模块。若只有一项开发任务，可直接实现完整成品。
-集成可补充交付所需说明和打包入口，处理跨模块问题。单个分支已经完成时可以直接运行合并后的实测。
-以实际运行结果为依据，文档示例仅用于参考。上一轮提出的开放问题不能替代用户当前的明确决定。
-直接在当前目录工作。工作台在该次候选的独立副本代你执行命令，结果会回传。最后给出简短 JSON：
-{"summary":"完成的行为","checks":[{"kind":"test","argv":["工具","参数"]}]}。
-按需使用 setup(项目环境与依赖)、inspect(诊断)、test(功能检查)、entry(实际入口验证)、browser(浏览器)。
-可选 expect 为输出必须包含的文字，提供数组时每一项都要出现。浏览器可核对已通过的可见断言和最终页面文字。
-produces 仅列本条命令实际新建或重新生成、需另行打包的文件。
-源码、测试脚本、说明文件会由版本库自动交付，不要把仅读取或验证、没有生成的已有文件填入 produces。
-不要为满足协议而临时改时间戳、复制旧产物或弱化检查。CLI 内部命令受限时直接交给工作台实跑。
-可选 cwd 为项目内的子目录，timeout_seconds 可设置本条命令超时。produces 始终相对项目根目录。
-每轮复验在本次提交的 git archive 解压副本中开始，副本没有 .git。可直接实测其中的交付入口。要查询版本，请将 Git 查询单独交给工作台。终端里生成但未提交的文件不会自动出现。构建、命令和后续检查按顺序共享准备好的文件。
-浏览器独立启动服务时，默认在当前文件的独立副本中运行，各场景的写入不会影响其他检查。
-若要验证跨重启持久化，可在关联的检查中都写 workspace:"shared"。其他命令也可用 workspace:"isolated" 要求隔离副本。
-首次运行若只需要已提交的文件，可选 workspace:"clean"。每次重新导出当前提交，不含本批生成的依赖、构建结果和运行数据。
-如需生成安装包或成品，先在 checks 中给出构建命令并用 produces 标明用户要拿到的文件，再执行依赖它的检查。
-每次只提出本次改动相关的验证和必要准备。优先运行能单独复现问题的单元或小范围测试，再验证受影响的交互。
-上次失败的检查和依赖由工作台优先复验。不要反复提交相同场景的微调版本。无需改动的检查会在最终集成版本上完整执行。
-构建和准备步骤请按顺序给出，前后相关的命令可用 shared 标明。改验收场景需要说明保障等效的依据。
-可用 git status 或 git diff 对照分支状态，版本写入由工作台负责。这类查询属于诊断。
-单独诊断只执行请求的命令，不触发回归。新副本会重放成功的依赖配置。不能把环境探测当作验证通过。
-浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click",
-"selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口通过 PORT 或 {port} 传入。
-静态站省略 argv。双击本地网页的场景用 file 指定相对路径，省略 argv 和 path。
-需要核对无外部请求可设置 expect_no_external 为 true。浏览器实际打开的协议、拦截记录和截图由工作台留存，
-不要用测试脚本写死协议、网络状态或成功标记来代替实际打开与操作。下载会直接进入检查附件，无需重复声明 produces。
-可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as，按键用 press 和 value。
-回归会继承上游测试。改过验证文件时，在摘要中说明修改依据和等效验证。如果要替换原先失败的检查命令或产物声明，在 test_change 里说明理由。
-例如检查误把已有源码当做新生成产物，只需解释并更正产生文件的声明，沿用原命令与断言重新验证。不得降低用户要求。
-遇到跨模块问题可直接修复，也可先向同伴核实实际行为。需要咨询时可单独回复
-{"consult":{"target":"节点编号","question":"希望对方核实什么"}}，或用 consult 字符串向主理人提问。
-可同时咨询多方，使用 consult 数组。协商按需进行。结合答复自主决定下一步，实际完成后再给检查命令。
-无法同时满足已确认的产品承诺时，可给出 decision_request 说明冲突和选择，交给主理人先核实。技术问题优先自行排查或协商。
-黑板 consultations 和对方的回答属于建议，不能作为已验证的结果，也不能改变用户要求或授权。
-previous_instructions 供核对已收到的补充，不要重复派工。遇到冲突以最新要求和已确认产品目标为准。
-若需要调度其他节点写入、增派修复或重排依赖，可回传 repair 对象，说明 target、reason 和处理策略。
-不要自行启动长驻服务，传给工作台执行。不要将测试运行时的临时文件提交。"""
 REVIEW = """你独立审查本次提交。请读取当前副本的真实代码及所附实测结果，按当前阶段核对用户行为。
 子任务带有 evidence_from 时，与前一项共用同一份实测。请核对测试逻辑是否实际覆盖每项要求，未覆盖的指出缺少的行为和断言。
 不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
@@ -474,8 +428,7 @@ class Attempt:
 
             docs = read_pinned(self.board.store, self.policy)
             guide += "\n企划与明确用户决定是验收依据。技术规划是当前可调整的协作方案，与实测冲突时说明原因和替代做法。"
-        # The confirmed requirement, decisions and operator messages are always
-        # in the prompt verbatim. Only their companion materials are excerpted.
+        # Keep the immutable user text separate from optional supporting material.
         common = dict(
             action=label,
             role=self.role,
@@ -513,6 +466,8 @@ class Attempt:
                         details.get("failed_assertion"), details.get("summary")]),
             compact=(self.previous or {}).get("category") == "context",
         ).bind(self.board, self.run, self.tid, pinned=docs)
+        if reading.enabled and label in ("implement", "repair"):
+            reading.sources["tool_help"] = instructions.TOOL_DETAILS
         transfer.for_call(self, reading)
         if self.task["phase"] == "development" and self.task["role"] == "integrate":
             guide += "\n这是阶段联调。针对已合入的上游，尽早跑通关键链路、处理契约偏差并留下可复验入口，后续分支从此版本继续。"
@@ -960,7 +915,11 @@ class Attempt:
                 reserved = None
                 try:
                     with collect_results() as proofs:
-                        guide = WORK + (assertions.GUIDE if assertion else "")
+                        guide = instructions.work(
+                            self.task, repairing=bool(self.history or last_failed),
+                            references=getattr(self.cli, "supports_references", False) is True,
+                            browser=self.policy.get("browser"),
+                        ) + (assertions.GUIDE if assertion else "")
                         if receipts:
                             guide += (
                                 "\n恢复中。上次已有提交，旧版把工具回执当成了程序名。请逐条核对下列记录，"

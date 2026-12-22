@@ -8,6 +8,7 @@ priority checks or test changes merely to fit a number.
 from __future__ import annotations
 
 from ..outcome.protocol import dump
+from .transfer import failure_text
 
 
 def _preview(text, size=320):
@@ -25,6 +26,36 @@ def _checks(value):
     return dict(passed=len(passed), remaining=[v for v in value if v.get("status") != "passed"])
 
 
+def _failures(row):
+    """Only cross-reference records that remain visible in the prompt."""
+    checks = row.get("checks") if isinstance(row, dict) else None
+    if isinstance(checks, dict):
+        index = checks.get("unresolved_or_unknown")
+        if not isinstance(index, list):
+            return
+        checks = [item.get("record") for item in index if isinstance(item, dict)]
+    if isinstance(checks, list):
+        for item in checks:
+            if (isinstance(item, dict) and isinstance(item.get("check_id"), str)
+                    and item["check_id"] and item.get("status") == "failed"):
+                yield item
+
+
+def _open_failures(items, recent):
+    if not isinstance(items, list) or not isinstance(recent, list):
+        return items
+    by_id = {(r["check_id"], r["commit_sha"]): failure_text(r)
+             for row in recent for r in _failures(row) if isinstance(r.get("commit_sha"), str) and r["commit_sha"]}
+    result = []
+    for item in items:
+        if isinstance(item, dict) and all(isinstance(item.get(k), str) for k in ("check", "commit", "problem")) and (
+            len(item["problem"]) > 32 and by_id.get((item["check"], item["commit"])) == item["problem"]
+        ):
+            item = {**item, "problem": "见 recent 同编号检查"}
+        result.append(item)
+    return result
+
+
 def _recent(rows):
     if not isinstance(rows, list):
         return rows
@@ -38,6 +69,14 @@ def _recent(rows):
             item["earlier"] = dict(total=len(older), recent=_recent(older[:2]))
         if "checks" in item:
             item["checks"] = _checks(item["checks"])
+        if isinstance(item.get("problem"), str):
+            # A failure may also carry a separate diagnosis. Remove only
+            # verbatim copies of the log, keeping the surrounding explanation.
+            for record in _failures(row):
+                detail = record.get("detail")
+                if isinstance(detail, str) and len(detail) > 128:
+                    note = "见检查 " + str(record["check_id"])
+                    item["problem"] = item["problem"].replace(detail, note)
         diagnostics = item.get("diagnostics")
         if isinstance(diagnostics, list) and all(isinstance(d, dict) for d in diagnostics):
             # Give the requester the actual answer. Disposable paths, log file
@@ -100,9 +139,12 @@ def _choices(data):
             yield key, _recent(data[key]), 1
     if isinstance(data.get("handoff"), dict):
         handoff = data["handoff"]
-        yield "handoff", {k: handoff[k] for k in (
+        view = {k: handoff[k] for k in (
             "candidate", "next", "last_checks", "completed", "interrupted", "open_failures", "summary"
-        ) if handoff.get(k) and not (k == "summary" and handoff[k] == data.get("summary"))}, 1
+        ) if handoff.get(k) and not (k == "summary" and handoff[k] == data.get("summary"))}
+        if view.get("open_failures"):
+            view["open_failures"] = _open_failures(view["open_failures"], data.get("recent"))
+        yield "handoff", view, 1
     for key in ("implementation_plan", "product_proposal", "specification"):
         doc = data.get(key)
         if not doc:

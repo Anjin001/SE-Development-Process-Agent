@@ -18,6 +18,44 @@ def decision(key, choice=None):
 
 
 class PromptViews(unittest.TestCase):
+    def test_duplicate_log_keeps_one_visible_copy_and_exact_original_sources(self):
+        from se_agent.studio.transfer import failure_text
+
+        detail = "错误位置\n" + "运行过程" * 244 + "\n最后的错误"
+        failed = dict(check_id="a3", commit_sha="c1", status="failed", detail=detail)
+        line = dict(check="a3", commit="c1", problem=failure_text(failed))
+        checked = dict(reference="recent_1", unresolved_or_unknown=[dict(index=3, record=failed)])
+        material = dict(recent=[dict(problem="保持用户要求\n" + detail + "\n解释尚待验证", checks=checked)],
+                        handoff=dict(next="对照原要求", open_failures=[line, dict(line, commit="c2"),
+                            dict(line, check="b4"), dict(line, problem="同一提交上的另一个判断")]))
+        original = copy.deepcopy(material)
+        source = {}
+        sent, stats = context_budget.fit(material, source, 700, 0, enabled=True)
+        self.assertEqual(material, original)
+        self.assertEqual(json.loads(source["recent"]), original["recent"])
+        self.assertEqual(json.loads(source["handoff"]), original["handoff"])
+        short = sent["recent"]["summary"][0]
+        self.assertEqual(short["checks"], checked)
+        self.assertEqual(short["problem"], "保持用户要求\n见检查 a3\n解释尚待验证")
+        open_items = sent["handoff"]["open_failures"]
+        self.assertIn("recent", open_items[0]["problem"])
+        self.assertEqual(open_items[1:], original["handoff"]["open_failures"][1:])
+        self.assertEqual(dump(sent).count("最后的错误"), 3)
+        self.assertGreater(stats["saved"], len(detail))
+        self.assertEqual(context_budget.fit(material, {}, 50000, 0, enabled=True)[0], original)
+        self.assertEqual(context_budget.fit(material, {}, 1, 0, enabled=False)[0], original)
+
+    def test_unrelated_failure_notes_survive_similar_or_unidentified_checks(self):
+        detail = "保留原因" * 90
+        records = [dict(problem=detail, checks=[dict(status=status, detail=detail, check_id=key)])
+                   for status, key in [("passed", "p"), ("failed", None), ("failed", [])]]
+        records.append(dict(problem=detail, checks=[dict(status="failed", detail=detail + "!", check_id="other")]))
+        snapshot, _ = context_budget.fit(dict(recent=records), {}, 50, 0, enabled=True)
+        rows = snapshot["recent"]
+        if isinstance(rows, dict):
+            rows = rows["summary"]
+        self.assertTrue(all(r["problem"] == detail for r in rows))
+
     def test_latest_inspection_answer_stays_inline_and_snapshot_keeps_previous_output(self):
         def record(key, state):
             cmd = ["tool", key]

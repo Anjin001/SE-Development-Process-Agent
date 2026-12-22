@@ -13,6 +13,10 @@ def _brief(text, limit=420):
     return text if len(text) <= limit else text[:limit // 2] + " … " + text[-limit // 2:]
 
 
+def failure_text(check):
+    return _brief(check.get("hint") or check.get("detail"), 620)
+
+
 def build(attempt, *, event="progress", problem=None):
     board, task = attempt.board, attempt.task
     data = board.get(attempt.aid) or {}
@@ -79,7 +83,7 @@ def build(attempt, *, event="progress", problem=None):
         checks=dict(status=dict(checks_by_status), receipts=[c.get("check_id") for c in checks],
                     commits=list(dict.fromkeys(c.get("commit_sha") for c in checks if c.get("commit_sha"))),
                     deferred=(data.get("check_plan") or {}).get("deferred", 0)),
-        open_failures=[dict(check=c.get("check_id"), problem=_brief(c.get("hint") or c.get("detail"), 620),
+        open_failures=[dict(check=c.get("check_id"), problem=failure_text(c),
                             commit=c.get("commit_sha")) for c in failed],
         interrupted=_brief(problem) if event == "blocked" else "", earlier=tried, consultations=consultations,
         revised_checks=[_brief(r.get("reason")) for r in revisions], instructions=instructions,

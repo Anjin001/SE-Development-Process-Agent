@@ -391,6 +391,7 @@ function browserFacts(r){
     ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
 }
 function checkNote(c){
+  if(c.spec?.network==='offline'&&c.execution==='not_started')return '离线检查未启动。请核对命令与 Windows 容器环境，当前没有断网实测结论。';
   if(c.spec?.desktop==='isolated'&&c.execution==='not_started')return '独立桌面未启动。请查看命令声明和当前 Windows 会话，确认隔离环境可用后再测。';
   if(c.hint)return c.hint;
   if(c.failure_stage==='declaration')return '检查未启动。工作台已退回命令，需由节点调整启动方式并按原要求复测。';
@@ -402,6 +403,7 @@ function checkNote(c){
 function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard" data-check-seq="${r.seq}">
+    ${c.network?.isolation==='windows-appcontainer'&&c.network.capabilities===0?'<p class="smallmeta">进程离线 · 工作台已核对 Windows 容器身份，未授予网络能力。主机网络保持原状。</p>':''}
     ${c.execution==='windows-isolated-desktop'?'<p class="smallmeta">独立后台桌面 · 可验证窗口和控件行为。实体键鼠与前台焦点需要另行实测。</p>':''}
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
     ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'沿用'+e(c.carried_from):'本批提出'}</p>`:''}

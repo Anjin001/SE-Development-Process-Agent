@@ -197,6 +197,8 @@ def call(root, parent, deadline, params):
     if not description:
         raise ValueError("未知的项目工具")
     args = params.get("arguments") or {}
+    if "network" in args:
+        raise ValueError('离线容器在提交副本中运行。请将带 "network":"offline" 的命令放到 checks，工作台会单独复测。')
     spec = {k: args[k] for k in description["inputSchema"]["properties"] if k in args}
     spec["kind"] = "browser" if name == "project_browser" else "inspect"
     request = spec.copy()

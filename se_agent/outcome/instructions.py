@@ -26,6 +26,7 @@ TOOL_DETAILS = """## 命令与工作区
 argv 是程序和参数组成的非空数组。cwd 为项目内目录，timeout_seconds 表示本条命令的超时。构建用 test 并用 produces 声明交付文件，再核验产物。
 Windows 可直接传项目内脚本，如 argv=["scripts/build.ps1","Debug"]，不加外层 Shell。脚本按本机执行策略运行。
 Windows 命令可加 "desktop":"isolated" 在独立后台桌面验证真实界面。普通复测的窗口可能不可见。用应用或控件事件操作，单独说明未实测的实体输入、前台焦点和剪贴板。
+Windows 的 checks 命令可加 "network":"offline" 与桌面隔离组合。工作台用无网络能力的 AppContainer 启动命令和子进程，联网准备和构建可另列。核对进程的隔离状态和真实行为，宿主网卡仍可在线。不要修改主机网络配置。
 复测中的 python、python3 和 pip、pip3 使用工作台所在解释器。它和 CLI 终端的默认环境可能不同，依赖请在复测副本中验证。
 复测基于 git archive 副本，没有 .git。需要的环境配置和构建请提交为可复现的步骤。Git 状态和差异查询单独交给工作台。
 命令默认顺序共享准备好的文件。浏览器独立启动服务默认隔离，关联检查可都写 workspace:"shared" 来验证持久化。
@@ -59,7 +60,7 @@ def work(task, *, repairing, references, browser):
     else:
         notes.append("命令细节、浏览器操作和协作示例见 project_reference 中的 tool_help。")
         if sys.platform == "win32":
-            notes.append('若需显示原生窗口，命令检查可加 "desktop":"isolated" 请求独立后台桌面。控件事件与实体输入分开报告。')
+            notes.append('Windows 命令复测按需选 "desktop":"isolated" 显示后台窗口，"network":"offline" 用零网络能力的 AppContainer 隔离进程。两者可合用。主机网卡状态不代表进程联网权限。')
         if browser:
             notes.append('网页检查用 browser，动态服务通过 PORT 或 {port} 传入端口。双击本地页面用 file，按实际交互设置 steps。')
     return "\n".join(notes)

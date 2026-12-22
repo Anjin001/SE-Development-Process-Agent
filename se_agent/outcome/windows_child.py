@@ -11,6 +11,7 @@ import hashlib
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from ctypes import wintypes as W
 from pathlib import Path
 
@@ -86,11 +87,12 @@ def check(code):
         raise C.WinError(code)
 
 
-def grant(folder, access):
+def grant(folder, access, *, sid=None):
     import struct
 
-    label = hashlib.sha256(os.fsencode(str(folder).casefold() + ":" + access)).digest()
-    sid = "S-1-5-21-" + "-".join(map(str, struct.unpack("<IIII", label[:16])))
+    if sid is None:
+        label = hashlib.sha256(os.fsencode(str(folder).casefold() + ":" + access)).digest()
+        sid = "S-1-5-21-" + "-".join(map(str, struct.unpack("<IIII", label[:16])))
     source = P()
     sd = P()
     target = P()
@@ -146,7 +148,7 @@ A.ConvertSidToStringSidW.argtypes = [P, P]
 A.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [W.LPCWSTR, W.DWORD, P, P]
 
 
-def station(token, sid, *, desktop=False):
+def station(token, sid, *, desktop=False, container=None):
     """Select a private station by default, or a fresh non-input desktop for GUI checks."""
     name = "SE" + os.urandom(8).hex()
     owner = C.create_string_buffer(1024)
@@ -160,6 +162,9 @@ def station(token, sid, *, desktop=False):
     prefix = "D:P" if desktop else "D:"
     descriptor = prefix + "(A;;GA;;;" + text.value + ")(A;;" + access + ";;;" + sid + ")"
     K.LocalFree(text)
+    if container:
+        # Only the newly created private objects belong to the low-integrity app.
+        descriptor += "(A;;" + access + ";;;" + container + ")S:(ML;;NW;;;LW)"
     sd = P()
     need(A.ConvertStringSecurityDescriptorToSecurityDescriptorW(descriptor, 1, C.byref(sd), None))
     sa = Security(C.sizeof(Security), sd, not desktop)
@@ -270,7 +275,7 @@ def guard_desktop(job):
         raise OSError("无法确认独立桌面的作业限制。")
 
 
-def run(base, command, private_runtime=None, *, desktop=False):
+def run(base, command, private_runtime=None, *, desktop=False, container=None):
     root = Path(base).resolve(strict=True)
     cwd = Path.cwd().resolve(strict=True)
     if root == Path(root.anchor) or not cwd.is_relative_to(root) or not (root / ".se-local").is_dir():
@@ -279,10 +284,18 @@ def run(base, command, private_runtime=None, *, desktop=False):
     # tools. Neither the user's SID nor the logon SID is a restricting SID.
     scope = grant(root, "M")
     ids = [scope, "S-1-1-0", "S-1-5-12", "S-1-5-32-545"]
-    if private_runtime:
+    if container:
+        # Isolated-mode launcher: import only our sibling module, never the project.
+        if __package__:
+            from . import windows_offline as offline
+        else:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import windows_offline as offline
+    elif private_runtime:
         ids.append(grant(private_runtime, "RX"))
     token = P()
     child = P()
+    package_sid = P()
     handles = Handles()
     job = job_object()
     table = (Sid * len(ids))()
@@ -295,9 +308,9 @@ def run(base, command, private_runtime=None, *, desktop=False):
         need(A.CreateRestrictedToken(token, 1, 0, None, 0, None, len(table), table, C.byref(child)))
         private_dacl(child, table[0].value)
         startup = Start(size=C.sizeof(Start), flags=0x100)
-        if desktop:
+        if desktop or container:
             guard_desktop(job)
-        target = station(token, scope, desktop=desktop)
+        target = station(token, scope, desktop=desktop, container=container)
         startup.desktop = C.addressof(target)
         startup.stdin = K.GetStdHandle(-10)
         startup.stdout = K.GetStdHandle(-11)
@@ -307,25 +320,23 @@ def run(base, command, private_runtime=None, *, desktop=False):
                 os.set_handle_inheritable(handle, True)
         cmd = C.create_unicode_buffer(subprocess.list2cmdline(command))
         flags = subprocess.CREATE_NO_WINDOW | 4  # CREATE_SUSPENDED
-        need(
-            A.CreateProcessAsUserW(
-                child,
-                command[0],
-                cmd,
-                None,
-                None,
-                True,
-                flags,
-                None,
-                str(cwd),
-                C.byref(startup),
-                C.byref(handles),
-            )
-        )
+        context = nullcontext(startup)
+        if container:
+            # The package identity belongs in SECURITY_CAPABILITIES, not
+            # the list of ordinary restricting SIDs in CreateRestrictedToken.
+            need(A.ConvertStringSidToSidW(container, C.byref(package_sid)))
+            flags |= 0x80000  # EXTENDED_STARTUPINFO_PRESENT
+            context = offline.attributes(K, startup, package_sid, need)
+        with context as launch:
+            need(A.CreateProcessAsUserW(
+                child, command[0], cmd, None, None, True, flags, None, str(cwd), C.byref(launch), C.byref(handles),
+            ))
         try:
             need(K.AssignProcessToJobObject(job, handles.process))
+            if container:
+                offline.attest(K, A, handles.process, package_sid, need)
             need(K.ResumeThread(handles.thread) != -1)
-        except OSError:
+        except BaseException:
             K.TerminateProcess(handles.process, 1)
             raise
         if K.WaitForSingleObject(handles.process, 0xFFFFFFFF) != 0:
@@ -342,20 +353,34 @@ def run(base, command, private_runtime=None, *, desktop=False):
         for item in table:
             if item.value:
                 K.LocalFree(item.value)
+        if package_sid:
+            K.LocalFree(package_sid)
 
 
-if __name__ == "__main__":
-    desktop = sys.argv[1] == "--isolated-desktop"
-    root, *command = sys.argv[2 if desktop else 1:]
+def packaged_runtime():
     runtime = Path(sys.executable).resolve().parent
     packaged = (
         runtime.name == "runtime"
         and (runtime.parent / "app" / "build.json").is_file()
         and (runtime.parent / "SE-Agent.exe").is_file()
     )
+    return runtime if packaged else None
+
+
+if __name__ == "__main__":
+    options = sys.argv[1:]
+    desktop = options[0] == "--isolated-desktop"
+    if desktop:
+        options.pop(0)
+    container = None
+    if options[0] == "--offline":
+        _, container, *options = options
+    root, *command = options
     try:
-        raise SystemExit(run(root, command, runtime if packaged else None, desktop=desktop))
+        raise SystemExit(run(root, command, packaged_runtime(), desktop=desktop, container=container))
     except (ValueError, OSError) as error:
         reason = "无法启动独立测试桌面。" if desktop else "无法启动隔离的项目命令。"
+        if container:
+            reason = "无法启动离线测试容器。"
         sys.stderr.buffer.write((reason + str(error) + "\n").encode("utf8", "replace"))
         raise SystemExit(126) from None

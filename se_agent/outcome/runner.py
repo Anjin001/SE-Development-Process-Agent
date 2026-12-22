@@ -1,7 +1,7 @@
 """Project-local tool adapter shared by self-checks, workers and manual follow-up.
 
 Run trusted projects with argument arrays, a clean environment and a Windows restricted
-child for tool commands. Public resources and the network remain available to the child.
+child for tool commands. Network isolation is opt-in for Windows verification snapshots.
 """
 
 import os
@@ -210,10 +210,22 @@ def stop_child(proc):
 
 
 @contextmanager
-def process(root, argv, env, output, *, desktop=False):
+def process(root, argv, env, output, *, desktop=False, offline=False):
+    if (desktop or offline) and os.name != "nt":
+        raise CommandDeclarationError("此环境不支持请求的 Windows 隔离方式，未运行该命令。")
     args = command(root, argv)
-    if desktop and os.name != "nt":
-        raise CommandDeclarationError("此环境不支持 Windows 独立测试桌面，未运行该命令。")
+    if offline:
+        from .windows_offline import prepare
+        with prepare(Path(env["HOME"]).parent, args) as (sid, launch):
+            with _process(root, launch, env, output, desktop, sid) as proc:
+                yield proc
+        return
+    with _process(root, args, env, output, desktop) as proc:
+        yield proc
+
+
+@contextmanager
+def _process(root, args, env, output, desktop, sid=None):
     if os.name == "nt":
         package = Path(__file__).resolve().with_name("windows_child.py")
         base = Path(env["HOME"]).parent
@@ -227,6 +239,8 @@ def process(root, argv, env, output, *, desktop=False):
                 args[0] = ".\\" + str(entry.relative_to(root))
             args = [str(system), "/d", "/c", *args]
         flags = ["--isolated-desktop"] if desktop else []
+        if sid:
+            flags.extend(["--offline", sid])
         args = [sys.executable, "-I", "-S", "-B", str(package), *flags, str(base), *args]
     proc = subprocess.Popen(
         args,
@@ -522,6 +536,9 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
             desktop = "desktop" in spec
             if desktop and (spec["desktop"] != "isolated" or kind == "browser" or is_git_command(argv)):
                 raise CommandDeclarationError('desktop 仅支持普通命令使用 "isolated" 独立测试桌面。')
+            offline = "network" in spec
+            if offline and (spec["network"] != "offline" or kind == "browser" or is_git_command(argv)):
+                raise CommandDeclarationError('network 仅支持 Windows 命令复测使用 "offline" 离线容器。')
             if kind == "inspect" and is_git_command(argv):
                 result["execution"] = "branch"
                 if subdir != "." or outputs:
@@ -533,7 +550,15 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                 detail, names = browser_check(cwd, spec, env, folder, output, progress, result["browser"])
                 result.update(exit_code=0, downloads=names)
             else:
-                with process(cwd, argv, env, output, desktop=desktop) as proc:
+                options = {"offline": True} if offline else {}
+                if offline:
+                    phase = "environment"
+                    result["execution"] = "not_started"
+                    progress("准备离线容器 · 仅限制本次命令及其子进程")
+                with process(cwd, argv, env, output, desktop=desktop, **options) as proc:
+                    phase = "command"
+                    if offline:
+                        result["execution"] = "windows-appcontainer"
                     if desktop:
                         result["execution"] = "windows-isolated-desktop"
                     deadline = time.monotonic() + timeout
@@ -552,14 +577,16 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                                 if log.stat().st_size > 32 * 1024 * 1024:
                                     raise ValueError("控制台输出已超过 32 MB，请改用精简日志后复验。")
                         result["exit_code"] = proc.returncode
-        if desktop and result["exit_code"] == 126:
+        if (desktop or offline) and result["exit_code"] == 126:
             with log.open("rb") as stream:
-                if stream.read(128).startswith("无法启动独立测试桌面。".encode()):
+                if stream.read(128).startswith(("无法启动独立测试桌面。".encode(), "无法启动离线测试容器。".encode())):
                     phase = "environment"
                     result.update(execution="not_started", exit_code=None)
-                    raise OSError("项目命令未启动。请核实 Windows 会话和作业限制。")
+                    raise OSError("项目命令未启动。请核实 Windows 会话、容器和作业限制。")
         if result["exit_code"] != 0:
             raise ValueError("命令退出码 " + str(result["exit_code"]))
+        if offline:
+            result["network"] = dict(mode="offline", isolation="windows-appcontainer", capabilities=0)
         phase = "expectation"
         verify_output(log, spec.get("expect"), result.get("browser", {}).get("matched_text", []))
         phase = "artifact"

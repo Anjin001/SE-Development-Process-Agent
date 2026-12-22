@@ -112,6 +112,14 @@ def explain(check, detail):
             actual="没有提供命令或参数",
             advice="核对这项检查原本要验证的功能。补上等效命令并实际运行，保留原来的验收要求。",
         )
+    if spec.get("network") == "offline" and check.get("execution") == "not_started":
+        return dict(
+            title="离线检查未能启动",
+            impact="本次未在断网环境中验证应用。",
+            expected="在无网络能力的临时容器内启动项目命令",
+            actual=_compact(detail, 130),
+            advice="核对命令声明、容器权限和运行时文件。保留原验收项，不要断开主机网络。",
+        )
     if spec.get("desktop") == "isolated" and check.get("execution") == "not_started":
         return dict(
             title="独立测试桌面未能启动",

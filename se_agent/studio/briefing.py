@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import json
 
 from ..outcome.protocol import dump, redact
 from ..outcome import references
@@ -421,9 +422,18 @@ class Reading:
         before = len(plain)
         role = common.get("action")
         dedup = {}
+        precedence = {}
         if "confirmed" in common:
-            confirmed, dedup = obligations.concise(common["confirmed"], self.sources if self.enabled else None)
+            original = common["confirmed"]
+            related = json.loads(self.catalog.get("decision_links", "[]"))
+            delta = json.loads(self.catalog.get("decision_history", "{}"))
+            precedence = obligations.precedence(original, related, delta)
+            confirmed, dedup = obligations.concise(original, self.sources if self.enabled else None)
             common = dict(common, confirmed=confirmed)
+            if precedence:
+                common["decision_context"] = precedence
+                guide += ("\n执行本轮已确认原文和适用的最新用户决定。decision_context 中 changes 是主理人对变更范围的说明，"
+                          "read_together 是需一起核对的引用。两者均不授权取消其他承诺。仅对确实无法兼顾的产品决定请求协调。")
         target = 30000 if role in ("review", "diagnosis") else 24000
         if type(self.read_budget) is int and self.read_budget > 0:
             target = self.read_budget
@@ -464,6 +474,7 @@ class Reading:
                 equivalent[k] = self.catalog[src]
         comparable = len(guide) + 1 + len(dump(redact(equivalent)))
         self.selection = dict(
+            decision_context=precedence,
             assignment=self.assignment,
             dedup=dedup,
             reason="上次上下文不足，优先保留当前问题" if self.compact else

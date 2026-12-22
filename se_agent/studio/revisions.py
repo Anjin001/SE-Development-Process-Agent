@@ -15,7 +15,8 @@ REVIEW = """你是迭代项目的独立评审。比较本轮目标、原始需�
 不修改文件，不执行命令。与目标无关的建议留到以后。用简洁中文，不需要固定模板。"""
 DECIDE = """你是项目主理人。根据本轮的明确要求和独立评审决定变更范围，之前无关的用户承诺继续有效。
 只提出本轮变化、例外和验收结果，技术选择留给规划。可直接写可确认的变更正文，
-或用 {"changes":[{"scope":"场景","choice":"新的完整行为","reason":"理由"}]}。替换旧决定时附上旧 id。
+或用 {"changes":[{"scope":"场景","choice":"新的完整行为","reason":"理由"}]}。修订已存在的决定请沿用旧 id，保留无关承诺。
+只改一部分时可附 previous_text 指出被替换的连续原文，choice 只写该段替代文字。完整修订写清保留部分与环境例外，避免追加相互矛盾的决定。
 本轮企划确认前主动检查新目标的多种解释、与旧承诺的冲突、未说明的数据去留和验收边界。尽量一次列明相互独立的关键取舍。
 确需用户判断时用 {"question":"简短说明实际影响、可选做法和推荐理由，询问本轮要如何选择"}。
 可逆事项写入 open_items 并说明验证时机。已答复或明确授权自行决定的事项不要反复提问。
@@ -58,7 +59,19 @@ def reconcile(review, reply, feedback):
         value = text(entry.get("choice") or entry.get("text") or entry.get("change"))
         if not value:
             continue
-        old = index.get(text(entry.get("id")))
+        previous_id = text(entry.get("replaces")) or text(entry.get("id"))
+        old = index.get(previous_id)
+        if "previous_text" in entry:
+            fragment = entry.get("previous_text")
+            previous = (old or {}).get("choice") or ""
+            if isinstance(fragment, str) and fragment.strip() and previous.count(fragment) == 1:
+                value = previous.replace(fragment, value, 1)
+            else:
+                # A doubtful range must not erase an unrelated promise. Surface
+                # the proposed exception in the pending draft for reconciliation.
+                old = None
+                if previous_id:
+                    value = f"对 {previous_id} 的局部补充，保留无关部分。{value}"
         if not old:
             old = dict(
                 id=available("DEC", index),
@@ -70,6 +83,8 @@ def reconcile(review, reply, feedback):
             index[old["id"]] = old
         if old.get("choice") == value:
             continue
+        if text(entry.get("scope")) and "previous_text" not in entry:
+            old["scope"] = text(entry["scope"])
         old.update(choice=value, reason=text(entry.get("reason")) or "根据本轮用户目标与评审修订。")
         applied.append(value)
     # Even if an advisor only submitted an advisory question, the user's own

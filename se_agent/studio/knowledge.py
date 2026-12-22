@@ -9,9 +9,10 @@ import zlib
 from ..contracts import InvalidReference, InvalidState
 from ..outcome import references
 from ..outcome.protocol import agent_task, dump, redact
-from . import documents, retrieval
+from . import documents, obligations, retrieval
 
 LABELS = {
+    "decision_history": "相对父版本的决定变化", "decision_links": "决定关联与变更说明",
     "assignment": "本次任务简报",
     "tool_help": "命令和协作示例",
     "concepts": "项目别名", "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
@@ -83,6 +84,9 @@ def snapshot(store, run, task=None, *, project=None, pinned=None):
             sources["resolutions"] = _series(choices)
         if info.get("concepts"):
             sources["concepts"] = dump(info["concepts"])
+        related = info.get("decision_updates") or obligations.links(info.get("decisions"))
+        if related:
+            sources["decision_links"] = dump(related)
         actions = store.board.entries(run)
         sources["coordination"] = _series([r["payload"] for r in actions if r["intent"] == "amend"])
         sources["instructions"] = _series([
@@ -94,6 +98,13 @@ def snapshot(store, run, task=None, *, project=None, pinned=None):
             sources["prior_version"] = _series(_artifacts(db, previous, project))
             if sources["prior_version"]:
                 versions["prior_version"] = previous
+            parent = db.execute("SELECT 1 FROM runs WHERE id=? AND project_id=?", (previous, project)).fetchone()
+            if parent:
+                prior = store.board.info(previous) or {}
+                diff = obligations.history(info.get("decisions"), prior.get("decisions"))
+                if any(diff.values()):
+                    sources["decision_history"] = dump(diff)
+                    versions["decision_history"] = previous
         issues = db.execute(
             "SELECT seq,task,kind,body FROM outcome_journal WHERE run=? AND (? IS NULL OR task=?) "
             "AND (kind IN ('diagnosis','blocked') OR (kind='check' AND json_extract(body,'$.status')='failed')) "

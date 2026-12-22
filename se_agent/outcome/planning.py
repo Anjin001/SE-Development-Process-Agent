@@ -8,6 +8,7 @@ from ..contracts import InvalidState
 from ..schedule import _topological
 from ..studio.briefing import Reading
 from ..studio.assignment import capture
+from ..studio.obligations import links
 from ..studio.retrieval import concepts
 from . import references
 from .branches import git
@@ -42,6 +43,7 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 为执行者写一小段自然语言 brief。交代承接哪个成果、用户操作后应看到什么、此刻最需要验证的风险。让执行者自己决定实现。
 沿用确认的原意，区分环境前置、可降级路径与未实测条件。无需复制整份企划、历史讨论或测试清单。
 有跨模块和交付注意事项时可分别写 integration_brief、acceptance_brief，避免把最终验收压给开发节点。
+如果旧决定与后续决定同时出现，请核对新决定具体改变了哪些场景。可附 decision_updates 数组，每项用 earlier、later 引用原编号，scope 说明变更及保留部分。只解读已有承诺。
 补齐打包、使用说明和全产品操作验证可交由集成、验收承担。迭代时尽量复用既有实现，保留未改变的行为。
 返回简短对象 {"tasks":[{"id":"a","title":"具体功能","acceptance":"可观察结果","tests":"怎么验证","depends_on":[],
 "subtasks":[{"title":"一个具体行为","acceptance":"成功和边界结果","tests":"最小验证方法"}]}],
@@ -51,6 +53,7 @@ PLAN_REVIEW = """你是独立可行性审查人。对照确认结果、仓库、
 只阻止确实缺少的用户行为、真实依赖错误或不可实施的任务，允许不同的实现和测试办法。
 检查前置任务是否过大导致多人空等、可否抽出最小依赖，同一分支的不同功能能否分别测试和修复。
 核对多团队能否尽早跑通主要流程、验证彼此约定，指出会拖到最终交付才暴露的实质风险。
+核对任务简报、决定变更和验收前提是否与确认材料一致。较新的例外只影响其明确范围，不得把缺少前置环境等同于产品失败或通过。
 可对照原始需求提出调整。不强制固定数量、文件结构或测试框架。核对是否有分支依赖尚不存在的产品却从空目录开始。
 可行时只答 OK，不需要再论证。否则说清必须怎样调整，可直接给修订的 tasks。"""
 
@@ -375,6 +378,7 @@ def plan_job(pipeline, row, cli):
         settings = dict(
             policy=POLICY,
             task_briefs=capture(proposal, tasks),
+            decision_updates=links(spec["decisions"], proposal.get("decision_updates")),
             agreements=redact(proposal.get("agreements") or []),
             concepts=concepts(redact(proposal.get("concepts"))),
             subtasks={t["id"]: t["subtasks"] for t in tasks if t.get("subtasks")},

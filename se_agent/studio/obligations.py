@@ -1,5 +1,7 @@
 """Evidence-preserving views of the signed-off product, not a second specification."""
 
+import re
+
 from ..outcome.protocol import dump, redact
 
 
@@ -12,6 +14,63 @@ def _unique(items):
                 repeated.add(key)
             found[key] = row
     return {k: v for k, v in found.items() if k not in repeated}
+
+
+def links(decisions, proposed=None):
+    """Annotate related clauses, never let a planner retire a product commitment.
+
+    Historical specifications may have no links. A literal reference is useful
+    for navigating those, but is not evidence of replacement.
+    """
+    known = _unique(decisions or [])
+    pairs = {}
+    for update in proposed if isinstance(proposed, list) else []:
+        if not isinstance(update, dict):
+            continue
+        a, b, scope = (update.get(k) for k in ("earlier", "later", "scope"))
+        if (isinstance(a, str) and isinstance(b, str) and a != b and a in known and b in known
+                and isinstance(scope, str) and scope.strip()):
+            pairs[a, b] = dict(earlier=a, later=b, scope=redact(scope.strip()), source="planner")
+    for b, row in known.items():
+        for a in re.findall(r"(?<![0-9A-Za-z_-])DEC-\d+(?![0-9A-Za-z_-])", str(row.get("choice") or "")):
+            if a in known and a != b:
+                pairs.setdefault((a, b), dict(related=a, mentioned_by=b, source="cross_reference"))
+    return list(pairs.values())
+
+
+def history(current, prior):
+    """Compute an auditable delta from the selected parent, never a sibling run."""
+    before, after = (_unique(values or []) for values in (prior, current))
+    return dict(
+        added=[k for k in after if k not in before],
+        revised=[dict(id=k, previous=before[k], current=after[k]) for k in after if k in before
+                 and any(before[k].get(field) != after[k].get(field) for field in ("choice", "scope"))],
+        retired=[before[k] for k in before if k not in after],
+    )
+
+
+def precedence(confirmed, changes, delta=None):
+    """Give role-specific consumers the same reading order and keep the raw words."""
+    if not isinstance(confirmed, dict):
+        return {}
+    view = {}
+    if delta:
+        revised = [r["id"] for r in delta.get("revised", [])]
+        if revised:
+            view["revised"] = revised
+        if delta.get("added"):
+            view["added"] = delta["added"]
+    if changes:
+        view["changes"] = [v for v in changes if v.get("source") == "planner"]
+        mentions = {}
+        for link in changes:
+            if link.get("source") == "cross_reference":
+                mentions.setdefault(link["mentioned_by"], []).append(link["related"])
+        if mentions:
+            view["read_together"] = mentions
+    if confirmed.get("resolutions"):
+        view["user_updates"] = [x["uid"] for x in confirmed["resolutions"] if isinstance(x, dict) and x.get("uid")]
+    return {k: v for k, v in view.items() if v}
 
 
 def concise(confirmed, sources):

@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 
 from se_agent.outcome import instructions, references
-from se_agent.studio import assignment, obligations
+from se_agent.studio import assignment, obligations, revisions
 from se_agent.outcome.planning import normalize
 from se_agent.studio.briefing import Reading
 
@@ -17,6 +17,31 @@ def decision(key, choice=None):
 
 
 class PromptViews(unittest.TestCase):
+    def test_revision_preserves_surrounding_promises_and_historical_version(self):
+        original = decision("DEC-01", "资源随包。依赖自带。退出干净。")
+        question = dict(id="OPEN-01", question=original["scope"], resolution=original["choice"], decision_id="DEC-01")
+        review = dict(specification=dict(decisions=[original], open_items=[question]), requirement=dict(items=[]))
+        def revision(fragment):
+            return revisions.reconcile(review, json.dumps(dict(changes=[dict(
+                replaces="DEC-01", previous_text=fragment, choice="复用系统环境。"
+            )])), dict(reason="修订依赖"))
+        revised = revision("依赖自带。")
+        self.assertEqual(len(revised["decisions"]), 1)
+        self.assertEqual(revised["decisions"][0]["choice"], "资源随包。复用系统环境。退出干净。")
+        self.assertEqual(revised["open_items"][0]["resolution"], revised["decisions"][0]["choice"])
+        self.assertEqual(original["choice"], "资源随包。依赖自带。退出干净。")
+        for ambiguous in ("。", "已不存在的文字"):
+            self.assertEqual(revision(ambiguous)["decisions"][0], original)
+        changes = obligations.history(revised["decisions"], [original])
+        self.assertEqual(changes["revised"][0]["previous"], original)
+        later = decision("DEC-02", "仅修改 DEC-01 的资源行为，无关 DEC-010。")
+        related = obligations.links([original, later], [dict(earlier="DEC-01", later="invented", scope="放宽")])
+        self.assertEqual(obligations.precedence({}, related, changes),
+                         dict(revised=["DEC-01"], read_together={"DEC-02": ["DEC-01"]}))
+        pairs = obligations.links([original, later], [dict(earlier="DEC-01", later="DEC-02", scope="仅改资源")])
+        self.assertEqual(pairs, [dict(earlier="DEC-01", later="DEC-02", scope="仅改资源", source="planner")])
+        self.assertEqual(obligations.precedence(dict(resolutions=[dict(uid="user")]), pairs)["user_updates"], ["user"])
+
     def test_planner_dispatch_tracks_scope_and_only_the_targeted_steward_note(self):
         proposal = dict(tasks=[dict(id="clock", title="拖动指针", brief="接着已有时钟验证越界拖动。")],
                         integration_brief="联调时间轴", acceptance_brief="从成品测试")

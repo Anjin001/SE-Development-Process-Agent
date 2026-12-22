@@ -518,22 +518,37 @@ class StewardPipelineTest(unittest.TestCase):
         self.assertEqual((updated["stage"],updated["run_id"]),("develop","RUN-TEST"))
 
     def test_arbitration_amendment_resumes_only_reporting_task(self):
+        self._check_arbitration_resume(automatic=False)
+
+    def test_automatic_arbitration_is_not_counted_as_a_manual_resume(self):
+        self._check_arbitration_resume(automatic=True)
+
+    def _check_arbitration_resume(self, *, automatic):
         with patch.object(self.pipeline,"_spawn"):
             job = self.pipeline.start("制作待办清单。", {})
-        self.pipeline._update(job["id"],project_id="test",run_id="RUN-TEST",stage="develop",status="failed",
-                              failure={"failure_code":"ARBITRATION_REQUIRED"})
-        run = {"state":"active","mode":"auto","dispatch":"paused","tasks":{
+        self.pipeline._update(job["id"],project_id="test",run_id="RUN-TEST",stage="develop",
+                              status="running" if automatic else "failed",
+                              failure=None if automatic else {"failure_code":"ARBITRATION_REQUIRED"})
+        run = {"state":"active","mode":"auto","dispatch":"active" if automatic else "paused","tasks":{
             "T1":{"state":"done"},"T2":{"state":"failed","attempts":[{"id":"T2.3"}]}}}
         issue = {"source":"T2","attempt_id":"T2.3","decision":{"outcome":"amend","version":2,"clause":"返回日期。"}}
         with (patch.object(self.store,"snapshot",return_value=run),
               patch.object(self.store,"retry") as retry,
               patch.object(self.store,"set_dispatch") as resume,
               patch.object(self.pipeline,"_spawn") as spawn):
-            self.pipeline.continue_after_arbitration("test","RUN-TEST",issue)
+            self.pipeline.continue_after_arbitration("test","RUN-TEST",issue,automatic=automatic)
             retry.assert_called_once_with("RUN-TEST","T2",note="返回日期。")
-            resume.assert_called_once_with("RUN-TEST",False)
-            spawn.assert_called_once_with(job["id"])
+            if automatic:
+                # The running worker owns the retry. Do not record a resume
+                # or start a second scheduling loop.
+                resume.assert_not_called()
+                spawn.assert_not_called()
+            else:
+                resume.assert_called_once_with("RUN-TEST",False,origin="operator")
+                spawn.assert_called_once_with(job["id"])
         updated = self.pipeline._read(job["id"])
+        if automatic:
+            self.assertEqual(updated["retries"], {"T2": 1})
         self.assertEqual((updated["stage"],updated["run_id"],updated["status"]),("develop","RUN-TEST","running"))
 
     def test_desktop_spec_reports_conflicting_toolkit(self):

@@ -4115,7 +4115,8 @@ class StewardPipeline:
                 self._update(row["id"], retries=retries)
             if waiting:
                 if run["dispatch"] == "paused":
-                    self.db.set_dispatch(run_id, False, origin="system" if automatic else "operator")
+                    # Automatic arbitration only runs while the job is active.
+                    self.db.set_dispatch(run_id, False, origin="operator")
                 self._update(row["id"], status="running", error=None, failure=None, gate=None,
                              activity=f"{target} 接手修复", activity_at=time(), timeout=0)
             self._message(row["id"], "steward", f"{target} 接手修复，{source} 将在原运行中复验。\n"

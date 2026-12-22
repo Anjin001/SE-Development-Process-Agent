@@ -298,6 +298,10 @@ def plan_job(pipeline, row, cli):
         feedback=row.get("plan_checkpoint"),
     )
     reading = Reading(cli, topic=dump([inputs["requirement"], inputs["decisions"], inputs["iteration"]]))
+    if paths:
+        reading.repository(target["repo"], parent)
+        if reading.code.get("files"):
+            inputs["repository"]["index"] = reading.code
     if documents:
         pinned = read_pinned(store, {"documents": documents, "job": key})
         inputs["documents"] = {k: reading.document(k, v, 6400) for k, v in pinned.items()}

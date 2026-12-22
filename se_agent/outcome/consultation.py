@@ -135,6 +135,7 @@ def confer(worker, request, fallback, sha, strategy):
         )
     )
     reading = Reading(worker.cli, topic=question).bind(board, worker.run, worker.tid)
+    reading.repository(repo, source)
     prompt, metadata = reading.task_prompt(ADVISE, {"action": "consultation"}, context, {})
     worker.guard()
     with inspection_snapshot(repo, source) as folder:

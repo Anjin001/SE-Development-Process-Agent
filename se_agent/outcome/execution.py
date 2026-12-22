@@ -372,6 +372,7 @@ class Attempt:
         ]
         self.stamp = digest(req["spec_ref"], req["base_commit"], self.inputs)
         self.branch = Branch(worker.repo_root, req)
+        self.source_cache = {}
         self.attempt_checks = []
         self.test_inputs = {}
         self.history = []
@@ -471,6 +472,7 @@ class Attempt:
             compact=(self.previous or {}).get("category") == "context",
         ).bind(self.board, self.run, self.tid, pinned=docs)
         reading.assignment = brief
+        reading.repository(self.branch.path, details.get("commit"), self.source_cache)
         if reading.enabled and label in ("implement", "repair"):
             reading.sources["tool_help"] = instructions.TOOL_DETAILS
         transfer.for_call(self, reading)

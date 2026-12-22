@@ -261,6 +261,10 @@ def advise(pipeline, row, message, *, question, focus=None):
         with source as path:
             context["inspecting"] = (tid or "已确认的项目基线") if path else None
             reader = Reading(cli, topic=message).bind(board, rid, tid)
+            if aid:
+                reader.repository((board.get(aid) or {}).get("workspace"))
+            elif info.get("base"):
+                reader.repository(pipeline.workspace.delivery.target(row["project_id"]).get("repo"), info["base"])
             shared = context.pop("board")
             request, meta = reader.task_prompt(
                 GUIDE + ("本次只允许回答问题，不得请求执行。\n" if question else ""),

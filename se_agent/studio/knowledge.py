@@ -12,6 +12,7 @@ from ..outcome.protocol import agent_task, dump, redact
 from . import documents, lessons, obligations, retrieval, working_memory
 
 LABELS = {
+    "code_map": "源码符号与行号", "asset_map": "文件资源与配置", "dependency_map": "跨文件引用线索",
     "working_memory": "本轮工作记忆", "incident_index": "项目待核实线索",
     "decision_history": "相对父版本的决定变化", "decision_links": "决定关联与变更说明",
     "assignment": "本次任务简报",

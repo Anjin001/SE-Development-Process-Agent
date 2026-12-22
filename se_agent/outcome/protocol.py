@@ -232,8 +232,8 @@ def cached(name):
     return bool(CACHE.intersection(path.parts)) or path.suffix in (".pyc", ".pyo", ".tsbuildinfo")
 
 
-def project_path(root, name, *, allow_cache=False):
-    """Only real files inside this attempt. Reject device names, pathspecs and junctions."""
+def project_name(name, *, allow_cache=False):
+    """Validate an archive/commit path without touching a live working copy."""
     if not isinstance(name, str) or not name or any(c in name for c in '\\:*?"\r\n\0'):
         raise Blocked("isolation", "项目路径无效")
     path = PurePosixPath(name)
@@ -252,6 +252,12 @@ def project_path(root, name, *, allow_cache=False):
         or (not allow_cache and cached(name))
     ):
         raise Blocked("isolation", "路径越界或包含私密配置：" + name)
+    return name
+
+
+def project_path(root, name, *, allow_cache=False):
+    """Only real files inside this attempt. Reject device names, pathspecs and junctions."""
+    project_name(name, allow_cache=allow_cache)
     root = Path(root).resolve()
     file = root / name
     if (

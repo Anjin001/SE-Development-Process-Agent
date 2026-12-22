@@ -1,0 +1,224 @@
+"""Small, optional maps of an immutable Git tree. No checkout, imports or build hooks.
+
+Only files, symbol names, line numbers and matches against known paths are
+exported. The maps are discovery hints. The repository remains authoritative.
+"""
+
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path, PurePosixPath
+from posixpath import normpath
+import re
+import subprocess
+
+from ..outcome.branches import git
+from ..outcome.protocol import Blocked, project_name, redact
+from .retrieval import terms
+
+KEYS = ("code_map", "asset_map", "dependency_map")
+OBJECT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+DECL = re.compile(
+    r"\b(?:def|class|function|interface|struct|enum|trait|type|record|fn|func|namespace|module|signal)\s+([^\W\d]\w*)"
+    r"|^\s*(?:(?:public|protected|private|internal|static|override|virtual|async|sealed|abstract|export)\s+){1,6}"
+    r"(?:[\w.<>,?\[\]]+\s+)?([^\W\d]\w*)\s*\("
+    r"|\b(?:const|let|var)\s+([^\W\d]\w*)\s*=\s*(?:async\s+)?(?:function|\([^)]*\)\s*=>)"
+)
+WORD = re.compile(r"\b[^\W\d]\w*\b")
+QUOTED = re.compile(r"""["'\x60]([^"'\x60\r\n]{1,260})["'\x60]""")
+MODULE = re.compile(r"^\s*(?:from|import|using|package)\s+([\w.]+)")
+# Resource ceilings bound indexing cost only. They never limit files a worker can edit.
+MAX_FILES, MAX_CONTENT, MAX_BLOB = 5000, 8 * 1024 * 1024, 384 * 1024
+MAX_EDGES = 6000
+
+
+def _inventory(repo, commit):
+    raw = git(repo, "ls-tree", "-rlz", commit, raw=True, timeout=12)
+    rows = []
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        header, name = record.split(b"\t", 1)
+        mode, kind, sha, size = header.split()
+        if mode not in (b"100644", b"100755") or kind != b"blob":
+            continue
+        try:
+            path = project_name(name.decode("utf-8"))
+        except (Blocked, UnicodeError):
+            continue
+        if any(ord(c) < 32 for c in path) or redact(path) != path:
+            continue
+        rows.append((path, sha.decode("ascii"), int(size)))
+        if len(rows) > MAX_FILES:
+            break
+    return rows
+
+
+def _blobs(repo, rows):
+    amount = 0
+    selected = {}
+    for _, sha, size in sorted(rows, key=lambda r: r[2]):
+        if size > MAX_BLOB or amount + size > MAX_CONTENT:
+            break
+        if sha not in selected:
+            selected[sha] = size
+            amount += size
+    if not selected:
+        return {}, bool(rows)
+    request = "".join(key + "\n" for key in selected).encode("ascii")
+    data = BytesIO(git(repo, "cat-file", "--batch", input_bytes=request, raw=True, timeout=15))
+    result = {}
+    for sha, size in selected.items():
+        if data.readline() != f"{sha} blob {size}\n".encode():
+            raise ValueError("索引对象不匹配")
+        body = data.read(size)
+        if len(body) != size or data.read(1) != b"\n":
+            raise ValueError("未读完索引对象")
+        if b"\0" not in body:
+            try:
+                result[sha] = body.decode("utf-8-sig")
+            except UnicodeError:
+                pass
+    return result, any(sha not in selected for _, sha, _ in rows)
+
+
+def _unique(catalog, key, value):
+    if key in catalog and catalog[key] != value:
+        catalog[key] = None
+    else:
+        catalog[key] = value
+
+
+def _dependencies(path, content, paths, names, symbols):
+    parent = str(PurePosixPath(path).parent)
+    seen = set()
+    for number, raw in enumerate(content.splitlines(), 1):
+        line = raw[:1400]
+        for literal in QUOTED.findall(line):
+            short = literal.replace("\\", "/")
+            local = normpath(parent + "/" + short)
+            target = paths.get(local) or paths.get(short)
+            if not target:
+                target = names.get(local) or names.get(short)
+            if target and target != path and target not in seen:
+                seen.add(target)
+                yield f"{path}:{number} → {target} · 路径"
+        module = MODULE.match(line)
+        if module:
+            key = module[1].replace(".", "/")
+            target = names.get(key) or names.get(key.split("/")[-1])
+            if target and target != path and target not in seen:
+                seen.add(target)
+                yield f"{path}:{number} → {target} · 模块"
+        for word in WORD.findall(line):
+            target = symbols.get(word)
+            if target and target != path and (target, word) not in seen:
+                seen.add((target, word))
+                yield f"{path}:{number} → {target} · {word}"
+        if len(seen) >= 100:
+            break
+
+
+def build(repo, commit):
+    """Only full commit IDs supplied by the workbench, never a user-selectable path."""
+    if not isinstance(commit, str) or not OBJECT.fullmatch(commit):
+        raise ValueError("未绑定候选提交")
+    files = _inventory(repo, commit)
+    rows = files[:MAX_FILES]
+    blobs, skipped = _blobs(repo, rows)
+    paths, names, symbols = {}, {}, {}
+    code, assets, edges = [], [], []
+    text = {}
+    scanned = 0
+    limited = len(files) > MAX_FILES or skipped
+    for name, sha, size in rows:
+        path = PurePosixPath(name)
+        paths[name] = name
+        for alias in (path.name, path.stem, str(path.with_suffix(""))):
+            _unique(names, alias, name)
+        body = blobs.get(sha)
+        if body is None or scanned + size > MAX_CONTENT:
+            assets.append(f"{name} · {size} B · {sha[:10]} · 仅文件信息")
+            limited |= size > MAX_BLOB or body is not None
+            continue
+        scanned += size
+        text[name] = body
+        found = []
+        for number, line in enumerate(body.splitlines(), 1):
+            for match in DECL.finditer(line[:1400]):
+                symbol = match[match.lastindex]
+                if len(symbol) <= 100 and redact(symbol) == symbol:
+                    _unique(symbols, symbol, name)
+                    found.append(f"{symbol}@{number}")
+            if len(found) >= 110:
+                limited = True
+                break
+        if found:
+            code.append(f"## {name}\n" + " · ".join(found))
+        else:
+            assets.append(f"{name} · {size} B · {sha[:10]}")
+    for name, body in text.items():
+        for edge in _dependencies(name, body, paths, names, symbols):
+            edges.append(edge)
+            if len(edges) >= MAX_EDGES:
+                limited = True
+                break
+        if len(edges) >= MAX_EDGES:
+            break
+    info = dict(commit=commit, files=len(rows), scanned=len(text), declarations=len(code),
+                references=len(edges), limited=limited)
+    header = f"提交 {commit}。按名称和文本匹配，可能漏报或误报，需核对源码和实际打包结果。\n"
+    if limited:
+        header += "索引覆盖部分内容，未收录不代表不存在。\n"
+    maps = {k: redact(header + "\n".join(lines))
+            for k, lines in zip(KEYS, (code, assets, edges)) if lines}
+    return maps, info
+
+
+def matches(maps, topic, budget=520):
+    """Surface a few leads for terminals without the lookup capability as well."""
+    keys = terms(topic)
+    if not keys:
+        return []
+    options = []
+    for name, text in maps.items():
+        path = ""
+        for line in text.splitlines()[1:]:
+            if line.startswith("## "):
+                path = line[3:]
+                continue
+            lead = path + " · " + line if path else line
+            common = keys.intersection(terms(lead[:1200]))
+            if common:
+                score = sum(len(word) for word in common) / (len(lead) ** 0.25)
+                options.append((score, lead))
+    hints = []
+    for _, lead in sorted(options, key=lambda pair: -pair[0]):
+        lead = lead if len(lead) <= 170 else lead[:165] + "…"
+        if len(lead) <= budget:
+            hints.append(lead)
+            budget -= len(lead)
+    return hints
+
+
+def attach(reading, repo, commit, cache=None):
+    """Indexing is best effort. Failure cannot stop development or replace a test."""
+    try:
+        if not repo or not (Path(repo) / ".git").exists() or (Path(repo) / ".git").is_symlink():
+            return
+        if not commit:
+            commit = git(repo, "rev-parse", "--verify", "HEAD^{commit}", timeout=6)
+        if cache is not None and commit in cache:
+            maps, info = cache[commit]
+        else:
+            maps, info = build(repo, commit)
+            if cache is not None:
+                cache.clear()
+                cache[commit] = (maps, info)
+        reading.catalog.update(maps)
+        if reading.enabled:
+            reading.sources.update(maps)
+        reading.versions.update({k: commit for k in maps})
+        reading.code = dict(info, hints=matches(maps, reading.topic))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        reading.code = dict(unavailable=True)

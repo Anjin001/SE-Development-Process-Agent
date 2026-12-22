@@ -181,6 +181,7 @@ def _diagnose(pipeline, cli, run, task, error):
     aid = task["attempts"][-1]["id"]
     candidate = board.get(aid) or {}
     reading = Reading(cli, topic=tid + " " + str(error), compact=True).bind(board, rid, tid)
+    reading.repository(candidate.get("workspace"), candidate.get("candidate"))
     policy = board.info(rid)
     payload = dict(
         task=tid,

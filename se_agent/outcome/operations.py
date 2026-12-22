@@ -247,6 +247,7 @@ def _question(pipeline, project, run, task, attempt, folder, data, info, body):
                         }
                     )
     reading = Reading(agent, topic=question).bind(board, run, task)
+    reading.repository(folder)
     prompt, metadata = reading.task_prompt(
         "这是用户向当前节点的只读提问。请查看实际文件和进度，直接回答，不改动任何文件或任务。",
         dict(

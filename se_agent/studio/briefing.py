@@ -8,7 +8,7 @@ import json
 from ..outcome.protocol import dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
-from . import obligations, working_memory
+from . import obligations, source_map, working_memory
 from .retrieval import aliases, blocks as _blocks, terms as _terms
 
 
@@ -213,6 +213,7 @@ class Reading:
         self.pressure = False
         self.recalled = []
         self.memory = []
+        self.code = {}
         self.assignment = None
         self.lesson_signals = []
         self.transfer = None
@@ -228,6 +229,10 @@ class Reading:
             self.topic += " " + " ".join(self.equivalents)
         if self.enabled:
             self.sources.update(self.catalog)
+        return self
+
+    def repository(self, repo, commit=None, cache=None):
+        source_map.attach(self, repo, commit, cache)
         return self
 
     def trace(self, metadata):
@@ -394,6 +399,9 @@ class Reading:
         return result
 
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
+        if self.code.get("files"):
+            common = dict(common, repository_index=self.code)
+            guide += ("\n索引绑定所示提交。符号、文件资源和引用是查找线索，请结合当前工作区核对，未提交的改动不在索引内。")
         if self.assignment:
             self.versions["assignment"] = self.assignment["version"]
             self.catalog["assignment"] = dump(self.assignment)
@@ -485,6 +493,7 @@ class Reading:
                 equivalent[k] = self.catalog[src]
         comparable = len(guide) + 1 + len(dump(redact(equivalent)))
         self.selection = dict(
+            repository=self.code,
             memory=self.memory,
             decision_context=precedence,
             assignment=self.assignment,

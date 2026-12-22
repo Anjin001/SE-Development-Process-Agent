@@ -10,7 +10,7 @@ from uuid import uuid4
 from .protocol import Blocked, cached, file_sha256, project_path
 
 
-def git(root, *args, check=True, raw=False):
+def git(root, *args, check=True, raw=False, input_bytes=None, timeout=90):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     p = subprocess.run(
@@ -31,8 +31,9 @@ def git(root, *args, check=True, raw=False):
         ],
         cwd=root,
         env=env,
+        input=input_bytes,
         capture_output=True,
-        timeout=90,
+        timeout=timeout,
     )
     if p.returncode and check:
         raise ValueError(p.stderr.decode("utf8", "replace") or "Git 无法完成操作 " + str(args[0]))

@@ -52,25 +52,30 @@ async function updateWorkspace(signal,force){
   if($('#panel').open&&s.modalId)await S.refreshDrawer?.(signal,force);
   if($('#leadHistory'))S.refreshLead();
 }
-function usageText(){
+function usageParts(){
   const rows=Object.values(s.meter||{});
   const total=obj=>Object.values(obj||{}).reduce((n,v)=>n+v,0);
   const tokens=rows.reduce((n,r)=>n+total(r.actual),0);
   const approximate=rows.reduce((n,r)=>n+total(r.estimated),0);
   const credit=rows.filter(r=>r.credits!=null);
   const parts=[];
-  if(tokens)parts.push(num(tokens)+' 已上报');
-  if(approximate)parts.push('约 '+num(approximate)+' Token');
-  if(credit.length)parts.push(num(credit.reduce((n,r)=>n+r.credits,0))+' 积分');
-  if(tokens&&!approximate)parts[0]=num(tokens)+' Token 已上报';
-  return parts.join(' · ');
+  if(tokens||rows.some(r=>r.reported_calls))parts.push(['已上报',num(tokens),'Token']);
+  if(approximate||rows.some(r=>r.estimated_calls))parts.push(['估算',num(approximate),'Token']);
+  if(credit.length)parts.push(['积分',num(credit.reduce((n,r)=>n+r.credits,0)),'']);
+  return parts;
+}
+function usageText(parts=usageParts()){
+  return parts.map(([label,value,unit])=>label==='估算'?'未上报部分约 '+value+' Token':
+    [label,value,unit].filter(Boolean).join(' ')).join(' · ');
 }
 function railCost(){
-  const detail=usageText();
-  if(!detail)return '';
-  const summary=detail.split(' · ').at(-1).replace(' Token 已上报',' Token');
-  return link(projectRoute(s.jobId,'usage'),summary,'','railcost',
-    `title="${e(detail)} · 查看用量明细" aria-label="查看项目用量，${e(detail)}"`);
+  const parts=usageParts();
+  if(!parts.length)return '';
+  const detail=usageText(parts);
+  return `<a class="railcost" href="#${e(projectRoute(s.jobId,'usage'))}" title="${e(detail)} · 查看用量明细" aria-label="查看项目用量，${e(detail)}">
+    ${parts.some(p=>p[2])?'<span class="costlabel">Token 用量</span>':''}
+    ${parts.map(([label,value])=>`<span class="costline"><span>${e(label)}</span><b>${e(value)}</b></span>`).join('')}
+  </a>`;
 }
 function updateMeter(){
   const u=s.job.resource_usage,meter=$('#liveCost'),timer=$('#liveTime');

@@ -34,6 +34,27 @@ class StudioUI(unittest.TestCase):
             self.assertIn(item, text)
         self.assertTrue(p.locator('[data-action="localCheck"]').is_enabled())
 
+    def test_project_sidebar_keeps_reported_estimated_and_credits_separate(self):
+        docs.StudioFlow.studio_wire(self.fixture)
+        key = docs.StudioFlow.start(self.fixture)
+        self.fixture.wait(key, "gate")
+        p = self.page
+        p.route("**/workspace/studio?view=meter&*", lambda route: route.fulfill(json={
+            "codex": {"actual": {"input": 1000000, "cached": 5000000, "output": 427121},
+                      "estimated": {"input": 44998}},
+            "codebuddy": {"credits": 23},
+        }))
+        self.visit("w/" + key + "/home")
+        rail = p.locator(".railcost")
+        rail.wait_for()
+        self.assertEqual(rail.locator(".costline span").all_text_contents(), ["已上报", "估算", "积分"])
+        values = rail.locator(".costline b").all_text_contents()
+        self.assertEqual([v.replace(",", "") for v in values], ["6427121", "44998", "23"])
+        self.assertIn("/usage", rail.get_attribute("href"))
+        self.assertIn("已上报", p.locator("#liveCost").inner_text())
+        self.assertIn("未上报部分约", p.locator("#liveCost").inner_text())
+        self.assertTrue(rail.evaluate("(el) => el.scrollWidth <= el.clientWidth"))
+
     def test_live_document_is_a_preview_until_the_reply_is_saved(self):
         w = docs.StudioFlow.studio_wire(self.fixture)
         self.fixture.server.usage_index = UsageIndex({"codebuddy": self.fixture.home / "offline.sqlite3"})

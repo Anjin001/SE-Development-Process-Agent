@@ -129,7 +129,10 @@ textarea.doceditor{height:53vh;font-family:var(--mono);line-height:1.85}
 @media(max-height:570px){.railprogress strong,.railprogress .between{display:none}}
 .meterhint{border-radius:7px;background:#f1f6ff;color:#245daf;font-size:12px;line-height:1.5;padding:6px 9px;margin:8px 0 3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
-.railcost{display:block;min-width:0;font-size:12px;color:#255baf;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.railcost{display:grid;gap:2px;min-width:0;font-size:12px;color:#255baf;line-height:1.45;font-variant-numeric:tabular-nums}
+.railcost .costlabel{font-size:11px;color:#496387}
+.railcost .costline{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 5px}
+.railcost .costline b{overflow-wrap:anywhere;font-weight:600;min-width:0}
 .railcost:hover{text-decoration:underline}
 .railprogress{grid-template-columns:minmax(0,1fr)}
 .docend{border-top:1px solid var(--line);padding-top:18px;margin-top:26px}

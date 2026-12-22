@@ -49,16 +49,16 @@ def report(path, run):
             "SELECT owner,intent,state,count(*) FROM outcome_actions WHERE run=? GROUP BY 1,2,3 ORDER BY 1,2,3",
             (run,),
         )]
-        stats = Counter(prompt_records=0, snapshots=0, with_budget=0, over_target=0,
+        stats = Counter(prompt_records=0, consultation_prompts=0, snapshots=0, with_budget=0, over_target=0,
                         snapshots_with_tool_reads=0, tool_requests=0, returned_content=0,
                         misses=0, index_or_outline=0, other=0, with_working_memory=0, with_maps=0)
         lengths, brief, parts, outcomes = Counter(), Counter(), Counter(), Counter()
         events = Counter(manual=0, blocked=0, diagnosis=0, shared_batches=0,
-                         shared_check_references=0, inherited_plan_rechecks=0)
+                         shared_check_references=0, inherited_plan_rechecks=0, checks_not_started=0)
         rows = db.execute(
             "SELECT j.kind,j.body,c.reads FROM outcome_journal j "
             "LEFT JOIN studio_contexts c ON c.seq=j.seq AND c.run=j.run AND c.project=? "
-            "WHERE j.run=? AND j.kind IN ('prompt','check','check_plan','manual','blocked','diagnosis') "
+            "WHERE j.run=? AND j.kind IN ('prompt','consult_request','check','check_plan','manual','blocked','diagnosis') "
             "ORDER BY j.seq", (project, run),
         )
         for kind, body, reads in rows:
@@ -68,7 +68,9 @@ def report(path, run):
             item = json.loads(body)
             if kind == "check":
                 outcomes[item.get("status") or "unknown"] += 1
-                if item.get("carried_from"):
+                if item.get("execution") == "not_started" or item.get("failure_stage") == "declaration":
+                    events["checks_not_started"] += 1
+                elif item.get("carried_from"):
                     events["inherited_plan_rechecks"] += 1
                 continue
             if kind == "check_plan":
@@ -77,6 +79,7 @@ def report(path, run):
                     events["shared_check_references"] += item["shared"]
                 continue
             stats["prompt_records"] += 1
+            stats["consultation_prompts"] += kind == "consult_request"
             if reads is None:
                 continue
             stats["snapshots"] += 1

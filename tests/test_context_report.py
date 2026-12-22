@@ -49,6 +49,23 @@ class ContextReport(unittest.TestCase):
             record(9, "prompt", run="R2")
             db.commit()
 
+    def test_consultations_count_their_reads_and_unlaunched_checks_are_not_replays(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("INSERT INTO outcome_journal VALUES(10,'R1','consult_request',?)",
+                       (json.dumps(dict(prompt="PRIVATE", action="consultation")),))
+            db.execute("INSERT INTO studio_contexts VALUES(10,'R1','A',?)",
+                       (json.dumps([dict(mode="read", start=0, end=2)]),))
+            db.execute("INSERT INTO outcome_journal VALUES(11,'R1','check',?)",
+                       (json.dumps(dict(status="failed", execution="not_started", carried_from="earlier")),))
+            db.commit()
+        result = report(self.path, "R1")
+        self.assertEqual(result["context"]["consultation_prompts"], 1)
+        self.assertEqual(result["context"]["prompt_records"], 3)
+        self.assertEqual(result["context"]["returned_content"], 3)
+        self.assertEqual(result["events"]["checks_not_started"], 1)
+        self.assertEqual(result["events"]["inherited_plan_rechecks"], 1)
+        self.assertNotIn("PRIVATE", json.dumps(result))
+
     def test_report_scopes_reads_counts_and_keeps_private_text_out(self):
         original = hashlib.sha256(self.path.read_bytes()).digest()
         info = report(self.path, "R1")

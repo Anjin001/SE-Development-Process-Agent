@@ -135,6 +135,57 @@ class UnifiedHome(unittest.TestCase):
                 opened.assert_called_once_with(file)
             browser.close()
 
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
+    def test_same_name_builds_keep_their_individual_launch_ids(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        job = self.prepare()
+
+        def option(n, file, archive=None, **flags):
+            return dict(id=str(n), entry=file, package=archive or file, kind="app", origin="product",
+                        zipped=bool(archive), size=16384, digest=f"{n:010x}", check=n, **flags)
+
+        choices = [option(1, "bin/alpha.exe", "app.zip"), option(2, "alpha.exe"),
+                   option(4, "bin/alpha.exe", "app.zip"), option(3, "other.exe")]
+        starts = []
+
+        def preview(body):
+            if body["op"] == "versions":
+                return dict(versions=[dict(job=job, phase=1, kind="release", release="a" * 16)])
+            if body["op"] == "inspect":
+                return dict(choices=choices)
+            starts.append((body["op"], body["entry"], body["confirm"]))
+            return dict(running=True)
+
+        with self.serving(self.root) as server, sync_playwright() as runtime:
+            server.catalog.remember(self.old, "原项目")
+            browser = runtime.chromium.launch(channel=os.getenv("SE_AGENT_BROWSER", "msedge"), headless=True)
+            page = browser.new_page(viewport={"width": 960, "height": 680},
+                                    extra_http_headers={"X-SE-Desktop": self.token})
+            page.add_init_script("window.chrome.webview=Object.assign(new EventTarget(),{postMessage() {}})")
+            with patch.object(server.previews, "handle", side_effect=preview):
+                page.goto(self.url + "/desktop")
+                trigger = page.locator('[data-action="projectPreview"]').first
+                trigger.click()
+                family = page.locator(".pv-family")
+                expect(family.locator(".pv-entry")).to_have_count(3)
+                expect(family.locator(".pv-entry:visible")).to_have_count(1)
+                expect(family.locator(".pv-entry").first).to_contain_text("检查 4")
+                expect(page.locator(".pv-main>.pv-entry")).to_contain_text("other.exe")
+                family.locator("summary").click()
+                expect(family.locator(".pv-entry:visible")).to_have_count(3)
+                self.assertFalse(starts)
+                older = family.locator(".pv-entry").filter(has_text="检查 1")
+                older.locator('[data-action="previewOpen"]').click()
+                expect(older.locator(".pv-result")).to_contain_text("程序已启动")
+                self.assertEqual(starts, [("open", "1", True)])
+                page.keyboard.press("Escape")
+                choices[0]["preferred"] = True
+                trigger.click()
+                expect(family.locator(".pv-entry").first).to_contain_text("上次打开")
+                self.assertEqual(len(starts), 1)
+            browser.close()
+
     def test_explicit_mount_reuses_the_right_workspace_and_closes_every_lock(self):
         job = self.prepare()
         uid = identity(self.old)

@@ -479,6 +479,18 @@ def verify_output(log, expected, observed=()):
         raise ValueError("输出未包含预期内容 " + "、".join(repr(value) for value in missing))
 
 
+@contextmanager
+def _command_clock(result, preparing, timeout):
+    """Separate process preparation from the deadline and the time waiting for exit."""
+    started = time.monotonic()
+    timing = dict(prepare_seconds=round(started - preparing, 3), limit_seconds=timeout)
+    try:
+        yield started + timeout
+    finally:
+        timing["command_seconds"] = round(time.monotonic() - started, 3)
+        result["timing"] = timing
+
+
 def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHECK_TIMEOUT, *, git_repo=None, baseline=None):
     """Run only a supplied action. Keep full redacted output outside the source tree."""
     root = Path(root).resolve()
@@ -555,13 +567,17 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                     phase = "environment"
                     result["execution"] = "not_started"
                     progress("准备离线容器 · 仅限制本次命令及其子进程")
-                with process(cwd, argv, env, output, desktop=desktop, **options) as proc:
+                preparing = time.monotonic()
+                with process(cwd, argv, env, output, desktop=desktop, **options) as proc, _command_clock(
+                    result, preparing, timeout
+                ) as deadline:
                     phase = "command"
                     if offline:
                         result["execution"] = "windows-appcontainer"
                     if desktop:
                         result["execution"] = "windows-isolated-desktop"
-                    deadline = time.monotonic() + timeout
+                    if offline:
+                        progress("离线验证器已启动，等待命令结果 · " + command_name(argv))
                     with log.open("rb") as stream:
                         while proc.poll() is None:
                             remaining = min(deadline - time.monotonic(), remaining_window())

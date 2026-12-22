@@ -3,9 +3,10 @@
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
+import re
 from shutil import copytree
 from subprocess import SubprocessError
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
@@ -19,6 +20,7 @@ from .diagnostics import coordination_key, recent_failures
 from .evidence import (
     change_explanation,
     changed_inputs,
+    entry_arguments,
     missing_proof,
     rationale,
     test_inputs,
@@ -51,15 +53,14 @@ from .regression import (
 from .replay import displayed, old_displays, recover, restore_displays, unpack
 from .runner import CHECK_KINDS, executable_check, observed_steps, run_check
 
-REVIEW = """你独立审查本次提交。请读取当前副本的真实代码及所附实测结果，按当前阶段核对用户行为。
-子任务带有 evidence_from 时，与前一项共用同一份实测。请核对测试逻辑是否实际覆盖每项要求，未覆盖的指出缺少的行为和断言。
-不要向开发索要下游联调、向验收索要未来归档，不凭固定命名或证据格式阻塞。
-核对有无弱化原始要求、伪造实测、遗漏交付文件或把无关成功命令当测试。
-重点看更换验证方法后还能否发现原先的错误。若只检查操作成功、页面标题或文件存在，请查找真正核对内容的证据。
-若有 runtime_inputs，核实前一命令对后续输入的影响，区分中间数据和临时改写断言。
-涉及连续操作或重启，核对前后实测读写的是同一份新数据。预先准备的示例不能单独证明本次操作已经保存。
-若修改过断言或验证路径，对照代码变化、修改说明、历史失败和复验结果。摘要也可说明依据。依据不足或降低原始要求时，拒绝通过并指出具体问题。
-通过时只需回复 OK。需要补充依据时，可将结论单独置于开头或末尾。否则指出可复现的问题和修复建议。不要修改文件。"""
+REVIEW = """你独立审查本次提交。只读当前副本的真实代码和实测结果，对照本阶段已确认的用户行为。
+核查测试覆盖、交付文件和证据真实性。子任务的 evidence_from 表示共用实测，逐项看实际断言。命令成功、标题或文件存在不能单独证明内容正确。
+连续操作或重启要核对同一份新数据，排除预置样例。若有 runtime_inputs，区分正常中间数据和临时改写断言。
+测试有变动时，对照差异、修改说明或摘要、历史失败及复测，确认仍能发现原错误。不能降低原要求。
+不向开发索要下游联调、向验收索要未来归档，不凭命名或格式阻塞。
+通过只需回复 OK。需补充依据时，结论独立成行放在开头或末尾。未通过请说明具体缺陷或缺失的实测及修复建议。不要修改文件。"""
+
+FINAL_REVIEW = """逐段核对本轮全部用户流程、边界和失败保护，查完再下结论。把能确认的阻塞项一次列全，合并同类问题，区分功能缺陷和验证缺口。已明确豁免的条件和额外改进建议不拦交付。"""
 
 
 def accepted(answer):
@@ -450,6 +451,7 @@ class Attempt:
         self.attempt_checks = []
         self.test_inputs = {}
         self.history = []
+        self.review_feedback = None
         self.role = self.task["role"]
         self.unfinished = None
         self.batch = 0
@@ -540,6 +542,10 @@ class Attempt:
             guide += "\nrecent_tools 是本轮实测的环境限制和已跑通的例子。先核对是否适用，优先借用可行方法，保留断言并在本次提交复测。"
         if write and runtime.get("guidance"):
             common["runtime_note"] = "本机 Node.js 自检 " + runtime["guidance"]
+        if label in ("repair", "review") and self.review_feedback:
+            details = transfer.with_review(details, self.review_feedback)
+            if "review_feedback" in details:
+                guide += "\nreview_feedback 是上一版复核意见。按已确认需求和本次证据逐项核对，单独判断哪些问题仍存在。"
         brief = assignment.prepare(
             self.policy, self.task, entries=entries, step=self.current, resolutions=resolutions,
             instructions=common["instructions"],
@@ -554,6 +560,8 @@ class Attempt:
         reading.repository(self.branch.path, details.get("commit"), self.source_cache)
         if reading.enabled:
             reading.sources["tool_help"] = instructions.TOOL_HELP
+            if label == "review" and self.review_feedback and self.attach_entry_changes(reading, details):
+                guide += "\n可查 entry_changes 核对自上次退回后入口命令直接引用的文件变化。节选仅供定位。"
         transfer.for_call(self, reading)
         if self.task["phase"] == "development" and self.task["role"] == "integrate":
             guide += "\n这是阶段联调。针对已合入的上游，尽早跑通关键链路、处理契约偏差并留下可复验入口，后续分支从此版本继续。"
@@ -708,6 +716,9 @@ class Attempt:
             if old and k in old
         }
         prior = old if old and not old.get("seed") else {}
+        self.review_feedback = transfer.retained_review(self.board, self.run, self.tid, prior)
+        if self.review_feedback:
+            carry["review_feedback"] = self.review_feedback
         self.tool_history = runtime_notes.inherit(self.board, self.run, self.inputs, prior)
         self.steps = [dict(step) for step in subtasks.outline(self.policy, self.tid, prior)]
         self.current = subtasks.find(self.steps, prior.get("current_subtask"))
@@ -837,41 +848,72 @@ class Attempt:
                 break
         return checks
 
-    def test_patch(self, names, sha):
-        """Give the independent reviewer the real diff against the tested revision."""
-        if not names:
-            return ""
-        base = next(
+    def attach_entry_changes(self, reading, details):
+        """A new scenario in an entry script may have no test replacement declaration."""
+        base, sha = self.review_feedback.get("commit"), details.get("commit")
+        if not all(isinstance(v, str) and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", v) for v in (base, sha)):
+            return False
+        checks = [item["spec"] for item in details.get("checks", ()) if item.get("spec")]
+        info = self.test_patch([], sha, checks, base=base)
+        if not info["patch"]:
+            return False
+        reading.sources["entry_changes"] = dump(redact(dict(info, commit=sha)))
+        reading.versions["entry_changes"] = sha
+        return True
+
+    def test_patch(self, tracked, sha, checks, *, base=None):
+        """Include changes to entry drivers in the review context.
+
+        Entry arguments may be the product itself. This is review context only:
+        it must never turn ordinary edits to an application into test changes.
+        """
+        context = dict(files=tracked, patch="")
+        candidates = entry_arguments(checks)
+        if not tracked and not candidates:
+            return context
+        base = base or next(
             (
                 item["commit_sha"]
                 for item in reversed(self.attempt_checks)
-                if item.get("commit_sha") and set(item.get("test_inputs", {})).intersection(names)
+                if item.get("commit_sha") and (
+                    set(item.get("test_inputs", {})).intersection(tracked)
+                    or (not tracked and item.get("kind") in ("test", "entry"))
+                )
             ),
             self.branch.checkout,
         )
         # A diagnostic excerpt must not become another gate on a large or binary change.
         try:
-            patch = git(
-                self.branch.path,
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                base,
-                sha,
-                "--",
-                *names,
-                check=False,
+            if candidates:
+                modified = names(self.branch.path, "diff", "--no-ext-diff", "--no-textconv",
+                                 "--name-only", "--no-renames", base, sha)
+                related = sorted(modified.intersection(candidates).difference(tracked))
+                if related:
+                    context["entry_inputs"] = related
+            paths = [*tracked, *context.get("entry_inputs", [])]
+            if not paths:
+                return context
+            with TemporaryFile() as output:
+                git(self.branch.path, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                    base, sha, "--", *paths, stdout=output, timeout=12)
+                output.seek(0)
+                data = output.read(6001)
+            context["patch"] = redact(data[:6000].decode("utf8", "replace")) + (
+                "\n…（节选）" if len(data) > 6000 else ""
             )
-            data = patch.stdout
-            return redact(data[:6000].decode("utf8", "replace")) + ("\n…（节选）" if len(data) > 6000 else "")
+            context["compared_to"] = base
         except (OSError, ValueError, SubprocessError):
-            return ""
+            pass
+        return context
 
-    def fail(self, problem, *, sha=None, strategy="", records=None):
+    def fail(self, problem, *, sha=None, strategy="", records=None, review=False):
         reason = redact(str(problem))
         fault = stable_problem(reason)
         self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy))
-        self.record(failure=reason, strategy=strategy)
+        state = dict(failure=reason, strategy=strategy)
+        if review:
+            self.review_feedback = state["review_feedback"] = dict(commit=sha, problem=reason)
+        self.record(**state)
         self.history.append(dict(problem=reason, commit=sha, strategy=strategy, checks=records))
         # Different evidence or a genuinely different strategy may proceed. Time,
         # the attempt number and empty commits do not represent progress.
@@ -1123,12 +1165,11 @@ class Attempt:
                     previous_specs = last_failed
                 revision = dict(
                     reason=redact(response["test_change"]["reason"] if corrected else reason),
-                    files=changed,
                     previous=previous_specs,
                     replacement=_unique(corrected.values()) if corrected else specs,
                     commit=sha,
                     explanation_source="test_change" if explicit else "reply",
-                    patch=self.test_patch(changed, sha),
+                    **self.test_patch(changed, sha, [*required, *specs]),
                 )
                 self.log("test_change", revision)
                 revisions.append(revision)
@@ -1180,8 +1221,12 @@ class Attempt:
             filled_outputs = specs != resolved
             specs = resolved
             final_batch = self.task["phase"] == "verification" and not exploring and not asking
+            # The submitted sequence (including a request to "preserve" it)
+            # already keeps its order. Replaying the entire inherited manifest
+            # is a different operation from running build before launch.
+            replay_all = response.get("check_order") == "replay_all"
             preserve = final_batch and (
-                response.get("check_order") == "preserve"
+                replay_all
                 or any(c.get("workspace") == "shared" or linked(c) for c in [*specs, *required])
             )
             manifest = _unique(specs) if exploring else regression_checks(
@@ -1225,6 +1270,11 @@ class Attempt:
                 acceptance_batch.describe(plan)
                 if acceptance_batch.focused:
                     self.acceptance_plan = plan
+                elif preserve:
+                    origin = "执行者选择逐项回放整份旧清单" if replay_all else "保留共享场景的先后关系"
+                    plan["order_reason"] = origin + "，本批不提前复测或合并时限"
+                    plan["failed_first"] = False
+                    plan["summary"] = f"{plan['order_reason']}。计划实测 {len(all_checks)} 项"
             if exploring:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
             if filled_outputs:
@@ -1388,7 +1438,7 @@ class Attempt:
                 if failed_check.get("acceptance_stage") == "repair":
                     detail += (
                         f"\n修复复测在第 {len(records)} 项停下，其余 {len(all_checks) - len(records)} 项还未执行。"
-                        '若本项需要其他准备，请在 checks 中列在它前面，或用 check_order:"preserve" 保留原验收顺序。'
+                        '若缺少准备，请在 checks 中列在本项前面。涉及整段共享状态时可查阅顺序设置。'
                     )
                 if failed_check.get("workspace_note"):
                     detail = failed_check["workspace_note"] + "\n" + detail
@@ -1462,7 +1512,7 @@ class Attempt:
                 if not review_tree:
                     raise ValueError("无法检出供评审阅读的候选")
                 verdict = self.ask(
-                    REVIEW,
+                    REVIEW + ("\n" + FINAL_REVIEW if self.task["phase"] == "verification" else ""),
                     dict(
                         paths=paths,
                         checks=records,
@@ -1483,8 +1533,11 @@ class Attempt:
                     self.ask, verdict, sha=sha, checks=records, paths=paths, folder=review_tree
                 )
             if not accepted(verdict):
-                self.fail("独立复核反馈：" + str(verdict), sha=sha, strategy=strategy, records=records)
+                self.fail("独立复核反馈：" + str(verdict), sha=sha, strategy=strategy, records=records, review=True)
                 continue
+            if self.review_feedback:
+                self.review_feedback = None
+                self.record(review_feedback=None)
             if self.board.pending(self.run, self.tid):
                 continue
             self.guard()

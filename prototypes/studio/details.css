@@ -53,6 +53,11 @@
 .factgroup small{margin-bottom:3px;display:block}.factgroup .between{height:24px}
 .resultsummary{background:#eefaf6;border-color:#d3ede4}
 .resultsummary h4{color:#10735d}
+.verified-result h4{display:flex;align-items:center;gap:6px}
+.verified-result>.smallmeta{margin:5px 0;color:#43766b}
+.verified-result details{border-top:1px solid #d3ede4;margin-top:10px;padding-top:9px}
+.verified-result summary{cursor:pointer;font-size:13px;color:#235c50}
+.verified-result p{overflow-wrap:anywhere}
 .resultsummary p,.warningbox p{font-size:13px;margin-top:6px;white-space:pre-wrap;max-height:34vh;overflow:auto}
 .warningbox{background:#fff7ee;border-color:#fae4cf}
 .warningbox b{color:#924813}

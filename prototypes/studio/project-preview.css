@@ -31,6 +31,12 @@
 .pv-entry{padding:17px 18px;border:1px solid var(--line);border-radius:14px;margin-top:14px;box-shadow:0 3px 10px #17356f06}
 .pv-entry-title{gap:12px;margin-bottom:10px}
 .pv-entry-title>div{min-width:0}
+.pv-package{display:block;overflow-wrap:anywhere}
+.pv-alts{margin:0 8px;padding:10px 14px;background:#f5f8ff;border-radius:0 0 12px 12px}
+.pv-alts>summary{font-size:13px;color:#2453a6;font-weight:600;cursor:pointer}
+.pv-alts[open]>summary{margin-bottom:6px}
+.pv-alts .pv-entry{background:#fff;box-shadow:none;padding:14px;margin-top:9px}
+.pv-alts .pv-sub{margin:0}
 .pv-entry-title strong{color:var(--ink);font-size:15px}
 .pv-icon{display:grid;place-items:center;flex:0 0 40px;height:40px;border-radius:11px;background:var(--wash);color:var(--blue)}
 .pv-kind{font-size:12px;margin-top:4px;color:#617696}

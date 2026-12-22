@@ -17,6 +17,41 @@ def failure_text(check):
     return _brief(check.get("hint") or check.get("detail"), 620)
 
 
+def retained_review(board, run, task, prior):
+    """Carry only the last independent return on this exact recovery line."""
+    if not prior or prior.get("seed") or prior.get("verified"):
+        return None
+    if "review_feedback" in prior:
+        return prior["review_feedback"]
+    if not prior.get("attempt"):
+        return None
+    # Legacy attempts only recorded this event as a diagnosis. The caller
+    # already matched the task, base, spec and upstream versions.
+    with board.store._lock:
+        row = board.db.execute(
+            "SELECT body FROM outcome_journal WHERE run=? AND task=? AND attempt=? "
+            "AND kind='diagnosis' AND json_extract(body,'$.problem') LIKE '独立复核反馈：%' "
+            "ORDER BY seq DESC LIMIT 1", (run, task, prior["attempt"])
+        ).fetchone()
+    if row:
+        item = json.loads(row[0])
+        return dict(commit=item.get("commit"), problem=item["problem"])
+
+
+def with_review(details, feedback):
+    """Two recent turns can age out a review while its findings still matter."""
+    if not feedback or not feedback.get("problem"):
+        return details
+    for key in ("recent", "previous"):
+        for row in details.get(key) or []:
+            if isinstance(row, dict) and (
+                (row.get("commit") == feedback.get("commit") and row.get("problem") == feedback["problem"])
+                or row.get("diagnosis") == feedback["problem"]
+            ):
+                return details
+    return dict(details, review_feedback=feedback)
+
+
 def acceptance_progress(data):
     """Distinguish a partial green batch from a completed recheck after a pause."""
     notes = []
@@ -89,7 +124,7 @@ def build(attempt, *, event="progress", problem=None):
     if task.get("phase") == "verification" and event != "verified":
         progress = acceptance_progress(data)
         if progress:
-            next_action += "。" + progress
+            next_action = progress if next_action == task["completion_condition"] else next_action.rstrip("。") + "。" + progress
     return redact(dict(
         event=event, task=attempt.tid, title=task["title"], goal=task["completion_condition"],
         attempt=attempt.aid, restored_from=prev.get("attempt"), base=attempt.request["base_commit"],

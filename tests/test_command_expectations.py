@@ -20,6 +20,8 @@ class OutputExpectations(unittest.TestCase):
             (strong,) = normalize_checks({"checks": [spec]})
             result = run_check(root, strong, base / "all")
             self.assertEqual("passed", result["status"], result["detail"])
+            self.assertGreaterEqual(result["timing"]["prepare_seconds"], 0)
+            self.assertGreaterEqual(result["timing"]["command_seconds"], 0)
             self.assertEqual(spec["expect"], result["spec"]["expect"])
             weak = dict(strong, expect="tests 24")
             self.assertIn(strong, regression_checks([weak], [strong]))

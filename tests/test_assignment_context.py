@@ -21,6 +21,47 @@ def decision(key, choice=None):
 
 
 class PromptViews(unittest.TestCase):
+    def test_returned_review_survives_long_failure_history_with_full_text_available(self):
+        from se_agent.studio.transfer import with_review
+
+        finding = dict(commit="base", problem="独立复核反馈：" + "重新打开后再看结果。" * 600 + "核对末尾的边界条件")
+        original = dict(recent=[dict(finding)])
+        self.assertIs(original, with_review(original, finding))
+        restored = dict(recent=[dict(diagnosis=finding["problem"])])
+        self.assertIs(restored, with_review(restored, finding))
+        details = dict(previous=[dict(problem="new failure"), dict(problem="later failure")])
+        view = with_review(details, finding)
+        self.assertNotIn("review_feedback", details)
+        reading = Reading(SimpleNamespace(supports_references=True), "重新打开")
+        clipped = reading.task(view, None)["review_feedback"]
+        self.assertEqual(clipped["commit"], "base")
+        self.assertEqual(reading.sources[clipped["problem"]["reference"]], finding["problem"])
+        self.assertLess(len(dump(clipped)), len(finding["problem"]))
+        self.assertEqual(Reading(SimpleNamespace()).task(view, None)["review_feedback"], finding)
+
+    def test_restoring_reviews_stays_with_the_selected_attempt_and_ignores_completed_work(self):
+        import sqlite3
+        from contextlib import closing, nullcontext
+        from se_agent.studio.transfer import retained_review
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            board = SimpleNamespace(store=SimpleNamespace(_lock=nullcontext()), db=db)
+            db.execute("CREATE TABLE outcome_journal(seq INTEGER PRIMARY KEY,run,task,attempt,kind,body)")
+            for i, keys in enumerate([("run", "task", "a")] * 2 +
+                                     [("other", "task", "a"), ("run", "task", "b"), ("run", "other", "a")]):
+                item = dict(commit=str(i), problem=f"独立复核反馈：核对记录 {i}")
+                db.execute("INSERT INTO outcome_journal VALUES(NULL,?,?,?,'diagnosis',?)", (*keys, dump(item)))
+            db.execute("INSERT INTO outcome_journal VALUES(NULL,'run','task','a','diagnosis',?)",
+                       (dump(dict(problem="其他诊断")),))
+            def fetch(**fields):
+                return retained_review(board, "run", "task", dict(attempt="a", **fields))
+            self.assertEqual(fetch()["commit"], "1")
+            current = dict(commit="latest", problem="新意见")
+            self.assertEqual(fetch(review_feedback=current), current)
+            self.assertIsNone(fetch(review_feedback=None))
+            self.assertIsNone(fetch(seed={"task": "another"}))
+            self.assertIsNone(fetch(verified="commit"))
+
     def test_duplicate_log_keeps_one_visible_copy_and_exact_original_sources(self):
         from se_agent.studio.transfer import failure_text
 
@@ -54,7 +95,8 @@ class PromptViews(unittest.TestCase):
         sources, rows = {}, []
         for seq in (1, 2):
             detail = f"日志开头 {seq} " + "输出" * 1100 + f" 错误行 {seq}"
-            step = dict(check_id=f"c{seq}", status="failed", commit_sha=f"sha{seq}", detail=detail)
+            step = dict(check_id=f"c{seq}", status="failed", commit_sha=f"sha{seq}", detail=detail,
+                        timing=dict(prepare_seconds=30, command_seconds=18, limit_seconds=90))
             name = f"recent_{seq}"
             sources[name] = dump([step])
             view = dict(reference=name, unresolved_or_unknown=[dict(record=_check(step), index=1)])
@@ -64,6 +106,7 @@ class PromptViews(unittest.TestCase):
         previous, current = view["recent"]["summary"]
         self.assertEqual(current["problem"], "其他诊断\n见检查 c2\n保留原断言")
         self.assertEqual(current["checks"], rows[-1]["checks"])
+        self.assertEqual(current["checks"]["unresolved_or_unknown"][0]["record"]["timing"], step["timing"])
         self.assertLess(len(dump(previous)), len(dump(current)))
         for n, row in enumerate([previous, current], 1):
             self.assertEqual(dump(row).count(f"错误行 {n}"), 1)
@@ -281,6 +324,22 @@ class PromptViews(unittest.TestCase):
                 reply = references.read(sources, {"source": "tool_help", "query": word})
                 self.assertTrue(reply["found"])
                 self.assertIn(word, reply["text"])
+
+    def test_repair_guidance_keeps_full_order_override_in_optional_tool_help(self):
+        task = dict(phase="verification")
+        guide = instructions.work(task, repairing=True, references=True, browser=False)
+        self.assertIn("默认按你列出的先后顺序", guide)
+        self.assertIn("单独复现出错的一段", guide)
+        self.assertIn("局部排查用 strategy", guide)
+        self.assertIn("替换上次失败项", guide)
+        self.assertNotIn("check_order", guide)
+        detail = references.read({"tool_help": instructions.TOOL_HELP},
+                                 {"source": "tool_help", "query": "顺序"})
+        self.assertIn('check_order:"replay_all"', detail["text"])
+        self.assertIn("关闭优先复测与时限合并", detail["text"])
+        self.assertIn('check_order:"replay_all"', instructions.work(
+            task, repairing=True, references=False, browser=False
+        ))
 
     def test_codex_terminal_hint_tracks_only_the_current_worktree_or_readonly_snapshot(self):
         cli = SimpleNamespace(execution_backend="codex")

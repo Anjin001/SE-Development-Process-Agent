@@ -13,7 +13,7 @@ const reasons={literal:'原文匹配',terms:'关键词',related:'上下文关联
 const fields={symptom:'遇到的问题',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
 const sections={guide:'角色与操作说明',repository_index:'项目索引',working_memory:'工作记忆',decision_context:'决定变化',task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
   blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',previous_repair:'上一步修复线索',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
-  subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
+  subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',review_feedback:'上次独立复核意见',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
   priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言'};
 const stamp=t=>date(t,'full'),short=x=>String(x||'').slice(0,9);
 const pill=(v,cls='')=>`<span class="k-pill ${cls}">${e(v)}</span>`;

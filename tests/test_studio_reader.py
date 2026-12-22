@@ -239,6 +239,14 @@ class InspectUI(unittest.TestCase):
         self.tap("close")
         p.set_viewport_size(dict(width=1360, height=852))
         self.visit("w/" + key + "/graph")
+        p.locator(".tile[data-taskid=T3] .nodetitle").click()
+        result = p.locator(".verified-result")
+        expect(result.locator("h4")).to_contain_text("项实测通过")
+        expect(result.locator("h4")).to_contain_text("独立复核通过")
+        expect(result.locator("details p").first).to_be_hidden()
+        result.locator("summary").click()
+        expect(result.locator("details p").first).to_be_visible()
+        self.tap("close")
         p.locator(".tile[data-taskid=T1] .nodetitle").click()
         p.locator('#nodeTabs [data-tab="files"]').click()
         p.locator("#filetree button").filter(has_text="README.md").first.click()
@@ -410,10 +418,17 @@ class InspectUI(unittest.TestCase):
             expect(case).to_be_visible()
             selection.select_option("all")
             expect(case).to_be_visible()
+            board.put(run, "T3", attempt, "test_change", dict(
+                reason="改用实际控件文本校验，保留原断言", files=[], entry_inputs=["tools/drive.py"],
+                patch="-before\n+after <input>", compared_to="a" * 40, commit="b" * 40
+            ))
             board.put(run, "T3", attempt, "check_plan", dict(
                 planned=1, merged_deadlines=[dict(position=1, seconds=30, original=[30, 60])]
             ))
-            board.put(run, "T3", attempt, "check", dict(status="passed", spec=dict(argv=["python", "check.py"])))
+            board.put(run, "T3", attempt, "check", dict(
+                status="passed", spec=dict(argv=["python", "check.py"]),
+                timing=dict(prepare_seconds=86, command_seconds=12, limit_seconds=30)
+            ))
             self.tap("refreshEvents")
             expect(case.locator(".issuenext")).to_contain_text("1 / 1 项实测通过，等待复核")
             expect(case.locator(".turnstate")).to_have_text("系统处理中")
@@ -445,6 +460,10 @@ class InspectUI(unittest.TestCase):
             receipt = turn.locator(".receipt")
             expect(receipt).to_contain_text("早先实测")
             expect(receipt).to_contain_text("相同命令按较短时限执行，少跑 1 次")
+            expect(receipt).to_contain_text("改用实际控件文本校验，保留原断言")
+            expect(receipt).to_contain_text("tools/drive.py")
+            expect(receipt.locator(".checkdiff pre")).to_contain_text("+after <input>")
+            expect(receipt.locator(".checkdiff input")).to_have_count(0)
             expect(receipt).to_contain_text("1 项未通过")
             expect(receipt).not_to_contain_text("还需处理")
             expect(receipt.get_by_role("button", name="看实测", exact=True)).to_have_attribute(
@@ -488,6 +507,10 @@ class InspectUI(unittest.TestCase):
                     original_turn.locator("summary").first.click()
                 original_turn.get_by_role("button", name=name, exact=True).click()
                 expect(p.locator(f'.checkcard[data-check-seq="{seq}"]')).to_be_focused()
+                if seq == checks[1]:
+                    expect(p.locator(f'.checkcard[data-check-seq="{seq}"]')).to_contain_text(
+                        "准备环境 1 分 26 秒 · 命令执行 12 秒 · 命令时限 30 秒"
+                    )
                 p.locator('#nodeTabs [data-tab="chat"]').click()
             self.assertEqual(1, len(asked))
             self.tap("backIssues")

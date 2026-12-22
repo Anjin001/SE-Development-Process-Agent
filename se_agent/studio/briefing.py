@@ -102,6 +102,9 @@ def _check(item):
               "batch", "carried_from", "workspace_mode", "workspace_note", "shared_predecessors"):
         if k in item:
             summary[k] = item[k]
+    if item.get("status") == "failed" and isinstance(item.get("timing"), dict):
+        summary["timing"] = {k: item["timing"][k] for k in ("prepare_seconds", "command_seconds", "limit_seconds")
+                             if k in item["timing"]}
     if isinstance(item.get("browser"), dict):
         browser = item["browser"]
         summary["browser"] = {
@@ -186,7 +189,7 @@ def _revision_index(revisions):
         if len(raw) > 3600:
             row["section_starts"] = sections
         start += len(raw)
-        for k in ("commit", "files", "explanation_source", "reason"):
+        for k in ("commit", "compared_to", "files", "entry_inputs", "explanation_source", "reason"):
             if k in record:
                 value = record[k]
                 row[k] = _clip(value, 480) if isinstance(value, str) else value
@@ -388,6 +391,11 @@ class Reading:
 
     def task(self, details, documents, *, include_product=False):
         result = dict(details)
+        review = result.get("review_feedback")
+        if isinstance(review, dict) and review.get("problem"):
+            result["review_feedback"] = dict(
+                review, problem=self.document("review_feedback", review["problem"], 1800)
+            )
         if documents:
             result["implementation_plan"] = self.document("technology", documents.get("technology"), 3200 if self.pressure else 5400)
             if include_product or self.sources:

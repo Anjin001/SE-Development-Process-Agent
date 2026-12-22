@@ -128,6 +128,7 @@ function collect(rows){
         group.checks.push(x);
       }
       if(kind==='check_plan')startBatch(group,x);
+      if(kind==='test_change'&&x.reason)(group.revisions??=[]).push(row);
       if(kind==='check_stage'&&group.plan)group.plan={...group.plan,summary:x.summary,stage:'remaining'};
       if(kind==='instructions_pending')group.yielded=x.summary;
       if(kind==='change'||kind==='subtask_result'){
@@ -144,6 +145,7 @@ function collect(rows){
 function acceptanceInfo(plan,failed,complete){
   if(!plan)return '';
   const parts=[];
+  if(plan.order_reason)parts.push(plan.order_reason);
   if(plan.focused){
     const stage=failed?.acceptance_stage||plan.stage;
     const state=complete?'已测完':failed?(stage==='remaining'?'后续验收未通过':'修复复测未通过')
@@ -155,6 +157,15 @@ function acceptanceInfo(plan,failed,complete){
     if(saved)parts.push(`相同命令按较短时限执行，少跑 ${num(saved)} 次`);
   }
   return parts.length?`<div><dt>验收安排</dt><dd>${e(parts.join('。'))}</dd></div>`:'';
+}
+function revisionInfo(rows=[]){
+  return rows.map(({seq,body:x})=>{
+    const names=[x.files,x.entry_inputs].flatMap(v=>Array.isArray(v)?v:[]).filter(v=>typeof v==='string');
+    const files=names.map(n=>`<code>${e(n)}</code>`).join('');
+    const range=[x.compared_to,x.commit].filter(Boolean).map(v=>e(String(v).slice(0,8))).join(' → ');
+    const patch=clean(x.patch)?`<details class="checkdiff" data-fold="verification-${e(seq)}"><summary>查看差异节选 ${range}</summary><pre>${e(x.patch)}</pre></details>`:'';
+    return `<div><dt>检查调整</dt><dd>${e(clip(x.reason,240))} ${files}${patch}</dd></div>`;
+  }).join('');
 }
 function readout(group,task){
   const {checks,files,plan,step,sha,problem,previous}=group;
@@ -179,7 +190,7 @@ function readout(group,task){
   const issue=reason?`<div><dt>当时问题</dt><dd class="attention">${e(clip(reason,220))}</dd></div>${scope}`:'';
   const history=previous?`<div><dt>早先实测</dt><dd>${num(previous.count)} 项检查${previous.failed?'，'+num(previous.failed)+' 项未通过':''}
     ${task?b('jumpCheck','next',previous.failed?'看早先失败':'看早先实测','quiet small',`data-seq="${previous.seq}"`):''}</dd></div>`:'';
-  const schedule=acceptanceInfo(plan,failed,complete);
+  const schedule=revisionInfo(group.revisions)+acceptanceInfo(plan,failed,complete);
   const html=changes||metrics||issue||history||schedule?`<dl class="receipt">${changes}${metrics}${schedule}${issue}${history}</dl>`:'';
   return {html,label:group.yielded?'先处理新要求':label,status};
 }

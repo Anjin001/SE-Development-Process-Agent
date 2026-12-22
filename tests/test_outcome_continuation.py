@@ -140,6 +140,25 @@ class ResumeCandidate(unittest.TestCase):
 
 
 class ContinuationContents(unittest.TestCase):
+    def test_pause_keeps_explicit_full_replay_and_migrates_only_bound_legacy_plans(self):
+        checks = [dict(kind="test", argv=["tool", "build"])]
+        fake = SimpleNamespace(run="run", tid="job", board=SimpleNamespace(pending=lambda *_: False),
+                               log=lambda *_: None)
+        with patch.object(continuation, "_scene", return_value="current snapshot"):
+            for request in ("preserve", "replay_all", "legacy"):
+                continuation.prepare(fake, dict(check_order=request), checks)
+                if request == "legacy":
+                    fake.unfinished["plan"]["check_order"] = "preserve"
+                receipt = continuation.save(fake)
+                fake.previous = dict(unfinished_checks=receipt, category="suspended", attempt="previous")
+                restored, _ = continuation.read(fake)
+                self.assertEqual(restored.get("check_order"), None if request == "preserve" else "replay_all")
+                self.assertEqual(restored["checks"], checks)
+                if request == "legacy":
+                    self.assertEqual(receipt["plan"]["check_order"], "preserve")
+                receipt["plan"]["check_order"] = "changed after pause"
+                self.assertEqual(continuation.read(fake), (None, None))
+
     def test_only_resolved_requests_survive_and_never_the_reported_status(self):
         recipe = dict(kind="test", argv=["python", "run.py"], expect="ready")
         proof = dict(request=recipe, replay="exact-match", status="passed")

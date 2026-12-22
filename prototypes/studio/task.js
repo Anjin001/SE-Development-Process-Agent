@@ -350,6 +350,10 @@ F.stepList=async data=>{
     {subtasks:items,text:'请沿用已有分支，按下列子任务分别推进和验证。\n'+items.join('\n')},'已交给这个 Agent，保留当前分支。');
   if(active(t))await showTask(t.id);
 };
+function measured(n){
+  return n.state==='done'&&n.commit&&Number.isSafeInteger(n.verified)&&n.verified>0
+    ?num(n.verified)+' 项实测通过':'';
+}
 function summary(t){
   const d=t.detail,n=node(t.id),a=d.attempt,c=d.checkpoint;
   const error=a?.error&&a.error!=='{}'?a.error:null;
@@ -357,15 +361,23 @@ function summary(t){
   const recent=(Array.isArray(n.activity)?n.activity:[]).slice(-6).reverse();
   const downstream=s.run.nodes.filter(x=>x.depends_on.includes(n.id)).map(x=>x.id);
   const history=t.attempt&&!isLatest(t);
+  const verified=isLatest(t)&&a?.id&&c.verified===n.commit&&measured(n);
+  const plan=c.check_plan?.summary||(!history&&n.check_plan?.summary);
+  const proof=verified?`<div class="resultsummary verified-result">
+    <h4>${i('shield',16)}${e(verified)}${c.review?' · 独立复核通过':''}</h4>
+    <div class="smallmeta">对应提交 <code>${short(n.commit)}</code></div>
+    ${text||plan?`<details data-fold="submitted-${e(a.id)}"><summary>查看实测前的工作说明</summary>
+      ${text?`<p>${e(pretty(text))}</p>`:''}${plan?`<p class="smallmeta">当时的安排 · ${e(plan)}</p>`:''}</details>`:''}
+    </div>`:'';
   const tasks=`<div class="relations"><div><small>先完成</small>${neighbor(n.depends_on)}</div><div>${i('next',16)}</div><div><small>继续到</small>${neighbor(downstream)}</div></div>`;
   return `<div class="inspection-summary">
     <div class="stack"><div class="between"><h3>要完成的工作</h3>${badge(history?a?.state:d.hold?.state||d.task.state)}</div>
     ${a?.parked?'<div class="planhint">本次改派已撤回，记录和分支仍可查阅。当前采用此前已通过的版本。</div>':n.adopted&&!history?`<div class="planhint">已恢复第 ${n.adopted} 次通过的成果。撤回的派发保留在尝试记录中。</div>`:''}
     ${S.nodeDiscussion?.(t)||''}
     ${breakdown(t)}
-    ${n.check_plan?.summary?`<div class="planhint">${i('shield',16)}<span>${e(c.check_plan?.summary||n.check_plan.summary)}</span></div>`:''}
+    ${!verified&&plan?`<div class="planhint">${i('shield',16)}<span>${e(plan)}</span></div>`:''}
     ${d.subtasks?.length?`<details class="unitreceipt"><summary>整个节点的验收条件</summary><p class="prewrap">${e(n.completion_condition)}</p></details>`:`<p class="prewrap">${e(n.completion_condition)}</p>`}
-    ${!selected(t)&&text?`<div class="resultsummary"><h4>${c.verified?'已核对的成果':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''}
+    ${!selected(t)?proof||(text?`<div class="resultsummary"><h4>${history||c.verified?'当时的工作说明':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''):''}
     ${error&&!a?.parked?`<div class="warningbox"><b>${e(n.issue?.title||'这次执行遇到了问题')}</b><p>${e(n.issue?.detail||n.issue?.action||'可查看实测记录或进入对话跟进。')}</p>${block('原始错误',error,'taskError')}</div>`:''}
     ${!selected(t)&&!history&&recent.length&&n.state==='running'?`<div class="liveevents"><h4>当前操作</h4>${recent.map((a,index)=>`<div><span>${e(a.label)}</span><small data-age="${index}">${e(activityTime(a))}</small></div>`).join('')}</div>`:''}
     <h4>前后依赖</h4>${tasks}
@@ -400,6 +412,12 @@ function checkNote(c){
   if(c.status==='failed'&&c.exit_code===0&&c.detail?.includes('输出未包含预期内容'))return '历史检查的输出与断言不符。请核实实际页面、控制台输出和期望值。';
   return '';
 }
+function checkTime(c){
+  const t=c.timing;
+  if(!t||c.execution==='not_started'||![t.prepare_seconds,t.command_seconds,t.limit_seconds].every(Number.isFinite))return '';
+  const span=v=>v<1?'不足 1 秒':duration(v);
+  return `<p class="smallmeta">准备环境 ${span(t.prepare_seconds)} · 命令执行 ${span(t.command_seconds)} · 命令时限 ${span(t.limit_seconds)}</p>`;
+}
 function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard" data-check-seq="${r.seq}">
@@ -407,6 +425,7 @@ function checkCard(r){
     ${c.execution==='windows-isolated-desktop'?'<p class="smallmeta">独立后台桌面 · 可验证窗口和控件行为。实体键鼠与前台焦点需要另行实测。</p>':''}
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
     ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'沿用'+e(c.carried_from):'本批提出'}</p>`:''}
+    ${checkTime(c)}
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
     ${c.shared_predecessors?`<div class="warningbox"><b>请核对开始时应有哪些数据</b><p>本场景单独运行，启动前复制了本批工作区。此前 ${num(c.shared_predecessors)} 项共享检查留下的文件也会带入。若要验证首次启动，可以由执行者按当前提交原样复测。</p></div>`:''}
     ${c.workspace_note?`<div class="warningbox"><b>请核对前后两次是否使用同一份数据</b><p>${e(c.workspace_note)}</p></div>`:
@@ -783,7 +802,7 @@ function renderArtifacts(){
     <div class="assetmeta"><span>${e(label(n.phase))} · ${n.adopted?'采用第 '+n.adopted+' 次成果':n.count?'第 '+n.count+' 次尝试':'等待开始'}</span>${n.commit?`<code>${short(n.commit)}</code>`:''}</div>
     ${n.steps?.total?`<button class="unitjump" data-action="node" data-task="${e(n.id)}"><span>子任务 ${n.steps.checked} / ${n.steps.total}</span><b>${e(n.steps.current?n.steps.current+' · '+n.steps.title:'查看分步进度')} </b>${i('next',14)}</button>`:''}
     ${n.steps?.items?.length?`<div class="unitpills">${n.steps.items.map(x=>`<button data-action="node" data-task="${e(n.id)}" data-step="${e(x.id)}" class="${e(x.state)}" title="${e(x.title)}">${e(x.id)}</button>`).join('')}</div>`:''}
-    <p>${e(smallText((n.state==='running'&&S.activity(n))||n.summary||S.activity(n)||n.completion_condition))}</p>
+    <p>${e(smallText((n.phase==='verification'&&measured(n))||(n.state==='running'&&S.activity(n))||n.summary||S.activity(n)||n.completion_condition))}</p>
     <div class="assetbody">${fileSummary(n)}<div class="assettags">${n.files.slice(0,5).map(f=>fileChip(n,f)).join('')}
       ${n.fileCount>5?b('node','','另有 '+num(n.fileCount-5)+' 个','small',`data-task="${e(n.id)}" data-tab="files"`):''}</div></div>
     <footer class="row">${b('node','folder','分支文件','small',`data-task="${e(n.id)}" data-tab="files"`)}

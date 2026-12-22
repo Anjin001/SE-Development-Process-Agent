@@ -39,7 +39,9 @@ def prepare(attempt, response, specs, reserved=None):
     if any(spec.get("kind") not in ("test", "entry", "browser") for spec in specs):
         return
     # After a check has started, the revision and the test change have already been recorded.
-    fields = ["summary", "reason", "strategy", "completed_subtasks", "check_order"]
+    fields = ["summary", "reason", "strategy", "completed_subtasks"]
+    if response.get("check_order") == "replay_all":
+        fields.append("check_order")
     if reserved is None:
         fields += ["subtasks", "test_change"]
     plan = {k: response[k] for k in fields if k in response}
@@ -81,4 +83,8 @@ def read(attempt):
     attempt.log(
         "continue_checks", dict(source=old["attempt"], summary="沿用暂停前的检查方案，在恢复后的分支重新实测")
     )
+    # Older paused batches bound "preserve" to a full replay. Translate only
+    # after checking that the saved reply and its project are unchanged.
+    if plan.get("check_order") == "preserve":
+        plan = dict(plan, check_order="replay_all")
     return plan, reserved

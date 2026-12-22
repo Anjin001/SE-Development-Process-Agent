@@ -43,7 +43,7 @@ async function list(x,focus){
     if(alive(x))x.body.innerHTML=errorView(err.message)+b('previewReload','repeat','重试','small');
   }
 }
-function entryCard(v,n){
+function entryCard(v,n,hasPackage=false){
   const title=v.entry.split('/').at(-1)||v.package;
   const isWeb=['page','server'].includes(v.kind);
   const desc=`${source[v.origin]}${v.zipped?' · 自动解压':''} · ${units(v.size)}${v.check?' · 检查 '+v.check:''}`;
@@ -52,11 +52,42 @@ function entryCard(v,n){
   return `<section class="pv-entry"><div class="pv-entry-title"><span class="pv-icon">${i(v.kind==='guide'?'document':isWeb?'panels':'box',21)}</span>
     <div><strong title="${e(info)}">${e(title)}</strong>
     <div class="pv-kind">${labels[v.kind]}${v.matched?'<span>与交付包一致</span>':''}${v.running?'<span>运行中</span>':v.preferred?'<span>上次打开</span>':''}</div></div></div>
+    ${v.zipped?`<small class="pv-package">${e(v.package)}</small>`:''}
     <small>${e(desc)} · <code>${e(v.digest)}</code></small>
+    ${hasPackage&&!v.zipped?'<small class="pv-package">单独的程序文件可能需要配套资源，可选择同名压缩包入口。</small>':''}
     <div class="row wrap">${b('previewOpen','play',v.running?(isWeb?'重新打开':'查看运行状态'):buttons[v.kind],'primary small',attr)}
     ${v.running&&isWeb?b('previewStop','pause','停止预览','small',attr):''}
     ${b('previewFolder','folder','所在目录','small quiet',attr)}</div>
     <div class="pv-result" aria-live="polite"></div></section>`;
+}
+function entryGroups(options){
+  // Only group names within this selected release. Every individual hash,
+  // entry ID and link remains selectable, even for an older build.
+  const key=v=>JSON.stringify([v.origin,v.kind,v.package,v.entry]);
+  const archives=new Map(),groups=new Map();
+  for(const v of options){
+    if(v.origin!=='product'||v.kind!=='app'||!v.zipped)continue;
+    const name=v.entry.split('/').at(-1);
+    if(!archives.has(name))archives.set(name,new Set());
+    archives.get(name).add(key(v));
+  }
+  options.forEach((v,n)=>{
+    const peers=v.origin==='product'&&v.kind==='app'&&!v.zipped&&archives.get(v.entry);
+    const id=peers?.size===1?[...peers][0]:key(v);
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id).push(n);
+  });
+  return [...groups.values()].map(indices=>{
+    const [first,...rest]=indices;
+    const hasPackage=indices.some(n=>options[n].zipped);
+    const card=n=>entryCard(options[n],n,hasPackage);
+    if(!rest.length)return card(first);
+    const active=rest.some(n=>options[n].running||options[n].matched||options[n].preferred);
+    return `<div class="pv-family">${card(first)}
+      <details class="pv-alts" ${active?'open':''}><summary>其他同名构建 · ${rest.length} 份</summary>
+        <p class="pv-sub">同名文件的内容可能不同，可按检查编号和校验值选择。</p>
+        ${rest.map(card).join('')}</details></div>`;
+  }).join('');
 }
 function footer(x){
  const v=x.v;
@@ -78,8 +109,9 @@ async function pick(x,n){
   try{
     const info=await call('inspect',context(x,v));
     if(!alive(x)||ticket!==x.seq)return;
-    x.options=info.choices.sort((a,b)=>Number(b.matched)-Number(a.matched)||Number(b.preferred)-Number(a.preferred)||b.check-a.check);
-    const caption=v.kind==='local'?'本机预览':v.kind==='pending'?'本轮进度':'正式交付';
+    x.options=info.choices.sort((a,b)=>Number(!!b.running)-Number(!!a.running)||Number(!!b.matched)-Number(!!a.matched)
+      ||Number(!!b.preferred)-Number(!!a.preferred)||Number(!!b.zipped)-Number(!!a.zipped)||b.check-a.check);
+    const caption=v.kind==='local'?'本机预览':v.kind==='pending'?'本轮进度':'已归档版本';
     const warning=info.issue||info.note||(v.kind==='local'&&!v.release?'此版本尚未完成全部验收。':'');
     const runNotice=x.options.some(c=>['app','server'].includes(c.kind))?
        '程序将在本机运行。只打开你信任的成品。':
@@ -88,8 +120,8 @@ async function pick(x,n){
       <small>${v.kind==='release'?e(v.release):''}</small></div>
       ${warning?errorView(warning):''}
       ${runNotice?`<p class="pv-sub">${runNotice}</p>`:''}
-      ${x.options.length>1?`<p class="pv-sub">${x.options.some(c=>c.matched)?'已标出与原交付包内容一致的入口，其他构建也可试用。':'本轮有多个成品，可按检查编号和校验值区分。'}</p>`:''}
-      ${x.options.map(entryCard).join('')||(!info.issue?`<div class="pv-none">${i('box',32)}<strong>这一轮还没有可直接打开的成品</strong>
+      ${x.options.length>1&&x.options.some(c=>c.matched)?'<p class="pv-sub">已标出与原交付包内容一致的入口，其他构建也可试用。</p>':''}
+      ${entryGroups(x.options)||(!info.issue?`<div class="pv-none">${i('box',32)}<strong>这一轮还没有可直接打开的成品</strong>
         <small>可以选择其他轮次，或添加已生成的 ZIP、EXE、HTML 或 PDF。添加入口不会把这轮标记为通过。</small></div>`:'')}`;
     main.scrollTop=0;
   }catch(err){if(alive(x)&&ticket===x.seq)main.innerHTML=errorView(err.message)+b('previewReload','repeat','重试','small');}

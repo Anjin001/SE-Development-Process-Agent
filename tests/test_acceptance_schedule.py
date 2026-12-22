@@ -1,13 +1,20 @@
 """Exercise the generic final check scheduler and a real Git/SQLite delivery."""
+import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import test_outcome_flow as flow
 from test_scoped_checks import configure
 
 from se_agent.outcome.acceptance import plan_batch
-from se_agent.outcome.execution import regression_checks
+from se_agent.outcome.branches import git
+from se_agent.outcome.evidence import test_inputs as tracked_tests
+from se_agent.outcome.execution import Attempt, FINAL_REVIEW, regression_checks
 from se_agent.outcome.regression import matches
-from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT, _command_clock
 from se_agent.studio.transfer import acceptance_progress
 
 
@@ -136,7 +143,121 @@ class RepairOrder(unittest.TestCase):
         self.assertEqual(plan_batch(history, [smoke], [], [], repairing=False).checks, history)
 
 
+class AcceptanceDiagnostics(unittest.TestCase):
+    def test_entry_patch_follows_the_last_measured_revision_without_a_new_edit_gate(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            git(root, "init", "-q")
+            source = root / "tools" / "an arbitrary name"
+            source.parent.mkdir()
+            source.write_text("initial")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "initial")
+            first = git(root, "rev-parse", "HEAD")
+            source.write_text("measured")
+            git(root, "commit", "-qam", "measured")
+            measured = git(root, "rev-parse", "HEAD")
+            source.write_text("corrected")
+            (root / "unrelated").write_text("unrelated")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "change")
+            head = git(root, "rev-parse", "HEAD")
+            stub = SimpleNamespace(
+                branch=SimpleNamespace(path=root, checkout=first),
+                attempt_checks=[dict(commit_sha=measured, kind="entry"), dict(commit_sha=head, kind="inspect")],
+            )
+            spec = action(source.name, kind="entry", cwd="tools")
+            self.assertEqual(tracked_tests(root, spec), {})
+            revision = Attempt.test_patch(stub, [], head, [spec, action("../unrelated", kind="entry")])
+            self.assertEqual(revision["compared_to"], measured)
+            self.assertEqual(revision["files"], [])
+            self.assertEqual(revision["entry_inputs"], ["tools/an arbitrary name"])
+            self.assertIn("-measured", revision["patch"])
+            self.assertIn("+corrected", revision["patch"])
+            self.assertNotIn("unrelated", revision["patch"])
+            self.assertEqual(Attempt.test_patch(stub, [], measured, [spec]), {"files": [], "patch": ""})
+            stub.review_feedback = dict(commit=first)
+            stub.test_patch = Attempt.test_patch.__get__(stub)
+            reading = SimpleNamespace(sources={}, versions={})
+            details = dict(commit=head, checks=[dict(spec=spec)])
+            self.assertTrue(Attempt.attach_entry_changes(stub, reading, details))
+            item = json.loads(reading.sources["entry_changes"])
+            self.assertEqual(item["compared_to"], first)
+            self.assertIn("-initial", item["patch"])
+            self.assertIn("+corrected", item["patch"])
+            self.assertNotIn("unrelated", item["patch"])
+            self.assertEqual(reading.versions["entry_changes"], head)
+            self.assertFalse(Attempt.attach_entry_changes(stub, reading, dict(details, commit=first)))
+            self.assertFalse(Attempt.attach_entry_changes(stub, reading, dict(details, commit="--stat")))
+
+    def test_command_timeout_excludes_preparation_and_reports_both_phases_on_error(self):
+        row = {}
+        with patch("se_agent.outcome.runner.time.monotonic", side_effect=[102.5, 110.75]):
+            with self.assertRaises(TimeoutError), _command_clock(row, 5, 8) as deadline:
+                self.assertEqual(deadline, 110.5)
+                raise TimeoutError()
+        self.assertEqual(row["timing"], dict(prepare_seconds=97.5, command_seconds=8.25, limit_seconds=8))
+
+
 class AcceptanceFlow(unittest.TestCase):
+    def test_local_reproducer_keeps_the_full_scenario_and_the_returned_review(self):
+        f = flow.RealFlow()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        usual = configure(f.cli)
+        end_to_end = action("scenario.py", "entry", expect="complete")
+        focus = action("scenario.py", expect="first step")
+        visits, reviews = [], []
+        review_guides = {}
+        finding = "未通过，请检查提交后再打开的结果"
+        original = f.cli.run
+
+        def review(prompt, *args, **kw):
+            answer = original(prompt, *args, **kw)
+            if prompt.startswith("你独立审查本次提交"):
+                data = json.loads(prompt.splitlines()[-1])
+                review_guides[data["task"]["id"]] = prompt.rsplit("\n", 1)[0]
+                if data["task"]["id"] == "T3":
+                    reviews.append(data)
+                    if len(reviews) == 1:
+                        return finding
+            return answer
+
+        def work(tid, folder, data):
+            if tid != "T3":
+                answer = usual(tid, folder, data)
+                if tid == "T2":
+                    (folder / "result.txt").write_text("initial complete")
+                    (folder / "scenario.py").write_text("print(open('result.txt').read())")
+                    answer["checks"].append(end_to_end)
+                return answer
+            visits.append(data)
+            value = ["initial complete", "empty", "first step", "first step complete"][len(visits) - 1]
+            (folder / "result.txt").write_text(value)
+            if len(visits) <= 2:
+                return dict(summary="检查完整链路", checks=[end_to_end])
+            return dict(summary="复验第一步", strategy="局部定位，保留原有验收", checks=[focus])
+
+        f.cli.run, f.cli.fail = review, work
+        job = f.wait(f.begin(parallel=1), "completed", seconds=180)
+        events = f.store.board.journal(job["run_id"], "T3")
+        records = [e["body"] for e in events if e["kind"] == "check"]
+        focused = [r for r in records if r["batch"] == 3]
+        self.assertEqual([(r["spec"], r["status"]) for r in focused],
+                         [(focus, "passed"), (end_to_end, "failed")])
+        self.assertEqual(len(visits), 4)
+        self.assertEqual(len(reviews), 2)
+        self.assertIn(FINAL_REVIEW, review_guides["T3"])
+        self.assertNotIn(FINAL_REVIEW, review_guides["T1"])
+        self.assertNotIn("review_feedback", visits[1])
+        self.assertIn(finding, visits[1]["recent"][-1]["problem"])
+        self.assertIn(finding, visits[3]["review_feedback"]["problem"])
+        self.assertEqual(reviews[-1]["review_feedback"], visits[3]["review_feedback"])
+        self.assertEqual(reviews[-1]["review_feedback"]["commit"], reviews[0]["commit"])
+        self.assertIsNone(f.store.board.get(events[-1]["attempt"]).get("review_feedback"))
+        self.assertTrue(any(r["batch"] == 4 and r["spec"] == end_to_end and
+                            r["status"] == "passed" for r in records))
+
     def test_failed_repairs_stop_early_and_tail_failure_still_blocks_publish(self):
         f = flow.RealFlow()
         f.setUp()
@@ -168,7 +289,8 @@ class AcceptanceFlow(unittest.TestCase):
             else:
                 (folder / "late-error").unlink()
                 return dict(summary="删除不符合约定的输出", checks=[guard])
-            return dict(summary="检查本次构建和启动", checks=[dict(app, timeout_seconds=210)])
+            return dict(summary="检查本次构建和启动", check_order="preserve",
+                        checks=[build, dict(app, timeout_seconds=210)])
 
         f.cli.fail = work
         job = f.wait(f.begin(parallel=1), "completed", seconds=180)

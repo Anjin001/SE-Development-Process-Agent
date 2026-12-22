@@ -29,6 +29,24 @@ def test_inputs(root, spec):
     return sources
 
 
+def entry_arguments(specs):
+    """Potential inputs for a reviewer. Entry commands can also launch the product."""
+    result = set()
+    for spec in specs:
+        if spec.get("kind") != "entry":
+            continue
+        folder = spec.get("cwd") or "."
+        if not isinstance(folder, str) or not isinstance(spec.get("argv"), list):
+            continue
+        cwd = PurePosixPath(folder.replace("\\", "/"))
+        for arg in spec["argv"]:
+            if isinstance(arg, str) and arg and not arg.startswith("-"):
+                path = cwd / arg.replace("\\", "/")
+                if not path.is_absolute() and ".." not in path.parts:
+                    result.add(path.as_posix())
+    return result
+
+
 def changed_inputs(root, known):
     changed = []
     for name, previous in known.items():

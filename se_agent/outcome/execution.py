@@ -268,7 +268,7 @@ def complete_scenes(requested, inherited, proofs=()):
     return proposed, required, list(fixed.values())
 
 
-def regression_checks(requested, inherited, *, priority=()):
+def regression_checks(requested, inherited, *, priority=(), unrun=()):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
     def operation(spec):
@@ -303,6 +303,13 @@ def regression_checks(requested, inherited, *, priority=()):
         key = digest(assertions.normalized(spec))
         if key not in remaining or spec in priority:
             remaining[key] = spec
+    # Continue an interrupted request directly after the current repair. Forcing
+    # its old position in the full history would drag unrelated earlier scenes
+    # into the batch. Keep producers and explicit shared sequences in place.
+    for key in unrun:
+        spec = remaining.get(key)
+        if spec and not (spec.get("produces") or linked(spec) or spec.get("workspace") == "shared"):
+            requested.append(remaining.pop(key))
     # A partial retry runs from a fresh checkout. An entry script can read a
     # generated file without naming it on the command line. Keep the original
     # shared prefix through the last omitted producer before that consumer.
@@ -867,6 +874,7 @@ class Attempt:
         branch = self.branch
         inherited = self.inherited()
         previous = self.previous or {}
+        unrun = previous.get("unrun_checks") or []
         self.test_inputs.update(previous.get("test_inputs") or {})
         retired = [
             old
@@ -1117,7 +1125,9 @@ class Attempt:
                 self.log("test_change", revision)
                 self.record(test_revisions=revisions)
                 placeholders = []
-            manifest = _unique(specs) if exploring else regression_checks(specs, required, priority=last_failed)
+            manifest = _unique(specs) if exploring else regression_checks(
+                specs, required, priority=last_failed, unrun=unrun if can_defer else (),
+            )
             manifest.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             focus = [] if exploring else last_failed
             if corrected:
@@ -1129,8 +1139,14 @@ class Attempt:
                 group and not asking and self.task["phase"] == "development"
                 and any(s["id"] not in self.scope and s.get("state") != "checked" for s in self.steps)
             )
+            # A check explicitly requested before an early stop has no outcome
+            # yet. Keep it with the repair, separate from failed checks so a
+            # correction of the failure cannot retire the untouched remainder.
+            pending = [] if exploring else [
+                s for s in manifest if s not in specs and digest(assertions.normalized(s)) in unrun
+            ]
             all_checks = selection(
-                manifest, specs, focus, allow_defer=can_defer and not exploring, changed=changed,
+                manifest, [*specs, *pending], focus, allow_defer=can_defer and not exploring, changed=changed,
                 intermediate=intermediate,
             )
             plan = plan_summary(
@@ -1139,6 +1155,9 @@ class Attempt:
             )
             if exploring:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
+            if pending:
+                plan["continued"] = len(pending)
+                plan["summary"] += f"。本批接着跑上次未执行的 {len(pending)} 项"
             # Snapshot the queue before reserving a verification. A later arrival
             # belongs to the next call and cannot consume its duplicate guard.
             actions = self.board.entries(self.run, self.tid)
@@ -1208,7 +1227,10 @@ class Attempt:
                 )
                 self.history.append(dict(previous=summary, reason=reason, commit=sha))
                 self.log("instructions_pending", dict(summary=reason, commit=sha, completed=completed_count))
-                self.record(check_plan={**plan, "summary": reason})
+                # New instructions supersede the immediate order. Keep the
+                # original obligations in required for final acceptance.
+                unrun = []
+                self.record(check_plan={**plan, "summary": reason}, unrun_checks=unrun)
                 self.progress(reason)
                 continue
             if not exploring:
@@ -1230,7 +1252,16 @@ class Attempt:
                 for c in records
                 if c["kind"] not in ("inspect", "setup") and c["status"] != "passed"
             ]
-            self.record(failed_checks=last_failed)
+            unrun = []
+            if any(c["status"] != "passed" for c in records):
+                # Failure-first execution can reorder a batch. Compare actual
+                # identities, never a slice based on the number of results.
+                ran = {digest(assertions.normalized(c["spec"])) for c in records}
+                for spec in _unique([*specs, *pending]):
+                    identity = digest(assertions.normalized(spec))
+                    if spec["kind"] not in ("inspect", "setup") and identity not in ran:
+                        unrun.append(identity)
+            self.record(failed_checks=last_failed, unrun_checks=unrun)
             problem = missing_proof(self.task, self.policy, records, sha)
             if group and not asking:
                 files = sorted(names(branch.path, "diff", "--name-only", "--no-renames", step_base, sha))

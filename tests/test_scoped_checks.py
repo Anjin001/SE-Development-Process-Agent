@@ -14,6 +14,26 @@ from se_agent.outcome.planning import normalize
 
 
 class Scheduling(unittest.TestCase):
+    def test_unrun_steps_keep_request_order_and_omit_unrelated_historical_entries(self):
+        from se_agent.outcome.assertions import normalized
+        from se_agent.outcome.execution import regression_checks
+        from se_agent.outcome.protocol import digest
+
+        build = dict(kind="test", argv=["build"], produces=["output"])
+        old = dict(kind="entry", argv=["old"])
+        failed = dict(kind="entry", argv=["import"])
+        second = dict(kind="entry", argv=["open"], expect="loaded")
+        third = dict(kind="entry", argv=["rename"])
+        required = [build, old, third, second, failed]
+        pending = [digest(normalized(s)) for s in [second, third]]
+        plan = regression_checks([failed], required, priority=[failed], unrun=pending)
+        self.assertEqual(plan, [build, failed, second, third, old])
+        selected = regression.selection(plan, [failed, second, third], [failed], allow_defer=True)
+        self.assertEqual(selected, [build, failed, second, third])
+        stronger = dict(second, expect=["loaded", "visible"])
+        self.assertEqual(regression_checks([failed, stronger], required, unrun=pending),
+                         [build, failed, stronger, third, old])
+
     def test_only_an_intermediate_test_can_defer_unrelated_trailing_builds(self):
         setup = dict(kind="setup", argv=["prepare"])
         unit = dict(kind="test", argv=["test"])
@@ -320,6 +340,36 @@ class ScopedRun(unittest.TestCase):
         self.assertEqual([x["subtask_ids"] for x in builds], [["T1.1"], ["T1.3"]])
         final = [r["body"] for r in board.journal(rid, "T3") if r["kind"] == "check"]
         self.assertTrue(any(c["status"] == "passed" and c["spec"].get("produces") == ["out.txt"] for c in final))
+
+    def test_first_failure_does_not_silently_defer_the_rest_of_an_explicit_batch(self):
+        f = self.fixture
+        ordinary = self.work
+        tries = []
+
+        def work(tid, folder, data):
+            if tid != "T1" or data.get("current_subtask") != "T1.1":
+                return ordinary(tid, folder, data)
+            tries.append(data["action"])
+            value = 0 if len(tries) == 1 else 10000000000000001
+            (folder / "value.py").write_text(f"def value(): return {value}\n")
+            (folder / "numeric").write_text("from value import value\nassert value()==10000000000000001")
+            checks = [dict(kind="test", argv=["python", "numeric"])]
+            if len(tries) == 1:
+                (folder / "display").write_text("from value import value\nprint(value())")
+                checks.append(dict(kind="entry", argv=["python", "display"], expect="10000000000000001"))
+            return dict(summary="保留整数精度", checks=checks)
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed")
+        log = [r for r in f.store.board.journal(job["run_id"], "T1")
+               if r["body"].get("subtask_ids") == ["T1.1"]]
+        self.assertEqual(tries, ["implement", "repair"])
+        self.assertEqual([(r["body"]["command"][-1], r["body"]["status"])
+                          for r in log if r["kind"] == "check"],
+                         [("numeric", "failed"), ("numeric", "passed"), ("display", "passed")])
+        plans = [r["body"] for r in log if r["kind"] == "check_plan"]
+        self.assertEqual(plans[-1]["continued"], 1)
+        self.assertEqual(plans[-1]["deferred"], 0)
 
     def test_a_reopened_or_replaced_step_cannot_supply_its_previous_repair(self):
         note = dict(subtask="T1.1", commit="v1", action="check the input")

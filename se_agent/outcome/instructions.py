@@ -1,6 +1,7 @@
 """Compose directions for the current job. Optional tool details stay addressable."""
 
 import sys
+from pathlib import Path
 
 BRANCH = """你负责当前独立分支。可以读写整个项目，自主选用技术、增改文件、测试、资源和依赖。不要改项目外文件、系统配置、密钥或 Git 历史。
 先核对终端目录、当前提交和交接。终端落在盘符根目录或其他项目时，别就地搜索或写入。可在 CLI 中用已知的分支路径定位文件，或让工作台 inspect 核实。
@@ -48,6 +49,18 @@ TOOL_HELP = COMMANDS + "\n" + TOOL_DETAILS
 WINDOWS_CHECKS = ('Windows 命令复测按需选 "desktop":"isolated" 显示后台窗口，'
                   '"network":"offline" 用零网络能力的 AppContainer 隔离进程。'
                   '两者可合用。主机网卡状态不代表进程联网权限。')
+
+
+def terminal_context(cli, folder, *, write):
+    """Bind a Windows Codex turn to the same directory passed to the CLI."""
+    if sys.platform != "win32" or getattr(cli, "execution_backend", None) != "codex":
+        return {}, ""
+    hint = "\nworkspace_root 是本次 CLI 工作目录。PowerShell 当前目录可能不同，优先用该目录下的完整路径读取文件。"
+    if write:
+        hint += "核对提交可用 git -C 指定该目录。终端无法定位时可提交 inspect，由工作台在项目中执行。checks 仍用项目相对路径。"
+    else:
+        hint += "本次仅可查阅当前副本。"
+    return {"workspace_root": Path(folder).resolve(strict=True).as_posix()}, hint
 
 
 def work(task, *, repairing, references, browser):

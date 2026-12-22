@@ -477,6 +477,10 @@ class Attempt:
             previous_instructions=previous,
         )
         resolutions = decisions.effective(self.board.store, self.run, self.tid)
+        workdir = folder or self.branch.path
+        location, hint = instructions.terminal_context(self.cli, workdir, write=write)
+        common.update(location)
+        guide += hint
         guide += ("\n企划已确认。按原承诺处理可逆细节，先查证再修复；内部争议带证据交给主理人协调。"
                   "若发现无法兼顾的产品承诺，说明受影响的场景和替代方案，不擅自改需求或降低验收。")
         if resolutions:
@@ -536,7 +540,7 @@ class Attempt:
             ):
                 reply = self.cli.run(
                     prompt,
-                    workdir=folder or self.branch.path,
+                    workdir=workdir,
                     mode="craft" if write else "ask",
                     progress=self.progress,
                 )

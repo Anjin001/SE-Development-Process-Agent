@@ -3,7 +3,10 @@
 import copy
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from se_agent.outcome import instructions, references
 from se_agent.studio import assignment, context_budget, obligations, revisions
@@ -229,6 +232,25 @@ class PromptViews(unittest.TestCase):
                 reply = references.read(sources, {"source": "tool_help", "query": word})
                 self.assertTrue(reply["found"])
                 self.assertIn(word, reply["text"])
+
+    def test_codex_terminal_hint_tracks_only_the_current_worktree_or_readonly_snapshot(self):
+        cli = SimpleNamespace(execution_backend="codex")
+        with TemporaryDirectory() as temp, patch.object(instructions.sys, "platform", "win32"):
+            branch = Path(temp) / "分支 01"
+            review = Path(temp) / "评审副本"
+            branch.mkdir()
+            review.mkdir()
+            info, help_text = instructions.terminal_context(cli, branch, write=True)
+            self.assertEqual(info, {"workspace_root": branch.resolve().as_posix()})
+            self.assertIn("git -C", help_text)
+            self.assertIn("项目相对路径", help_text)
+            snapshot, review_hint = instructions.terminal_context(cli, review, write=False)
+            self.assertEqual(snapshot, {"workspace_root": review.resolve().as_posix()})
+            self.assertNotIn(branch.name, str(snapshot))
+            self.assertNotIn("git -C", review_hint)
+            self.assertEqual(instructions.terminal_context(SimpleNamespace(), branch, write=True), ({}, ""))
+        with patch.object(instructions.sys, "platform", "linux"):
+            self.assertEqual(instructions.terminal_context(cli, branch, write=True), ({}, ""))
 
     def test_only_literal_question_answer_pairs_become_local_references(self):
         d = decision("D")

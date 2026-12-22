@@ -1,0 +1,154 @@
+"""Fit optional detail to the remaining *serialized* space in this call.
+
+This is a soft character budget, not an execution requirement. Never shrink
+the user's goal, decisions or instructions, the active task, unresolved
+priority checks or test changes merely to fit a number.
+"""
+
+from __future__ import annotations
+
+from ..outcome.protocol import dump
+
+
+def _preview(text, size=320):
+    if not isinstance(text, str) or len(text) <= size:
+        return text
+    return text[:size // 2] + " … " + text[-size // 2:]
+
+
+def _checks(value):
+    if not isinstance(value, list) or not all(isinstance(i, dict) for i in value):
+        return value
+    passed = [v for v in value if v.get("status") == "passed"]
+    if not passed:
+        return value
+    return dict(passed=len(passed), remaining=[v for v in value if v.get("status") != "passed"])
+
+
+def _recent(rows):
+    if not isinstance(rows, list):
+        return rows
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return rows
+        item = dict(row)
+        if isinstance(item.get("earlier"), list):
+            older = item["earlier"]
+            item["earlier"] = dict(total=len(older), recent=_recent(older[:2]))
+        if "checks" in item:
+            item["checks"] = _checks(item["checks"])
+        for key in ("problem", "previous", "reason"):
+            if key in item:
+                item[key] = _preview(item[key], 740)
+        if "result" in item:
+            item["result"] = _preview(item["result"], 200)
+        if "strategy" in item and item["strategy"] == item.get("previous"):
+            item.pop("strategy")
+        result.append(item)
+    return result
+
+
+def _board(value, task):
+    if not isinstance(value, dict):
+        return value
+    current = task if isinstance(task, dict) else {}
+    wanted = set(current.get("depends_on") or [])
+    wanted.add(current.get("id") if isinstance(task, dict) else task if isinstance(task, str) else None)
+    wanted.discard(None)
+    result = {}
+    for key in ("tasks", "results", "consultations"):
+        rows = value.get(key)
+        if not isinstance(rows, list):
+            continue
+        result[key] = [
+            {k: _preview(v, 220) for k, v in row.items() if k not in ("paths", "files")}
+            for row in rows if isinstance(row, dict) and any(row.get(k) in wanted for k in ("id", "task", "source", "target"))
+        ]
+    # A missing ID is not evidence of relevance.
+    if not any(k for k in wanted):
+        return {k: len(value[k]) for k in result}
+    if isinstance(value.get("decisions"), list) and value["decisions"]:
+        result["latest"] = _preview(value["decisions"][-1], 260)
+    return result
+
+
+def _choices(data):
+    """Only optional sources participate. Relevance decides which excerpt stays."""
+    role = data.get("action")
+    task = data.get("task")
+    reviewing = role in ("review", "source_review", "clarify_review") or (
+        isinstance(task, dict) and task.get("phase") == "verification")
+    for key in ("blackboard", "board", "plan"):
+        if data.get(key):
+            yield key, _board(data[key], task), 0
+    for key in ("previous", "history", "recent"):
+        if data.get(key):
+            yield key, _recent(data[key]), 1
+    if isinstance(data.get("handoff"), dict):
+        handoff = data["handoff"]
+        yield "handoff", {k: handoff[k] for k in (
+            "candidate", "next", "last_checks", "completed", "interrupted", "open_failures", "summary"
+        ) if handoff.get(k) and not (k == "summary" and handoff[k] == data.get("summary"))}, 1
+    for key in ("implementation_plan", "product_proposal", "specification"):
+        doc = data.get(key)
+        if not doc:
+            continue
+        relevance = 2 if reviewing == (key == "implementation_plan") else 3
+        if isinstance(doc, dict) and "excerpts" in doc:
+            yield key, {"excerpts": doc["excerpts"][:1]}, relevance
+        else:
+            yield key, {}, relevance + 1
+    for key in ("checks", "evidence"):
+        if data.get(key):
+            yield key, _checks(data[key]), 4
+    steps = data.get("subtasks")
+    if isinstance(steps, list) and data.get("current_subtask") and not reviewing:
+        yield "subtasks", [s if not isinstance(s, dict) or s.get("id") == data["current_subtask"]
+                           else {k: s[k] for k in ("id", "title", "state") if k in s} for s in steps], 2
+
+
+def fit(data, sources, target, prefix, *, enabled):
+    """Keep reversible reductions, in descending order of usefulness per character."""
+    data = dict(data)
+
+    def size():
+        return prefix + len(dump(data))
+
+    before = size()
+    stats = dict(target=target, initially=before, moved=[])
+    if enabled and before > target:
+        choices = []
+        for name, small, priority in _choices(data):
+            original = data[name]
+            if small == original:
+                continue
+            ref = original.get("reference") if isinstance(original, dict) else None
+            key = ref or name
+            raw = dump(original) if not isinstance(original, str) else original
+            if key in sources and sources[key] != raw and not ref:
+                key = "detail_" + name
+            shortened = (dict(small) if isinstance(small, dict) else {"summary": small})
+            shortened.update(reference=key, characters=len(sources.get(key, raw)))
+            saved = len(dump(original)) - len(dump(shortened))
+            if saved > len(key) + 5:
+                choices.append((priority, -saved, name, shortened, key, raw))
+        for _, _, name, replacement, key, raw in sorted(choices):
+            if size() <= target:
+                break
+            sources.setdefault(key, raw)
+            data[name] = replacement
+            data["available_sources"] = list(sources)
+            stats["moved"].append(name)
+        # Even an excerpt can outweigh the remaining space after a long signed-off goal.
+        for key in ("implementation_plan", "product_proposal", "specification"):
+            if size() <= target:
+                break
+            value = data.get(key)
+            if isinstance(value, dict) and value.get("reference") in sources and value.get("excerpts"):
+                data[key] = dict(reference=value["reference"], characters=len(sources[value["reference"]]))
+                if key not in stats["moved"]:
+                    stats["moved"].append(key)
+    used = size()
+    stats.update(used=used, remaining=max(0, target - used), over=max(0, used - target), saved=before-used)
+    return data, stats

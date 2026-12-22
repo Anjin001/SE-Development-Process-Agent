@@ -11,7 +11,7 @@ const states={active:'可推荐',candidate:'待核实',disabled:'已停用',conf
 const outcome={presented:'已送入提示词',approved:'所在尝试通过',interrupted:'所在尝试中断',recurred:'同一检查再次失败'};
 const reasons={literal:'原文匹配',terms:'关键词',related:'上下文关联',concept:'项目同义词'};
 const fields={symptom:'遇到的问题',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
-const sections={task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
+const sections={guide:'角色与操作说明',repository_index:'项目索引',working_memory:'工作记忆',decision_context:'决定变化',task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
   blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',previous_repair:'上一步修复线索',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
   subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
   priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言'};
@@ -255,6 +255,62 @@ A.kOutline=async el=>{
   if(start){el.remove();box.insertAdjacentHTML('beforeend',html);}else box.innerHTML=html;
   box.hidden=false;
 };
+
+const stageBrief=(st,call,registry)=>{
+  const brief=st.assignment, memory=st.memory||[], usage=st.budget, repo=st.repository;
+  const evidence=st.decision_context||{},dedup=st.dedup||{};
+  let result='';
+  if(brief){
+    const source={task:'沿用编排任务',planner:'主理人编写',steward:'主理人已跟进'};
+    result+=wrap(brief.origin==='task'?'本次任务':'主理人简报',
+        '<div class="k-brief">'+brief.notes.map(item=>simple(item.origin==='steward'?'最新处理策略':brief.title,item.text)).join('')+'</div>'+
+        simple('当前子任务',brief.step_goal)+(brief.resolutions?.length?note('有生效中的用户补充决定，优先核对本次取舍。'):''),
+        pill((source[brief.origin]||'任务')+' · '+short(brief.version)));
+  }
+  if(usage){
+    const moved=(usage.moved||[]).map(k=>sections[k]||k);
+    const detail=[dedup.exact_copies?.length?'相同问答合并 '+num(dedup.exact_copies.length)+' 组':'',
+      dedup.reasons_on_demand?.length?num(dedup.reasons_on_demand.length)+' 条决定的理由可按需查阅':'',
+      moved.length?'已缩短 '+moved.join('、')+'，原文保留在本次快照':'',
+      usage.over?'为保留任务和必要证据，超出目标 '+num(usage.over)+' 字符，仍可继续执行':''].filter(Boolean);
+    result+=wrap('上下文分配',`<div class="k-bar"><span>实际 / 目标</span><progress max="${Math.max(usage.target,usage.used)}" value="${usage.used}"></progress><small>${num(usage.used)} / ${num(usage.target)}</small></div>`+
+      (detail.length?`<p class="k-muted">${e(detail.join('。'))}。</p>`:''),
+      call.access==='lookup'?pill('可按需查阅','yes'):pill('直接附带'));
+  }
+  if(Object.keys(evidence).length){
+    const context=(evidence.changes||[]).map(r=>simple(r.earlier+' → '+r.later,r.scope)).join('')+
+      simple('本轮修订',evidence.revised?.join('、'))+simple('本轮新增',evidence.added?.join('、'))+
+      simple('一并核对',Object.entries(evidence.read_together||{}).map(([id,refs])=>id+' 引用了 '+refs.join('、')).join('。'));
+    const links=registry.filter(r=>['agreements','decision_history','resolutions','decision_links'].includes(r.source));
+    result+=wrap('决定变化',context+'<div class="k-tags">'+links.map(r=>srcButton(r.source,0,e(r.title),'btn flat small')).join('')+'</div>');
+  }
+  if(memory.length){
+    result+=wrap('此次带入的工作记忆',memory.map(r=>`<div class="k-lesson-link">
+      <small>${e(r.layer==='unverified'?'项目线索 · 待核实':'本轮现场')} · ${e(r.task)} · 记录 #${num(r.seq)}${r.occurrences>1?' · 发生 '+num(r.occurrences)+' 次':''}</small>
+      <p>${e(r.observation)}</p>${r.tried?.length?simple('已经试过',r.tried.join('、')):''}${simple('仍需核对',r.reason)}</div>`).join(''));
+  }
+  if(repo?.files){
+    const refs=registry.filter(r=>['asset_map','code_map','dependency_map'].includes(r.source));
+    result+=wrap('这次用到的代码版本',
+      `<div class="k-tags">${pill(num(repo.files)+' 个文件')}${pill(num(repo.references)+' 条可能的引用')}${repo.limited?pill('部分索引','warn'):''}</div>
+      <div class="k-tags">${refs.map(r=>srcButton(r.source,0,e(r.title),'btn small')).join('')}</div>
+      <p class="k-muted">按该提交的名称和路径匹配，未提交改动不在其中。请对照源码和实测核实。</p>`,
+      pill(short(repo.commit)));
+  }
+  return result;
+};
+F.kSnapshotSearch=async d=>{
+  const x=m, target=$('#k-snapshot-hits'),seq=x.id,q=d.q.trim();
+  if(!q){target.textContent='';return;}
+  const ticket=++x.ticket;
+  const data=await get('knowledge',{query:q,seq,mode:'hybrid'},x.signal);
+  if(!valid(x)||ticket!==x.ticket||!target.isConnected)return;
+  target.innerHTML=data.hits.length?data.hits.map(hit=>{
+    const label=x.call.sources.find(r=>r.source===hit.source)?.title||hit.source;
+    return srcButton(hit.source,hit.start,`<b>${e(label)}</b><p>${e(ell(hit.text,135))}</p>`);
+  }).join(''):note('当时的资料中没有匹配内容。可缩短关键词再查。');
+};
+
 function call(row,data){
   const c=data.call, st=c.strategy||{},v=data.versions;
   const title=name=>data.sources.find(r=>r.source===name)?.title||name;
@@ -268,7 +324,7 @@ function call(row,data){
   const card=(name,value)=>`<div><small>${name}</small><b>${num(value)}</b></div>`;
   const linked=data.sources.map(src=>{
     const readByTool=read.some(r=>r.source===src.source&&r.end>r.start);
-    return srcButton(src.source,0,`<div>${i('document',15)}<span>${e(src.title)} ${src.version?'<small>v'+e(src.version)+'</small>':''}</span></div>
+    return srcButton(src.source,0,`<div>${i('document',15)}<span>${e(src.title)} ${src.version?'<small>v'+e(String(src.version).length>16?short(src.version):src.version)+'</small>':''}</span></div>
       <small>${readByTool?'已查阅 · ':''}${num(src.characters)} 字符</small>`);
   }).join('');
   const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom)}</b><p>${e(l.action)}</p><small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
@@ -277,12 +333,16 @@ function call(row,data){
     <div class="k-facts">${e(titleFor(row.task))} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
     <div class="k-metrics">${card('提示词字符',c.inline_chars)}${card('可追溯资料',data.sources.length)}${card('实际查阅次数',read.length)}${card('引用经验',c.lessons?.length||0)}</div>
     ${st.reason?note(st.reason+(st.aliases?.length?'。同时检索 '+st.aliases.join('、'):'')+'。字符数不等于计费令牌。'):''}
+    ${stageBrief(st,c,data.sources)}
     ${fold('查看完整提示词',code(c.prompt||''))}
     ${results?wrap('本次带入的经验',results):''}
     ${items?wrap('实际查阅',items):note(c.access==='inline'?'这个执行器使用直接附带的材料，未开启按需查阅。':'没有记录到资料工具调用。正文中直接提供的内容不另计查阅。')}
     ${listed.length?wrap('哪些内容占用了上下文',listed.map(([key,len])=>`<div class="k-bar"><span>${e(sections[key]||key)}</span><progress max="${listed[0][1]}" value="${len}"></progress><small>${num(len)} 字符</small></div>`).join('')+`<p class="k-muted">同类内容全部传入约 ${num(c.full_chars)} 字符，实际传入 ${num(c.inline_chars)} 字符。</p>`):''}
     ${c.transfer?fold('交接摘要',code(c.transfer)):''}
-    ${wrap('当时的资料快照',`<div class="k-sources">${linked}</div>`)}`;
+    ${wrap('当时的资料快照',`<form class="k-search" data-form="kSnapshotSearch"><div>${i('search',16)}
+      <input type="search" name="q" maxlength="512" aria-label="搜索此次调用的快照" placeholder="查当时的代码、资源、决定或错误…">
+      <button type="submit" aria-label="在快照中搜索">${i('arrow',17)}</button></div></form>
+      <div id="k-snapshot-hits" aria-live="polite"></div><div class="k-sources">${linked}</div>`)}`;
 }
 function handoff(row){
   const tally=row.checks?.status||{},waiting=row.remaining||[];

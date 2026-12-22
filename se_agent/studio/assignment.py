@@ -46,14 +46,15 @@ def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions
     if updated:
         notes.append(dict(origin="steward", text=updated["payload"]["text"], request=updated["request_id"]))
     if not notes:
-        notes.append(dict(origin="task", text=task.get("completion_condition") or task["title"]))
+        action = "\n".join(dict.fromkeys(str(step[k]) for k in ("acceptance", "tests") if step and step.get(k)))
+        notes.append(dict(origin="task", text=action or task.get("completion_condition") or task["title"]))
     revisions = [r["uid"] for r in resolutions if isinstance(r, dict) and r.get("uid")]
     heading = (step or task).get("title") or task["title"]
     body = []
     for item in notes:
         if item["text"] in instructions:
             body.append("主理人已补充处理策略，见本次 instructions。")
-        elif item["text"] == task.get("completion_condition") or item["text"] == heading:
+        elif item["origin"] == "task" or item["text"] == task.get("completion_condition") or item["text"] == heading:
             body.append("按当前任务的完成条件与实际反馈继续。")
         else:
             body.append(("主理人跟进　" if item["origin"] == "steward" else "") + item["text"])
@@ -64,6 +65,7 @@ def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions
     caption = f"{label} · {current or task_id}　{heading}"
     return redact(dict(
         task=task_id, focus=current, title=heading, origin=origin, notes=notes,
+        step_goal=step.get("acceptance") if step and origin != "task" else None,
         resolutions=revisions, version=digest(_scope(task), notes, step and {
             k: step.get(k) for k in ("id", "title", "acceptance", "tests")
         }, list(resolutions), policy.get("documents"), list(instructions))[:12],

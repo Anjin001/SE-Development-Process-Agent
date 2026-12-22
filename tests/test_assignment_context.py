@@ -6,7 +6,8 @@ import unittest
 from types import SimpleNamespace
 
 from se_agent.outcome import instructions, references
-from se_agent.studio import assignment, obligations, revisions
+from se_agent.studio import assignment, context_budget, obligations, revisions
+from se_agent.outcome.protocol import dump
 from se_agent.outcome.planning import normalize
 from se_agent.studio.briefing import Reading
 
@@ -17,6 +18,35 @@ def decision(key, choice=None):
 
 
 class PromptViews(unittest.TestCase):
+    def test_serialized_budget_protects_live_facts_and_keeps_oversize_text_retrievable(self):
+        important = dict(action="repair", confirmed=dict(goal="保持全部功能", decisions=["支持离线"]),
+                         task=dict(id="T9", depends_on=["T8"]), instructions=["用户补充"],
+                         current_subtask="T9.2", priority_checks=[dict(argv=["check", "actual"])])
+        material = dict(important,
+            blackboard=dict(tasks=[dict(id=f"T{i}", title="长标题"*10) for i in range(70)]),
+            recent=[dict(problem="启动失败" + "过程"*5000 + "关键错误",
+                         checks=[dict(status="failed", detail="启动失败")])],
+            product_proposal="原始企划" * 5000,
+            checks=[dict(status="passed", detail="通过"*100) for _ in range(30)] +
+                   [dict(status="failed", detail="仍然失败")])
+        source = {}
+        sent, stats = context_budget.fit(material, source, 2450, 320, enabled=True)
+        self.assertEqual(stats["used"], 320 + len(dump(sent)))
+        self.assertLessEqual(stats["used"], 2450)
+        self.assertEqual([r["id"] for r in sent["blackboard"]["tasks"]], ["T8", "T9"])
+        for k, v in important.items():
+            self.assertEqual(sent[k], v)
+        self.assertIn("关键错误", dump(sent))
+        self.assertIn("仍然失败", dump(sent))
+        self.assertEqual(json.loads(source["recent"]), material["recent"])
+        self.assertEqual(source["product_proposal"], material["product_proposal"])
+        inline, limited = context_budget.fit(material, {}, 200, 100, enabled=False)
+        self.assertEqual(inline, material)
+        self.assertGreater(limited["over"], 0)
+        oversize, stats = context_budget.fit(important, {}, 30, 200, enabled=True)
+        self.assertEqual(oversize, important)
+        self.assertTrue(stats["over"])
+
     def test_revision_preserves_surrounding_promises_and_historical_version(self):
         original = decision("DEC-01", "资源随包。依赖自带。退出干净。")
         question = dict(id="OPEN-01", question=original["scope"], resolution=original["choice"], decision_id="DEC-01")

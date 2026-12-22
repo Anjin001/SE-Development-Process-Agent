@@ -8,7 +8,7 @@ import json
 from ..outcome.protocol import dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
-from . import obligations, source_map, working_memory
+from . import context_budget, obligations, source_map, working_memory
 from .retrieval import aliases, blocks as _blocks, terms as _terms
 
 
@@ -453,7 +453,7 @@ class Reading:
                 common["decision_context"] = precedence
                 guide += ("\n执行本轮已确认原文和适用的最新用户决定。decision_context 中 changes 是主理人对变更范围的说明，"
                           "read_together 是需一起核对的引用。两者均不授权取消其他承诺。仅对确实无法兼顾的产品决定请求协调。")
-        target = 30000 if role in ("review", "diagnosis") else 24000
+        target = 24000 if role in ("review", "diagnosis") else 18000
         if type(self.read_budget) is int and self.read_budget > 0:
             target = self.read_budget
         if self.compact:
@@ -479,7 +479,11 @@ class Reading:
                 material["product_excerpt"] = extract(raw, self.topic, 2600) if len(raw) > 2600 else raw
             if self.enabled:
                 material["available_sources"] = list(self.sources)
-        prompt = self.guide(guide) + "\n" + dump(redact({**common, **material}))
+        prefix = self.guide(guide) + "\n"
+        sent, usage = context_budget.fit(
+            redact({**common, **material}), self.sources, target, len(prefix), enabled=self.enabled and self.board,
+        )
+        prompt = prefix + dump(sent)
         if not self.sources and not self.board:
             return prompt, {}
         if before <= len(prompt) and not self.board and not self.assignment:
@@ -493,6 +497,7 @@ class Reading:
                 equivalent[k] = self.catalog[src]
         comparable = len(guide) + 1 + len(dump(redact(equivalent)))
         self.selection = dict(
+            budget=usage,
             repository=self.code,
             memory=self.memory,
             decision_context=precedence,
@@ -502,8 +507,8 @@ class Reading:
                    "历史实测与回归清单较长，优先保留失败和当前步骤" if self.pressure else
                    "按当前任务、用户跟进和验收目标选择资料",
             aliases=getattr(self, "equivalents", []), target=target, original_chars=before, action=role, focus=details.get("current_subtask"),
-            parts={k: len(dump(redact(v))) for k, v in {**common, **material}.items() if v},
-            excerpts={k: [p["start"] for p in v["excerpts"]] for k, v in material.items()
+            parts={"guide": len(prefix), **{k: len(dump(v)) for k, v in sent.items() if v}},
+            excerpts={k: [p["start"] for p in v["excerpts"]] for k, v in sent.items()
                       if isinstance(v, dict) and v.get("excerpts") and v.get("reference")},
         )
         return prompt, self.metadata(comparable, len(prompt))

@@ -1121,11 +1121,17 @@ class Attempt:
                 focus = list(corrected.values())
             if focus and not any(s in manifest for s in focus):
                 focus = [s for s in specs if s["kind"] not in ("setup", "inspect")]
+            intermediate = bool(
+                group and not asking and self.task["phase"] == "development"
+                and any(s["id"] not in self.scope and s.get("state") != "checked" for s in self.steps)
+            )
             all_checks = selection(
-                manifest, specs, focus, allow_defer=can_defer and not exploring, changed=changed
+                manifest, specs, focus, allow_defer=can_defer and not exploring, changed=changed,
+                intermediate=intermediate,
             )
             plan = plan_summary(
-                all_checks, manifest, focus, self.task["phase"] == "verification" and not exploring
+                all_checks, manifest, focus, self.task["phase"] == "verification" and not exploring,
+                intermediate=intermediate,
             )
             if exploring:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"

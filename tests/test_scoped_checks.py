@@ -14,6 +14,27 @@ from se_agent.outcome.planning import normalize
 
 
 class Scheduling(unittest.TestCase):
+    def test_only_an_intermediate_test_can_defer_unrelated_trailing_builds(self):
+        setup = dict(kind="setup", argv=["prepare"])
+        unit = dict(kind="test", argv=["test"])
+        build = dict(kind="test", argv=["assemble"], produces=["out/app"])
+        launch = dict(kind="entry", argv=["out/app"])
+        manifest = [setup, unit, build, launch]
+        select = regression.selection
+        partial = dict(allow_defer=True, intermediate=True)
+        self.assertEqual([setup, unit], select(manifest, [unit], [], changed=["unit"], **partial))
+        self.assertEqual(manifest, select(manifest, [unit], [], allow_defer=True))
+        self.assertEqual(manifest, select(manifest, [unit], [], allow_defer=False, intermediate=True))
+        for focus in (build, launch):
+            self.assertEqual(manifest, select(manifest, [focus], [], **partial))
+            self.assertEqual(manifest, select(manifest, [unit], [focus], **partial))
+        # A script can consume a generated fixture without naming it. A build
+        # preceding a selected test must stay in the same batch, in order.
+        self.assertEqual([setup, build, unit], select([setup, build, unit, launch], [unit], [], **partial))
+        clean = dict(unit, workspace="clean")
+        self.assertEqual([clean], select([setup, build, clean], [clean], [], **partial))
+        self.assertEqual([setup, build, clean], select([setup, build, clean], [clean], [build], **partial))
+
     def test_old_empty_placeholder_never_drops_assertions_or_real_commands(self):
         blank = dict(kind="test", argv=[])
         self.assertTrue(regression.legacy_placeholder(blank))
@@ -270,6 +291,35 @@ class ScopedRun(unittest.TestCase):
         f.setUp()
         self.addCleanup(f.doCleanups)
         self.work = configure(f.cli)
+
+    def test_sibling_keeps_the_build_for_node_close_and_final_acceptance(self):
+        f = self.fixture
+        ordinary = configure(f.cli, third=True)
+        build = dict(kind="test", argv=["python", "make.py"], produces=["out.txt"])
+
+        def work(tid, folder, data):
+            step = data.get("current_subtask")
+            if step == "T1.2":
+                (folder / "show.py").write_text("from value import value\nprint(value())\n")
+                return dict(summary="显示整数", checks=[dict(kind="test", argv=["python", "show.py"],
+                                                      expect="10000000000000001")])
+            answer = ordinary(tid, folder, data)
+            if step == "T1.1":
+                (folder / "make.py").write_text(
+                    "from pathlib import Path\nfrom value import value\nPath('out.txt').write_text(str(value()))\n"
+                )
+                answer["checks"].append(build)
+            return answer
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed")
+        rid = job["run_id"]
+        board = f.store.board
+        builds = [r["body"] for r in board.journal(rid, "T1") if r["kind"] == "check"
+                  and r["body"]["spec"].get("produces") == ["out.txt"]]
+        self.assertEqual([x["subtask_ids"] for x in builds], [["T1.1"], ["T1.3"]])
+        final = [r["body"] for r in board.journal(rid, "T3") if r["kind"] == "check"]
+        self.assertTrue(any(c["status"] == "passed" and c["spec"].get("produces") == ["out.txt"] for c in final))
 
     def test_a_reopened_or_replaced_step_cannot_supply_its_previous_repair(self):
         note = dict(subtask="T1.1", commit="v1", action="check the input")

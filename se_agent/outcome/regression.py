@@ -52,7 +52,7 @@ def priority(specs, failed):
     return None
 
 
-def selection(manifest, requested, failed, *, allow_defer, changed=()):
+def selection(manifest, requested, failed, *, allow_defer, changed=(), intermediate=False):
     """Run the agent's impact selection, failed checks, builds and their shared prerequisites."""
     if not allow_defer:
         return manifest
@@ -71,17 +71,28 @@ def selection(manifest, requested, failed, *, allow_defer, changed=()):
             if isinstance(name, str) and name
         )
 
+    # A subtask receipt cannot finish a node while a sibling is still open.
+    # Keep the complete manifest for the closing batch and final acceptance.
+    # If a command has been rewritten or a previous check failed, use the
+    # normal dependency-preserving retry path.
+    focused = intermediate and requested and not failed and all(c in manifest for c in requested)
+    if focused and all(c.get("workspace") == "clean" for c in requested):
+        # These commands each receive a fresh export of the commit, never
+        # the files created by setup or by an earlier build in this batch.
+        return [c for c in manifest if c in requested]
+    defer_builds = focused and all(
+        c["kind"] == "test" and not c.get("produces") and not consumes(c) for c in requested
+    )
     force = {
         digest(c)
         for c in manifest
         if c in requested
         or c in failed
-        or c.get("produces")
-        or (outputs and consumes(c))
+        or (not defer_builds and (c.get("produces") or (outputs and consumes(c))))
         or linked(c)
         or c.get("workspace") == "shared"
         or c["kind"] in ("setup", "inspect")
-        or (changed and c["kind"] == "test")
+        or (changed and c["kind"] == "test" and not (defer_builds and c.get("produces")))
     }
     # Commands sharing a tree can create undeclared fixtures. Preserve the original
     # prefix of such commands up to the last required consumer, skipping only isolated scenes.
@@ -95,7 +106,7 @@ def selection(manifest, requested, failed, *, allow_defer, changed=()):
     return list(reversed(keep))
 
 
-def plan_summary(checks, manifest, failed, final):
+def plan_summary(checks, manifest, failed, final, *, intermediate=False):
     target = priority(checks, failed)
     deferred = len(manifest) - len(checks)
     category = "交付前完整验收" if final else "按改动复测" if deferred else "本节点自测"
@@ -103,7 +114,8 @@ def plan_summary(checks, manifest, failed, final):
     if target is not None:
         note += "，优先验证上次失败项并保留前置步骤"
     if deferred:
-        note += f"，另有 {deferred} 项留到最终验收"
+        note += (f"，另有 {deferred} 项保留到节点收尾或最终验收" if intermediate
+                 else f"，另有 {deferred} 项留到最终验收")
     return dict(summary=note, planned=len(checks), deferred=deferred, failed_first=target is not None)
 
 

@@ -31,6 +31,7 @@ Windows 的 checks 命令可加 "network":"offline" 与桌面隔离组合。工�
 复测基于 git archive 副本，没有 .git。需要的环境配置和构建请提交为可复现的步骤。Git 状态和差异查询单独交给工作台。
 命令默认顺序共享准备好的文件。浏览器独立启动服务默认隔离，关联检查可都写 workspace:"shared" 来验证持久化。
 workspace:"isolated" 单独复制，workspace:"clean" 从当前提交重新导出，不带本批生成的依赖、构建结果和运行数据。
+中间子任务可只选当前需要的检查。确实不依赖准备步骤时可用 workspace:"clean" 单独验证，节点收尾和交付验收仍保留原有检查。
 ## 浏览器实测
 浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click","selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口由 PORT 或 {port} 传入。
 静态站省略 argv。双击本地网页用 file 指定相对路径，省略 argv 和 path。可用 expect_no_external 检查外部请求。

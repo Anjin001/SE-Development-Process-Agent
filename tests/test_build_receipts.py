@@ -8,6 +8,29 @@ from se_agent.outcome.runner import run_check
 
 
 class BuildDeclarations(unittest.TestCase):
+    def test_new_consumer_cannot_overtake_the_shared_preparation_it_requests(self):
+        from se_agent.outcome.execution import declare_shared
+
+        pack = dict(kind="test", argv=["python", "assemble.py"], produces=["example.dat"])
+        control = dict(kind="test", argv=["python", "measure.py"], expect="prepared")
+        read = dict(kind="entry", argv=["python", "new-use.py"], expect="read current")
+        history = [dict(s, workspace="shared") for s in (pack, control)]
+        requested = declare_shared([pack, control, read], history)
+        plan = regression_checks(requested, history, preserve=True)
+        self.assertEqual(plan, [*history, read])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "source"
+            root.mkdir()
+            (root / "assemble.py").write_text("with open('example.dat','x') as f: f.write('current')")
+            (root / "measure.py").write_text(
+                "from pathlib import Path\nPath('observed').write_bytes(Path('example.dat').read_bytes())\n"
+                "print('prepared')"
+            )
+            (root / "new-use.py").write_text("from pathlib import Path\nprint('read', Path('observed').read_text())")
+            for i, spec in enumerate(plan):
+                result = run_check(root, spec, root.parent / str(i))
+                self.assertEqual(result["status"], "passed", result)
+
     def test_matching_build_revalidates_inherited_files_once_in_fresh_directory(self):
         build = dict(kind="test", argv=["python", "compile.py"], timeout_seconds=180)
         checked = dict(build, kind="build", cwd=".", produces=["app.bin"])

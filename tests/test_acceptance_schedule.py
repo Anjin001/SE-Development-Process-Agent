@@ -126,6 +126,32 @@ class RepairOrder(unittest.TestCase):
                          [action("new"), *required])
         self.assertEqual(regression_checks([later], required), [later, setup, audit])
 
+    def test_new_steps_follow_their_own_anchors_in_a_partly_inherited_request(self):
+        seed = action("fixture")
+        build = action("build", produces=["bundle"])
+        probe = action("probe", workspace="shared")
+        inspect = action("inspect", workspace="isolated")
+        audit = action("audit")
+        current, second = action("new"), action("retry", "entry", network="offline")
+        third = action("final", "entry")
+        history = [seed, build, inspect, probe, audit]
+        # Explicit defaults refer to the original command. The two insertions
+        # fall on different sides of the isolated snapshot.
+        request = [current, dict(build, cwd="."), second, probe, third]
+        plan = regression_checks(request, history, preserve=True)
+        self.assertEqual(plan, [current, seed, build, second, inspect, probe, third, audit])
+        self.assertEqual(regression_checks([probe, build, third], history, preserve=True),
+                         [seed, build, inspect, probe, third, audit])
+        self.assertEqual(regression_checks([inspect, third], history, preserve=True),
+                         [seed, build, inspect, third, probe, audit])
+
+    def test_stronger_later_observation_cannot_displace_a_requested_precondition(self):
+        prior = action("seed", expect="ready", workspace="shared")
+        stronger = dict(prior, expect=["ready", "finished"])
+        use = action("use")
+        self.assertEqual(regression_checks([prior, use, stronger], [prior], preserve=True),
+                         [prior, use, stronger])
+
     def test_snapshot_boundaries_are_preserved(self):
         build = action("build", produces=["program"])
         launch = action("launch", "entry")

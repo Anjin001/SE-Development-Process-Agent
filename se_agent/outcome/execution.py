@@ -60,6 +60,8 @@ REVIEW = """你独立审查本次提交。只读当前副本，按本阶段承�
 
 FINAL_REVIEW = """从实际交付入口逐段核对本轮全部用户流程，包含跨阶段衔接。已明确豁免的条件不拦交付。"""
 
+REVISION_REVIEW = """对照改动前后实际覆盖的行为。逐项查漏测、等量替换和未执行也会通过的反例，核对其他实测能否补足。重复已有断言或只看总数不能证明补足。"""
+
 
 def accepted(answer):
     if final_ok(answer) or str(answer).strip().lower() in ("通过", "approve", "approved", "pass", "可交付"):
@@ -337,17 +339,28 @@ def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=F
     priority = [executable_check(s) for s in priority]
     # A resumed check can request the second half alone. Keep matched linked
     # members in the inherited order, after their original setup and first half.
-    anchored = {digest(assertions.normalized(s)) for s in inherited if preserve or linked(s)}
-    if anchored:
-        requested = [s for s in requested if digest(assertions.normalized(s)) not in anchored]
+    # A matched request still orders the next new command. Keep the position
+    # of the first equivalent step rather than deleting it from the request.
+    anchored = {}
+    for index, spec in enumerate(inherited, 1):
+        if preserve or linked(spec):
+            anchored.setdefault(digest(assertions.normalized(spec)), index)
+
+    def anchor(spec):
+        return anchored.get(digest(assertions.normalized(spec))) if anchored else None
+
+    matched = set()
     proposed = {}
     for check in requested:
+        if anchor(check):
+            matched.add(digest(assertions.normalized(check)))
+            continue
         proposed.setdefault(operation(check), []).append(check)
     remaining = {}
     for spec in inherited:
-        if any(covers(item, spec) for item in proposed.get(operation(spec), [])):
-            continue
         key = digest(assertions.normalized(spec))
+        if key not in matched and any(covers(item, spec) for item in proposed.get(operation(spec), [])):
+            continue
         if key not in remaining or spec in priority:
             remaining[key] = spec
     # Continue an interrupted request directly after the current repair. Forcing
@@ -355,7 +368,9 @@ def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=F
     # into the batch. Keep producers and explicit shared sequences in place.
     for key in unrun:
         spec = remaining.get(key)
-        if spec and not (spec.get("produces") or linked(spec) or spec.get("workspace") == "shared"):
+        if spec and key not in matched and not (
+            spec.get("produces") or linked(spec) or spec.get("workspace") == "shared"
+        ):
             requested.append(remaining.pop(key))
     # A partial retry runs from a fresh checkout. An entry script can read a
     # generated file without naming it on the command line. Keep the original
@@ -370,7 +385,7 @@ def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=F
     def producer(spec):
         return digest({k: v for k, v in assertions.normalized(spec).items() if k != "timeout_seconds"})
 
-    supplied = {producer(s) for s in requested if s.get("produces")}
+    supplied = {producer(s) for s in requested if s.get("produces") and not anchor(s)}
     before = {}
     boundary = 0
     for index, spec in enumerate(inherited):
@@ -384,14 +399,16 @@ def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=F
     result = []
     cursor = 0
     for spec in requested:
-        end = before.get(location(spec), 0) if spec.get("workspace") != "clean" else 0
+        position = anchor(spec)
+        end = position or (before.get(location(spec), 0) if spec.get("workspace") != "clean" else 0)
         for prior in inherited[cursor:end]:
-            if not independent(prior):
+            if position or preserve or not independent(prior):
                 item = remaining.pop(digest(assertions.normalized(prior)), None)
                 if item is not None:
                     result.append(item)
         cursor = max(cursor, end)
-        result.append(spec)
+        if not position:
+            result.append(spec)
     # Do not reorder the Agent's own sequence or drop unrelated obligations.
     return _unique([*result, *remaining.values()])
 
@@ -1583,7 +1600,8 @@ class Attempt:
                 if not review_tree:
                     raise ValueError("无法检出供评审阅读的候选")
                 verdict = self.ask(
-                    REVIEW + ("\n" + FINAL_REVIEW if self.task["phase"] == "verification" else ""),
+                    REVIEW + ("\n" + FINAL_REVIEW if self.task["phase"] == "verification" else "")
+                    + ("\n" + REVISION_REVIEW if revisions else ""),
                     dict(
                         paths=paths,
                         checks=records,

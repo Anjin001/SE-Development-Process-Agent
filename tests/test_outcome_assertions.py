@@ -302,6 +302,16 @@ class AssertionChange(unittest.TestCase):
                               ["published", "intact", "entry"])
         self.assertNotIn(("T4", "repair"), f.cli.events)
         self.assertIn(("T4", "review"), f.cli.events)
+        from se_agent.outcome.execution import REVISION_REVIEW
+        from se_agent.outcome.assertions import OUTPUT_GUIDE
+
+        prompts = {r["body"]["action"]: r["body"]["text"] for r in rows if r["kind"] == "prompt"}
+        self.assertIn(OUTPUT_GUIDE.strip(), prompts["implement"])
+        self.assertIn(REVISION_REVIEW, prompts["review"])
+        self.assertNotIn(REVISION_REVIEW, prompts["implement"])
+        self.assertFalse(any(REVISION_REVIEW in r["body"]["text"]
+                             for r in f.store.board.journal(job["run_id"], "T3", limit=300)
+                             if r["kind"] == "prompt"))
 
     def test_explicit_amendment_cannot_be_undone_by_a_cached_alias(self):
         from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT

@@ -4,8 +4,8 @@ from .protocol import digest
 from .runner import DEFAULT_CHECK_TIMEOUT, output_literals
 
 OUTPUT_GUIDE = """
-若已确认继承的命令输出预期过期，可在首轮直接改一处，无需先等它失败或重抄命令。
-用 "test_change":{"reason":"依据及保留的覆盖","replace_expect":{"from":"原完整预期","to":"稳定的行为证据"}}。同名预期可在 replace_expect 中加原 argv。其他检查照常保留。"""
+旧预期过期可在首次验收前改一处。考虑漏做关键操作、漏测甚至零用例仍返回成功的反例。若输出无法区分，先补能拦截漏项的实测，别只改数字或查成功字样。
+"test_change":{"reason":"替代依据及能拦住的反例","replace_expect":{"from":"原完整预期","to":"新行为证据"}}。有重名可加原 argv，其他检查保留。"""
 
 GUIDE = """
 当前分支可直接调整继承的验收声明，原开发分支未必含后来的实现。先对照需求、源码和页面实测。

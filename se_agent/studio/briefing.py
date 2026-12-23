@@ -130,6 +130,23 @@ def _check(item):
     return summary
 
 
+def _receipt_table(name, records, pointers):
+    """One index for a long, successful batch. All evidence stays in the original."""
+    columns = ["index", "start", "length", "kind", "preview"]
+    rows = []
+    for number, (record, pointer) in enumerate(zip(records, pointers), 1):
+        spec = record.get("spec") or record
+        if record.get("status") != "passed" or record.get("exit_code") != 0 or not isinstance(spec, dict):
+            return None
+        argv = spec.get("argv") or record.get("command")
+        label = " ".join(argv) if isinstance(argv, list) and all(isinstance(a, str) for a in argv) else ""
+        label = label or spec.get("file") or spec.get("path") or spec.get("url") or record.get("check_id") or ""
+        rows.append([number, pointer["start"], pointer["length"], spec.get("kind") or record.get("kind"),
+                     repair.excerpt(redact(label), 56)])
+    return dict(reference=name, status="passed", exit_code=0, columns=columns, rows=rows,
+                note="预览仅用于定位。查单条实测用对应 start 和 length。超长记录按 next_start 读到该条末尾。")
+
+
 def _expectations(checks):
     """Compare declared observations, not similar-looking action sequences or test outcomes."""
     for number, item in enumerate(checks, 1):
@@ -371,19 +388,19 @@ class Reading:
         for i, record in enumerate(values, 1):
             raw = f"#{i}\n" + dump(redact(record)) + "\n"
             lines.append(raw)
-            summary.append(dict(reference=name, start=start, **_check(record)))
+            summary.append(dict(reference=name, start=start, length=len(raw), **_check(record)))
             start += len(raw)
         original = "".join(lines)
         limit = 4000 if self.pressure else 6000 if self.compact or name.startswith(("recent_", "previous_")) else 14500
         if len(dump(summary)) > limit:
             summary = [
-                dict(reference=name, start=row["start"], **_index(record))
+                dict(reference=name, start=row["start"], length=row["length"], **_index(record))
                 for row, record in zip(summary, values)
             ]
         if self.pressure and len(dump(summary)) > 4800:
-            summary = [
+            summary = _receipt_table(name, values, summary) or [
                 {k: v for k, v in row.items() if k in (
-                    "reference", "start", "status", "kind", "check_id", "exit_code", "file", "path", "steps_total"
+                    "reference", "start", "length", "status", "kind", "check_id", "exit_code", "file", "path", "steps_total"
                 )} if row.get("status") == "passed" else row for row in summary
             ]
         if len(dump(summary)) > len(original) * 0.9:

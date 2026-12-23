@@ -20,6 +20,80 @@ from se_agent.studio.briefing import Reading, extract
 class ReadingList(unittest.TestCase):
     cli = SimpleNamespace(supports_references=True)
 
+    def test_dense_passed_checks_are_addressable_without_the_neighboring_output(self):
+        records = [
+            dict(kind="entry", exit_code=0, status="passed",
+                 spec={"argv": ["runner", f"test {i}", "--trace", "token=hidden-value"]},
+                 detail=("一项 🔍 \"用例\"\n" * (4000 if i == 4 else 40)) + f"end-{i}")
+            for i in range(38)
+        ]
+        reader = Reading(self.cli)
+        reader.pressure = True
+        view = reader.checks("checks", records)
+        self.assertEqual(view["status"], "passed")
+        self.assertEqual(len(view["rows"]), len(records))
+        self.assertNotIn("hidden-value", dump(view))
+        self.assertNotIn("hidden-value", reader.sources["checks"])
+        cursor = 0
+        with references.attached(reader.sources):
+            for i, pointer in enumerate(view["rows"]):
+                row = dict(zip(view["columns"], pointer, strict=True))
+                self.assertEqual((row["index"], row["start"], row["kind"]), (i+1, cursor, "entry"))
+                self.assertIn(f"test {i}", row["preview"])
+                boundary = cursor + row["length"]
+                text = []
+                while cursor < boundary:
+                    args = dict(source=view["reference"], start=cursor,
+                                length=min(references.MAX_READ, boundary-cursor))
+                    page = references.page(references.read(references.current(), args), 850)
+                    self.assertGreater(page["end"], cursor)
+                    self.assertLessEqual(page["end"], boundary)
+                    text.append(page["text"])
+                    cursor = page["end"]
+                line = "".join(text)
+                self.assertEqual(line, f"#{i+1}\n" + dump(redact(records[i])) + "\n")
+        self.assertEqual(cursor, len(reader.sources["checks"]))
+        self.assertIn("hidden-value", records[0]["spec"]["argv"][-1])
+
+    def test_check_labels_never_imply_an_unrun_or_failed_check_passed(self):
+        record = dict(kind="test", spec={"argv": ["program", "arg" * 100]},
+                      detail="measured " * 130, status="passed", exit_code=0)
+        passed = [dict(record, check_id=str(i)) for i in range(36)]
+        for state in (dict(status="failed", detail="preserve the actual failure"),
+                      dict(status="planned"), dict(exit_code=None), dict(exit_code=1)):
+            reader = Reading(self.cli)
+            reader.pressure = True
+            items = passed + [dict(record, **state)]
+            view = reader.checks("checks", items)
+            self.assertIsInstance(view, list)
+            target = view[-1]
+            item = references.read(reader.sources, dict(source=target["reference"], start=target["start"],
+                                                        length=target["length"]))
+            self.assertEqual(json.loads(item["text"].splitlines()[1]), items[-1])
+            if state.get("status") == "failed":
+                self.assertEqual(target["detail"], state["detail"])
+        no_tools = Reading(SimpleNamespace())
+        no_tools.pressure = True
+        self.assertIs(no_tools.checks("checks", passed), passed)
+
+    def test_long_receipt_index_can_yield_space_to_active_work(self):
+        from se_agent.studio import context_budget
+
+        reader = Reading(self.cli)
+        reader.pressure = True
+        records = [dict(kind="test", status="passed", exit_code=0,
+                        detail="test output" * 80, spec=dict(argv=["program", str(i)]))
+                   for i in range(300)]
+        index = reader.checks("checks", records)
+        goal = "用户的完整要求" * 90
+        payload = {"requirement": goal, "checks": index}
+        view, stats = context_budget.fit(payload, reader.sources, 1200, 50, enabled=True)
+        self.assertEqual(view["requirement"], goal)
+        self.assertEqual(view["checks"]["passed"], 300)
+        self.assertLessEqual(stats["used"], 1200)
+        original = reader.sources[view["checks"]["reference"]]
+        self.assertEqual(json.loads(original.splitlines()[-1]), records[-1])
+
     def test_cli_pages_use_the_transmitted_length_and_keep_every_character(self):
         text = ("第七章🔎\n\"正文\"\\\t\x01é" * 870) + "末尾"
         sources = {"product": text}

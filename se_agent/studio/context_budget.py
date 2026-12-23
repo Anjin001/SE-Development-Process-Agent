@@ -20,6 +20,9 @@ def _preview(text, size=320):
 
 
 def _checks(value):
+    if (isinstance(value, dict) and value.get("reference") and value.get("status") == "passed"
+            and isinstance(value.get("rows"), list)):
+        return dict(passed=len(value["rows"]), remaining=[])
     if not isinstance(value, list) or not all(isinstance(i, dict) for i in value):
         return value
     passed = [v for v in value if v.get("status") == "passed"]

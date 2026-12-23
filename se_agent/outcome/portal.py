@@ -263,6 +263,8 @@ def working(pipeline, pid, rid):
 
 
 def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None, *, tail=False, before=None):
+    from .trials import listing as comparisons
+
     store = pipeline.db
     board = store.board
     with store._lock:
@@ -291,6 +293,7 @@ def detail(pipeline, pid, rid, task, attempt, owner, after, subtask=None, *, tai
             more=not backward and len(journal) > 120,
             older=backward and len(journal) > 120,
             actions=_task_actions(board, rid, task, owner),
+            trials=comparisons(store.db, rid, task, attempt),
         )
     hold = result["hold"]
     if (

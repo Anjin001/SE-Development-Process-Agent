@@ -13,7 +13,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import assignment, decisions, lessons, repair, source_map, transfer, triage
-from . import acceptance, assertions, continuation, instructions, rebrief, resume, review_files, runtime_notes, subtasks
+from . import acceptance, assertions, continuation, instructions, rebrief, resume, review_files, runtime_notes, subtasks, trials
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -565,7 +565,8 @@ class Attempt:
             if self.board.info(self.run)["stop_reason"]:
                 raise Blocked("suspended", "本轮已挂起，改动已保留。")
 
-    def ask(self, guide, details, *, write=True, folder=None, label="implement", on_pause=None, observation=False):
+    def ask(self, guide, details, *, write=True, folder=None, label="implement", on_pause=None,
+            observation=False, trial=None):
         self.guard()
         docs = {}
         if self.policy.get("documents"):
@@ -581,7 +582,7 @@ class Attempt:
         # Only the writer consumes pending requests. Read them after the
         # advisory call, including follow-ups received while it was running.
         entries = self.board.entries(self.run, self.tid)
-        messages = [r for r in entries if r["state"] == "queued"] if write else []
+        messages = [r for r in entries if r["state"] == "queued"] if write and not trial else []
         if advice and advice.get("coordinate"):
             if not messages:
                 # Never change a live graph from the writer's lease. Preserve
@@ -668,7 +669,10 @@ class Attempt:
             # The reviewer can use the signed plan's scope. Never supply the
             # writer's suggested solution as the basis for a verdict.
             reading.review_scope = assignment.saved_for(self.policy, self.task).get("reading")
-        reading.repository(self.branch.path, details.get("commit"), self.source_cache)
+        if trial:
+            reading.repository(workdir, details.get("commit"))
+        else:
+            reading.repository(self.branch.path, details.get("commit"), self.source_cache)
         if label == "review" and details.get("previous"):
             previous = details["previous"][-1]
             base = previous.get("commit") or self.branch.checkout
@@ -691,7 +695,14 @@ class Attempt:
             docs,
             include_product=self.task["phase"] != "development" or not write,
         )
-        self.board.reserve(self.run)
+        if trial:
+            # Leave the next implementation and its independent review funded.
+            if not self.board.reserve(self.run, leave_calls=3 if write else 2):
+                raise trials.SkipTrial("剩余额度优先留给当前修复与独立复核。")
+            trial["calls"] += 1
+            metadata["trial_id"] = trial["id"]
+        else:
+            self.board.reserve(self.run)
         if observation:
             metadata["observation_only"] = True
         if messages and label != "merge":
@@ -721,7 +732,7 @@ class Attempt:
         finally:
             self.board.charge(self.run, started)
         self.log("reply", dict(role=self.role, action=label, text=reply, prompt_seq=seq))
-        if label != "merge":
+        if label != "merge" and not trial:
             self.board.consume(self.session, self.tid, [m["request_id"] for m in messages])
         try:
             self.guard()
@@ -905,6 +916,7 @@ class Attempt:
         self.record(checkout=branch.checkout, merging=None)
         self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
         if old:
+            trials.reconcile(self, old)
             transfer.record(self, "restored")
         self.guard()
 
@@ -1274,6 +1286,15 @@ class Attempt:
                 sha, paths = branch.save("Checkpoint before delegated repair " + self.tid)
                 self.save_candidate(sha, paths, proposal=response["repair"])
                 raise Blocked("reassign", str(response["repair"].get("reason") or summary))
+            if response.get("trial") and not options.get("observation"):
+                sha, paths = branch.save("Preserve parent before comparison " + self.tid)
+                self.save_candidate(sha, paths)
+                comparison = trials.compare(self, response["trial"], specs, sha)
+                branch = self.branch
+                self.history.append(dict(comparison=comparison, commit=branch.head()))
+                if isinstance(comparison, str):
+                    self.fail(comparison, sha=sha, strategy=strategy)
+                continue
             asking = bool(response.get("consult"))
             if not specs and not corrected and not asking:
                 self.fail("请提供实际检查命令，也可先请求诊断或向其他节点咨询。", strategy=strategy)
@@ -1285,9 +1306,9 @@ class Attempt:
                 change["lesson"] = response["lesson"]
             if isinstance(response.get("working_note"), str) and response["working_note"].strip():
                 change["working_note"] = lessons.clean(response["working_note"], 540)
-            trials = lessons.observations(proofs, specs)
-            if trials:
-                change["trials"] = trials
+            observations = lessons.observations(proofs, specs)
+            if observations:
+                change["trials"] = observations
             self.log("change", change)
             if asking and not specs and not corrected:
                 self.consult(response, sha, strategy)

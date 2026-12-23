@@ -10,6 +10,7 @@ import time
 from ..contracts import InvalidReference, InvalidState, NotFound
 from .protocol import Blocked, dump, redact
 from .resources import ExecutionTime
+from .trials import SCHEMA as TRIAL_SCHEMA
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS outcome_plans(
@@ -65,7 +66,7 @@ class Board:
     def __init__(self, store):
         self.store = store
         self.db = store.db
-        self.db.executescript(SCHEMA)
+        self.db.executescript(SCHEMA + TRIAL_SCHEMA)
         self.tool_locks = {}
         self.clock = ExecutionTime()
 

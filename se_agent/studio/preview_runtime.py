@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from ..contracts import InvalidState
 from ..outcome.protocol import redact
+from . import window_probe
 from .preview_cache import local_path
 
 
@@ -31,6 +32,12 @@ class Running:
 
     def alive(self):
         return self.server is not None or (self.process is not None and self.process.poll() is None)
+
+    def status(self):
+        if self.kind == "app":
+            return window_probe.status(self.process)
+        return dict(state="listening" if self.alive() else "closed",
+                    message="本地服务已启动，页面能否正常使用请在浏览器中查看。" if self.alive() else "本地服务已停止。")
 
     def stop(self):
         if self.server:
@@ -234,7 +241,7 @@ def launch(entry, directory, names, *, port=0):
             return Running(kind, directory, process=child)
         if code:
             raise InvalidState(f"程序启动后退出（代码 {code}）。请检查同目录运行库和依赖。")
-        return None
+        return Running(kind, directory, process=child)
     if kind == "pdf" or (kind == "page" and entry.package.direct):
         open_external(path)
         return None

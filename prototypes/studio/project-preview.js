@@ -51,7 +51,12 @@ function entryCard(v,n,hasPackage=false){
   const attr=`data-index="${n}"`;
   return `<section class="pv-entry"><div class="pv-entry-title"><span class="pv-icon">${i(v.kind==='guide'?'document':isWeb?'panels':'box',21)}</span>
     <div><strong title="${e(info)}">${e(title)}</strong>
-    <div class="pv-kind">${labels[v.kind]}${v.matched?'<span>与交付包一致</span>':''}${v.running?'<span>运行中</span>':v.preferred?'<span>上次打开</span>':''}</div></div></div>
+    <div class="pv-kind">${labels[v.kind]}${v.matched?'<span>与交付包一致</span>':''}${v.running?'<span>运行中</span>':v.preferred?'<span>上次打开</span>':''}</div>
+    ${v.observed?`<details class="pv-proof"><summary>${i('ok',14)} 验收时运行过此入口</summary>
+      <small>${e(v.entry)} · ${v.observed.archive?'整包和入口均匹配':'入口文件匹配'}</small>
+      <small>检查 ${e(v.observed.check_id.slice(0,10))} · 提交 ${e(v.observed.commit.slice(0,10))} · 入口校验值 ${e(v.observed.entry_sha256.slice(0,12))}</small>
+      <small>此记录说明该入口在验收时被打开过。启动参数、使用环境和本次预览可能不同。</small></details>`
+      :['app','page','server'].includes(v.kind)?'<small class="pv-unverified">没有匹配的入口实测记录</small>':''}
     ${v.zipped?`<small class="pv-package">${e(v.package)}</small>`:''}
     <small>${e(desc)} · <code>${e(v.digest)}</code></small>
     ${hasPackage&&!v.zipped?'<small class="pv-package">单独的程序文件可能需要配套资源，可选择同名压缩包入口。</small>':''}
@@ -109,7 +114,7 @@ async function pick(x,n){
   try{
     const info=await call('inspect',context(x,v));
     if(!alive(x)||ticket!==x.seq)return;
-    x.options=info.choices.sort((a,b)=>Number(!!b.running)-Number(!!a.running)||Number(!!b.matched)-Number(!!a.matched)
+    x.options=info.choices.sort((a,b)=>Number(!!b.observed)-Number(!!a.observed)||Number(!!b.running)-Number(!!a.running)||Number(!!b.matched)-Number(!!a.matched)
       ||Number(!!b.preferred)-Number(!!a.preferred)||Number(!!b.zipped)-Number(!!a.zipped)||b.check-a.check);
     const caption=v.kind==='local'?'本机预览':v.kind==='pending'?'本轮进度':'已归档版本';
     const warning=info.issue||info.note||(v.kind==='local'&&!v.release?'此版本尚未完成全部验收。':'');
@@ -142,29 +147,48 @@ function showGuide(x,guide){
  if(tabs)example(0);
  main.scrollTop=0;
 }
+function observe(x,el,entry,msg,result,count=0){
+  if(!msg.isConnected||!alive(x)||!result.observation)return;
+  const {state,message}=result.observation;
+  entry.running=!!result.running;
+  el.innerHTML=i('play',16)+(entry.running?'查看运行状态':'重新打开');
+  msg.textContent=message;
+  if(state==='responding'||!entry.running||count>=5)return;
+  const token=entry.watch;
+  setTimeout(async()=>{
+    if(!msg.isConnected||!alive(x)||token!==entry.watch)return;
+    try{
+      const next=await call('status',context(x,x.v),{entry:entry.id});
+      if(token===entry.watch)observe(x,el,entry,msg,next,count+1);
+    }catch{ /* The first observation remains valid, even if the host has since closed. */ }
+  },[450,900,1400,2200,3500][count]);
+}
 async function run(el,op){
   const x=current,entry=x?.options[+el.dataset.index];
   if(!entry||!alive(x)||x.busy)return;
   const wrap=el.closest('.pv-entry'),msg=$('.pv-result',wrap);
   x.busy=true;x.root.setAttribute('aria-busy','true');
+  entry.watch=(entry.watch||0)+1;
   msg.innerHTML=loading(op==='stop'?'正在停止预览…':entry.zipped?'校验成品并准备本地副本…':'准备本轮成品…');
   try{
     const result=await call(op,context(x,x.v),{entry:entry.id,confirm:op==='open'});
-    if(!alive(x))return;
+    if(!alive(x)||!msg.isConnected)return;
     if(op==='stop'){
       x.busy=false;await pick(x,x.versions.indexOf(x.v));return;
     }
     if(op==='folder'){msg.textContent='已请求打开所在目录。';return;}
     if(result.guide){showGuide(x,result.guide);return;}
     if(result.url){
-      msg.innerHTML=`<div class="pv-good">${i('ok',16)}本机预览中 · <code>${e(result.url)}</code></div><small>关闭这个面板后仍可使用。停止预览或退出工作台时会关闭服务。</small>`;
+      msg.innerHTML=`<div class="pv-good">${i('ok',16)}本地服务已启动 · <code>${e(result.url)}</code></div><small>请在浏览器查看页面。关闭面板后仍可使用，停止预览或退出工作台会关闭服务。</small>`;
       if(!entry.running){
         entry.running=true;el.innerHTML=i('play',16)+'重新打开';
         el.insertAdjacentHTML('afterend',b('previewStop','pause','停止预览','small',`data-index="${el.dataset.index}"`));
       }
       if(result.temporary_port)msg.insertAdjacentHTML('beforeend',errorView('原地址正被占用，已用临时地址打开。浏览器里上次保存的进度可能暂时不可见，原记录仍在原地址。'));
+    }else if(entry.kind==='app'&&result.observation){
+      observe(x,el,entry,msg,result);
     }else{
-      msg.textContent=result.already_open?'这个程序已经在运行，请查看任务栏或系统托盘。':result.running?'程序已启动。请在程序自己的窗口或托盘中退出。':'已请求系统打开此成品。';
+      msg.textContent='已请求系统打开此成品。';
     }
   }catch(err){
     if(alive(x))msg.innerHTML=errorView(err.message);

@@ -207,6 +207,10 @@ class ProjectPreviews:
                 saved.pop("local_selected", None)
                 _write(path, saved)
                 return dict(ok=True)
+            if op == "status":
+                item = self._active.get((scope, body.get("entry")))
+                return dict(ok=True, running=bool(item and item.alive()),
+                            observation=item.status() if item else dict(state="closed", message="没有正在跟踪的预览进程。"))
             if op == "stop":
                 key = (scope, body.get("entry"))
                 item = self._active.get(key)
@@ -294,7 +298,8 @@ class ProjectPreviews:
                 ok=True,
                 reused=reused,
                 temporary_port=bool(bound and port and bound != port),
-                running=bool(running),
+                running=bool(running and running.alive()),
+                observation=running.status() if running else None,
                 already_open=bool(running and not running.url and already_open),
                 url=running.url if running else "",
             )

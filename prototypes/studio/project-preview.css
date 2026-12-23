@@ -1,3 +1,8 @@
+.pv-proof{margin:7px 0;padding:7px 10px;background:#ecfaf5;color:#106b55;border:1px solid #cceee1;border-radius:9px;overflow-wrap:anywhere}
+.pv-proof summary{cursor:pointer;font-size:12px;font-weight:650}
+.pv-proof summary svg{vertical-align:middle}
+.pv-proof small{display:block;padding-top:4px;line-height:1.55}
+.pv-entry .pv-unverified{display:block;margin-top:4px;font-size:12px;color:#6a7790}
 .projectPreview.btn{color:#155ad0;background:#eef5ff;border-color:#d5e7ff;position:relative;z-index:2;font-weight:600;flex-shrink:0}
 .projectPreview.btn:hover,.projectPreview.btn.primary,.projectPreview.btn.topPreview{color:#fff;background:#1762da;border-color:#1762da}
 .projectPreview.btn.primary:hover,.projectPreview.btn.topPreview:hover{background:#0f50b9}

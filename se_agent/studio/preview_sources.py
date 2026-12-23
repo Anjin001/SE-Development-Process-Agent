@@ -25,6 +25,7 @@ class Entry:
     package: Package
     file: str
     kind: str
+    observed: dict | None = None
 
     @property
     def id(self):
@@ -43,6 +44,7 @@ class Entry:
             digest=p.sha[:10],
             size=p.path.stat().st_size,
             zipped=p.zipped,
+            observed=self.observed,
         )
 
 
@@ -131,11 +133,57 @@ def _primary(names, kind):
     return sorted((n for n in names if n.count("/") == depth), key=str.casefold)
 
 
-def find_entries(package):
+def _measured(package, launches, files, archive=None):
+    """Match exact eligible paths and bytes only. A guessed entry never gets a check badge."""
+    entries = {}
+    for row in launches:
+        name = row["entry"]
+        kind = KINDS.get(PurePosixPath(name).suffix.lower())
+        if name in entries or name not in files or kind not in ("page", "app") or row.get("kind") != kind:
+            continue
+        if archive:
+            sha = hashlib.sha256()
+            with archive.open(name) as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    sha.update(chunk)
+            actual = sha.hexdigest()
+        else:
+            actual = package.sha
+        if actual != row.get("entry_sha256"):
+            continue
+        evidence = dict(check_id=row["check_id"], commit=row["commit"], entry_sha256=actual,
+                        archive=row.get("archive") is True)
+        entries[name] = Entry(package, name, kind, evidence)
+    return list(entries.values())
+
+
+def _observations(release, key, *, bundle=False):
+    item = (release.get("result_meta") or {}).get(key) or {}
+    path = (release.get("products") or {}).get(key)
+    sha = release["hashes"].get(key)
+    if (not path or not sha or item.get("kind") != "product" or item.get("sha256") != sha
+            or not release.get("git_commit") or not release.get("verification_attempt")):
+        return []
+    observed = []
+    for row in item.get("launches") or ():
+        if (not isinstance(row, dict) or row.get("product") != path or not row.get("check_id")
+                or row.get("commit") != release["git_commit"] or row.get("sha256") != sha
+                or not isinstance(row.get("entry"), str)):
+            continue
+        if bundle:
+            entry = (release.get("bundle_entries") or {}).get(key)
+            if entry and row.get("archive") is False and row["entry"] == PurePosixPath(path).name:
+                observed.append(dict(row, entry=entry))
+        elif bool(row.get("archive")) == path.lower().endswith(".zip"):
+            observed.append(row)
+    return observed
+
+
+def find_entries(package, launches=()):
     package.verify()
     if not package.zipped:
         kind = KINDS.get(PurePosixPath(package.name).suffix.lower())
-        return [Entry(package, package.name, kind)] if kind else []
+        return _measured(package, launches, [package.name]) or ([Entry(package, package.name, kind)] if kind else [])
     with ZipFile(package.path) as z:
         members = member_list(z)
         files = [
@@ -157,11 +205,17 @@ def find_entries(package):
                 re.IGNORECASE,
             )
         ]
+        observed = _measured(package, launches, [*apps, *of_type("page")], z) if launches else []
+
+        def choices(options):
+            known = {e.id for e in observed}
+            return observed + [e for e in options if e.id not in known]
+
         if apps and package.origin != "source":
-            return [Entry(package, f, "app") for f in _primary(apps, "app")]
+            return choices(Entry(package, f, "app") for f in _primary(apps, "app"))
         node = _node_entry(z, members)
         if node:
-            return [Entry(package, node, "server")]
+            return choices([Entry(package, node, "server")])
         for kind in ("page", "pdf"):
             names = of_type(kind)
             if package.origin == "source":
@@ -171,7 +225,7 @@ def find_entries(package):
                     if not set(n.lower().split("/")[:-1]) & {"docs", "doc", "examples", "src"}
                 ]
             if names:
-                return [Entry(package, name, kind) for name in _primary(names, kind)]
+                return choices(Entry(package, name, kind) for name in _primary(names, kind))
         readme = next((s for s in files if s.casefold() in {"readme.md", "readme.txt", "使用说明.md"}), None)
         return [Entry(package, readme or "", "guide")]
 
@@ -182,10 +236,17 @@ def candidates(release):
     products = release.get("products") or {}
     meta = release.get("result_meta") or {}
     bundle = release.get("product_archive")
+    package_options = []
     if bundle and bundle in release.get("release_files", ()):
-        packed = find_entries(_from_receipt(release, bundle, "bundle"))
+        # A ZIP tested as a whole takes precedence over an aggregate of loose files.
+        for key, name in products.items():
+            observations = _observations(release, key)
+            if observations and name.lower().endswith(".zip"):
+                package_options.extend(find_entries(_from_receipt(release, key, "product"), observations))
+        shared = [row for key in products for row in _observations(release, key, bundle=True)]
+        packed = find_entries(_from_receipt(release, bundle, "bundle"), shared)
         if packed and packed[0].kind != "guide":
-            return packed
+            return sorted(package_options + packed, key=lambda entry: not entry.observed)
     items, seen = [], set()
     for key, name in products.items():
         kind = (meta.get(key) or {}).get("kind")
@@ -196,10 +257,10 @@ def candidates(release):
         if ident in seen:
             continue
         seen.add(ident)
-        items.extend(find_entries(package))
+        items.extend(find_entries(package, _observations(release, key)))
     primary = [v for v in items if v.kind != "guide"]
     if primary:
-        return primary
+        return sorted(primary, key=lambda entry: not entry.observed)
     if "source.zip" in release.get("release_files", ()):
         return find_entries(_from_receipt(release, "source.zip", "source"))
     return items

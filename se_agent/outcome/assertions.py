@@ -1,7 +1,11 @@
-"""Compact, explicit edits to long browser scenarios. Re-run each variant on its own inputs."""
+"""Explicit, local edits to inherited checks. Re-run the amended checks on their original inputs."""
 
 from .protocol import digest
-from .runner import DEFAULT_CHECK_TIMEOUT
+from .runner import DEFAULT_CHECK_TIMEOUT, output_literals
+
+OUTPUT_GUIDE = """
+若已确认继承的命令输出预期过期，可在首轮直接改一处，无需先等它失败或重抄命令。
+用 "test_change":{"reason":"依据及保留的覆盖","replace_expect":{"from":"原完整预期","to":"稳定的行为证据"}}。同名预期可在 replace_expect 中加原 argv。其他检查照常保留。"""
 
 GUIDE = """
 当前分支可直接调整继承的验收声明，原开发分支未必含后来的实现。先对照需求、源码和页面实测。
@@ -106,7 +110,7 @@ def _link(change, failed, required, results):
 def expand_replacement(answer, failed, results):
     """Accept a full check attached to its explanation, using the normal execution path."""
     change = answer.get("test_change")
-    if (not isinstance(change, dict) or "replacement" not in change
+    if (not isinstance(change, dict) or "replacement" not in change or "replace_expect" in change
             or "assertion" in change or "continue_from" in change):
         return answer
     replacement, reason = change["replacement"], change.get("reason")
@@ -144,8 +148,39 @@ def _clean(change, failed, required, results):
             for s in replaced(required, failed)}
 
 
+def _output_edit(change, required):
+    """Keep the original command and all other literals. Never infer a replacement from prose."""
+    edit = change["replace_expect"]
+    if (not isinstance(edit, dict) or not isinstance(change.get("reason"), str)
+            or not change["reason"].strip()
+            or any(k in change for k in ("assertion", "failed_assertion", "continue_from", "workspace",
+                                         "replacement", "check_id"))):
+        raise ValueError("请单独说明该输出预期过期的依据和如何保留原要求。")
+    old, new = edit.get("from"), edit.get("to")
+    if not all(isinstance(s, str) and s.strip() for s in (old, new)):
+        raise ValueError("replace_expect 的 from 和 to 需要提供原预期和新预期的完整文字。")
+    matches = {}
+    for spec in required:
+        if spec.get("kind") not in ("test", "entry") or ("argv" in edit and edit["argv"] != spec.get("argv")):
+            continue
+        expected = output_literals(spec.get("expect"))
+        if old in expected:
+            matches.setdefault(digest(normalized(spec)), spec)
+    if len(matches) != 1:
+        raise ValueError("未能唯一定位旧输出预期，请在 regression 核对原文及 argv。也可保留原检查并补充实测。")
+    original, = matches.values()
+    literals = output_literals(original["expect"])
+    if new in literals:
+        raise ValueError("新预期已经存在，请保留其他断言，提供能验证替代行为的预期。")
+    updated = [new if value == old else value for value in literals]
+    amended = dict(original, expect=new if isinstance(original["expect"], str) else updated)
+    return {digest(s): amended for s in replaced(required, [original])}
+
+
 def revise(change, failed, required, target, results=()):
     """Return a replacement map, never mutate the original evidence or unrelated assertions."""
+    if isinstance(change, dict) and "replace_expect" in change:
+        return _output_edit(change, required)
     # Agents sometimes echo the heading used in the diagnosis for the edit.
     # Keep the browser scenario alongside any supplementary command checks.
     if isinstance(change, dict) and "failed_assertion" in change:

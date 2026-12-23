@@ -1127,6 +1127,10 @@ class Attempt:
                             references=getattr(self.cli, "supports_references", False) is True,
                             browser=self.policy.get("browser"),
                         ) + (assertions.GUIDE if assertion else "")
+                        if not last_failed and any(
+                            c.get("expect") and c.get("kind") in ("test", "entry") for c in required
+                        ):
+                            guide += assertions.OUTPUT_GUIDE
                         if receipts:
                             guide += (
                                 "\n恢复中。上次已有提交，旧版把工具回执当成了程序名。请逐条核对下列记录，"

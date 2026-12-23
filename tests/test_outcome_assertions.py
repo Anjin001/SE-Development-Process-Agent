@@ -234,6 +234,75 @@ class AssertionChange(unittest.TestCase):
             self.assertEqual(response["test_change"], change["reason"])
             self.assertEqual(checks, response["checks"])
 
+    def test_edit_one_command_literal_before_failure_preserves_other_evidence(self):
+        from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+
+        check = dict(kind="entry", argv=["python", "report.py"], expect=["wrote", "draft"],
+                     network="offline", workspace="shared", produces=["summary.txt"])
+        alias = dict(check, cwd=".", timeout_seconds=DEFAULT_CHECK_TIMEOUT)
+        other = dict(check, argv=["python", "preview.py"])
+        required = [check, alias, other]
+        original = deepcopy(required)
+        edit = {"from": "draft", "to": "published"}
+        request = dict(reason="确认发布和文件写入", replace_expect=edit)
+        with self.assertRaises(ValueError):
+            revise(request, [], required, None)
+        edit["argv"] = check["argv"]
+        changes = revise(request, [], required, None)
+        self.assertEqual(required, original)
+        self.assertEqual(set(changes), {digest(check), digest(alias)})
+        for amended in changes.values():
+            self.assertEqual(amended, dict(check, expect=["wrote", "published"]))
+        self.assertEqual(revise("同时补充发布验收", [], required, None), {})
+
+    def test_invalid_or_unbound_output_changes_do_not_retire_an_assertion(self):
+        original = dict(kind="test", argv=["python", "report.py"], expect=["draft", "wrote"])
+        edit = {"from": "draft", "to": "published"}
+        payload = dict(reason="发布已确认", replace_expect=edit)
+        for props in ({"to": ""}, {"to": "draft"}, {"to": "wrote"}, {"from": "missing"},
+                      {"to": 42}, {"argv": ["python", "other"]}):
+            with self.subTest(props=props), self.assertRaises(ValueError):
+                revise(dict(payload, replace_expect={**edit, **props}), [], [original], None)
+        for change in (dict(payload, reason=""), dict(payload, assertion={}), dict(payload, replace_expect=[]),
+                       dict(payload, check_id="superseded")):
+            with self.assertRaises(ValueError):
+                revise(change, [], [original], None)
+        with self.assertRaises(ValueError):
+            revise(payload, [], [dict(original, kind="browser")], None)
+
+    def test_delivery_can_revise_a_known_old_output_on_its_first_attempt(self):
+        f = flow.RealFlow()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        initial = dict(kind="test", argv=["python", "check.py"], expect="draft", workspace="shared")
+        other = dict(kind="test", argv=["python", "verify.py"], expect="intact")
+
+        def work(tid, folder, payload):
+            if tid == "T3":
+                (folder / "check.py").write_text("print('draft')", "utf8")
+                (folder / "verify.py").write_text("print('intact')", "utf8")
+                return dict(summary="核对草稿", checks=[initial, other])
+            if tid == "T4":
+                (folder / "check.py").write_text("print('published')", "utf8")
+                (folder / "launch.py").write_text("print('entry')", "utf8")
+                return dict(summary="发布后检查实测输出",
+                            test_change=dict(reason="发布后现应显示已发布，同时保留完整性检查",
+                                             replace_expect={"from": "draft", "to": "published"}),
+                            checks=[dict(kind="entry", argv=["python", "launch.py"], expect="entry")])
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed", seconds=145)
+        rows = f.store.board.journal(job["run_id"], "T4", limit=300)
+        revision, = [r["body"] for r in rows if r["kind"] == "test_change"]
+        self.assertEqual(revision["previous"], [initial])
+        self.assertEqual(revision["replacement"], [dict(initial, expect="published")])
+        checks = [r["body"] for r in rows if r["kind"] == "check"]
+        self.assertTrue(all(c["status"] == "passed" and c["exit_code"] == 0 for c in checks))
+        self.assertCountEqual([c["spec"]["expect"] for c in checks if "expect" in c["spec"]],
+                              ["published", "intact", "entry"])
+        self.assertNotIn(("T4", "repair"), f.cli.events)
+        self.assertIn(("T4", "review"), f.cli.events)
+
     def test_explicit_amendment_cannot_be_undone_by_a_cached_alias(self):
         from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
 

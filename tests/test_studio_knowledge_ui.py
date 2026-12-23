@@ -4,6 +4,7 @@ import types
 import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import test_studio_ui as desk
 import test_studio_decisions as decisions
@@ -38,8 +39,11 @@ class KnowledgeUI(unittest.TestCase):
             return normal(prompt, *args, **kwargs)
 
         team.run = run
-        key = self.fixture.begin()
-        self.fixture.wait(key, "completed")
+        peer = dict(step="T2.1", title="显示 <输出>", files=["shared.py"], checks=2,
+                    checked_commit="0123456789ab", candidate="2"*12)
+        with patch("se_agent.studio.triage.peer_work", return_value=[peer]):
+            key = self.fixture.begin()
+            self.fixture.wait(key, "completed")
         count = len(team.calls)
         self.visit("w/" + key + "/knowledge")
         p.locator('[data-action=kTab][data-tab=calls]').click()
@@ -59,6 +63,13 @@ class KnowledgeUI(unittest.TestCase):
         self.shot("repair-decision")
         jump.click()
         p.locator(".k-cap h2").filter(has_text="主理人调整简报").wait_for()
+        target.locator(".prompt-read summary").click()
+        details = target.locator(".prompt-read dl").inner_text()
+        self.assertIn("T2.1", details)
+        self.assertIn("显示 <输出>", details)
+        self.assertIn("后续已有新版本", details)
+        self.assertIn("当前分支仍需复验", details)
+        target.locator(".prompt-read summary").click()
         self.assertIn(tip, target.inner_text())
         self.assertIn("python show.py", target.inner_text())
         self.shot("repair-answer")

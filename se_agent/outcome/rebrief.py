@@ -86,6 +86,9 @@ def _request(worker, details, issue, direction, reading):
                              steps=details["recent"][-1].get("subtask_ids"))
     if related:
         packet["related_observations"] = related
+    peers = triage.peer_work(worker.board, worker.run, worker.tid, graph, checkpoint.get("paths"))
+    if peers:
+        packet["peer_work"] = peers
     info = worker.board.info(worker.run)
     if isinstance(info, dict) and {"max_calls", "calls", "max_seconds", "seconds"} <= info.keys():
         packet["run_budget"] = dict(calls_left=max(0, info["max_calls"] - info["calls"]),
@@ -111,6 +114,8 @@ def _request(worker, details, issue, direction, reading):
     packet.update(hints)
     strategy = brief_strategy.resolve(worker.policy)
     guide = guidance(issue, strategy) + note
+    if peers:
+        guide += "\n" + triage.PEER_NOTE
     if related:
         guide += "\nrelated_observations 只说明依赖或子任务有关，可能已经过时。核对版本再判断有无共同原因。"
     if work:

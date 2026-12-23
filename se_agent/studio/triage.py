@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
-from ..outcome.protocol import redact
+from ..outcome.protocol import Blocked, project_name, redact
 from .repair import excerpt
 
 
@@ -107,6 +107,71 @@ def related(board, run, task, graph, *, before=None, steps=(), limit=4):
             if len(results) >= limit:
                 break
     return redact(results)
+
+
+PEER_NOTE = (
+    "peer_work 是同轮其他分支在相同文件上的历史实测线索。可先咨询对方、核对提交再分工。"
+    "不代表当前版本已通过或存在冲突，不需要等待对方。"
+)
+
+
+def peer_work(board, run, task, graph, paths, *, limit=3):
+    """Offer measured work on shared files without reading a live checkout."""
+    if not paths or not isinstance(graph, dict) or limit <= 0:
+        return []
+    tasks = {t["id"]: t for t in graph.get("tasks", ())}
+    if tasks.get(task, {}).get("phase") != "development":
+        return []
+    own = set()
+    for path in paths:
+        try:
+            own.add(project_name(path))
+        except Blocked:
+            continue
+    if not own:
+        return []
+    found = []
+    with board.store._lock:
+        for key, peer in tasks.items():
+            if key == task or peer.get("phase") != "development":
+                continue
+            # Indexed lookup per peer. A new checkout or edit supersedes any
+            # prior handoff until that branch records a fresh snapshot.
+            row = board.db.execute(
+                "SELECT seq,attempt,kind,body FROM outcome_journal WHERE run=? AND task=? "
+                "AND kind IN ('checkout','change','handoff') ORDER BY seq DESC LIMIT 1",
+                (run, key),
+            ).fetchone()
+            if not row or row[2] != "handoff":
+                continue
+            try:
+                handoff = json.loads(row[3])
+            except (TypeError, ValueError):
+                continue  # An unreadable historical hint must never block the current task.
+            if (not isinstance(handoff, dict) or handoff.get("attempt") != row[1]
+                    or handoff.get("task") != key or not isinstance(handoff.get("files"), list)
+                    or not isinstance(handoff.get("completed"), list)):
+                continue
+            shared = own.intersection(f for f in handoff["files"] if isinstance(f, str))
+            if not shared:
+                continue
+            for step in handoff["completed"]:
+                if not isinstance(step, dict) or not isinstance(step.get("paths"), list):
+                    continue
+                overlap = shared.intersection(f for f in step["paths"] if isinstance(f, str))
+                receipts = step.get("receipts")
+                if (not overlap or not step.get("id") or not isinstance(step.get("commit"), str)
+                        or not step["commit"] or not isinstance(receipts, list) or not receipts or not all(receipts)
+                        or step.get("checks") != len(receipts) or step.get("passed") != len(receipts)):
+                    continue
+                found.append((len(overlap), row[0], dict(
+                    task=key, step=step["id"], title=excerpt(step.get("title") or peer.get("title") or "", 88),
+                    files=[excerpt(f, 110) for f in sorted(overlap)[:3]], handoff=row[0],
+                    checked_commit=step["commit"][:12], receipt=receipts[0], checks=len(receipts),
+                    candidate=str(handoff.get("candidate") or "")[:12],
+                )))
+    found.sort(key=lambda match: match[:2], reverse=True)
+    return redact([item for _, _, item in found[:limit]])
 
 
 def evidence_request(verdict):

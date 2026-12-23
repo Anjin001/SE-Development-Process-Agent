@@ -62,6 +62,13 @@ function promptNotes(info,id){
   const lines=(items,fn)=>items.map(fn).filter(Boolean).join('\n');
   add('工作目标',one([p.goal,p.task?.completion_condition,info.task,info.title]));
   add('当前进展',one([p.summary,p.last_summary,p.handoff?.summary]));
+  add('其他分支的实测',lines(array(p.peer_work),r=>{
+    if(!r?.step||!r.checked_commit)return '';
+    const where=array(r.files).filter(f=>typeof f==='string').join('、');
+    const changed=r.candidate&&r.candidate!==r.checked_commit?'，后续已有新版本':'';
+    return r.step+'　'+clip(r.title,88)+'　'+r.checked_commit+' 上通过 '+num(r.checks)+' 项'+changed+
+      '。共同修改了 '+where+'。可咨询对方，当前分支仍需复验。';
+  }));
   add('需核对的问题',one([p.incident?.problem,p.review_feedback?.problem,p.previous?.at?.(-1)?.problem,p.recent?.at?.(-1)?.problem]));
   if(history?.count)add('此前复核',(history.limited?'至少 ':'')+num(history.count)+' 次退回，以下为历史节选\n'+lines(findings,r=>'#'+r.seq+'　'+clip(r.finding,195)));
   if(p.run_budget)add('当时剩余预算',num(p.run_budget.calls_left)+' 次调用 · '+num(p.run_budget.seconds_left)+' 执行秒，供全项目共用');

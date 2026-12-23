@@ -10,6 +10,49 @@ from se_agent.studio.trace import listing
 
 
 class Triage(unittest.TestCase):
+    def test_independent_peers_share_only_measured_file_overlap(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("create table outcome_journal(seq integer primary key,run,task,attempt,kind,body)")
+        board = SimpleNamespace(db=db, store=SimpleNamespace(_lock=RLock()))
+        graph = dict(tasks=[dict(id=i, phase="development", state="running", depends_on=[])
+                            for i in ("a", "b", "c", "d")])
+
+        def add(task, names, run="current", event="handoff", passed=1):
+            record = dict(task=task, attempt=task + ".1", candidate="2" * 40, files=names,
+                          completed=[dict(id=task + ".2", title="同时打开", paths=names,
+                                          receipts=["r1"], passed=passed, checks=1, commit="1" * 40,
+                                          summary="raw worker material")])
+            db.execute("insert into outcome_journal values(null,?,?,?,?,?)",
+                       (run, task, record["attempt"], event, json.dumps(record)))
+
+        own = ["view/window", "view/event", ".env"]
+        add("b", ["view/window", "view/event", "tests/private"])
+        add("b", ["view/window"], run="other")
+        add("a", own)
+        add("c", ["view/window"])
+        add("d", ["view/window"], passed=0)
+        add("retired", own)
+        hints = triage.peer_work(board, "current", "a", graph, own)
+        self.assertEqual([item["step"] for item in hints], ["b.2", "c.2"])
+        self.assertEqual(hints[0]["files"], ["view/event", "view/window"])
+        self.assertEqual((hints[0]["checked_commit"], hints[0]["candidate"]), ("1"*12, "2"*12))
+        self.assertEqual((hints[0]["receipt"], hints[0]["handoff"]), ("r1", 1))
+        self.assertNotIn("raw worker material", str(hints))
+        self.assertEqual(triage.peer_work(board, "current", "a", graph, own, limit=1), hints[:1])
+        add("b", own, event="checkout")
+        add("c", own, event="change")
+        self.assertEqual(triage.peer_work(board, "current", "a", graph, own), [])
+        add("d", [".env", "other/window"])
+        self.assertEqual(triage.peer_work(board, "current", "a", graph, own), [])
+        db.execute("insert into outcome_journal values(null,'current','b','b.1','handoff','{')")
+        db.execute("insert into outcome_journal values(null,'current','c','c.1','handoff',?)",
+                   (json.dumps(dict(task="c", attempt="c.1", files=own, completed=["legacy"])),))
+        self.assertEqual(triage.peer_work(board, "current", "a", graph, own), [])
+        graph["tasks"][0]["phase"] = "verification"
+        add("c", own)
+        self.assertEqual(triage.peer_work(board, "current", "a", graph, own), [])
+
     def test_observations_remain_separate_and_in_scope(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)

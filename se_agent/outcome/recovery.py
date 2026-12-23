@@ -228,6 +228,9 @@ def _diagnose(pipeline, cli, run, task, error):
 
     payload["remaining_work"] = triage.workload(payload["plan"], tid)
     payload["related_observations"] = triage.related(board, rid, tid, payload["plan"])
+    peers = triage.peer_work(board, rid, tid, payload["plan"], candidate.get("paths"))
+    if peers:
+        payload["peer_work"] = peers
     payload["run_budget"] = dict(calls_left=max(0, policy["max_calls"] - policy["calls"]),
                                  seconds_left=max(0, int(policy["max_seconds"] - policy["seconds"])))
     if candidate.get("failed_checks"):
@@ -245,7 +248,7 @@ def _diagnose(pipeline, cli, run, task, error):
             candidate=candidate.get("candidate"),
         )
     prompt, metadata = reading.task_prompt(
-        DIAGNOSE,
+        DIAGNOSE + ("\n" + triage.PEER_NOTE if peers else ""),
         dict(action="diagnosis", confirmed={k: policy.get(k) for k in ("goal", "decisions", "answers", "clarification", "entry")}),
         payload, {k: v for k, v in reading.catalog.items() if k in ("product", "technology")}, include_product=True
     )

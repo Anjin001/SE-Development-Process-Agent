@@ -152,6 +152,58 @@ class Lessons(unittest.TestCase):
         left, = working_memory.recent(self.db, "R")
         self.assertEqual(left["commit"], "tested")
 
+    def test_verified_handoff_keeps_notes_searchable_without_repeating_old_status(self):
+        note = "导入窗口的保存对话框尚待复验"
+        self.board.put("R", "T1", self.aid, "change", dict(working_note=note, commit="start"))
+        self.board.put("R", "T1", self.aid, "verified", dict(commit="ok"))
+        proof = self.db.execute("SELECT MAX(seq) FROM outcome_journal WHERE run='R'").fetchone()[0]
+
+        def brief(lookup=True, checks=None):
+            agent = SimpleNamespace(supports_references=lookup)
+            call = Reading(agent, topic="导入窗口").bind(self.board, "R", "T1")
+            prompt, _ = call.task_prompt("guide", dict(action="implement"),
+                                         dict(evidence=checks or []), {})
+            return call, prompt
+
+        call, sent = brief()
+        self.assertNotIn(note, sent)
+        self.assertFalse(call.memory)
+        source = json.loads(call.sources["working_memory"])
+        self.assertEqual(source["observation"], note)
+        self.assertEqual(source["verified_after"], proof)
+        # No reference tool means the matching context needs its original inline fallback.
+        inline, sent = brief(False)
+        self.assertIn(note, sent)
+        self.assertEqual(inline.memory[0]["verified_after"], proof)
+        passed, _ = brief(checks=[dict(status="passed", detail="保存对话框已打开")])
+        self.assertFalse(passed.memory)
+        failed, sent = brief(checks=[dict(status="failed", detail="保存对话框未打开")])
+        self.assertEqual(failed.memory[0]["observation"], note)
+        self.assertIn("verified_after", sent)
+        # A later change can make the exact same observation relevant again.
+        self.board.put("R", "T1", self.aid, "change", dict(working_note=note, commit="next"))
+        fresh, sent = brief()
+        self.assertIn(note, sent)
+        self.assertEqual(fresh.memory[0]["commit"], "next")
+        self.assertNotIn("verified_after", fresh.memory[0])
+        self.assertEqual(fresh.memory[0]["occurrences"], 1)
+
+    def test_other_tasks_pick_up_new_notes_and_preserve_each_verification_boundary(self):
+        for version in ("first", "second"):
+            self.board.put("R", "T1", self.aid, "change",
+                           dict(working_note="导入窗口 " + version, commit=version))
+            self.board.put("R", "T1", self.aid, "verified", dict(commit=version))
+        self.board.put("R", "T1", self.aid, "change", dict(working_note="导入窗口重开", commit="new"))
+        notes = working_memory.recent(self.db, "R")
+        closed = [n for n in notes if n.get("verified_after")]
+        self.assertEqual(len(closed), 2)
+        self.assertGreater(closed[0]["verified_after"], closed[1]["verified_after"])
+        sent = working_memory.relevant("T2", "导入窗口", notes, [], lookup=True)
+        self.assertEqual([item["commit"] for item in sent], ["new"])
+        self.assertFalse(working_memory.relevant(
+            "T2", "导入窗口", closed, [], lookup=True,
+            failures=[dict(status="failed", detail="服务端认证异常")]))
+
     def test_candidate_supplies_only_matching_private_symptoms_and_never_an_action(self):
         failed = self.learn(changed=True)
         incident, = lessons.incident_index(self.db, "P")
@@ -159,6 +211,8 @@ class Lessons(unittest.TestCase):
         self.assertNotIn(self.guidance["action"], dump(incident))
         self.assertFalse(list(lessons.incident_index(self.db, "other")))
         self.assertFalse(working_memory.relevant("T1", "重复预约", [], [incident]))
+        self.assertFalse(working_memory.relevant(
+            "T1", "重复预约", [], [incident], failures=[dict(failed, status="passed")]))
         clues = working_memory.relevant("T1", "重复预约", [], [incident], failures=[failed])
         self.assertEqual(clues[0]["layer"], "unverified")
         self.assertFalse(lessons.recall(self.store, "R", "T1", "重复预约", failed=[failed]))

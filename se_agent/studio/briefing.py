@@ -469,10 +469,13 @@ class Reading:
             self.memory = working_memory.relevant(
                 self.task_id, self.topic, notes("working_memory"), notes("incident_index"),
                 failures=recent, budget=740 if self.compact else 1250,
+                lookup="working_memory" in self.sources,
             )
             if self.memory:
                 common = dict(common, working_memory=self.memory)
                 guide += "\n" + working_memory.NOTE
+                if any(note.get("verified_after") for note in self.memory):
+                    guide += "verified_after 指向该观察之后的验收记录，旧状态以最新实测为准。"
             if common.get("action") == "diagnosis":
                 hints, note = self.repair_notes(recent, self.topic)
                 common = {**common, **hints}

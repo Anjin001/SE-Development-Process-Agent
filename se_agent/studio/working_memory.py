@@ -19,11 +19,11 @@ def recent(db, run):
         "(kind IN ('diagnosis','blocked','verified') OR (kind='change' AND json_extract(body,'$.working_note') IS NOT NULL)) "
         "ORDER BY seq DESC LIMIT 256", (run,)
     )
-    done, notes = set(), {}
+    done, notes = {}, {}
     for row in rows:
         task, kind = row["task"], row["kind"]
         if kind == "verified":
-            done.add(task)
+            done[task] = row["seq"]
             continue
         data = json.loads(row["body"])
         if kind == "change":
@@ -34,11 +34,16 @@ def recent(db, run):
             message = data.get("problem") or data.get("reason")
         if not isinstance(message, str) or not message.strip():
             continue
-        key = (task, "note" if kind == "change" else "issue", stable_problem(message))
+        # Walking backwards, this is the next handoff after the observation.
+        # Reopening a task must not merge a new symptom with an old run of it.
+        verified_after = done.get(task)
+        key = (task, verified_after, "note" if kind == "change" else "issue", stable_problem(message))
         if key not in notes:
             short = message if len(message) <= 340 else message[:140] + " … " + message[-190:]
             point = dict(seq=row["seq"], task=task, kind=kind, observation=clean(short, 340),
                          commit=data.get("commit"), occurrences=0)
+            if verified_after is not None:
+                point["verified_after"] = verified_after
             if data.get("subtask_ids"):
                 point["steps"] = data["subtask_ids"]
             notes[key] = point
@@ -50,11 +55,11 @@ def recent(db, run):
     return list(notes.values())
 
 
-def relevant(task, topic, notes, incidents, *, failures=(), budget=1250):
+def relevant(task, topic, notes, incidents, *, failures=(), budget=1250, lookup=False):
     """Relevant human-readable leads; advice and cross-project opt-in live in lessons."""
     query = terms(topic)
     faults = [" ".join(str(f.get(k) or "") for k in ("hint", "detail", "problem"))
-              for f in failures if isinstance(f, dict)]
+              for f in failures if isinstance(f, dict) and f.get("status") != "passed"]
     signature = terms(" ".join(faults))
     choices = []
     for group, rows in (("run", notes), ("unverified", incidents)):
@@ -64,7 +69,8 @@ def relevant(task, topic, notes, incidents, *, failures=(), budget=1250):
             matched = words & (query | signature)
             if not same and (not matched or max(map(len, matched)) < 3 and len(matched) < 2):
                 continue
-            if group == "unverified" and not words.intersection(signature):
+            historical = lookup and record.get("verified_after") is not None
+            if (historical or group == "unverified") and not words.intersection(signature):
                 continue
             score = sum(len(w) for w in matched) + 2 * len(words & signature)
             score += int(same) * 6 + int(record.get("occurrences", 0) > 1) * 5

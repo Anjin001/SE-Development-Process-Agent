@@ -348,6 +348,16 @@ class Lessons(unittest.TestCase):
         clue = lessons.recall(self.store, "R", "T2", "并发请求造成重复预约", failed=[failed])[0]
         self.assertIn("同类故障", clue["caution"])
         self.assertEqual("same_fault", clue["match"])
+        self.apply("edit", lesson, guidance=dict(self.guidance, action="先核对并发条件"))
+        revised = self.rows()[0]
+        self.assertNotEqual(lesson["version"], revised["version"])
+        self.assertFalse(revised["current_stats"])
+        text, meta = reading.task_prompt("guide", dict(action="repair"), dict(evidence=[failed]), {})
+        self.board.put("R", "T1", self.aid, "prompt", dict(text=text, **reading.trace(meta)))
+        self.board.put("R", "T1", self.aid, "check", dict(failed, check_id="after-edit"))
+        later = lessons.detail(self.store, project, lesson["id"])["counterexamples"]
+        self.assertEqual([(x["check"], x["version"]) for x in later],
+                         [("after-edit", revised["version"]), ("again", lesson["version"])])
 
     def test_only_the_receiving_projects_own_failure_can_suppress_a_shared_tip(self):
         self.learn()

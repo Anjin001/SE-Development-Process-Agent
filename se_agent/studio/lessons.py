@@ -705,18 +705,21 @@ def _revision_stats(db, project, row):
 def _exceptions(db, project, row):
     """Report only subsequent, independently observed repetitions in this project."""
     events = db.execute(
-        "SELECT DISTINCT c.seq,c.run,c.task,c.body FROM studio_lesson_uses u "
+        "SELECT DISTINCT c.seq,c.run,c.task,c.body,u.version FROM studio_lesson_uses u "
         "JOIN outcome_journal j ON u.seq=j.seq JOIN runs r ON r.id=j.run "
         "JOIN outcome_journal c ON c.run=j.run AND c.task=j.task AND c.attempt=j.attempt AND c.seq>j.seq "
         "WHERE r.project_id=? AND u.id=? AND u.outcome='recurred' AND c.kind='check' "
-        "AND json_extract(c.body,'$.status')='failed' ORDER BY c.seq DESC",
+        "AND json_extract(c.body,'$.status')='failed' "
+        "AND NOT EXISTS (SELECT 1 FROM studio_lesson_uses n JOIN outcome_journal h ON h.seq=n.seq "
+        "WHERE n.id=u.id AND n.seq>j.seq AND n.seq<c.seq AND h.run=j.run AND h.task=j.task "
+        "AND h.attempt=j.attempt) ORDER BY c.seq DESC",
         (project, row["id"]),
     )
     results = []
-    for seq, run, task, body in events:
+    for seq, run, task, body, version in events:
         record = json.loads(body)
         if record.get("spec") and _family(record) == row["family"]:
-            results.append(dict(seq=seq, run=run, task=task, commit=record.get("commit_sha"),
+            results.append(dict(seq=seq, run=run, task=task, version=version, commit=record.get("commit_sha"),
                                 check=record.get("check_id"), problem=_problem(record)))
             if len(results) == 12:
                 break

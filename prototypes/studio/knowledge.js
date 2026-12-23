@@ -541,18 +541,21 @@ function lesson(row,data){
       '失败记录':p.trial.failed,'再次运行通过':p.trial.recovered}:r.data;
     return fold(phase+' · #'+r.seq+' · '+short(link),code(data));
   }).join('');
-  const uses=(data.uses||[]).map(r=>`<div class="k-line k-use"><span>${e(r.task)} · ${e(r.reason)}<small>${e(outcome[r.outcome])} · ${stamp(r.created)}</small></span>
+  const uses=(data.uses||[]).map(r=>`<div class="k-line k-use"><span>${e(r.task)} · ${e(r.reason)}<small>v${e(r.version)} · ${e(outcome[r.outcome])} · ${stamp(r.created)}</small></span>
     ${r.run===s.run?.id?b('kCall','next','调用 #'+r.seq,'flat small',`data-task="${e(r.task)}" data-seq="${r.seq}"`):''}</div>`).join('');
   const current=row.current_stats||{};
-  const examples=(data.counterexamples||[]).map(v=>`<div class="k-line k-use"><span>${e(v.task)} · ${e(v.problem)}
-    <small>${e(v.run)} · #${v.seq} · ${short(v.commit)}</small></span>
+  const counterexamples=items=>items.map(v=>`<div class="k-line k-use"><span>${e(v.task)} · ${e(v.problem)}
+    <small>v${e(v.version)} · ${e(v.run)} · #${v.seq} · ${short(v.commit)}</small></span>
     ${v.run===s.run?.id?b('node','next','处理经过','flat small',`data-task="${e(v.task)}" data-tab="trace" data-anchor="${v.seq}"`):''}</div>`).join('');
+  const examples=counterexamples((data.counterexamples||[]).filter(v=>v.version===row.version));
+  const earlier=counterexamples((data.counterexamples||[]).filter(v=>v.version!==row.version));
   return line+(notes[row.state]?note(notes[row.state]):'')+advice+actions+
     (row.headline?fold('当时的问题摘要',`<p>${e(g.symptom)}</p>`):'')+
     (row.published?fold('已共享的脱敏摘要',Object.entries(fields).map(([k,name])=>simple(name,row.published[k])).join('')):'')+
     wrap('依据与复测',(p.note&&notes[row.state]!==p.note?`<p>${e(p.note)}</p>`:'')+
       (rawChanges?fold('变更与尝试原文',rawChanges):'')+proof)+
-    (examples?wrap('再次发生的反例',examples):'')+
+    (examples?wrap('本版建议后再次发生的反例',examples):'')+
+    (earlier?fold('旧版建议后的反例',earlier):'')+
     wrap('后续使用',`<div class="k-tags">${pill('本版引用 '+Object.values(current).reduce((a,n)=>a+n,0))}${pill('本版引用后再失败 '+(current.recurred||0),current.recurred?'warn':'')}${pill('全部版本引用 '+used)}${pill('随后节点通过 '+(stat.approved||0))}${pill('同项再失败 '+(stat.recurred||0))}</div>
       <p class="k-muted">节点通过只能说明后续结果，无法单凭引用次数判断经验是否有效。</p>${uses}`)+
     fold('修改记录',data.history.map(r=>`<div class="k-revision"><b>v${r.version} · ${e(r.action)}</b><small>${stamp(r.created)}</small>${simple('当时做法',r.guidance.action)}</div>`).join(''));

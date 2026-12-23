@@ -8,6 +8,7 @@ import json
 import time
 
 from ..contracts import InvalidReference, InvalidState, NotFound
+from . import followup
 from .protocol import Blocked, dump, redact
 from .resources import ExecutionTime
 from .trials import SCHEMA as TRIAL_SCHEMA
@@ -66,8 +67,9 @@ class Board:
     def __init__(self, store):
         self.store = store
         self.db = store.db
-        self.db.executescript(SCHEMA + TRIAL_SCHEMA)
+        self.db.executescript(SCHEMA + TRIAL_SCHEMA + followup.SCHEMA)
         self.tool_locks = {}
+        self.inflight = set()
         self.clock = ExecutionTime()
 
     def start(self, db, run, plan):
@@ -159,6 +161,8 @@ class Board:
                 from ..studio.lessons import observed
 
                 observed(db, run, task, attempt, clean)
+            if kind == "check" and clean.get("plan_seq"):
+                followup.link(db, run, task, attempt, record.lastrowid, clean)
             # Publish in the same transaction. Final validation alone would hide
             # failures fixed during this attempt and all mid-flight progress.
             fields = {
@@ -443,6 +447,13 @@ class Board:
                         (run, held["request_id"]),
                     )
                 status = "requested" if state == "running" else "held"
+                # A pending recommendation predates this takeover. Preserve its
+                # history and every user decision, but don't silently replay it.
+                db.execute(
+                    "UPDATE outcome_actions SET state='superseded' WHERE run=? AND task=? "
+                    "AND owner='steward' AND intent='repair' AND state='queued'",
+                    (run, task),
+                )
             elif intent == "return":
                 if not held or held["owner"] != owner or held["state"] != "held":
                     raise InvalidState("仅当前接管者可以在停稳后交还")

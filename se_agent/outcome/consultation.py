@@ -90,11 +90,11 @@ def _peer(worker, tid):
 def _cached(board, run, task, key):
     with board.store._lock:
         row = board.db.execute(
-            "SELECT body FROM outcome_journal WHERE run=? AND task=? AND kind='consultation' "
+            "SELECT seq,attempt,body FROM outcome_journal WHERE run=? AND task=? AND kind='consultation' "
             "AND json_extract(body,'$.key')=? ORDER BY seq DESC LIMIT 1",
             (run, task, key),
         ).fetchone()
-    return json.loads(row["body"]) if row else None
+    return row
 
 
 def confer(worker, request, fallback, sha, strategy):
@@ -120,7 +120,9 @@ def confer(worker, request, fallback, sha, strategy):
     )
     cached = _cached(board, worker.run, worker.tid, key)
     if cached:
-        return cached, False
+        if cached["attempt"] == worker.aid and hasattr(worker, "advice_refs"):
+            worker.advice_refs.append(cached["seq"])
+        return json.loads(cached["body"]), False
     note = dict(
         source=worker.tid,
         target=tid,
@@ -178,8 +180,10 @@ def confer(worker, request, fallback, sha, strategy):
     result = dict(**note, answer=redact(reply.strip()))
     with board.store.tx() as db:
         worker.session._active(db)
-        receipt = dict(result, request_seq=seq)
-        worker.log("consultation", receipt)
+        receipt = dict(result, request_seq=seq, linked=True)
+        answer_seq = worker.log("consultation", receipt)
+        if hasattr(worker, "advice_refs"):
+            worker.advice_refs.append(answer_seq)
         if tid != "steward":
             board.put(worker.run, tid, peer_attempt, "peer_reply", receipt)
     worker.guard()

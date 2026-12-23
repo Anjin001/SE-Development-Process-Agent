@@ -4201,6 +4201,24 @@ class StewardPipeline:
         return self.public(key)
 
     def chat(self, key, message, command=None, settings=None, confirmation=None):
+        from .outcome.followup import claim
+
+        if (isinstance(settings, dict) and settings.get("request_id")
+                and command in ("coordinate", "lead_ask", "continue", "retry", "pause")):
+            with self.db._lock:
+                before = self._read(key)
+                run = before.get("run_id")
+            if run and before.get("execution_policy") == "outcome-v1":
+                if settings.get("run_id") and settings["run_id"] != run:
+                    raise InvalidState("当前运行已切换，请核对消息所属轮次。")
+                with claim(self.db.board, run, settings["request_id"], command,
+                           [key, message, settings.get("hint"), confirmation]) as accepted:
+                    if not accepted:
+                        return self.public(key)
+                    return self._chat(key, message, command, settings, confirmation)
+        return self._chat(key, message, command, settings, confirmation)
+
+    def _chat(self, key, message, command=None, settings=None, confirmation=None):
         if not isinstance(message, str) or not message.strip() or len(message.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InvalidReference("请输入给主理人的消息（最多 1 MB（UTF-8））。")
         message = message.strip()
@@ -4228,7 +4246,8 @@ class StewardPipeline:
                 raise InvalidState("当前对话已切换运行，请刷新后再向主理人提问。")
             if focus is not None and not isinstance(focus, str):
                 raise InvalidReference("请从当前运行选择一个节点。")
-            answer = advise(self, row, message, question=command == "lead_ask", focus=focus)
+            answer = advise(self, row, message, question=command == "lead_ask", focus=focus,
+                            request_id=context.get("request_id"))
             with self.db.tx():
                 if self._read(key).get("run_id") != row["run_id"]:
                     raise InvalidState("已切换运行，答复保留在原运行记录中。")

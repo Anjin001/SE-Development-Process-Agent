@@ -539,6 +539,8 @@ class Attempt:
         self.check_sources = {}
         self.acceptance_plan = None
         self.plan_seq = None
+        self.plan_prompt = None
+        self.advice_refs = []
         self.requested = set()
         self.steps = []
         self.current = None
@@ -715,7 +717,14 @@ class Attempt:
             metadata["observation_only"] = True
         if messages and label != "merge":
             metadata["instruction_ids"] = [m["request_id"] for m in messages]
+        writing = label in ("repair", "implement") and write
+        if writing and self.advice_refs:
+            if not messages:
+                metadata["advice_refs"] = list(dict.fromkeys(self.advice_refs))
+            self.advice_refs.clear()
         seq = self.log("prompt", dict(role=self.role, action=label, text=prompt, **reading.trace(metadata)))
+        if writing and (metadata.get("instruction_ids") or metadata.get("advice_refs")):
+            self.plan_prompt = seq
         title = self.current["id"] + " · " + self.current["title"] if self.current else self.task["title"]
         self.progress("独立核对代码与实测结果" if not write else "正在处理 " + title)
         started = self.board.begin(self.run)
@@ -1240,6 +1249,7 @@ class Attempt:
                 context["failed_assertion"] = assertion
             proofs = []
             options = {}
+            self.plan_prompt = None
             if adjusted and not self.board.pending(self.run, self.tid):
                 answer = adjusted
             else:
@@ -1529,7 +1539,9 @@ class Attempt:
             schedule_notes = check_rationale(
                 manifest, all_checks, requested, focus, pending, plan, intermediate=intermediate,
             )
-            self.plan_seq = self.log("check_plan", dict(plan, commit=sha, batch=self.batch, items=schedule_notes))
+            binding = {"prompt_seq": self.plan_prompt} if self.plan_prompt else {}
+            self.plan_seq = self.log("check_plan", dict(plan, commit=sha, batch=self.batch, items=schedule_notes,
+                                                        **binding))
             self.record(check_plan=plan)
             queued = responsive and has_pending
             # A reservation interrupted by an explicit pause is not a failed repair.

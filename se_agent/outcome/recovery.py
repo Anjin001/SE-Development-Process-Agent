@@ -150,13 +150,16 @@ def resume(pipeline, row, run):
     if row.get("decision_wait") and store.board.decision_scope(run["id"]):
         raise InvalidState("还有影响当前工作的产品取舍，请先打开产品讨论。")
     row.pop("decision_wait", None)
-    from .executors import for_run, restore_bound
+    from .executors import active_calls, for_run, restore_bound
 
     restore_bound(pipeline, row, info)
     if info["provider"] != getattr(for_run(pipeline, run["id"]), "execution_backend", None):
         raise InvalidState("执行器已变化，请切回原执行器继续")
     if info["calls"] >= info["max_calls"] or info["seconds"] >= info["max_seconds"]:
         raise InvalidState("运行预算已用完。请先调整本轮预算。")
+    pending = active_calls(pipeline, run)
+    if any(run["tasks"][tid]["state"] == "failed" for tid in pending):
+        raise InvalidState("上一调用仍在退出，已保留工作区，无需重复派发。")
     with store.tx() as db:
         if info.get("fallback") and category(info.get("stop_reason", "")) == "quota":
             # An explicit Continue after a failed probe allows one new check.
@@ -180,11 +183,17 @@ def _diagnose(pipeline, cli, run, task, error):
     board = store.board
     rid, tid = run["id"], task["task_id"]
     aid = task["attempts"][-1]["id"]
+    initial_policy = board.info(rid)
+    binding = (initial_policy.get("provider"), initial_policy.get("documents"))
+    action_ids = [r["request_id"] for r in board.entries(rid, tid)]
 
     def still_current():
         # Other branches may progress while the CLI is thinking. Only an
         # actual plan revision, pause or replacement of this case invalidates it.
-        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
+        live = board.info(rid)
+        if (pipeline._current_status(live["job"]) != "running" or not board.ready(rid, tid)
+                or binding != (live.get("provider"), live.get("documents"))
+                or action_ids != [r["request_id"] for r in board.entries(rid, tid)]):
             return False
         with store._lock:
             current, tasks = store._task_map(store.db, rid)

@@ -83,7 +83,12 @@ class Decisions(unittest.TestCase):
         self.assertEqual(case["affected"][0], "T1")
         self.assertIn("T2", case["retained"])
         ctx.update(uid=case["uid"], token=case["token"])
-        follow = portal.write(self.server, dict(ctx, action="decision_discuss", text=self.question))
+        discuss = dict(ctx, action="decision_discuss", text=self.question, request_id="from-first-window")
+        follow = portal.write(self.server, discuss)
+        calls = self.store.board.info(run)["calls"]
+        for copy in (discuss, dict(discuss, request_id="second-window")):
+            self.assertEqual(portal.write(self.server, copy)["messages"], follow["messages"])
+        self.assertEqual(self.store.board.info(run)["calls"], calls)
         self.assertEqual(follow["messages"][0]["answer"], self.draft)
         overview, = monitor.inspect_database(self.home / "isolated.sqlite3")
         self.assertEqual(overview["choices"], ["T1"])
@@ -94,7 +99,10 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(InvalidState):
             portal.write(self.server, dict(ctx, action="decision_confirm", text="过时的决定"))
         ctx["token"] = follow["token"]
-        applied = portal.write(self.server, dict(ctx, action="decision_confirm", text=self.answer))
+        confirm = dict(ctx, action="decision_confirm", text=self.answer, request_id="confirm-from-first")
+        applied = portal.write(self.server, confirm)
+        for copy in (confirm, dict(confirm, request_id="confirm-from-second")):
+            self.assertEqual(portal.write(self.server, copy)["decided"], applied["decided"])
         self.assertEqual(applied["state"], "decided")
         self.assertNotEqual(applied["revisions"]["product"], before["product"])
         self.assertNotEqual(applied["revisions"]["technology"], before["technology"])

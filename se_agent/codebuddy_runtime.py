@@ -258,6 +258,13 @@ class CodeBuddy:
             events.append(dict(seq=seq, kind=kind, body=item, time=stamp))
         return dict(events=events, more=len(rows)>50)
 
+    def in_progress(self, target, project_id):
+        """A process can still be draining after interruption was requested."""
+        self._validate(target)
+        with self.condition:
+            state = self.active.get(target)
+            return bool(project_id and state and state.get("project_id") == project_id)
+
     def interruptible(self, target, project_id):
         self._validate(target)
         with self.condition:

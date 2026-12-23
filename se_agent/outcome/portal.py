@@ -14,6 +14,7 @@ from .branches import changed, git
 from .changes import impact, temporary_tasks
 from .evidence import verified_kinds
 from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
+from . import followup
 from .protocol import Blocked, project_path, redact
 from .reassignment import active_attempt, preview, withdraw
 from .recovery import guidance
@@ -98,7 +99,7 @@ def _task_actions(board, run, task, owner):
                 action, (seq, created) = legacy[key][0], hits[0]
                 if created >= action["created"]:
                     action.update(prompt_attempt=key[0], prompt_seq=seq, prompt_time=created, matched_text=True)
-    return actions
+    return followup.attach(board.db, run, actions, task)
 
 
 def verified_count(task, last, artifact, data):
@@ -217,7 +218,7 @@ def overview(pipeline, pid, rid, owner, after=0):
             fallback=(policy or {}).get("fallback"),
             repair_preview=preview(store, rid) if active and job["status"] == "paused" else None,
             fallback_ready=rid in pipeline.workspace.dispatch.spares,
-            instructions=[_visible(x, owner) for x in board.entries(rid)],
+            instructions=followup.attach(store.db, rid, [_visible(x, owner) for x in board.entries(rid)]),
             latest_journal=store.db.execute(
                 "SELECT max(seq) FROM outcome_journal WHERE run=?", (rid,)
             ).fetchone()[0],

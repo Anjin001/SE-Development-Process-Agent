@@ -145,6 +145,13 @@ class JournalTrace(unittest.TestCase):
                                                   status="failed", check_id="z"))
         self.assertNotIn("awaiting", self.view(node="a")["summary"])
 
+    def test_only_the_bound_receipt_can_account_for_a_specific_suggestion(self):
+        self.save(1, "r", "a", "aa", "consultation", dict(answer="核实具体行为", linked=True))
+        for i, attempt in enumerate(["another", "aa"], 2):
+            self.save(i, "r", "a", attempt, "check", dict(tool="workbench", check_id="x", started=4,
+                     status="passed", commit_sha="abc", exit_code=0))
+            self.assertEqual(1, self.view(node="a")["summary"]["awaiting"])
+
     def test_budget_changed_after_stop_does_not_prove_resumption(self):
         self.db.executescript("""
           INSERT INTO outcome_plans VALUES('p','p1',1,'{"max_calls":20}');

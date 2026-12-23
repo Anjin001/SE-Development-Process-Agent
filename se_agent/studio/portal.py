@@ -487,11 +487,7 @@ def write(server, body):
             with store._lock:
                 identify(pipeline, pid, run, task)
             return decisions.propose(pipeline, run, task, body.get("text"), manual=True)
-        if action == "decision_withdraw":
-            return decisions.withdraw(pipeline, pid, run, body)
-        if action == "decision_discuss":
-            return decisions.discuss(pipeline, pid, run, body)
-        return decisions.decide(pipeline, pid, run, body)
+        return decisions.submit(pipeline, pid, run, body)
     if action == "preview":
         with store._lock:
             state, policy, job = identify(pipeline, pid, run, task)

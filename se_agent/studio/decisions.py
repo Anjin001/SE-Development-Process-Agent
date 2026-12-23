@@ -166,12 +166,48 @@ def pause_if_waiting(pipeline, run):
                          activity="有产品取舍待确认，已保留其他分支的进度。")
 
 
-def _read(store, run, body):
+def _existing(store, run, body):
     row = store.db.execute("SELECT body FROM studio_decisions WHERE run=? AND uid=?",
                            (run, body.get("uid"))).fetchone()
     if not row:
         raise InvalidReference("没有找到本次分歧。")
     item = json.loads(row[0])
+    if body.get("task") and body["task"] != item["task"]:
+        raise InvalidReference("讨论不属于这个节点。")
+    return item
+
+
+def submit(pipeline, project, run, body):
+    """Collapse retries across the two windows, scoped to the exact discussion revision."""
+    from ..outcome.followup import claim
+
+    action = body["action"]
+    apply = {"decision_discuss": discuss, "decision_confirm": decide, "decision_withdraw": withdraw}[action]
+    request = body.get("request_id")
+    if not request:
+        return apply(pipeline, project, run, dict(body, _ref=None))
+    store = pipeline.db
+    identify(pipeline, project, run, body.get("task"))
+    fingerprint = digest(project, run, action, body.get("uid"), body.get("token"), _text(body.get("text")))
+    scope = ("discussion", run, fingerprint)
+    with claim(store.board, run, request, action, fingerprint) as accepted:
+        with store._lock:
+            item = _existing(store, run, body)
+            if (item.get("applied") == fingerprint
+                    or any(m.get("reply_to") == fingerprint for m in item["messages"] + item.get("late", []))):
+                return _present(store, item)
+            if not accepted or scope in store.board.inflight:
+                raise InvalidState("同一条答复已提交，请刷新讨论查看处理结果。")
+            store.board.inflight.add(scope)
+        try:
+            return apply(pipeline, project, run, dict(body, _ref=fingerprint))
+        finally:
+            with store._lock:
+                store.board.inflight.discard(scope)
+
+
+def _read(store, run, body):
+    item = _existing(store, run, body)
     if item["state"] != "open":
         raise InvalidState("这项分歧已处理，请查看最新决定。")
     view = _present(store, item)
@@ -220,8 +256,13 @@ def discuss(pipeline, project, run, body):
     if not answer:
         raise InvalidState("本次讨论没有收到回复，请保留问题后重试。")
     with store.tx() as db:
-        item, _ = _read(store, run, body)
-        item["messages"].append(redact(dict(question=message, answer=answer, at=time.time())))
+        item = _existing(store, run, body)
+        reply = redact(dict(question=message, answer=answer, at=time.time(), reply_to=body.get("_ref")))
+        if item["state"] != "open" or _present(store, item).get("token") != body.get("token"):
+            # A late draft is useful to the operator, but never becomes evidence or model context.
+            item.setdefault("late", []).append(reply)
+        else:
+            item["messages"].append(reply)
         _save(db, item)
         return _present(store, item)
 
@@ -279,7 +320,8 @@ def withdraw(pipeline, project, run, body):
             raise InvalidState("主理人上报的产品分歧还需要你的明确决定。")
         state, policy, job = identify(pipeline, project, run, item["task"])
         _active(state, policy, job)
-        item.update(state="withdrawn", withdrawn=time.time(), affected=view["affected"], retained=view["retained"])
+        item.update(state="withdrawn", applied=body.get("_ref"), withdrawn=time.time(),
+                    affected=view["affected"], retained=view["retained"])
         _save(db, item)
         store._emit(db, run, "decision.withdrawn", item["task"], payload=dict(uid=item["uid"]))
         store._bump(db, run)
@@ -303,7 +345,7 @@ def decide(pipeline, project, run, body):
         _active(state, policy, job)
         if view["busy"] or store.board.hold(run, task):
             raise InvalidState("受影响分支仍在执行或已接管，停稳并交还后可应用。")
-        item.update(state="decided", resolution=redact(text.strip()), decided=time.time(),
+        item.update(state="decided", applied=body.get("_ref"), resolution=redact(text.strip()), decided=time.time(),
                     affected=view["affected"], retained=view["retained"], applied_plan=state["plan_ref"])
         item["revisions"] = _revise(pipeline, job, policy, item)
         _save(db, item)

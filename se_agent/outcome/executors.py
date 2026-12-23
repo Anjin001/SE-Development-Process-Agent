@@ -112,6 +112,14 @@ def for_run(pipeline, rid):
     return pipeline.workspace.dispatch.project_runtimes.get(rid) or pipeline.agent()
 
 
+def active_calls(pipeline, run):
+    agent = for_run(pipeline, run["id"])
+    check = getattr(agent, "in_progress", None)
+    if not callable(check):
+        return set()
+    return {tid for tid in run["tasks"] if check(("task", run["id"], tid), run["project_id"])}
+
+
 def _write(db, run, **fields):
     settings = json.loads(db.execute("SELECT settings FROM outcome_runs WHERE run=?", (run,)).fetchone()[0])
     db.execute("UPDATE outcome_runs SET settings=? WHERE run=?", (dump(redact({**settings, **fields})), run))
@@ -166,7 +174,7 @@ def switch(pipeline, run, info):
     provider = info.get("fallback")
     if not provider or category(info.get("stop_reason", "")) != "quota":
         return False
-    if any(t["state"] == "running" for t in run["tasks"].values()):
+    if any(t["state"] == "running" for t in run["tasks"].values()) or active_calls(pipeline, run):
         return True
     store = pipeline.db
     policy = info.get("deferred_fallback")
@@ -205,6 +213,11 @@ def switch(pipeline, run, info):
             raise Blocked("quota", "主执行器额度已用完。本机服务重启后请重新授权备用执行器。")
         if pipeline._current_status(info["job"]) != "running":
             return False
+        live = store.snapshot(rid)
+        if (any(t["state"] == "running" for t in live["tasks"].values()) or active_calls(pipeline, live)
+                or live.get("revision") != run.get("revision")):
+            return True
+        run = live
         before = info["provider"]
         if (
             store.board.info(rid).get("fallback") != provider

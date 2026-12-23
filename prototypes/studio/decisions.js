@@ -39,7 +39,8 @@ const valid=x=>x===opened&&s.jobId===x.job&&s.job.run_id===x.run&&$('#panel').op
 const tags=items=>items.map(id=>`<span class="k-pill" title="${e(node(id)?.title||id)}">${e(id)}</span>`).join(' ');
 const lines=text=>e(text).replace(/\n/g,'<br>');
 function thread(x){
-  return x.messages.map((m,j)=>`<div class="d-msg"><strong>我的问题</strong><p>${lines(m.question)}</p>
+  return x.messages.concat((x.late||[]).map(m=>({...m,obsolete:true}))).map((m,j)=>`<div class="d-msg">
+    <strong>${m.obsolete?'旧版本的延迟答复 · 仅供回看':'我的问题'}</strong><p>${lines(m.question)}</p>
     <strong>主理人 · ${date(m.at)}</strong><div class="markdown compact">${markdown(m.answer,'discuss-'+j).html}</div></div>`).join('');
 }
 function render(item,prefill=''){
@@ -107,8 +108,9 @@ F.dDiscuss=async({question},form)=>{
   const submit=$('[form="d-confirm"]');
   submit.disabled=true;
   try{
-    const result=await post('decision_discuss',{run:x.run,task:x.task,uid:x.uid,token:x.token,text:question});
+    const result=await post('decision_discuss',{run:x.run,task:x.task,uid:x.uid,token:x.token,text:question,request_id:S.key()});
     if(!valid(x))return;
+    if(result.state!=='open'){render(result);return;}
     Object.assign(x,result);
     $('#d-thread').innerHTML=thread(x);
     if(form.elements.question.value===question)form.reset();
@@ -122,7 +124,7 @@ A.dWithdraw=async()=>{
   if(!valid(x)||x.inFlight||!x.manual)return;
   x.inFlight=true;
   try{
-    await post('decision_withdraw',{run:x.run,task:x.task,uid:x.uid,token:x.token});
+    await post('decision_withdraw',{run:x.run,task:x.task,uid:x.uid,token:x.token,request_id:S.key()});
     sessionStorage.removeItem(draftKey(x));
     if(valid(x)){close();await refresh();toast('讨论已撤回，沿用原方案，记录仍可回看。');}
   }finally{x.inFlight=false;}
@@ -131,7 +133,7 @@ F.dConfirm=async({text})=>{
   const x=opened;if(!valid(x)||x.inFlight)return;
   x.inFlight=true;
   try{
-    await post('decision_confirm',{run:x.run,task:x.task,uid:x.uid,token:x.token,text});
+    await post('decision_confirm',{run:x.run,task:x.task,uid:x.uid,token:x.token,text,request_id:S.key()});
     sessionStorage.removeItem(draftKey(x));
     if(valid(x)){close();await refresh();toast('已保存最终决定，保留未受影响的成果。');}
   }finally{x.inFlight=false;}

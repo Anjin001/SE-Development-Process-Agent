@@ -37,11 +37,14 @@ depends_on 指明新依赖，或用 repair 写出要先增加的临时修复任�
 def _stamp(board, run, tid, task):
     latest = active_attempt(task)
     entries = board.entries(run, tid)
+    info = board.info(run)
     return (
         task["state"],
         latest.get("id"),
         board.hold(run, tid),
         entries[-1]["request_id"] if entries else None,
+        (board.get(latest["id"]) or {}).get("candidate") if latest.get("id") else None,
+        digest({k: info.get(k) for k in ("provider", "documents", "switched_executor")}),
     )
 
 
@@ -165,7 +168,7 @@ def _context(pipeline, row, message, question, focus=None):
     return state, info, stamps, context, tid, aid, source
 
 
-def _apply(pipeline, row, message, parsed, question, state, stamps):
+def _apply(pipeline, row, message, parsed, question, state, stamps, *, request=None):
     target = parsed.get("target")
     task = target
     step = parsed.get("subtask")
@@ -237,7 +240,8 @@ def _apply(pipeline, row, message, parsed, question, state, stamps):
                 role=role, subtask=step,
                 version=state["plan_ref"]["version"],
                 attempt_id=aid,
-                request_id=digest("steward", row["id"], rid, task, aid, message, parsed),
+                request_id=(digest("lead", rid, request) if request else
+                            digest("steward", row["id"], rid, task, aid, message, parsed)),
                 text=text,
                 depends_on=dependencies,
                 repair=parsed.get("repair"),
@@ -261,7 +265,7 @@ def _apply(pipeline, row, message, parsed, question, state, stamps):
     return "\n".join(filter(None, (receipt + next_step, explanation)))
 
 
-def advise(pipeline, row, message, *, question, focus=None):
+def advise(pipeline, row, message, *, question, focus=None, request_id=None):
     rid = row["run_id"]
     board = pipeline.db.board
     try:
@@ -283,7 +287,7 @@ def advise(pipeline, row, message, *, question, focus=None):
             )
             board.reserve(rid)
             seq = board.put(rid, tid, aid, "prompt", dict(
-                role="steward", action="steward_chat", text=request, **reader.trace(meta)
+                role="steward", action="steward_chat", text=request, request_id=request_id, **reader.trace(meta)
             ))
             start = board.begin(rid)
             try:
@@ -298,7 +302,8 @@ def advise(pipeline, row, message, *, question, focus=None):
             finally:
                 board.charge(rid, start)
         reply = redact(reply)
-        board.put(rid, tid, aid, "reply", dict(role="steward", action="steward_chat", text=reply))
+        board.put(rid, tid, aid, "reply", dict(role="steward", action="steward_chat", text=reply,
+                                              request_id=request_id, prompt_seq=seq))
         try:
             # Free prose may contain examples. Only a standalone operation
             # envelope is actionable. Never treat quoted snippets as orders.
@@ -313,7 +318,7 @@ def advise(pipeline, row, message, *, question, focus=None):
             return str(reply)
         if not isinstance(parsed, dict):
             return str(reply)
-        return _apply(pipeline, row, message, parsed, question, state, stamps)
+        return _apply(pipeline, row, message, parsed, question, state, stamps, request=request_id)
     except (AgentError, ValueError, OSError) as exc:
         from .recovery import guidance
 

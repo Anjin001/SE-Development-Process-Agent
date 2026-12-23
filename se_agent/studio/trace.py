@@ -290,21 +290,28 @@ def listing(store, job, query):
                 summary["finding"] = _finding(db, run, node, attempt, seq, _object(raw))
                 summary["after"] = _subsequent(db, where, args, seq, attempt)
             if latest.get("consultation", 0) > latest.get("verified", 0):
+                from ..outcome.followup import links
+
                 seq = latest["consultation"]
-                # A plan or an unstarted check is not evidence of action on the advice.
+                aid, raw = db.execute("SELECT attempt,body FROM outcome_journal WHERE run=? AND seq=?",
+                                      (run, seq)).fetchone()
+                body = _object(raw)
+                bound = links(db, run, origin="advice", task=node, uid=seq).get((node, str(seq)))
                 actual = db.execute(
                     "SELECT 1 FROM outcome_journal WHERE " + where +
-                    " AND kind='check' AND seq>? AND json_extract(body,'$.tool')='workbench' "
+                    " AND kind='check' AND seq>? AND attempt=? AND json_extract(body,'$.tool')='workbench' "
                     "AND json_extract(body,'$.check_id') IS NOT NULL "
                     "AND coalesce(json_extract(body,'$.execution'),'')<>'not_started' "
                     "AND coalesce(json_extract(body,'$.failure_stage'),'')<>'declaration' "
-                    "AND json_extract(body,'$.started') IS NOT NULL LIMIT 1", (*args, seq),
+                    "AND json_extract(body,'$.started') IS NOT NULL LIMIT 1", (*args, seq, aid),
                 ).fetchone()
-                if not actual:
-                    body = _object(db.execute("SELECT body FROM outcome_journal WHERE run=? AND seq=?",
-                                              (run, seq)).fetchone()[0])
+                summary["advice"] = _headline(body.get("answer"))
+                if bound and bound["attempt"] == aid:
+                    summary["followup"] = dict(bound, advice=seq)
+                elif not actual or body.get("linked"):
                     summary["awaiting"] = seq
-                    summary["advice"] = _headline(body.get("answer"))
+                else:
+                    summary["unlinked"] = seq
             summary["approved"] = any(n == node and (not query.get("attempt") or query["attempt"] == a)
                                       for n, a, _ in approved) if not query.get("step") else False
             summary["saved"] = latest.get("handoff")

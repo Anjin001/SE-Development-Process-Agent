@@ -149,6 +149,12 @@ class ConsultationTests(unittest.TestCase):
         tx = self.board.journal(rid, "T3")
         rx = self.board.journal(rid, "T2")
         first = next(r["body"] for r in tx if r["kind"] == "consultation")
+        from se_agent.outcome.followup import links
+
+        proposal = next(r["seq"] for r in tx if r["kind"] == "consultation")
+        measured = links(self.board.db, rid, task="T3", origin="advice")
+        self.assertGreater(measured["T3", str(proposal)]["passed"], 0)
+        self.assertGreater(measured["T3", str(proposal)]["prompt"], proposal)
         peer = next(r["body"] for r in rx if r["kind"] == "peer_reply")
         self.assertEqual(first, peer)
         self.assertTrue(

@@ -89,6 +89,20 @@ class FileBrowserPlanTest(unittest.TestCase):
 @unittest.skipUnless(find_spec("playwright"), "requires Playwright and installed Edge")
 class RealFileBrowserTest(unittest.TestCase):
     def test_interaction_refresh_and_native_reopen_in_same_profile(self):
+        from playwright.sync_api import BrowserType
+
+        # Observe actual launch/close order, not a storage namespace as a proxy
+        # for the browser lifetime. Both contexts still use the real browser.
+        launch = BrowserType.launch_persistent_context
+        lifecycle = []
+
+        def observed_launch(browser, *args, **kwargs):
+            profile = Path(kwargs["user_data_dir"]).resolve()
+            context = launch(browser, *args, **kwargs)
+            lifecycle.append(("start", profile))
+            context.on("close", lambda *_: lifecycle.append(("closed", profile)))
+            return context
+
         with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             root = Path(folder)
             (root/"tests").mkdir()
@@ -96,9 +110,13 @@ class RealFileBrowserTest(unittest.TestCase):
               <input id='loan'><button id='save'>Save</button><output id='record'></output>
               <script>
                 const field = document.querySelector('#loan'), record = document.querySelector('#record');
-                const session = sessionStorage.getItem('tab') ? 'same tab' : 'new tab';
-                sessionStorage.setItem('tab', 'seen');
+                // Check the navigation and the actual history entry. Chromium
+                // can give file: pages a new sessionStorage area on reload.
+                const nav = performance.getEntriesByType('navigation')[0].type;
+                const session = nav === 'reload' && history.state === 'saved'
+                    ? 'same tab' : nav === 'navigate' && history.state === null ? 'new tab' : 'unexpected';
                 document.querySelector('#save').onclick = () => {
+                  history.replaceState('saved', '');
                   localStorage.setItem('loan', field.value); record.textContent = field.value;
                 };
                 record.textContent = (localStorage.getItem('loan') || 'empty') + ' / ' + session;
@@ -115,7 +133,10 @@ class RealFileBrowserTest(unittest.TestCase):
             (root/FILE_SCENARIO).write_text(json.dumps(steps), encoding="utf-8")
             actual = []
             evidence = root/"verified"
-            result = probe_file(root, evidence, actual.append)
+            with patch.object(BrowserType, "launch_persistent_context", observed_launch):
+                result = probe_file(root, evidence, actual.append)
+            self.assertEqual([state for state, _ in lifecycle], ["start", "closed", "start", "closed"])
+            self.assertEqual(len({profile for _, profile in lifecycle}), 1)
             self.assertIn("file://", result)
             self.assertIn("真实重启浏览器", result)
             self.assertEqual(len(json.loads((evidence/"steps.json").read_text(encoding="utf-8"))), 7)

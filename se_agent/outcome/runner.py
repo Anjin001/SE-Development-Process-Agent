@@ -33,8 +33,25 @@ class CommandDeclarationError(ValueError):
     """The command was rejected before launch. Ask for a portable declaration."""
 
 
+def browser_dimensions(spec):
+    """Bound the rendered pixel area, leaving standard browser settings untouched."""
+    if "viewport" not in spec:
+        return {}
+    view = spec["viewport"]
+    if spec.get("kind") != "browser" or not isinstance(view, dict):
+        raise ValueError("viewport 仅用于 browser 检查，需要提供 width、height。")
+    w, h, scale = view.get("width"), view.get("height"), view.get("device_scale_factor", 1)
+    if (set(view) - {"width", "height", "device_scale_factor"}
+            or type(w) is not int or type(h) is not int or not 1 <= min(w, h) <= max(w, h) <= 8192
+            or type(scale) not in (int, float) or not 0.25 <= scale <= 4
+            or w * h * scale * scale > 24_000_000):
+        raise ValueError("viewport 需要正整数 width、height，device_scale_factor 可选。请核实尺寸和渲染像素总量。")
+    return dict(viewport=dict(width=w, height=h), device_scale_factor=scale)
+
+
 def executable_check(spec):
     """Map command labels to the existing executor; never mutate an approved receipt."""
+    browser_dimensions(spec)
     if spec.get("kind") not in ("build", "command"):
         return spec
     argv = spec.get("argv")
@@ -277,7 +294,9 @@ def _free_port():
 
 def observed_steps(steps):
     return isinstance(steps, list) and any(
-        isinstance(s, dict) and s.get("action") in ("contains", "visible", "download", "value") for s in steps
+        isinstance(s, dict) and s.get("action") in (
+            "contains", "visible", "download", "value", "in_viewport", "no_horizontal_scroll"
+        ) for s in steps
     )
 
 
@@ -337,11 +356,19 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
         active_locator = None
         try:
             trace["engine"] = browser.version
-            context = browser.new_context(accept_downloads=True, service_workers="block")
+            options = browser_dimensions(spec)
+            context = browser.new_context(accept_downloads=True, service_workers="block", **options)
             context.route("**/*", allowed)
             if hasattr(context, "route_web_socket"):
                 context.route_web_socket("**/*", socket_route)
             page = context.new_page()
+            if options:
+                # Measure the blank page before any project script runs.
+                actual = dict(page.viewport_size, device_scale_factor=page.evaluate("window.devicePixelRatio"))
+                trace["viewport"] = actual
+                if (page.viewport_size != options["viewport"] or
+                        abs(actual["device_scale_factor"] - options["device_scale_factor"]) > 0.001):
+                    raise ValueError("实际浏览器视口与要求不符。")
 
             def report_error(error):
                 if len(trace["page_errors"]) < 10:
@@ -369,6 +396,21 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                     getattr(loc, action)()
                 elif action in ("visible", "hidden"):
                     loc.wait_for(state=action)
+                elif action in ("in_viewport", "no_horizontal_scroll"):
+                    from playwright.sync_api import expect
+
+                    if not loc:
+                        raise ValueError("布局检查需要指定要观察的元素。")
+                    expect(loc).to_be_visible()
+                    if action == "in_viewport":
+                        expect(loc).to_be_in_viewport(ratio=1)
+                    else:
+                        width, content = loc.evaluate("el => [el.clientWidth, el.scrollWidth]")
+                        trace.setdefault("layout", []).append(dict(
+                            step=trace["steps_done"] + 1, client_width=width, scroll_width=content
+                        ))
+                        if not width or content > width:
+                            raise ValueError(f"元素可用宽度 {width}，实际内容宽度 {content}。")
                 elif action == "press":
                     (loc or page.keyboard).press(value)
                 elif action == "fill":

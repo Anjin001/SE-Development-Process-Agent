@@ -54,6 +54,8 @@ namespace SeAgent
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length == 2 && args[0] == "--check-isolated-ui")
+                return DesktopProbe.Run(args[1]);
             try {
                 Verify=Array.IndexOf(args,"--verify")>=0;
                 Profile=GetOption(args,"--profile") ?? Path.Combine(

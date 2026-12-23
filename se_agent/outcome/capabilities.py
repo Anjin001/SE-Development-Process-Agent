@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from threading import Lock
 
+from . import desktop_support
 from .project_tools import collect_results
 from .protocol import Blocked, category, redact
 from .runner import run_check
@@ -157,6 +158,9 @@ def probe(cli, *, refresh=False, browser=True, progress=lambda *_: None):
                             "使用当前用户的专用目录并重新自检。"
                         )
                     result["node_runtime"] = node_info(temp)
+                    desktop = desktop_support.measure(temp)
+                    if desktop:
+                        result["desktop_runtime"] = desktop
                 result["ready"] = True
                 if browser:
                     progress("用本机浏览器访问一次性测试页面并核对随机内容")

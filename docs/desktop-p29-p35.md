@@ -27,6 +27,10 @@
 
 ## 实现与边界
 
+Windows 发行版会在独立桌面用工作台自带的空白窗口分别测量原生按钮、WebView2、上级路径访问和命名互斥锁。单项受限会如实显示，不会因此停掉其他类型的检查。受限账户下若运行时无法读取多层父目录属性，可将工作台进程的 `TMPDIR` 指向当前用户专用的浅层临时区。独立复验直接在新建的临时目录中展开，每个命令仍使用各自的项目临时目录，无需扩大对项目库的访问权。
+
+网页检查可按需要传入 `"viewport":{"width":420,"height":570,"device_scale_factor":1.5}`。步骤 `{"action":"in_viewport","selector":"button"}` 检查控件是否位于视口内，`{"action":"no_horizontal_scroll","selector":"html"}` 检查横向溢出。复测保留尺寸和比例，换窗口大小会产生独立记录。网页布局验证与原生窗口、系统缩放验证分别记录。
+
 | 阶段 | 实现位置 | 如何判断 |
 | --- | --- | --- |
 | P29 版本来源 | [landmarks.py](../se_agent/outcome/landmarks.py)、[board.py](../se_agent/outcome/board.py) | 记录项目库、轮次、任务、尝试、输入、Git 提交和文件树。交还时借用临时索引保护未提交内容，不改原索引。 |

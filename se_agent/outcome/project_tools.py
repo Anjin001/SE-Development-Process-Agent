@@ -54,7 +54,7 @@ _STEPS = {
         "properties": {
             "action": {
                 "type": "string",
-                "description": "visible, contains, value, click, press, fill, select, check, uncheck, hidden, reload or download",
+                "description": "visible, contains, value, click, press, fill, select, check, uncheck, hidden, reload, download, in_viewport or no_horizontal_scroll",
             },
             "selector": {"type": "string"},
             "value": {"type": "string"},
@@ -62,7 +62,7 @@ _STEPS = {
         },
         "required": ["action"],
     },
-    "description": "Playwright steps, with at least one visible, contains, value or download assertion.",
+    "description": "Playwright steps. Include a content, visibility, download or layout assertion.",
 }
 
 OUTPUT = {
@@ -102,6 +102,13 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "steps": _STEPS,
+                "viewport": {
+                    "type": "object",
+                    "description": "Optional CSS viewport and emulated pixel ratio. Does not change the display.",
+                    "properties": {"width": {"type": "integer"}, "height": {"type": "integer"},
+                                   "device_scale_factor": {"type": "number"}},
+                    "required": ["width", "height"],
+                },
                 "expect_no_external": {
                     "type": "boolean",
                     "description": "Fail if the browser attempts an external request.",

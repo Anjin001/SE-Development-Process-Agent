@@ -300,6 +300,8 @@ function checks(cap){
   return `<div class="caplist">${[['login','会话登录','user'],['read','读取项目','document'],['write','写入文件','edit'],['terminal','终端执行','terminal'],['browser','浏览器实测','monitor'],...(cap?.isolation!=null?[['isolation','相邻目录隔离','shield']]:[])].map(([v,name,sym])=>`<div class="between">
      <span class="row">${i(sym,17)}${name}</span>${status(cap?.[v],'未测试')}</div>`).join('')}</div>
     ${cap?.terminal!=null?`<div class="hint">命令　${e(cap.terminal_by||'工作台代执行')}${cap.browser!=null?`<br>浏览器　${e(cap.browser_by||'工作台代执行')}`:''}</div>`:''}
+    ${cap?.desktop_runtime?runtimeCard({items:[cap.desktop_runtime]}):''}
+    ${cap?.node_runtime?.limited?runtimeCard({items:[cap.node_runtime]}):''}
     ${cap?.browser_error||cap?.error?`<div class="warningbox"><pre>${e(cap.error||cap.browser_error)}</pre></div>`:''}`;
 }
 V.settings=async signal=>{
@@ -342,7 +344,7 @@ V.settings=async signal=>{
     ${available?b('fullProbe','shield','执行完整自检','primary'):''}
     <div id="probeStatus" aria-live="polite"></div></div>
     <div class="card pref"><div class="between wrap"><h3>本机环境</h3>${b('localCheck','pulse','检查本机环境','small')}</div>
-      <p class="hint">使用临时项目验证 Git、终端、数据库和浏览器，不调用模型。可选工具按项目需要安装。</p>
+      <p class="hint">使用临时项目验证 Git、终端、数据库和浏览器，不调用模型。Windows 安装版与便携版还会在独立桌面实测窗口组件。</p>
       <div id="runtimeHealth" aria-live="polite">${s.runtimeHealth?runtimeCard(s.runtimeHealth):''}</div></div>
     <div class="card pref"><h3>项目权限</h3><p>各节点在独立分支中操作完整项目。接管后可修改文件、执行命令和交还复验。</p><p>在新项目的协作设置中，可按项目授权 CodeBuddy 积分耗尽后由指定的 Codex 模型继续。</p></div>
     </div></div></div>`;

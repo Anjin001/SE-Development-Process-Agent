@@ -93,6 +93,7 @@ def compile_host(out):
                 "/r:" + str(out / "Microsoft.Web.WebView2.Core.dll"),
                 "/r:" + str(out / "Microsoft.Web.WebView2.WinForms.dll"),
                 str(HERE / "Program.cs"),
+                str(HERE / "DesktopProbe.cs"),
             ],
             check=True,
         )

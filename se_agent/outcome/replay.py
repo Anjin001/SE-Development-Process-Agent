@@ -32,7 +32,7 @@ def _subsequence(text, steps):
         return value.replace('"', "").replace("'", "")
 
     todo = iter(steps)
-    actions = r"(visible|hidden|contains|value|click|check|uncheck|select|fill|press|download|reload)"
+    actions = r"(visible|hidden|contains|value|click|check|uncheck|select|fill|press|download|reload|in_viewport|no_horizontal_scroll)"
     for match in re.finditer(r"(?:^|\[|,)\s*" + actions + r"\b([^,]*)", text):
         action, details = match.groups()
         selector = details.strip().partition(" ")[0]
@@ -101,7 +101,8 @@ def recover(item, proofs):
             entries["kind"] = item.get("kind") or "test"
         if item.get("cwd", entries.get("cwd", ".")) != entries.get("cwd", "."):
             continue
-        if any(k in item and item[k] != entries.get(k) for k in ("file", "path", "steps", "kind", "desktop", "network")):
+        if any(k in item and item[k] != entries.get(k)
+               for k in ("file", "path", "steps", "kind", "desktop", "network", "viewport")):
             continue
         if entries.get("expect_no_external") and not item.get("expect_no_external", True):
             continue

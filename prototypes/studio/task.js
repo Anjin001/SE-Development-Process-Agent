@@ -429,6 +429,8 @@ function browserFacts(r){
     <div class="between"><span class="row">${i('monitor',16)} <b>${actual}</b></span>
     ${image?b('nodeFile','monitor','看实测截图','small',`data-seq="${r.seq}" data-attempt="${e(r.attempt)}" data-path="${e(image.name)}"`):''}</div>
     <small>${x.protocol?e(x.protocol)+'://  ':''}${e(x.entry)}　·　完成 ${num(x.steps_done)} / ${num(x.steps_total)} 步　·　拦截 ${num(x.blocked_requests)} 次请求　·　页面错误 ${num(x.page_errors?.length||0)} 条</small>
+    ${x.viewport?`<small>浏览器模拟　${e(x.viewport.width)} × ${e(x.viewport.height)} CSS 像素　·　像素比 ${e(x.viewport.device_scale_factor)}</small>`:''}
+    ${(x.layout||[]).map(dim=>`<small>第 ${num(dim.step)} 步　·　可用宽度 ${num(dim.client_width)}　·　内容宽度 ${num(dim.scroll_width)}</small>`).join('')}
     ${x.blocked_origins?.length?`<p>拦截来源　${e(x.blocked_origins.join('、'))}</p>`:''}
     ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
 }
@@ -475,7 +477,8 @@ function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard" data-check-seq="${r.seq}">
     ${c.network?.isolation==='windows-appcontainer'&&c.network.capabilities===0?'<p class="smallmeta">进程离线 · 工作台已核对 Windows 容器身份，未授予网络能力。主机网络保持原状。</p>':''}
-    ${c.execution==='windows-isolated-desktop'?'<p class="smallmeta">独立后台桌面 · 可验证窗口和控件行为。实体键鼠与前台焦点需要另行实测。</p>':''}
+    ${c.execution==='windows-isolated-desktop'?'<p class="smallmeta">独立后台桌面 · 实体键鼠与前台焦点需要另行实测。</p>':''}
+    ${c.environment_note&&c.environment_note!==c.hint?`<p class="smallmeta">${e(c.environment_note)}</p>`:''}
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
     ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'检查来自'+e(c.carried_from)+(c.exit_code!=null?'，本批已重新执行':''):'本批提出'}</p>`:''}
     ${checkTime(c)}

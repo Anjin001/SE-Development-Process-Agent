@@ -6,7 +6,7 @@ import ssl
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from time import sleep
 from http.client import HTTPException
 from urllib.error import HTTPError
@@ -27,19 +27,24 @@ CHAT_TIMEOUT_SECONDS = MODEL_TIMEOUT_SECONDS
 @contextmanager
 def inspection_snapshot(root, commit):
     """Export a Git revision for tool use without checking out the product branch."""
+    # Grant the restricted command just its own temporary directory. An extra
+    # parent between it and the chosen scratch volume can break realpath() on
+    # Windows even when every project file is readable. Keep Git's ZIP outside
+    # that directory and close it before handing control to the checkout.
     with TemporaryDirectory(prefix="se-agent-inspect-", ignore_cleanup_errors=True) as folder:
-        archive = Path(folder) / "snapshot.zip"
-        source = Path(folder) / "source"
-        result = subprocess.run(
-            ["git", "-C", str(root), "archive", "--format=zip", "-o", str(archive), commit, "--"],
-            capture_output=True, timeout=45,
-        )
+        source = Path(folder)
+        with TemporaryFile() as archive:
+            result = subprocess.run(
+                ["git", "-C", str(root), "archive", "--format=zip", commit, "--"],
+                stdout=archive, stderr=subprocess.PIPE, timeout=45,
+            )
+            if not result.returncode:
+                archive.seek(0)
+                with ZipFile(archive) as snapshot:
+                    snapshot.extractall(source)
         if result.returncode:
             yield None
             return
-        source.mkdir()
-        with ZipFile(archive) as snapshot:
-            snapshot.extractall(source)
         yield source
 
 

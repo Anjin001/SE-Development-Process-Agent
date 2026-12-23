@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Lock
 
 from ..contracts import InvalidState
+from ..outcome import desktop_support
 from ..outcome.branches import git
 from ..outcome.capabilities import check_boundary
 from ..outcome.protocol import redact
@@ -93,4 +94,7 @@ def inspect(base):
         step("相邻目录隔离", lambda: "临时项目外的读取、写入均被拒绝" if check_boundary(base, root) else None)
     step("本地服务与浏览器", browser)
     results.append(node_info(base))
+    desktop = desktop_support.measure(base)
+    if desktop:
+        results.append(desktop)
     return dict(ready=all(x["ok"] or x["optional"] for x in results), items=results)

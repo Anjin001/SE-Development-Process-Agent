@@ -178,7 +178,7 @@ def _snapshot(tree, stack, available):
         if size > available[0]:
             return None
         folder = stack.enter_context(TemporaryDirectory(prefix="se-queued-", ignore_cleanup_errors=True))
-        saved = copytree(tree, Path(folder) / "source", symlinks=True)
+        saved = copytree(tree, Path(folder), symlinks=True, dirs_exist_ok=True)
         available[0] -= size
         return saved
     except OSError:
@@ -242,7 +242,7 @@ def schedule(tree, specs, failed=(), *, later=()):
                 key = specs[idx]["workspace"]
                 if key not in groups:
                     folder = stack.enter_context(TemporaryDirectory(prefix="se-linked-", ignore_cleanup_errors=True))
-                    groups[key] = copytree(prepared, Path(folder) / "source", symlinks=True)
+                    groups[key] = copytree(prepared, Path(folder), symlinks=True, dirs_exist_ok=True)
                 prepared = groups[key]
             yield idx, prepared
 

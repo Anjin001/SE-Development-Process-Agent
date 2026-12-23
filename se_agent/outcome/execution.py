@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from uuid import uuid4
 
 from ..agent_client import inspection_snapshot
+from . import desktop_support
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import assignment, decisions, lessons, repair, source_map, transfer, triage
@@ -154,6 +155,7 @@ def normalize_checks(answer, proofs=()):
             k: check[k]
             for k in (
                 "steps",
+                "viewport",
                 "expect",
                 "path",
                 "file",
@@ -485,7 +487,7 @@ def check_tree(tree, spec, *, repo=None, commit=None):
         yield tree
         return
     with TemporaryDirectory(prefix="se-scenario-", ignore_cleanup_errors=True) as folder:
-        yield copytree(tree, Path(folder) / "source", symlinks=True)
+        yield copytree(tree, Path(folder), symlinks=True, dirs_exist_ok=True)
 
 
 def handoff(previous):
@@ -1036,6 +1038,7 @@ class Attempt:
             if plan:
                 item["acceptance_stage"] = "repair" if len(checks) < plan["focused"] else "remaining"
             runtime_notes.explain_isolation(item, checks)
+            desktop_support.explain(item, self.policy.get("environment"))
             fingerprint = digest(spec)
             if fingerprint not in self.requested:
                 item["carried_from"] = self.check_sources.get(fingerprint, "之前保留的验收清单")

@@ -77,14 +77,53 @@ class DesktopCommands(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "作业限制"):
                 win.guard_desktop(None)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows shell profile")
+    def test_dialog_desktop_is_private_persistent_and_never_replaces_a_file(self):
+        from contextlib import contextmanager
+
+        entries = []
+
+        @contextmanager
+        def inspect(cwd, argv, env, output, *, desktop, offline=False):
+            target = Path(env["USERPROFILE"]) / "Desktop"
+            entries.append((cwd, desktop, offline, target, target.is_dir()))
+            yield Mock(returncode=0, poll=lambda: 0)
+
+        with tempfile.TemporaryDirectory() as folder, patch("se_agent.outcome.runner.process", inspect):
+            base = Path(folder).resolve()
+            root = base / "source"
+            work = root / "app"
+            work.mkdir(parents=True)
+            spec = dict(kind="entry", argv=["python", "probe.py"], desktop="isolated", cwd="app")
+            target = root / ".se-local" / "Desktop"
+            run_check(root, spec, base / "first")
+            self.assertEqual(entries, [(work, True, False, target, True)])
+            marker = target / "saved.txt"
+            marker.write_text("retained", encoding="utf8")
+            run_check(root, dict(spec, network="offline"), base / "offline")
+            self.assertEqual(entries[-1], (work, True, True, target, True))
+            self.assertEqual(marker.read_text(encoding="utf8"), "retained")
+            conflict = base / "other"
+            (conflict / "app").mkdir(parents=True)
+            occupied = conflict / ".se-local" / "Desktop"
+            occupied.parent.mkdir()
+            occupied.write_text("do not replace", encoding="utf8")
+            result = run_check(conflict, spec, base / "conflict")
+            self.assertEqual((result["execution"], result["failure_stage"]), ("not_started", "environment"))
+            self.assertEqual(occupied.read_text(encoding="utf8"), "do not replace")
+            self.assertEqual(len(entries), 2)
+
     @unittest.skipUnless(sys.platform == "win32" and os.getenv("SE_AGENT_CLI_UI_TEST"), "Windows GUI session")
     def test_window_controls_in_grandchild_keep_all_limits_and_project_boundary(self):
         code = r"""
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
+import os
 import sys
 import subprocess
+desktop = Path(os.environ["USERPROFILE"]) / "Desktop"
+assert desktop == Path.cwd() / ".se-local" / "Desktop" and desktop.is_dir()
 k=c.WinDLL('kernel32', use_last_error=True)
 u=c.WinDLL('user32', use_last_error=True)
 mask=w.DWORD()

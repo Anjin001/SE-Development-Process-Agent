@@ -563,9 +563,15 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                 result.update(exit_code=0, downloads=names)
             else:
                 options = {"offline": True} if offline else {}
-                if offline:
+                if offline or (desktop and os.name == "nt"):
                     phase = "environment"
                     result["execution"] = "not_started"
+                if desktop and os.name == "nt":
+                    # The Windows shell opens %USERPROFILE%/Desktop even when a
+                    # file dialog has an initial directory. Keep it project-local.
+                    private_desktop = project_path(root, ".se-local/Desktop", allow_cache=True)
+                    private_desktop.mkdir(exist_ok=True)
+                if offline:
                     progress("准备离线容器 · 仅限制本次命令及其子进程")
                 preparing = time.monotonic()
                 with process(cwd, argv, env, output, desktop=desktop, **options) as proc, _command_clock(

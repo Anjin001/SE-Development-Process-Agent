@@ -17,16 +17,28 @@ from ctypes import wintypes as w
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+from zipfile import ZipFile
 
 CS = """
 using System;
+using System.IO;
 using System.Windows.Forms;
 class Check {
-  [STAThread] static int Main() {
+  [STAThread] static int Main(string[] args) {
+    if (args.Length == 1 && args[0] == "--check") {
+      return File.ReadAllText("version.txt") == "reviewed" ? 0 : 10;
+    }
     if (System.IO.File.Exists("missing")) return 27;
     if (System.IO.File.Exists("delay")) System.Threading.Thread.Sleep(1600);
     var window = new Form { Text="SE-Agent Preview Test", Width=400, Height=240 };
-    if (!System.IO.File.Exists("blank")) window.Controls.Add(new Button { Text="test-ready", Width=225 });
+    if (!File.Exists("blank")) {
+      var save = new Button { Text=File.Exists("save.txt") ? File.ReadAllText("save.txt") : "test-ready", Width=225 };
+      save.Click += delegate {
+        File.WriteAllText("save.txt", File.ReadAllText("version.txt"));
+        window.Close();
+      };
+      window.Controls.Add(save);
+    }
     var timer = new Timer { Interval=16000 };
     timer.Tick += delegate { window.Close(); };
     timer.Start();
@@ -69,6 +81,49 @@ def private_process(tools):
             win32api.CloseHandle(process)
     finally:
         ui.CloseDesktop(handle)
+
+
+def verify_zip(folder, exe):
+    """Only this synthetic preview gets an interaction. No user archive is opened."""
+    from pywinauto import Application
+    from se_agent.outcome import runner
+    from se_agent.outcome.protocol import file_sha256
+    from se_agent.studio import preview_runtime as runtime
+    from se_agent.studio.preview_cache import Package, prepare
+    from se_agent.studio.preview_sources import find_entries
+
+    project = folder / "project"
+    project.mkdir()
+    bundle = project / "product.zip"
+    with ZipFile(bundle, "w") as archive:
+        archive.write(exe, "产品/main.exe")
+        archive.writestr("产品/version.txt", "reviewed")
+    spec = dict(kind="entry", package=bundle.name, cwd="产品", desktop="isolated",
+                argv=["./main.exe", "--check"])
+    check = runner.run_check(project, spec, folder / "evidence")
+    assert check["status"] == "passed", check.get("detail")
+    assert check["launch"]["sha256"] == file_sha256(bundle)
+    assert check["launch"]["entry"] == "产品/main.exe"
+    package = Package(bundle, bundle.name, file_sha256(bundle), "product")
+    entry, = find_entries(package)
+    for expected in ("test-ready", "reviewed"):
+        base, files, reused = prepare(folder / "cache", package)
+        assert reused == (expected == "reviewed")
+        active = runtime.launch(entry, base, files)
+        try:
+            app = Application(backend="win32").connect(process=active.process.pid, timeout=6)
+            window = app.window(title="SE-Agent Preview Test")
+            window.wait("visible enabled", timeout=8)
+            button, = window.children()
+            assert button.window_text() == expected, button.window_text()
+            button.click()
+            assert active.process.wait(timeout=8) == 0
+        finally:
+            if active.alive():
+                active.process.terminate()
+                active.process.wait(timeout=5)
+    assert file_sha256(bundle) == package.sha
+    return dict(mode="archive", launch=check["launch"]["entry"], save=True, reopened=True)
 
 
 def verify(folder):
@@ -121,7 +176,7 @@ def verify(folder):
             if active and active.alive():
                 active.process.terminate()
                 active.process.wait(timeout=5)
-    return results
+    return [*results, verify_zip(folder, exe)]
 
 
 def main():

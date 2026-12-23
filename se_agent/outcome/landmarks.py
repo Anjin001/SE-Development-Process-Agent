@@ -180,6 +180,30 @@ def compare(old, saved, current, path=None):
     return result
 
 
+def _evidence(db, run, task, saved):
+    """Only count the last measured plan for this exact point, never a later attempt."""
+    from ..studio.trace import _check_state, _source
+
+    attempt = saved["attempt"]
+    proofs = {}
+    for seq, raw in db.execute(
+        "SELECT seq,body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='check' "
+        "AND json_extract(body,'$.commit_sha')=? ORDER BY seq DESC",
+        (run, task, attempt, saved["candidate"]),
+    ):
+        record = json.loads(raw)
+        plan = _source(db, run, (seq, task, attempt, "check"), record)
+        if not plan:
+            continue
+        if proofs and proofs["plan"] != plan:
+            break
+        if not proofs:
+            proofs = dict(plan=plan, seq=seq, passed=0, failed=0, other=0)
+        status = _check_state(record) if record.get("started") is not None else None
+        proofs[status if status in ("passed", "failed") else "other"] += 1
+    return proofs
+
+
 def preview(pipeline, project, run, task, *, attempt=None, point=None, path=None):
     from .operations import identify
     from .reassignment import active_attempt
@@ -199,6 +223,14 @@ def preview(pipeline, project, run, task, *, attempt=None, point=None, path=None
             return info
         saved = load(db, run, task, point or items[0]["id"], attempt)
         info.update(selected=saved["point"], archived=saved["attempt"] in store.board.parked(run))
+        info["evidence"] = _evidence(db, run, task, saved)
+        info["handoff"] = {
+            kind: json.loads(raw) for kind, raw in db.execute(
+                "SELECT kind,body FROM outcome_journal WHERE run=? AND task=? AND attempt=? "
+                "AND kind IN ('impact_comparison','handoff_scope') ORDER BY seq",
+                (run, task, saved["attempt"]),
+            )
+        }
         current = db.execute(
             "SELECT stamp,data FROM outcome_attempts WHERE run=? AND task=? AND attempt=?",
             (run, task, info["current"]),

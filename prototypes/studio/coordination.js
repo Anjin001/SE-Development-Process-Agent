@@ -17,6 +17,7 @@ function steps(){
 function status(x,n){
   const match=x.attempt&&x.attempt===n?.attempt;
   if(x.state==='withdrawn')return ['past','已撤回','这次调整已撤回，保留操作记录。'];
+  if(x.state==='superseded')return ['past','已被接管','原建议没有继续派发，保留在此供核对。'];
   if(x.state==='verified'){
     if(!match||n.state!=='done')return ['past','此前已处理','节点已有新进展，旧结果不能代表当前版本。'];
     if(n.verified)return ['ok','节点已复验',n.verified+' 项实测通过 · '+n.commit.slice(0,8)];
@@ -38,9 +39,24 @@ function status(x,n){
 function followKey(){
   return steps().map(x=>{
     const n=node(x.task);
-    return [x.request_id,x.attempt,x.state,n?.state,n?.attempt,n?.verified,n?.passed,n?.checks,n?.hold?.state].join(':');
+    return [x.request_id,x.attempt,x.state,x.measured?.seq,n?.state,n?.attempt,n?.verified,n?.passed,n?.checks,n?.hold?.state].join(':');
   }).join('|');
 }
+S.measurement=x=>{
+  const m=x.measured;
+  if(!m)return '';
+  return `<div class="lead-proof"><span>${e(m.commit.slice(0,9))} · 同批实测 ${m.passed} 项通过${m.failed?' · '+m.failed+' 项失败':''}</span>
+    ${b('leadProof','shield','查看当时的检查','quiet small',`data-task="${e(x.task)}" data-seq="${m.seq}" data-attempt="${e(m.attempt)}"`)}</div>`;
+};
+A.leadProof=async el=>{
+  const {task,attempt,seq}=el.dataset,run=s.run?.id,job=s.jobId;
+  if(!node(task))return;
+  if(s.inspector?.id!==task||s.modalId!==s.inspector?.uid){
+    await S.showTask(task,'tests',attempt);
+    if(job!==s.jobId||run!==s.run?.id||s.inspector?.id!==task||s.modalId!==s.inspector?.uid)return;
+  }
+  return A.traceRecord({dataset:{attempt,seq,tab:'tests',all:'1'}});
+};
 function receipt(x){
   const n=node(x.task),[color,label,detail]=status(x,n),task=x.payload.subtask||x.task;
   const subtitle=n?.steps?.items?.find(v=>v.id===task)?.title||n?.title;
@@ -49,6 +65,7 @@ function receipt(x){
   return `<article class="lead-item" data-status="${color}">
     <div class="between wrap"><b>${e(task)}　${e(clean(subtitle,35))}</b><span class="lead-state">${e(label)}</span></div>
     <p>${e(detail)}</p>
+    ${S.measurement(x)}
     <div class="lead-brief">${e(clean(color==='ok'&&n?.summary?n.summary:text))}</div>
     <details data-fold="lead-${e(x.request_id)}"><summary>${e(who)} · ${date(x.created,'time')}　查看详情</summary>
       <small>回执 ${e(x.request_id.slice(0,10))}${x.attempt?' · 执行记录 '+e(x.attempt):''}</small>

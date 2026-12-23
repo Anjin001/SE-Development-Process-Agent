@@ -53,6 +53,7 @@ function popup(el,html){
   $('button, a',$pop)?.focus();
 }
 function panel(title,html,{kind='',symbol='',focus='',sub=''}={}){
+  S.stopCompare?.(s.inspector);
   s.modalId=null;
   if($panel.contains($('#notice')))document.body.append($('#notice'));
   $panel.className=kind;
@@ -61,7 +62,7 @@ function panel(title,html,{kind='',symbol='',focus='',sub=''}={}){
   $('#notice').className='';
   if(focus)$(focus,$panel)?.focus();
 }
-const close=()=>{if($panel.contains($('#notice')))document.body.append($('#notice'));if($panel.open)$panel.close();$panel.className='';$panel.replaceChildren();s.modalId=null;};
+const close=()=>{S.stopCompare?.(s.inspector);if($panel.contains($('#notice')))document.body.append($('#notice'));if($panel.open)$panel.close();$panel.className='';$panel.replaceChildren();s.modalId=null;};
 const foot=(submit='保存',extra='',ico='')=>`<div class="diafoot">${extra}${b('close','','取消','quiet')}<button class="btn primary" type="submit">${i(ico,17)}${e(submit)}</button></div>`;
 const messageError=err=>{
   if(err?.name==='AbortError')return;
@@ -139,13 +140,14 @@ function shell(){
 function projectSummary(){
   const visible=s.projects.filter(c=>!c.archived);
   const busy=visible.filter(c=>['running','pausing'].includes(c.status)).length;
-  const decisions=visible.filter(c=>['gate','paused','failed'].includes(c.status)).length;
+  const decisions=visible.filter(c=>c.choices?.length||['gate','paused','failed'].includes(c.status)).length;
   const divider='<span class="middot">·</span>';
   return visible.length?`共 ${visible.length} 个项目${divider}${busy} 个执行中${divider}${decisions} 个待处理`:s.catalog?.recent?.length?'打开已有项目，或新建项目开始讨论。':'从一个需求开始，跟进从讨论到交付的每一步。';
 }
 function nextAction(c){
   if(!c.id)return '';
   let target='home',title='进入工作空间',symbol='next';
+  if(c.choices?.length)return link(cardRoute(c),'参与讨论','people','nextproject choice-link','data-action="cardDecision" data-job="'+e(c.id)+'" data-library="'+e(c.library||'')+'"');
   if(c.status==='completed'){target='versions';title='查看交付';symbol='box';}
   else if(c.gate==='spec'){target='proposal';title='阅读方案';symbol='document';}
   else if(c.gate==='boundary'){title='回答反问';symbol='chat';}
@@ -161,10 +163,10 @@ function card(c,idx,view=s.filters.view){
   const dest=c.id?`href="#${route}"`:`data-action="legacy" data-project="${e(c.project)}" href="#"`;
   const hue=['blue','azure','indigo','teal'][idx%4];
   const phase=c.status==='completed'?'已建立版本':c.gate==='boundary'?'小组反问':c.gate==='spec'?'方案确认':label(c.stage);
-  const tag=badge(c.status,statusLabel(c));
+  const tag=c.choices?.length?badge('gate',c.choices.length+' 项等你决定'):c.status==='running'?badge(c.status,'自动处理中'):badge(c.status,statusLabel(c));
   const pins=`<div class="cardoptions">${c.id?ib('projectMenu','more','项目操作',d):''}</div>`;
   const work=c.status==='running'?(c.active_tasks||[]):[];
-  const active=work.length?work[0].title:phase;
+  const active=c.choices?.length?c.choices.map(x=>x.task).join('、')+' · 产品取舍':work.length?work[0].title:phase;
   const more=work.length>1?`<span class="morework">+${work.length-1}</span>`:'';
   const about=work.map(t=>t.id+' · '+t.title).join('\n')||c.activity||phase;
   const meter=total?`<span>${done} / ${total} 项</span>`:'';
@@ -178,7 +180,7 @@ function card(c,idx,view=s.filters.view){
       <div class="cardprogress" title="${e(about)}"><div class="between">
         <div class="row">${tag}<span class="phase">${e(active||'查看历史')}</span>${more}</div>${meter}</div>${count}</div>
       <div class="cardbottom">${clock}<span class="grow"></span>${nextAction(c)}${S.previewButton?.(c.id,c.library)||''}</div>`:
-    `<div class="badgerow">${tag}</div>
+    `<div class="badgerow">${c.choices?.length?nextAction(c):tag}</div>
       <div class="cardprogress"><div class="between"><span class="phase">${e(phase||'查看历史')}</span>${meter}</div>${count}</div>
       <div class="cardbottom">${clock}${S.previewButton?.(c.id,c.library)||''}</div>${pins}`}</article>`;
 }
@@ -188,7 +190,7 @@ function renderCards(){
     if(scope==='archived'?!c.archived:c.archived)return false;
     if(scope==='pinned'&&!c.pinned)return false;
     if(scope==='running'&&!['running','pausing'].includes(c.status))return false;
-    if(scope==='gate'&&!['gate','paused','failed'].includes(c.status))return false;
+    if(scope==='gate'&&!c.choices?.length&&!['gate','paused','failed'].includes(c.status))return false;
     if(scope==='completed'&&c.status!=='completed')return false;
     return (c.title+' '+c.description).toLowerCase().includes(keyword.trim().toLowerCase());
   });
@@ -249,6 +251,12 @@ const libraryMatches=keyword=>s.unified?'':(s.catalog?.recent||[]).filter(c=>(c.
 V.progress=()=>{
   if(!s.unified){go('projects');return;}
   $('#content').innerHTML='<iframe title="进度总览" id="progress-frame" src="/desktop/overview"></iframe>';
+};
+let pendingDecision=null,projectPosition=0;
+A.cardDecision=el=>{
+  const {job,library:scope}=el.dataset;
+  pendingDecision={job,scope};
+  go(projectRoute(job,'home',scope));
 };
 let pendingIssue=null;
 function openTarget(target){
@@ -456,6 +464,9 @@ async function routeNow(){
   clearTimeout(timer);controller?.abort();controller=new AbortController();const signal=controller.signal;
   close();$pop.hidden=true;S.disposeView?.();S.disposeView=null;
   const route=locationState();
+  if(s.page==='projects')projectPosition=$('#content').scrollTop;
+  const decision=pendingDecision;
+  pendingDecision=null;
   const issue=pendingIssue;
   pendingIssue=null;
   s.jobId=route.job;s.scope=route.scope;s.page=route.page;s.routeError=false;
@@ -473,6 +484,11 @@ async function routeNow(){
     if(s.jobId)await S.loadWorkspace(signal);
     if(signal.aborted)return;
     await V[s.page](signal);
+    if(!signal.aborted&&s.page==='projects')$('#content').scrollTop=projectPosition;
+    if(!signal.aborted&&decision?.job&&decision.job===s.jobId&&decision.scope===(s.scope||'')&&!$panel.open){
+      if(s.job?.decisions_waiting?.length)await S.openDiscussion();
+      else toast('这项讨论已处理。');
+    }
     if(!signal.aborted&&issue&&issue.job===s.jobId&&issue.scope===(s.scope||'')&&s.page==='home'&&!$panel.open)
       await S.revealIssue(issue.kind,issue.seq);
   }catch(err){

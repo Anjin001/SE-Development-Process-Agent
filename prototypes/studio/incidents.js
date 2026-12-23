@@ -65,12 +65,12 @@ function renderCase(x,n,tasks,canAct){
     `data-n="${n}" data-tab="${tab}" data-seq="${seq}" data-occurrence="${occurrence}"`);
   const target=tasks?.find(q=>q.id===x.task);
   const inspect=canAct&&x.attempt&&target;
-  const controls=inspect?`${jump('trace','处理经过',x.seq)}${jump('chat','查看本轮对话')}${jump('log','过程日志',x.seq)}`:x.attempt?'':jump('stream','相关对话');
+  const controls=inspect?`${jump('trace','处理经过',x.seq)}${jump('compare','版本对照')}${jump('chat','查看本轮对话')}${jump('log','过程日志',x.seq)}`:x.attempt?'':jump('stream','相关对话');
   const action=(name,text,primary='')=>b('issueMessage',name==='question'?'chat':'send',text,'small '+primary,`data-n="${n}" data-mode="${name}"`);
   const canNote=target&&target.state!=='done';
   const choice=canAct&&S.pendingChoice?.(x.task);
   const primary=choice?b('decisions','people','讨论产品取舍','small primary',`data-uid="${e(choice.uid)}"`):
-    (!done&&canNote?action('steward','交给主理人',reviewing(x)?'':'primary'):'');
+    (!done&&canNote&&!reviewing(x)&&!['节点执行中','已有后续尝试'].includes(x.follow)?action('steward','交给主理人',reviewing(x)?'':'primary'):'');
   const input=inspect&&S.state.run?.active?
     `${primary}${action('leadAsk','问主理人原因')}
     <details class="direct-tools" data-fold="direct-${e(x.scope)}-${x.seq}"><summary>直接跟进节点</summary>
@@ -110,6 +110,7 @@ function renderCase(x,n,tasks,canAct){
     <span class="turnstate ${done?'success':reviewing(x)?'':'attention'}">${e(state)}</span></header>
     <h3>${e(ctx.title)}</h3>
     ${context}
+    ${inspect&&target?.depends_on?.length?`<div class="lead-proof">上游　${target.depends_on.map(e).join('、')}<small>查看实测和版本对照只读取本地记录</small></div>`:''}
     ${callout}
     ${context?'':'<p class="impact">'+e(ctx.impact)+'</p>'}
     <dl class="receipt">

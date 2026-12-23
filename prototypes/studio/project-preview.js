@@ -54,6 +54,7 @@ function entryCard(v,n,hasPackage=false){
     <div class="pv-kind">${labels[v.kind]}${v.matched?'<span>与交付包一致</span>':''}${v.running?'<span class="pv-live">运行中</span>':v.preferred?'<span>上次打开</span>':''}</div>
     ${v.observed?`<details class="pv-proof"><summary>${i('ok',14)} 验收时运行过此入口</summary>
       <small>${e(v.entry)} · ${v.observed.archive?'整包和入口均匹配':'入口文件匹配'}</small>
+      ${v.observed.archive?`<small>整包校验值 ${e(v.digest)} · ${e(v.package)}</small>`:''}
       <small>检查 ${e(v.observed.check_id.slice(0,10))} · 提交 ${e(v.observed.commit.slice(0,10))} · 入口校验值 ${e(v.observed.entry_sha256.slice(0,12))}</small>
       <small>此记录说明该入口在验收时被打开过。启动参数、使用环境和本次预览可能不同。</small></details>`
       :['app','page','server'].includes(v.kind)?'<small class="pv-unverified">没有匹配的入口实测记录</small>':''}
@@ -122,7 +123,10 @@ async function pick(x,n){
        '程序将在本机运行。只打开你信任的成品。':
        x.options.some(c=>c.kind==='page')?'将在系统浏览器打开，保留当前工作台。':'';
     main.innerHTML=`<div class="pv-heading"><h3>第 ${e(v.phase)} 轮 · ${caption}</h3>
-      <small>${v.kind==='release'?e(v.release):''}</small></div>
+      <small>${v.kind==='release'?e([v.release,v.commit?.slice(0,10)].filter(Boolean).join(' · ')):''}</small></div>
+      <div class="pv-provenance"><b>${v.kind==='release'?'正式交付':'临时试用'}</b> · ${
+        x.options.some(c=>c.observed?.archive)?'有与整包匹配的入口实测':x.options.some(c=>c.observed)?'有入口文件实测':'暂无匹配的入口实测'}
+        <small>预览沿用现有文件，不重新打包，验收结论保持不变。</small></div>
       ${warning?errorView(warning):''}
       ${runNotice?`<p class="pv-sub">${runNotice}</p>`:''}
       ${x.options.length>1&&x.options.some(c=>c.matched)?'<p class="pv-sub">已标出与原交付包内容一致的入口，其他构建也可试用。</p>':''}

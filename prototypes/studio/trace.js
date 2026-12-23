@@ -32,7 +32,10 @@ function summary(data,ctx){
     ${f?.check?`<p><b>当时的结果</b>　${e(diff||'请查看实际记录')} ${ref(f.check,'对应实测')}</p>`:''}
     ${f?.advice&&!s.approved&&!s.advice&&!s.after?.passed?`<p><b>建议核对</b>　${e(f.advice)}</p>`:''}
     ${later||delayed?`<p><b>这次尝试的后续记录</b>　${[later,delayed].filter(Boolean).join(' · ')}</p>`:''}
-    ${s.advice?`<p><b>协调建议</b>　${e(plain(s.advice))} ${ref(s.awaiting,'查看建议')}</p>`:''}
+    ${s.advice?`<p><b>协调建议</b>　${e(plain(s.advice))} ${ref(s.awaiting||s.unlinked||s.followup?.advice,'查看建议')}</p>`:''}
+    ${s.followup?`<p><b>建议采纳后的实测</b>　${s.followup.passed} 项通过 · ${s.followup.failed} 项失败
+      ${ref(s.followup.prompt,'发出的提示词')} ${ref(s.followup.plan,'检查计划')} ${ref(s.followup.seq,'实测结果')}</p>`:
+      s.unlinked?'<p>后来有检查记录，无法确认与这条建议有关。</p>':''}
     ${budget(data.budget)}</div>`;
 }
 function details(r,entries){

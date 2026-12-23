@@ -81,9 +81,9 @@ function chooseDiscussion(text=''){
 A.chooseCase=el=>openDiscussion(el.dataset.uid,$('#panel').dataset.choiceDraft||'');
 async function openDiscussion(uid,prefill=''){
   if(!uid&&s.job.decisions_waiting?.length>1)return chooseDiscussion(prefill);
-  const job=s.jobId;
+  const job=s.jobId,generation=s.generation,slot=$('#panel').firstElementChild;
   const cases=await get('decisions');
-  if(job!==s.jobId)return;
+  if(job!==s.jobId||generation!==s.generation||slot!==$('#panel').firstElementChild)return;
   const item=uid?cases.find(c=>c.uid===uid):cases.find(c=>c.state==='open');
   if(!item)throw new Error('当前没有待处理的产品讨论。');
   render(item,prefill);

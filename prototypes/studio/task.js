@@ -213,14 +213,16 @@ S.revealIssue=async(scope,seq)=>{
 };
 A.refreshEvents=A.moreEvents=()=>loadEvents(s.stream);
 A.olderEvents=()=>loadEvents(s.stream,null,true);
-const tabLabels={detail:'任务概览',trace:'处理经过',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};
+const tabLabels={detail:'任务概览',trace:'处理经过',chat:'Agent 对话',files:'分支文件',tests:'实测记录',compare:'版本对照',log:'过程日志',control:'人工接管'};
 const tabButtons=t=>Object.entries(tabLabels).map(([tab,name])=>b('taskTab','',name,'tab '+(tab===t.tab?'active':''),`data-tab="${tab}" aria-pressed="${tab===t.tab}"`)).join('');
 A.traceRecord=async el=>{
   const t=s.inspector,seq=+el.dataset.seq;if(!t||!active(t))return;
   rememberDraft(t);
-  await showTask(t.id,el.dataset.tab,el.dataset.attempt,null,t.step,t.drafts);
+  const fromIssues=!!$('#panel [data-action=backIssues]');
+  await showTask(t.id,el.dataset.tab,el.dataset.attempt,null,el.dataset.all?null:t.step,t.drafts);
   const next=s.inspector;
-  if(!next||!active(next))return;
+  if(!next||!active(next)||next.id!==t.id||next.run!==t.run||next.job!==t.job||next.attempt!==el.dataset.attempt)return;
+  if(fromIssues)$('#nodeTabs')?.insertAdjacentHTML('beforebegin',b('backIssues','back','返回问题','small'));
   while(next.older&&next.logs[0]?.seq>seq&&active(next)&&!next.loading){
     const mark=next.logs[0]?.seq;
     await readTask(next,null,true,true);
@@ -232,6 +234,7 @@ A.traceRecord=async el=>{
 };
 async function showTask(id,tab='detail',attempt=null,openPath=null,step=null,drafts={},traceAnchor=null){
   const n=node(id);if(!n)throw new Error('这个任务已变更，请刷新编排。');
+  S.stopCompare?.(s.inspector);
   const owner=(n.phase==='development'&&n.role==='integrate'?'阶段联调 · ':'')+(S.roleLabel(n.role)||label(n.phase));
   const t=s.inspector={traceAnchor,uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,step,drafts,logs:[],after:0,path:openPath,folder:openPath?.split('/').slice(0,-1).join('/')||'',limit:120};
   panel(id+' · '+n.title,`<div class="between nodebar"><nav class="tabs" id="nodeTabs">${tabButtons(t)}</nav><div id="tryMenu" class="row"></div></div>
@@ -245,6 +248,7 @@ A.taskTab=async el=>{
   const t=s.inspector;
   if(!t||!active(t))return;
   rememberDraft(t);
+  S.stopCompare?.(t);
   t.tab=el.dataset.tab;$('#nodeTabs').innerHTML=tabButtons(t);t.fileTicket=null;
   // A tab may be clicked while the first request is in flight. Render it on arrival.
   if(!t.detail)return;
@@ -271,7 +275,7 @@ async function readTask(t,signal,force,older=false){
     const events=node(t.id)?.activity;
     const activeText=Array.isArray(events)?JSON.stringify(events.slice(-6).map(a=>a.label)):S.activity(node(t.id));
     const prev=t.detail,changed=force||!prev||prev.attempt?.id!==d.attempt?.id||t.tab==='detail'&&t.activity!==activeText||
-      d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.recent_files,prev.actions,prev.busy,prev.subtasks,prev.checkpoint?.check_plan])!==JSON.stringify([d.hold,d.task.state,d.paths,d.recent_files,d.actions,d.busy,d.subtasks,d.checkpoint?.check_plan]);
+      d.journal.length||JSON.stringify([prev.hold,prev.task.state,prev.paths,prev.recent_files,prev.trials,prev.actions,prev.busy,prev.subtasks,prev.checkpoint?.check_plan])!==JSON.stringify([d.hold,d.task.state,d.paths,d.recent_files,d.trials,d.actions,d.busy,d.subtasks,d.checkpoint?.check_plan]);
     if(!changed){refreshActivity(t);return;}
     t.activity=activeText;
     if(older||!t.logs.length)t.older=d.older;
@@ -531,10 +535,11 @@ function receiptState(a,d){
       '已写入提示词，等待 Agent 回复':'已写入提示词，等待继续';
   }
   if(a.state==='attempted'&&d?.task.state==='done')return '已回复，节点在后续复验中通过';
-  return ({applied:'已收到回复，等待节点复验',verified:'本次节点复验通过',attempted:'已回复，本次节点未通过'})[a.state]||label(a.state);
+  return ({superseded:'已由后续操作替代',applied:'已收到回复，等待节点复验',verified:'本次节点复验通过',attempted:'已回复，本次节点未通过'})[a.state]||label(a.state);
 }
 function actionRows(rows,d){
   return rows.slice().reverse().map(a=>`<div class="qa"><div class="between"><b>${e(a.actor)} · ${e(label(a.intent))}</b><small>${e(d?receiptState(a,d):label(a.state))} · ${date(a.created,'full')}</small></div><p class="prewrap">${e(a.payload.text)}</p>
+    ${S.measurement?.(a)||''}
     ${d&&a.prompt_seq?`<div class="row"><small>${date(a.prompt_time,'time')} · ${e(attemptName(a.prompt_attempt))}${a.matched_text?' · 旧记录按原文匹配':''}</small>
     ${b('instructionPrompt','next','查看这次提示词','quiet small',`data-seq="${a.prompt_seq}" data-attempt="${e(a.prompt_attempt)}"`)}</div>`:''}</div>`).join('');
 }
@@ -614,6 +619,7 @@ async function renderTab(t,reset,force=false,older=false){
   drawFoot(t,reset);
   focusBar(t);
   if(tab==='trace')return S.traceNode(t,body,reset);
+  if(tab==='compare')return S.compareTask(t,body,reset);
   if(tab==='split'){
     if(reset)body.innerHTML=`<form data-form="stepList" class="operator"><label><b>把 ${e(t.id)} 拆成几件事</b><p class="hint">每行一项。可写明预期行为和最小测试。继续用当前代码和分支，已有记录保留。${t.detail.task.state==='done'?'发送后将重开此节点并复验受影响的下游。':''}</p>
     <textarea name="steps" required rows="8" placeholder="先验证正常输入，保留精度&#10;异常输入给出可读提示，并验证原数据不变"></textarea></label>

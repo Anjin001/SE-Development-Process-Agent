@@ -67,6 +67,53 @@ class KnowledgeUI(unittest.TestCase):
         self.assertEqual(count, len(team.calls))
         self.assertFalse(self.errors)
 
+    def test_compare_saved_source_and_evidence_without_reopening_a_completed_run(self):
+        from playwright.sync_api import expect
+
+        p, team = self.page, self.team
+        configure(team)
+        key = self.fixture.begin()
+        self.fixture.wait(key, "completed")
+        calls = len(team.calls)
+        self.visit("w/" + key + "/graph")
+        p.locator(".tile[data-taskid=T1] .nodetitle").click()
+        p.locator("#nodeTabs [data-tab=compare]").click()
+        picker = p.locator("#rc-points")
+        expect(picker).to_be_visible()
+        expect(p.locator(".rc-proof")).to_contain_text("同批通过")
+        self.assertGreater(picker.locator("option").count(), 1)
+        picker.select_option(index=1)
+        p.locator(".rc-paths button").filter(has_text="show.py").first.click()
+        expect(p.locator("#rc-code pre")).to_contain_text("print(value())")
+        expect(p.locator("#rc-options")).to_contain_text("历史运行")
+        expect(p.locator("form.rc-next")).to_have_count(0)
+        for width, height in ((1376, 908), (986, 616), (740, 587)):
+            p.set_viewport_size(dict(width=width, height=height))
+            p.locator("#rc-code").scroll_into_view_if_needed()
+            self.assertTrue(p.locator("#nodebody").evaluate("b=>b.scrollWidth<=b.clientWidth+1"))
+            self.shot("version-compare-" + str(width))
+        self.assertEqual(calls, len(team.calls))
+        self.assertFalse(self.errors)
+
+    def test_queue_fresh_observation_once_from_the_same_node(self):
+        from playwright.sync_api import expect
+
+        p, f = self.page, self.fixture
+        job = f.wait(f.begin(max_calls=3), "failed")
+        self.visit("w/" + job["id"] + "/graph")
+        p.locator(".tile[data-taskid=T1] .nodetitle").click()
+        p.locator("#nodeTabs [data-tab=compare]").click()
+        p.locator(".rc-next [name=observe]").check()
+        p.locator(".rc-next [name=fresh]").check()
+        p.locator(".rc-next textarea").fill("先核对最近一次响应")
+        self.shot("choose-resume")
+        p.locator(".rc-next [type=submit]").click()
+        expect(p.locator("#rc-options")).to_contain_text("已登记")
+        matches = [a for a in f.store.board.entries(job["run_id"], "T1") if a["payload"].get("recovery")]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["payload"]["recovery"], dict(observe=True, fresh=True))
+        self.assertFalse(self.errors)
+
     def test_trace_and_strategy_selection_do_not_restart_completed_work(self):
         from playwright.sync_api import expect
 
@@ -176,6 +223,13 @@ class KnowledgeUI(unittest.TestCase):
         f.start=types.MethodType(decisions.Decisions.start,f)
         key=decisions.Decisions.prepare(f)
         job=f.wait(key,"paused")
+        self.visit("projects")
+        p.locator('#filters [data-scope=gate]').click()
+        p.locator('.projectcard [data-action=cardDecision]').first.click()
+        p.locator("#d-confirm textarea").wait_for()
+        self.tap("close")
+        p.locator('a[href="#projects"]').first.click()
+        p.locator('#filters [data-scope=gate].active').wait_for()
         self.visit("w/"+key+"/graph")
         p.locator("#livework .needsinput").filter(has_text="待讨论").click()
         p.locator("#d-confirm textarea").wait_for()

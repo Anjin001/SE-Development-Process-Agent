@@ -22,6 +22,9 @@ from .activity import failed as tool_failed
 def project_cards(connection, rows, preference):
     """Shared projection for mounted workspaces and read-only catalog snapshots."""
     by_project = {}
+    decisions = bool(connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_decisions'"
+    ).fetchone())
     for row in rows:
         key = row.get("project_id") or row["id"]
         by_project.setdefault(key, []).append(row)
@@ -32,6 +35,11 @@ def project_cards(connection, rows, preference):
         # Preferences survive initial project creation, which happens only after discussion.
         config = preference("project:" + original["id"])
         rid = current["run_id"]
+        waiting = []
+        if decisions and rid and current["status"] not in ("completed", "cancelled"):
+            waiting = [dict(uid=uid, task=task) for uid, task in connection.execute(
+                "SELECT uid,task FROM studio_decisions WHERE run=? AND state='open' ORDER BY created", (rid,)
+            )]
         progress, active = {}, []
         if rid:
             rows = connection.execute(
@@ -64,6 +72,7 @@ def project_cards(connection, rows, preference):
                 provider=current.get("outcome_provider"),
                 progress=progress,
                 active_tasks=active,
+                choices=waiting,
                 run=rid,
                 versions=[
                     dict(

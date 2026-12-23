@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -180,16 +181,65 @@ def app_files(out):
     (app / "build.json").write_text(json.dumps(meta, indent=2), "utf8")
 
 
-def archive(out, dest):
-    if out in dest.resolve().parents:
-        raise ValueError("Place the distribution archive outside the application folder.")
+def payload(out):
+    """Enumerate one distribution file set. Both formats omit machine-local state."""
+    files = []
+    for path in sorted(out.rglob("*")):
+        parts = path.relative_to(out).parts
+        if parts[0].casefold() == "previewindex" or "__pycache__" in parts:
+            continue
+        if path.suffix in {".pyc", ".pyo"}:
+            continue
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("Use a clean staging folder without links: " + str(path))
+        if stat.S_ISREG(info.st_mode):
+            if path.name.casefold() in {".env", "workbench.cli-local.json"} or path.suffix.lower().startswith(".sqlite"):
+                raise ValueError("Unexpected local data in distribution: " + str(path))
+            files.append(path)
+    return files
+
+
+def check_output(out, dest):
+    if out.resolve() in dest.resolve().parents or dest.resolve() == out.resolve():
+        raise ValueError("Place distribution files outside the application folder.")
+    if dest.exists():
+        raise FileExistsError(dest)
+
+
+def archive(out, dest, files=None):
+    check_output(out, dest)
     with ZipFile(dest, "x", ZIP_DEFLATED, compresslevel=5) as zipfile:
-        for path in sorted(out.rglob("*")):
-            if path.relative_to(out).parts[0].casefold() == "previewindex":
-                continue  # Machine-local paths and preview bindings are never part of a distribution.
-            if path.is_file() and "__pycache__" not in path.parts and path.suffix not in {".pyc", ".pyo"}:
-                zipfile.write(path, Path("SE-Agent") / path.relative_to(out))
+        for path in files if files is not None else payload(out):
+            zipfile.write(path, Path("SE-Agent") / path.relative_to(out))
     print("zip", dest, filehash(dest))
+
+
+def install_sources(out, files):
+    # Avoid wildcard expansion picking up an old profile or preview binding between builds.
+    for path in files:
+        parent = path.relative_to(out).parent
+        target = "{app}" if not parent.parts else "{app}\\" + str(parent).replace("{", "{{")
+        source = str(path.resolve()).replace("{", "{{")
+        yield f'Source: "{source}"; DestDir: "{target}"; Flags: ignoreversion'
+
+
+def installer(out, dest, compiler, files=None, *, isolated=False):
+    check_output(out, dest)
+    if dest.suffix.casefold() != ".exe":
+        raise ValueError("The installer filename must end in .exe")
+    meta = json.loads((out / "app/build.json").read_text("utf8"))
+    version = meta["source_commit"][:10]
+    files = files if files is not None else payload(out)
+    with TemporaryDirectory() as temp:
+        include = Path(temp) / "payload.iss"
+        include.write_text("\n".join(install_sources(out, files)) + "\n", "utf-8-sig")
+        args = [str(compiler), "/Qp", "/O" + str(dest.resolve().parent), "/F" + dest.stem,
+                "/DSourceCommit=" + version, "/DPayload=" + str(include)]
+        if isolated:
+            args.append("/DIsolatedCheck")
+        subprocess.run([*args, str(HERE / "installer.iss")], check=True)
+    print("installer", dest, filehash(dest))
 
 
 def main():
@@ -198,6 +248,8 @@ def main():
     parser.add_argument("--vendor", action="append", type=Path, default=[])
     parser.add_argument("--sdk", type=Path)
     parser.add_argument("--zip", type=Path)
+    parser.add_argument("--installer", type=Path, help="Generate a per-user Inno Setup installer")
+    parser.add_argument("--iscc", type=Path, default="ISCC.exe", help="Path to the Inno Setup compiler")
     parser.add_argument(
         "--refresh-app", action="store_true", help="Local development only, refresh a previous isolated build"
     )
@@ -207,7 +259,7 @@ def main():
     out = args.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
     if args.refresh_app:
-        if not (out / "app/build.json").is_file() or args.zip:
+        if not (out / "app/build.json").is_file() or args.zip or args.installer:
             raise RuntimeError("Only an existing, unpackaged development build can be refreshed.")
     else:
         if any(out.iterdir()):
@@ -220,8 +272,12 @@ def main():
     compile_host(out)
     app_files(out)
     print("desktop", out / HOST, filehash(out / HOST))
-    if args.zip:
-        archive(out, args.zip)
+    if args.zip or args.installer:
+        files = payload(out)
+        if args.zip:
+            archive(out, args.zip, files)
+        if args.installer:
+            installer(out, args.installer, args.iscc, files)
 
 
 if __name__ == "__main__":

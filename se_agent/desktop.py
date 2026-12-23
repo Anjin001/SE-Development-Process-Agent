@@ -225,6 +225,10 @@ class DesktopHandler(Handler):
                             ):
                                 return self.respond(200, {"directory": str(target.resolve())})
                 return self.respond(404, {"message": "交付目录已移动或不存在。"})
+        if path == "/workspace/iteration-source" and self.command == "POST":
+            from .studio.incoming import route
+
+            return route(self)
         super().route()
 
 
@@ -317,12 +321,15 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
                         server.catalog.remember(db, display_name(db, library(server.steward)))
                     except (OSError, ValueError, sqlite3.Error, TypeError, KeyError):
                         server.catalog_notice = "本次未能记住项目库位置，仍可正常工作。"
+            from .studio.incoming import Incoming
             from .studio.project_preview import ProjectPreviews
 
             server.previews = ProjectPreviews(library_home or profile, db, server.catalog)
+            server.steward.incoming = Incoming()
             try:
                 yield server
             finally:
+                server.steward.incoming.close()
                 server.previews.close()
         finally:
             if getattr(server, "hub", None):

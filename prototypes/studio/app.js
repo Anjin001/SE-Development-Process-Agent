@@ -16,8 +16,9 @@ const params=o=>new URLSearchParams(Object.entries(o).filter(([,v])=>v!=null)).t
 const scoped=(url,scope=s.scope)=>scope&&url.startsWith('/workspace/')?'/lib/'+scope+url:url;
 async function request(url,body,signal,scope=s.scope){
   const headers={'X-Window-Id':owner};
-  if(body)headers['Content-Type']='application/json';
-  const res=await fetch(scoped(url,scope),{signal,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,headers,cache:'no-store'});
+  const file=body instanceof Blob;
+  if(body)headers['Content-Type']=file?'application/octet-stream':'application/json';
+  const res=await fetch(scoped(url,scope),{signal,method:body?'POST':'GET',body:file?body:body?JSON.stringify(body):undefined,headers,cache:'no-store'});
   const data=await res.json().catch(()=>({}));
   if(!res.ok||data.error?.code&&data.error?.message&&!data.id){
     const err=new Error(data.error?.message||data.message||'工作台暂时无法处理这次操作。');

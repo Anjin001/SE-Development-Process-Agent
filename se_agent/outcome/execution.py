@@ -526,6 +526,8 @@ class Attempt:
             for ref in req["inputs"]
         ]
         self.stamp = digest(req["spec_ref"], req["base_commit"], self.inputs)
+        if self.policy.get("build_material"):
+            self.stamp = digest(self.stamp, self.policy["build_material"])
         self.branch = Branch(worker.repo_root, req)
         self.source_cache = {}
         self.attempt_checks = []
@@ -637,6 +639,11 @@ class Attempt:
         location, hint = instructions.terminal_context(self.cli, workdir, write=write and not observation)
         common.update(location)
         guide += hint
+        if self.policy.get("build_material"):
+            from .materials import describe
+
+            common["build_material"] = describe(self.policy["build_material"])
+            guide += "\n" + common["build_material"]["path"] + " " + common["build_material"]["usage"]
         guide += "\n优先按行号、符号或失败用例定位，成批读取相关片段。避免输出整批文件或重读同一段，缺少证据再扩大范围。"
         guide += ("\n企划已确认。按原承诺处理可逆细节，先查证再修复；内部争议带证据交给主理人协调。"
                   "若发现无法兼顾的产品承诺，说明受影响的场景和替代方案，不擅自改需求或降低验收。")
@@ -900,6 +907,10 @@ class Attempt:
         )
         self.previous, self.restored = old, []
         branch.init()
+        if self.policy.get("build_material"):
+            from .materials import place
+
+            place(branch.repo, branch.path, self.policy["build_material"])
         branch.resume_checkout(source or old)
         branch.merge(self.resolve)
         if not old:
@@ -985,6 +996,10 @@ class Attempt:
             started = self.board.begin(self.run)
             try:
                 with check_tree(prepared, spec, repo=self.branch.path, commit=sha) as workspace:
+                    if self.policy.get("build_material"):
+                        from .materials import place
+
+                        place(self.branch.repo, workspace, self.policy["build_material"], spec)
                     observed = test_inputs(workspace, spec)
                     item = run_check(
                         workspace,

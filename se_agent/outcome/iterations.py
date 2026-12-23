@@ -38,6 +38,18 @@ def begin(pipeline, pid, rid, body):
         ):
             raise InvalidState("同一项目还有未结束的迭代。请先返回当前项目。")
         version = state["versions"][-1]["version"]
+        source_update = build_material = None
+        if "history_ticket" in body or "material_ticket" in body:
+            staged = getattr(pipeline, "incoming", None)
+            owner = body.get("owner")
+            if not staged or not isinstance(owner, str) or not owner:
+                raise InvalidState("请在本机桌面工作台核对要接入的文件。")
+            binding = (pid, rid, release["release_id"], parent)
+            repo = service.target(pid)["repo"]
+            if "material_ticket" in body:
+                build_material = staged.accept(owner, binding, body["material_ticket"], repo, material=True)
+            if "history_ticket" in body:
+                source_update = staged.accept(owner, binding, body["history_ticket"], repo)
         try:
             if spec["version"] != version:
                 spec = reviews.change(
@@ -72,7 +84,9 @@ def begin(pipeline, pid, rid, body):
             key = start["id"]
             pipeline._update(
                 key,
-                revision_base_commit=parent,
+                revision_base_commit=source_update["commit"] if source_update else parent,
+                source_update=source_update,
+                build_material=build_material,
                 revision_base_run=rid,
                 revision_parent_release=release["release_id"],
                 title=message.strip()[:70],
@@ -82,7 +96,9 @@ def begin(pipeline, pid, rid, body):
             pipeline._message(
                 key,
                 "steward",
-                f"从 {rid} 的交付 {release['release_id'][:8]} 继承代码和已确认要求，保留其他版本。",
+                (f"保留 {rid} 的要求和原交付，接入后续 {source_update['commits']} 次提交。"
+                 f"从 {source_update['commit'][:10]} 开始开发，新增内容需要独立验收。")
+                if source_update else f"从 {rid} 的交付 {release['release_id'][:8]} 继承代码和已确认要求，保留其他版本。",
             )
             return pipeline._begin_project_revision(key, message, follow_gates=True)
         except BaseException:

@@ -209,12 +209,18 @@ def publish(service, project, settings, *, rebuild=False):
         raise InvalidState("当前验收提交没有包含全部已批准改动")
     proof = delivery_proof(store, run, plan, tip)
     previous = service.releases(pid)
+    update = settings.get("source_update")
+    baseline = plan["base_commit"]
+    if update:
+        if update["commit"] != baseline or not verifier.is_ancestor(update["parent"], baseline):
+            raise InvalidState("接入的历史版本与本轮开发起点不一致。")
+        baseline = update["parent"]
     prior = next(
         (
             r
             for r in previous
             if r["run_id"] != rid
-            and r.get("git_commit") == plan["base_commit"]
+            and r.get("git_commit") == baseline
             and (not settings.get("parent_release") or r["release_id"] == settings["parent_release"])
             and (not settings.get("parent_run") or r["run_id"] == settings["parent_run"])
         ),
@@ -233,6 +239,12 @@ def publish(service, project, settings, *, rebuild=False):
         verification=proof,
         source_archive="source.zip",
     )
+    if update:
+        if not prior:
+            raise InvalidState("接入历史的原交付记录已缺失。")
+        manifest["source_update"] = update
+    if settings.get("build_material"):
+        manifest["build_material"] = settings["build_material"]
     if settings.get("documents"):
         manifest["documents"] = settings["documents"]
     if rebuild:
@@ -257,6 +269,10 @@ def publish(service, project, settings, *, rebuild=False):
         modern = not receipt or "result_meta" in receipt
         entries = _bundle_entries(labels, meta) if modern else {}
         details = {"result_meta": meta} if modern else {}
+        if update:
+            details["source_update"] = update
+        if settings.get("build_material"):
+            details["build_material"] = settings["build_material"]
         if entries:
             details.update(product_archive="deliverables.zip", bundle_entries=entries)
         files = {

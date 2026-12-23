@@ -137,6 +137,17 @@ def revise(pipeline, row, cli, review):
         prior_run=row.get("revision_base_run"),
     )
     reading = Reading(cli, topic=dump([feedback["reason"], feedback.get("user_choice")]))
+    update = row.get("source_update")
+    if row.get("build_material"):
+        from ..outcome.materials import describe
+
+        context["build_material"] = describe(row["build_material"])
+    if update and row.get("revision_base_commit") == update["commit"]:
+        reading.repository(row["target"]["repo"], update["commit"])
+        context["repository"] = dict(
+            source_update=update, index=reading.code,
+            note="交付后还有外部提交。当前代码可能已实现部分目标，按实际差异修订方案，不沿用这部分的旧验收结论。",
+        )
     context["approved_product"] = reading.document("previous_product", context["approved_product"], 6500)
     opinion = feedback.get("assessment")
     if not opinion:

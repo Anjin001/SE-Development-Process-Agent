@@ -91,6 +91,90 @@ class StudioUI(unittest.TestCase):
         self.assertTrue(p.locator('[data-action="confirm"]').is_visible())
         self.assertNotIn("请核实演示版", p.locator(".docbody").inner_text())
 
+    def test_history_file_is_inspected_before_start_and_delivers_from_that_commit(self):
+        from pathlib import Path
+        from se_agent.desktop import DesktopHandler
+        from se_agent.studio.incoming import Incoming
+        from test_incoming_history import updated_bundle
+
+        w = self.fixture
+        docs.StudioFlow.studio_wire(w)
+        self.pipeline.incoming = Incoming()
+        self.addCleanup(self.pipeline.incoming.close)
+        w.server.desktop = True
+        w.server.desktop_key = "a" * 64
+        w.server.RequestHandlerClass = DesktopHandler
+        p = self.page
+        p.set_extra_http_headers({"X-SE-Desktop": w.server.desktop_key})
+        key = docs.StudioFlow.start(w)
+        v1 = w.wait(key, "gate")
+        self.pipeline.chat(key, "确认方案", "continue", confirmation=v1["confirmation"])
+        v1 = w.wait(key, "completed")
+        delivery = v1["delivery"]
+        repo = self.pipeline.workspace.delivery.target(v1["project_id"])["repo"]
+        path, tip = updated_bundle(w.home, repo, delivery["git_commit"])
+        self.visit("w/" + key + "/home")
+        p.locator("#thread .decision.success").wait_for()
+        self.tap("iterate")
+        p.set_viewport_size({"width": 986, "height": 616})
+        p.locator(".iterationHistory summary").click()
+        p.fill("#panel textarea", "保留外部改动，再让本人可以取消预约。")
+        upload = p.locator(".iterationHistory input[data-kind=history]")
+        submit = p.locator("#panel button[type=submit]")
+        status = p.locator(".iterationHistory [role=status]").first
+        upload.set_input_files({"name": "empty.bundle", "mimeType": "application/octet-stream", "buffer": b"bad"})
+        status.filter(has_text="核对完整历史").wait_for()
+        self.assertTrue(submit.is_disabled())
+        p.locator("[data-clear-history]").first.click()
+        self.assertTrue(submit.is_enabled())
+        upload.set_input_files(path)
+        status.filter(has_text=tip[:10]).wait_for(timeout=30000)
+        kit = w.home / "kit.zip"
+        with ZipFile(kit, "w") as z:
+            z.writestr("bundle.txt", "version 1")
+        p.locator(".iterationHistory input[data-kind=material]").set_input_files(kit)
+        p.locator(".iterationHistory [role=status]").last.filter(has_text="SHA-256").wait_for()
+        self.assertTrue(submit.is_enabled())
+        self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth+1"))
+        if os.getenv("SE_STEPS_SHOTS"):
+            p.screenshot(path=str(Path(os.environ["SE_STEPS_SHOTS"]) / "external-history.png"))
+        before = Path(delivery["release_directory"]) / "source.zip"
+        with ZipFile(before) as archive:
+            self.assertNotIn("external.txt", archive.namelist())
+        with p.expect_response(lambda r: r.url.endswith("/workspace/outcome") and r.request.method == "POST",
+                               timeout=30000) as res:
+            submit.click()
+        self.assertTrue(res.value.ok, res.value.text()[:350])
+        p.wait_for_function("old=>!location.hash.includes(old)", arg=key, timeout=30000)
+        second = p.url.partition("#w/")[2].split("/")[0]
+        pending = w.wait(second, "gate")
+        self.assertEqual(tip, pending["iteration_base"]["commit"])
+        self.assertEqual(delivery["git_commit"], pending["iteration_base"]["source_update"]["parent"])
+
+        def new_feature(tid, root, context):
+            if tid == "T1":
+                self.assertEqual("an external change", (root / "external.txt").read_text("utf8").strip())
+                with ZipFile(root / ".se-local/inputs/material.zip") as z:
+                    self.assertEqual(b"version 1", z.read("bundle.txt"))
+                (root / "new.py").write_text("can_cancel=True\n", "utf8")
+
+        self.team.fail = new_feature
+        self.pipeline.chat(second, "确认方案", "continue", confirmation=pending["confirmation"])
+        done = w.wait(second, "completed", seconds=155)
+        release = done["delivery"]
+        self.assertEqual(delivery["release_id"], release["parent_release"])
+        self.assertEqual(tip, release["baseline"])
+        self.assertEqual(kit.stat().st_size, release["build_material"]["bytes"])
+        self.assertEqual(pending["iteration_base"]["source_update"], release["source_update"])
+        self.assertIn("new.py", release["changed_paths"])
+        self.assertNotIn("external.txt", release["changed_paths"])
+        with ZipFile(Path(release["release_directory"]) / "source.zip") as archive:
+            self.assertIn("external.txt", archive.namelist())
+            self.assertNotIn(".se-local/inputs/material.zip", archive.namelist())
+        self.visit("w/" + second + "/versions")
+        p.locator(".versionbox").filter(has_text="1 次外部提交").first.wait_for()
+        self.assertFalse(self.errors, self.errors)
+
     def test_project_documents_download_usage_and_iteration(self):
         w = docs.StudioFlow.studio_wire(self.fixture)
         self.fixture.server.usage_index = UsageIndex({"codebuddy": self.fixture.home / "offline.sqlite3"})

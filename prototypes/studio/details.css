@@ -166,6 +166,19 @@
 .previousrounds{margin-bottom:21px}
 .previousrounds .current{color:var(--strong);background:#edf5ff;border-color:#b1d0fc}
 .versiontree{display:grid;gap:21px;padding-left:47px}
+.iterationHistory section{padding-top:10px}
+.iterationHistory summary small{margin-left:10px;color:var(--muted)}
+.iterationHistory section b{font-size:13px}
+.iterationHistory .hint{margin:5px 0;line-height:1.55}
+@media (max-height:750px){
+  [data-form=iterate]:has(.iterationHistory[open]) textarea[name=text]{min-height:64px;height:75px}
+}
+.iterationHistory section+section{border-top:1px solid var(--line);margin-top:12px}
+.iterationHistory .row{margin:8px 0;gap:8px}
+.iterationHistory input[type=file]{flex:1 1 210px;min-width:0;background:white;padding:6px}
+.iterationHistory input::file-selector-button{border:0;background:#ecf3ff;color:#184eb0;padding:6px 10px;border-radius:6px;margin-right:10px;cursor:pointer;font:inherit}
+.iterationHistory small:not(:empty){display:block;line-height:1.65;color:var(--ink);margin-bottom:8px;overflow-wrap:anywhere}
+.iterationHistory code{overflow-wrap:anywhere}
 .versionitem{position:relative;min-width:0}
 .versiondot{position:absolute;display:grid;place-items:center;left:-47px;top:18px;z-index:2;color:#4880cd;background:#fff;border:2px solid #c6daf9;border-radius:50%;width:31px;height:31px}
 .versionitem.current .versiondot{background:var(--blue);border-color:var(--blue);color:white;box-shadow:0 0 0 5px #d9eaff}

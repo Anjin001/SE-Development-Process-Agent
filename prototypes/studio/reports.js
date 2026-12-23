@@ -179,6 +179,7 @@ function releaseRow(r,idx,all){
       <h3>${e(s.title)}${version?.phase>1&&version.title?`<small>${e(version.title)}</small>`:''}</h3>
       <div class="row wrap versionline"><code title="${e(hash)}">${e(hash.slice(0,10))}</code><span>规格 v${e(r.spec_ref?.version||1)}</span><span>编排 v${e(r.plan_ref?.version||1)}</span>
         <span>变更 ${num(r.changed_paths?.length||0)} 个文件</span></div>
+      ${r.source_update?`<p class="hint">本轮起点 · 接入了 ${num(r.source_update.commits)} 次外部提交，涉及 ${num(r.source_update.files)} 个文件。<code>${e(r.source_update.commit.slice(0,10))}</code></p>`:''}
       ${products.length?`<section class="deliveryset"><h4>交付成品 <small>${num(products.length)} 个文件</small></h4>
         ${ambiguous.size?'<small>同名成品来自多次检查，文件名后标注了校验值的前 8 位。</small>':''}
         <div class="row wrap">${products.map(product).join('')}</div></section>`:''}
@@ -218,6 +219,55 @@ V.versions=async signal=>{
   }
 };
 A.openRelease=el=>window.chrome?.webview?.postMessage({action:'release',library:s.scope||'',project:s.job.project_id,release:el.dataset.id});
+function incomingFile(kind,label,accept,note){
+  return `<section><b>${label}</b><p class="hint">${note}</p>
+    <div class="row wrap"><input type="file" accept="${accept}" aria-label="${label}" data-kind="${kind}">
+      <button type="button" class="btn quiet small" data-clear-history hidden>清除</button></div>
+    <small role="status" aria-live="polite"></small></section>`;
+}
+const historyInput=()=>s.library?.desktop?`<details class="iterationHistory">
+  <summary>接入外部提交或构建资料（可选）<small aria-live="polite"></small></summary>
+  ${incomingFile('history','后续 Git 历史包','.bundle','仅接收同一项目的后续提交。只预检，提交需求时接入。在后续分支导出 <code>git bundle create update.bundle HEAD</code>')}
+  ${incomingFile('material','本轮构建资料','.zip','选择可信的依赖或资源 ZIP，工作台会给本轮执行器提供副本。请勿放入密钥和个人资料。')}
+</details>`:'';
+function unfinished(form){
+  return [...form.querySelectorAll('input[type=file]')].some(el=>el.files.length&&!form.dataset[el.dataset.kind]);
+}
+function wireHistory(form,release){
+  const submit=$('button[type=submit]',form),project=s.job.project_id,scope=s.scope;
+  const summary=$('.iterationHistory summary small',form);
+  function sync(){
+    submit.disabled=unfinished(form);
+    const items=[form.dataset.history&&'代码',form.dataset.material&&'构建资料'].filter(Boolean);
+    summary.textContent=submit.disabled?'文件尚未核对':items.length?items.join('、')+'已核对':'';
+  }
+  for(const file of form.querySelectorAll('input[type=file]')){
+    const section=file.closest('section'),kind=file.dataset.kind;
+    const clear=$('[data-clear-history]',section),status=$('[role=status]',section);
+    let pending,seq=0;
+    file.onchange=async()=>{
+      const version=++seq,source=file.files[0];
+      pending?.abort();pending=new AbortController();
+      delete form.dataset[kind];
+      sync();clear.hidden=!source;status.textContent='';
+      if(!source)return;
+      status.textContent='正在核对文件…';
+      try{
+        if(source.size>256*1024*1024)throw new Error('请选择 256 MB 以内的文件。');
+        const q=new URLSearchParams({project,run:release.run_id,release:release.release_id,kind});
+        const info=await request('/workspace/iteration-source?'+q,source,pending.signal,scope);
+        if(seq!==version||!form.isConnected||project!==s.job?.project_id||scope!==s.scope)return;
+        if(!info.ticket||(kind==='history'&&info.parent!==release.git_commit))throw new Error('无法核实来源，请重新选择。');
+        form.dataset[kind]=info.ticket;
+        status.textContent=kind==='history'
+          ?`已核对 · 起点改为 ${info.commit.slice(0,10)}。新增 ${num(info.commits)} 次提交，涉及 ${num(info.files)} 个文件，需在本轮复验。`
+          :`已核对 · ${num(info.bytes)} 字节 · SHA-256 ${info.sha256.slice(0,12)}…`;
+        sync();
+      }catch(err){if(seq===version)status.textContent=err.message||'读取失败，请重新选择。';}
+    };
+    clear.onclick=()=>{file.value='';file.onchange();};
+  }
+}
 A.iterate=el=>{
   const release=el.dataset.release?s.releases?.find(v=>v.release_id===el.dataset.release):currentRelease();
   if(!release||!canIterate())throw new Error('请查看当前版本和未完成的迭代。');
@@ -225,16 +275,24 @@ A.iterate=el=>{
   panel('发起新一轮',`<form data-form="iterate"><div class="diabody formgrid">
    <div class="tip">继承 ${e(release.run_id)} · ${e(release.git_commit?.slice(0,10))} 的代码和确认过的需求。新方案确认后再开发。</div>
    <label>下一版准备改什么<textarea name="text" rows="6" required placeholder="说明希望新增、调整或移除的功能，哪些行为需要保持…"></textarea></label>
+   ${historyInput()}
    ${S.fallbackFields()}</div>${foot('生成迭代方案','','arrow')}</form>`,
    {symbol:'branch',focus:'textarea',kind:'editing'});
+  wireHistory($('#panel form[data-form=iterate]'),release);
 };
-async function startIteration(text,release=currentRelease(),quota_fallback=null){
+async function startIteration(text,release=currentRelease(),quota_fallback=null,tickets={}){
   if(!release||!canIterate())throw new Error('当前已有其他未结束的迭代，或未找到交付版本。');
-  const job=await operate('iterate',{run:release.run_id,release_id:release.release_id,text,studio:true,quota_fallback});
+  const job=await operate('iterate',{run:release.run_id,release_id:release.release_id,text,studio:true,quota_fallback,...tickets});
   close();s.releases=null;go(projectRoute(job.id));
 }
 S.startIteration=startIteration;
-F.iterate=data=>startIteration(data.text,s.iteration,S.fallbackPolicy(data));
+F.iterate=(data,form)=>{
+  if(unfinished(form))throw new Error('请先核对所选文件，或将它清除。');
+  const tickets={};
+  if(form.dataset.history)tickets.history_ticket=form.dataset.history;
+  if(form.dataset.material)tickets.material_ticket=form.dataset.material;
+  return startIteration(data.text,s.iteration,S.fallbackPolicy(data),tickets);
+};
 
 const config=(action='list',fields={},signal)=>request('/workspace/cli-config',{action,...fields},signal);
 function checks(cap){

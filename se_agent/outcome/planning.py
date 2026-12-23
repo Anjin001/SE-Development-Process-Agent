@@ -301,6 +301,15 @@ def plan_job(pipeline, row, cli):
         feedback=row.get("plan_checkpoint"),
     )
     reading = Reading(cli, topic=dump([inputs["requirement"], inputs["decisions"], inputs["iteration"]]))
+    update = row.get("source_update")
+    material = row.get("build_material")
+    if material:
+        from .materials import describe
+
+        inputs["repository"]["build_material"] = describe(material)
+    if update and update["commit"] == parent:
+        inputs["repository"]["source_update"] = update
+        inputs["repository"]["note"] += "交付后还有外部提交，按实际源码复核差异，之前的验收没有覆盖新增行为。"
     inputs = planning_view(inputs, spec.get("notes_markdown", ""), reading.sources if reading.enabled else None)
     if paths:
         reading.repository(target["repo"], parent)
@@ -407,6 +416,10 @@ def plan_job(pipeline, row, cli):
             clarification=[*(row.get("intake_answers") or []), *row.get("boundary_answers", [])],
             environment=capabilities,
         )
+        if update and update["commit"] == parent:
+            settings["source_update"] = update
+        if material:
+            settings["build_material"] = material
         if cfg.get("quota_fallback") and cli.execution_backend == "codebuddy":
             settings.update(fallback="codex", deferred_fallback=cfg["quota_fallback"])
         if current.get("switched_executor"):

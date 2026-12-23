@@ -618,6 +618,8 @@ class StewardPipeline:
             if record.get("revision_base_commit"):
                 output["iteration_base"] = {"commit":record["revision_base_commit"],
                                             "run_id":record.get("revision_base_run")}
+                if (record.get("source_update") or {}).get("commit") == record["revision_base_commit"]:
+                    output["iteration_base"]["source_update"] = record["source_update"]
             output["settings"].setdefault("race_parallel", DEFAULT_RACE_PARALLEL)
             output["settings"].setdefault("discussion_mode", "classic")
             output["settings"].setdefault("discussion_rounds", 3)
@@ -1327,6 +1329,8 @@ class StewardPipeline:
                 event("按依赖和并发上限自动派发任务")
                 revision = ({"run_id":row["revision_base_run"], "git_commit":row["revision_base_commit"]}
                             if row.get("revision_base_run") and row.get("revision_base_commit") else None)
+                if revision and (row.get("source_update") or {}).get("commit") == revision["git_commit"]:
+                    revision.update(git_commit=row["source_update"]["parent"], source_update=row["source_update"])
                 run = self.db.create_run(pid, plan["id"], plan["version"],
                                          "manual" if row.get("manual_debug") else "auto", revision_source=revision,
                                          delivery_scope=row.get("delivery_scope"), git_workflow=True,

@@ -492,6 +492,10 @@ def handle(handler):
             elif intent == "iterate":
                 from .iterations import begin
 
+                if ("history_ticket" in body or "material_ticket" in body) and (
+                    handler.headers.get("X-Window-Id") != body.get("owner")
+                ):
+                    raise InvalidState("请在核对文件的窗口中发起迭代。")
                 result = begin(steward, pid, rid, body)
             elif intent == "withdraw_repair":
                 result = withdraw(steward, pid, rid, body)

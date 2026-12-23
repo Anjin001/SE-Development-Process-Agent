@@ -41,6 +41,10 @@ def _frontier(worker):
 def _branch(worker, source):
     branch = Branch(worker.branch.repo, worker.request)
     branch.init()
+    if worker.policy.get("build_material"):
+        from .materials import place
+
+        place(branch.repo, branch.path, worker.policy["build_material"])
     branch.resume_checkout(source)
     branch.checkout = branch.head()
     branch.use_point(source)
@@ -125,6 +129,10 @@ def _compare(worker, info, branch, sha, specs, side):
             dest = branch.home / "evidence" / uuid4().hex
             tick = time.monotonic()
             try:
+                if worker.policy.get("build_material"):
+                    from .materials import place
+
+                    place(branch.repo, tree, worker.policy["build_material"], spec)
                 result = run_check(tree, spec, dest, worker.progress, git_repo=branch.path,
                                    baseline=branch.checkout, accounting=(worker.board, worker.run))
             finally:

@@ -22,7 +22,7 @@ function figures(rows){
   const credits=rows.filter(r=>r.credits!=null),creditNote=sum(rows,r=>r.credits_calls);
   return `<div class="metrics">
    ${metric('已记录调用',num(all),num(done)+' 次有结束记录','pulse','keymetric')}
-   ${metric('已上报 Token',nr?num(sum(rows,r=>total(r.actual))):'—',nr?'来自 '+num(nr)+' 次调用':'尚未返回用量','chip')}
+   ${metric('累计上报 Token',nr?num(sum(rows,r=>total(r.actual))):'—',nr?'来自 '+num(nr)+' 次调用，含多次请求':'尚未返回用量','chip')}
    ${metric('估算 Token',ne?'≈ '+num(sum(rows,r=>total(r.estimated))):'—',ne?num(ne)+' 次按可见文本估算':'暂无需要估算的记录','chart')}
    ${metric('已上报积分',credits.length?num(sum(credits,r=>r.credits)):'—',creditNote?'覆盖 '+num(creditNote)+' 次调用':'未上报不等于零消耗','wallet')}
    </div>`;

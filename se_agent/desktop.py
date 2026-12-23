@@ -11,7 +11,7 @@ import os
 import re
 import sqlite3
 import sys
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from hmac import compare_digest
 from http.server import ThreadingHTTPServer
@@ -26,6 +26,7 @@ from .workbench import (
     PROTOTYPES,
     Handler,
     SourceDatabaseInUse,
+    SourceDatabaseOccupied,
     make_server,
     source_database_lock,
 )
@@ -79,12 +80,15 @@ class DesktopHandler(Handler):
             from .studio.project_preview import route
 
             return route(self)
-        if path == "/native/progress/records" and self.command == "GET":
-            from .studio.monitor import live_history
+        if path in ("/native/progress/records", "/native/progress/project") and self.command == "GET":
+            from .studio.monitor import live_history, live_project
 
             try:
                 query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                return self.respond(200, live_history(self.server.catalog, query))
+                read = live_project if path.endswith("/project") else live_history
+                if not self.server.catalog:
+                    raise ValueError("没有项目库")
+                return self.respond(200, read(self.server.catalog, query))
             except (TypeError, KeyError, ValueError, OSError, RuntimeError, sqlite3.Error):
                 return self.respond(400, {"message": "暂时无法读取该项目的记录。"})
         hub = getattr(self.server, "hub", None)
@@ -140,12 +144,12 @@ class DesktopHandler(Handler):
                     return self.respond(200, dict(id=m[2], backed_up=bool(child.backup_path)))
             self.close_connection = True
             return self.reject_library(404, "无效的项目库操作。")
-        except SourceDatabaseInUse:
+        except SourceDatabaseOccupied:
             return self.respond(
                 409,
                 {
                     "code": "occupied",
-                    "message": "旧工作台仍在使用这个项目库。进度仍然可见。若要在这里接续，请先在旧窗口暂停任务并退出，再点重试。",
+                    "message": "这个项目库已在其他进程中打开。可直接查看实时进度，原进程退出后再连接即可编辑。",
                 },
             )
         except PermissionError:
@@ -167,6 +171,8 @@ class DesktopHandler(Handler):
                 return self.respond(405, {"message": "进度总览只读。"})
             if path == "/desktop":
                 html = (PROTOTYPES / "studio" / "monitor.html").read_bytes()
+                if getattr(self.server, "occupied", False):
+                    html = html.replace(b"<body>", b'<body data-occupied="true">', 1)
                 return self.respond(200, html, "text/html; charset=utf-8")
             if path == "/native/progress":
                 from .studio.monitor import overview
@@ -184,6 +190,7 @@ class DesktopHandler(Handler):
                     "/desktop/dialogue.js",
                     "/desktop/incidents.js",
                     "/desktop/watchlog.js",
+                    "/desktop/live-project.js",
                     "/desktop/visual.js",
                     "/desktop/skin.css",
                     "/desktop/mark.svg",
@@ -336,6 +343,23 @@ def monitor_server(home, ticket, *, preview_index=None):
         yield server
 
 
+@contextmanager
+def desktop_or_viewer(profile, ticket, *, library_home, preview_index=None, **options):
+    """Only a desktop launch can fall back to a reader. Mounts, CLI and checks still require ownership."""
+    with ExitStack() as stack:
+        try:
+            server = stack.enter_context(desktop_server(
+                profile, ticket, library_home=library_home, preview_index=preview_index, **options
+            ))
+        except SourceDatabaseOccupied:
+            database = Path(options["db"]).resolve() if options.get("db") else Path(profile).resolve() / "workbench.sqlite3"
+            if not library_home or database != Path(library_home).resolve() / "workbench.sqlite3" or not database.is_file():
+                raise
+            server = stack.enter_context(monitor_server(library_home, ticket, preview_index=preview_index))
+            server.occupied = True
+        yield server
+
+
 def take_control_pipe():
     """Keep the desktop stop signal separate from stdin inherited by Git and build tools.
 
@@ -377,7 +401,8 @@ def main(*, preview_index=None):
             raise ValueError("进度总览不接受项目数据库参数。")
         service = monitor_server(args.library_home, ticket, preview_index=preview_index)
     else:
-        service = desktop_server(
+        factory = desktop_server if args.verify_runtime else desktop_or_viewer
+        service = factory(
             args.profile, ticket, db=args.db, protect=args.protect, library_home=args.library_home,
             preview_index=preview_index,
         )

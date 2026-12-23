@@ -4,7 +4,7 @@ import json
 
 from ..agent_client import AgentError
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
-from ..studio import assignment, decisions, repair
+from ..studio import assignment, decisions, repair, transfer
 from ..studio.briefing import Reading
 from .protocol import Blocked, category, digest, dump, redact
 
@@ -77,6 +77,14 @@ def _request(worker, details, issue, direction, reading):
         if index:
             packet["decision_index"] = index
     checkpoint = worker.board.get(worker.aid) or {}
+    prior = transfer.prior_returns(worker.board, worker.run, worker.tid, worker.aid, worker.previous,
+                                   checkpoint.get("pending_diagnosis"), details["recent"][-1])
+    if prior:
+        packet["prior_returns"] = prior
+    info = worker.board.info(worker.run)
+    if isinstance(info, dict) and {"max_calls", "calls", "max_seconds", "seconds"} <= info.keys():
+        packet["run_budget"] = dict(calls_left=max(0, info["max_calls"] - info["calls"]),
+                                    seconds_left=max(0, int(info["max_seconds"] - info["seconds"])))
     if checkpoint.get("summary") and checkpoint["summary"] not in (packet["goal"], issue.get("tried"), task["title"]):
         packet["last_summary"] = repair.excerpt(checkpoint["summary"], 380)
     paths = checkpoint.get("paths", (worker.previous or {}).get("paths"))
@@ -97,6 +105,13 @@ def _request(worker, details, issue, direction, reading):
                                        dump([task["title"], step.get("title"), issue]))
     packet.update(hints)
     guide = guidance(issue) + note
+    if prior:
+        guide += ("\nprior_returns 是此前独立复核退回次数和节选，可能涉及不同问题。对照本阶段承诺，判断还在收敛、"
+                  "需要统一解决一类问题，还是验收范围有分歧。若需协调，说明证据和分工，别逐例打补丁。")
+        if "recent_failures" in reading.sources:
+            guide += "近期原文可查 recent_failures。"
+    if "run_budget" in packet:
+        guide += "\nrun_budget 是发问前全项目共享的剩余调用和执行秒数，给后续复验留余量。"
     if reading.enabled:
         reading.sources["repair_evidence"] = source
         packet["incident"] = repair.locate_check(issue, details["recent"], "repair_evidence", source)

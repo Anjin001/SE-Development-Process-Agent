@@ -134,7 +134,43 @@ def _released_desktop(db):
     return False
 
 
-def inspect_database(db):
+def _task_outline(conn, run, row):
+    """Only expose display fields. The complete plan and private messages stay in the store."""
+    if not run or not row["tasks"]:
+        return
+    columns = {c[1] for c in conn.execute("PRAGMA table_info(plan_tasks)")}
+    if not {"completion_condition", "depends_on"}.issubset(columns):
+        return  # Older libraries only have task titles.
+    tasks = {t["id"]: t for t in row["tasks"]}
+    for key, deps, goal in conn.execute(
+        """SELECT p.id,p.depends_on,p.completion_condition FROM plan_tasks p JOIN runs r
+           ON p.project_id=r.project_id AND p.plan_id=r.plan_id AND p.plan_version=r.plan_version
+           WHERE r.id=?""", (run,)
+    ):
+        if key in tasks:
+            tasks[key].update(dependencies=[k for k in json.loads(deps or "[]") if k in tasks],
+                              goal=_brief(goal, 420))
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outcome_attempts'").fetchone():
+        return
+    defaults = conn.execute("SELECT json_extract(settings,'$.subtasks') FROM outcome_runs WHERE run=?", (run,)).fetchone()
+    saved = json.loads(defaults[0]) if defaults and defaults[0] else None
+    steps = saved if isinstance(saved, dict) else {}
+    for key, source in conn.execute(
+        """SELECT task,json_extract(data,'$.subtasks') FROM outcome_attempts
+           WHERE run=? ORDER BY rowid""", (run,)
+    ):
+        if source and key in tasks:
+            candidates = json.loads(source)
+            if isinstance(candidates, list) and candidates:
+                steps[key] = candidates
+    for key, task in tasks.items():
+        task["steps"] = [
+            dict(id=_brief(s.get("id"), 72), title=_brief(s.get("title"), 135), state=_brief(s.get("state"), 32))
+            for s in (steps.get(key) or []) if isinstance(s, dict)
+        ]
+
+
+def inspect_database(db, *, selected=None):
     with snapshot(db) as conn:
         released = _released_desktop(db)
         groups = {}
@@ -144,14 +180,22 @@ def inspect_database(db):
         projects = []
         for group in groups.values():
             original = group[-1]
+            if selected is not None and not any(x["id"] == selected for x in group):
+                continue
             config = conn.execute(
                 "SELECT data FROM studio_preferences WHERE owner=?", ("project:" + original["id"],)
             ).fetchone()
             pref = json.loads(config[0]) if config else {}
-            if pref.get("archived"):
+            if pref.get("archived") and selected is None:
                 continue
-            chosen = next((x for x in group if x["status"] not in ("completed", "cancelled")), group[0])
+            if selected is None:
+                chosen = next((x for x in group if x["status"] not in ("completed", "cancelled")), group[0])
+            else:
+                chosen = next(x for x in group if x["id"] == selected)
             detail = _detail(conn, chosen)
+            if selected is not None:
+                detail["round"] = len(group) - group.index(chosen)
+                _task_outline(conn, chosen.get("run_id"), detail)
             if released and detail["status"] in ("running", "pausing"):
                 detail["host_closed"] = True
             projects.append(
@@ -190,6 +234,18 @@ def overview(catalog):
     return dict(projects=projects, issues=issues, checked=time())
 
 
+def live_project(catalog, query):
+    """A deep link identifies one exact library and iteration, never the latest matching name."""
+    uid = query.get("library")
+    path = catalog.default if uid == "default" else catalog.location(uid)
+    if not query.get("job"):
+        raise ValueError("请选择要查看的轮次。")
+    rows = inspect_database(path, selected=query["job"])
+    if not rows:
+        raise ValueError("未找到这一轮的记录。")
+    return dict(project=dict(rows[0], library=uid), checked=time())
+
+
 def live_history(catalog, query):
     """Read an existing job's log. Never mount an active workspace from the monitor."""
     from threading import RLock
@@ -216,6 +272,8 @@ def live_history(catalog, query):
         store = SimpleNamespace(db=conn, _lock=RLock())
         adapter = SimpleNamespace(usage_index=SimpleNamespace(paths=paths), steward=SimpleNamespace(db=store))
         q = dict(provider=provider, scope=query.get("scope") or ("task" if job.get("run_id") else "workflow"))
+        if q["scope"] == "task" and query.get("node"):
+            q["node"] = query["node"]
         stats = summary(adapter, job, q)
         if query.get("stream") == "issues":
             return dict(stats, events=[], provider=provider)

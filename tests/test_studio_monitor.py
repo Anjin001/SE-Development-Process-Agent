@@ -12,9 +12,10 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from se_agent.desktop import monitor_server
+from se_agent.desktop import desktop_or_viewer, monitor_server
 from se_agent.studio.libraries import Catalog, identity
-from se_agent.studio.monitor import live_history, overview
+from se_agent.studio.monitor import live_history, live_project, overview
+from se_agent.workbench import SourceDatabaseInUse, source_database_lock
 
 
 def seed(file, name):
@@ -58,6 +59,121 @@ class ReadOnlyMonitor(unittest.TestCase):
         self.catalog.remember(self.other, "外部库")
         self.token = "b" * 64
 
+    def test_live_project_targets_the_exact_iteration_and_stays_read_only(self):
+        seed(self.file, "同名本机库")
+        before = self.other.read_bytes()
+        key = identity(self.other)
+        with source_database_lock(str(self.other)):
+            first = live_project(self.catalog, dict(library=key, job="start"))["project"]
+            second = live_project(self.catalog, dict(library=key, job="again"))["project"]
+            self.assertEqual(("现场", 1, []), (first["title"], first["round"], first["tasks"]))
+            self.assertEqual(("现场", 2, 11), (second["title"], second["round"], second["calls"]))
+            self.assertEqual("verify result", second["tasks"][0]["title"])
+            self.assertNotIn("secret prompt", json.dumps(second))
+            with self.assertRaises(ValueError):
+                live_project(self.catalog, dict(library=key, job="missing"))
+            with self.assertRaises(ValueError):
+                live_project(self.catalog, dict(library=str(self.other), job="again"))
+        self.assertEqual(before, self.other.read_bytes())
+
+    def test_locked_primary_opens_a_viewer_but_invalid_paths_do_not(self):
+        seed(self.file, "正在执行")
+        before = self.file.read_bytes()
+        with source_database_lock(str(self.file)), patch("se_agent.desktop.make_server") as start:
+            with desktop_or_viewer(self.home, self.token, library_home=self.home) as http:
+                self.assertTrue(http.monitor_only and http.occupied)
+                self.assertFalse(hasattr(http, "steward"))
+                serving = threading.Thread(target=http.serve_forever, daemon=True)
+                serving.start()
+                try:
+                    def request(path, data=None):
+                        return Request(f"http://127.0.0.1:{http.server_port}" + path, data=data,
+                                       headers={"X-SE-Desktop": self.token})
+                    with urlopen(request("/desktop"), timeout=4) as reply:
+                        self.assertIn(b'data-occupied="true"', reply.read())
+                    with urlopen(request("/native/progress/project?library=default&job=again"), timeout=4) as reply:
+                        self.assertEqual(2, json.load(reply)["project"]["round"])
+                    with self.assertRaises(HTTPError) as err:
+                        urlopen(request("/workspace/studio", b"{}"), timeout=4)
+                    self.assertEqual(405, err.exception.code)
+                finally:
+                    http.shutdown()
+                    serving.join(3)
+            start.assert_not_called()
+            with self.assertRaises(SourceDatabaseInUse), source_database_lock(str(self.file)):
+                self.fail("the original writer was evicted")
+        self.assertEqual(before, self.file.read_bytes())
+        with self.assertRaises(SourceDatabaseInUse), desktop_or_viewer(
+            self.home, self.token, db=self.other.parent, library_home=self.home
+        ):
+            self.fail("a directory cannot be opened as a library")
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
+    def test_busy_desktop_shows_step_progress_and_filters_the_live_node_without_new_writes(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from se_agent.cli_registry import event_paths
+        from se_agent.codebuddy_runtime import CodeBuddy
+
+        seed(self.file, "原库")
+        with closing(sqlite3.connect(self.file)) as db:
+            db.executescript("""
+                ALTER TABLE steward_jobs ADD COLUMN id TEXT;
+                UPDATE steward_jobs SET id=json_extract(payload,'$.id');
+                ALTER TABLE plan_tasks ADD COLUMN depends_on TEXT DEFAULT '[]';
+                ALTER TABLE plan_tasks ADD COLUMN completion_condition TEXT DEFAULT '验证输入和输出';
+                CREATE TABLE outcome_journal(seq integer primary key,run,task,attempt,kind,created,body);
+                CREATE TABLE outcome_attempts(task TEXT, run TEXT, data TEXT);
+                INSERT INTO outcome_attempts VALUES('t','run',
+                    '{"subtasks":[{"id":"t.1","title":"读取已有文件","state":"checked"}]}');
+            """)
+        path = event_paths(self.file)["codebuddy"]
+        wire = CodeBuddy(path, executable=self.home / "no-executable")
+        wire._record(("task", "run", "t"), "failure", "当前节点的中断")
+        wire._record(("task", "run", "other"), "failure", "另一节点的中断")
+        before = path.read_bytes()
+        with source_database_lock(str(self.file)), desktop_or_viewer(
+            self.home, self.token, library_home=self.home
+        ) as http, sync_playwright() as runtime:
+            serving = threading.Thread(target=http.serve_forever, daemon=True)
+            serving.start()
+            try:
+                browser = runtime.chromium.launch(channel=os.getenv("SE_AGENT_BROWSER", "msedge"),
+                                                  headless=True, chromium_sandbox=True)
+                page = browser.new_page(viewport={"width": 900, "height": 660},
+                                        extra_http_headers={"X-SE-Desktop": self.token})
+                writes, errors = [], []
+                page.on("request", lambda req: writes.append(req.method) if req.method != "GET" else None)
+                page.on("pageerror", lambda err: errors.append(str(err)))
+                page.goto(f"http://127.0.0.1:{http.server_port}/desktop")
+                page.locator(".watch-row").filter(has_text="原库").locator(".open-work").click()
+                expect(page.locator(".live-header h1")).to_have_text("原库")
+                expect(page.locator(".live-label")).to_contain_text("第 2 轮")
+                expect(page.locator(".live-budget")).to_have_text("调用 11 / 42")
+                node = page.locator('details[data-node="t"]')
+                expect(node).to_contain_text("t.1")
+                expect(node).to_contain_text("读取已有文件")
+                node.locator('[data-log="issues"]').click()
+                expect(page.locator("#streambody")).to_contain_text("当前节点的中断")
+                expect(page.locator("#streambody")).not_to_contain_text("另一节点的中断")
+                page.locator("[data-act=close]").click()
+                with closing(sqlite3.connect(self.file)) as db:
+                    db.execute("UPDATE outcome_runs SET calls=12")
+                    db.commit()
+                page.locator("[data-sync]").click()
+                expect(page.locator(".live-budget")).to_have_text("调用 12 / 42")
+                expect(node).to_have_attribute("open", "")
+                page.locator("[data-return]").click()
+                expect(page.locator(".overview")).to_be_visible()
+                self.assertEqual(1, len(page.context.pages))
+                self.assertFalse(writes)
+                self.assertEqual(before, path.read_bytes())
+                self.assertEqual(errors, [])
+                browser.close()
+            finally:
+                http.shutdown()
+                serving.join(3)
+
     def test_reader_reports_new_tools_during_an_unfinished_call_without_sending_or_writing(self):
         from se_agent.cli_registry import event_paths
         from se_agent.codebuddy_runtime import CodeBuddy
@@ -89,6 +205,11 @@ class ReadOnlyMonitor(unittest.TestCase):
         latest = live_history(self.catalog, q)
         self.assertFalse(latest.get("tools"))
         self.assertEqual("后续已有回复", latest["issues"][0]["follow"])
+        wire._record(("task", "run", "other"), "failure", "不属于当前节点")
+        exact = live_history(self.catalog, dict(q, node="t"))
+        self.assertTrue(exact["events"])
+        self.assertEqual({"t"}, {r["node"] for r in exact["events"]})
+        self.assertNotIn("不属于当前节点", json.dumps(exact, ensure_ascii=False))
 
     def test_across_libraries_no_full_logs_or_duplicate_revisions(self):
         seed(self.file, "首页")

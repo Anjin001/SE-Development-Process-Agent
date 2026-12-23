@@ -55,7 +55,7 @@ function entryCard(v,n,hasPackage=false){
     ${v.zipped?`<small class="pv-package">${e(v.package)}</small>`:''}
     <small>${e(desc)} · <code>${e(v.digest)}</code></small>
     ${hasPackage&&!v.zipped?'<small class="pv-package">单独的程序文件可能需要配套资源，可选择同名压缩包入口。</small>':''}
-    <div class="row wrap">${b('previewOpen','play',v.running?(isWeb?'重新打开':'查看运行状态'):buttons[v.kind],'primary small',attr)}
+    <div class="row wrap">${b('previewOpen','play',v.running?(isWeb?'重新打开':'查看运行状态'):v.kind==='app'?'打开 '+title:buttons[v.kind],'primary small',attr)}
     ${v.running&&isWeb?b('previewStop','pause','停止预览','small',attr):''}
     ${b('previewFolder','folder','所在目录','small quiet',attr)}</div>
     <div class="pv-result" aria-live="polite"></div></section>`;

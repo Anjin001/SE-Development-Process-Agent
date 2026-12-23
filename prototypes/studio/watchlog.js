@@ -10,6 +10,7 @@ async function update(v,older=false){
   v.busy=true;
   try{
     const all=v.stream==='issues',params=new URLSearchParams({library:v.library,job:v.id,scope:v.scope,stream:v.stream});
+    if(v.node)params.set('node',v.node);
     if(v.rows.length)params.set(older?'before':'after',older?v.rows[0].seq:v.rows.at(-1).seq);
     const r=await fetch('/native/progress/records?'+params,{cache:'no-store',signal:AbortSignal.timeout(12000)});
     if(!r.ok)throw Error();
@@ -39,12 +40,13 @@ async function update(v,older=false){
   }catch{if(view===v&&panel().open)$('#watchstatus').textContent='暂时无法刷新，保留上次读取的结果。';}
   finally{v.busy=false;}
 }
-S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow')=>{
-  view={...p,scope,stream,rows:[],busy:false};
-  panel().innerHTML=`<div class="diahead"><div><h2 id="watchtitle">${e(p.title)}</h2><small>实时记录 · 最新在前 · 只读查看</small></div>
+S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow',node='')=>{
+  const task=scope==='task'&&p.tasks.find(t=>t.id===node);
+  view={...p,scope,stream,node:task?.id,rows:[],busy:false};
+  panel().innerHTML=`<div class="diahead"><div><h2 id="watchtitle">${e(task?task.id+' · '+task.title:p.title)}</h2><small>实时记录 · 最新在前 · 只读查看</small></div>
     <button type="button" class="ib" data-act="close" aria-label="关闭">${i('close',18)}</button></div>
     <div class="logtabs">${[['full','对话与提示词'],['issues','问题与异常'],['tools','工具调用']].map(([k,name])=>`<button data-tab="${k}" aria-pressed="${k===stream}">${name}${k==='issues'?'<span id="watchcount"></span>':''}</button>`).join('')}</div>
-    <div class="logstatus"><div class="row">${stream==='issues'?'':`<select aria-label="阶段" id="watchscope"><option value="task" ${scope==='task'?'selected':''}>开发与验收</option><option value="workflow" ${scope==='workflow'?'selected':''}>讨论与规划</option></select>`}
+    <div class="logstatus"><div class="row">${stream==='issues'||task?'':`<select aria-label="阶段" id="watchscope"><option value="task" ${scope==='task'?'selected':''}>开发与验收</option><option value="workflow" ${scope==='workflow'?'selected':''}>讨论与规划</option></select>`}
       <span id="watchstatus">正在读取…</span></div><button data-act="latest" id="fresh" class="btn small primary" hidden>有更新，回到最新</button></div>
     <div class="diabody" id="streambody"></div>
     <div class="diafoot"><small class="grow">每 4 秒刷新 · 如需跟进任务，请进入项目工作台</small>
@@ -53,13 +55,13 @@ S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow')=>{
   panel().onclick=async ev=>{
     const b=ev.target.closest('button');if(!b)return;
     const {act,tab,action}=b.dataset;
-    if(tab)return S.watchLog(p,tab,scope);
+    if(tab)return S.watchLog(p,tab,scope,node);
     if(act==='close')panel().close();
     if(act==='latest')recent();
     if(act==='refresh'||act==='earlier')await update(view,act==='earlier');
     if(action==='watchIssue'){
       const item=view.problems[+b.dataset.n];
-      if(item&&S.openFromOverview(p,item))b.textContent='已请求定位';
+      if(item&&S.openFromOverview?.(p,item))b.textContent='已请求定位';
       return;
     }
     if(action==='watchCopy'){

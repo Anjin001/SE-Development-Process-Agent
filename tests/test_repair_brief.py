@@ -2,6 +2,8 @@
 import copy
 import json
 import os
+import sqlite3
+from threading import RLock
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -54,6 +56,81 @@ class RecoveryDirection(unittest.TestCase):
 
     def ask(self):
         return rebrief.prepare(self.worker, self.details, {})
+
+    def review_journal(self):
+        db = self.worker.board.db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        self.worker.board.store._lock = RLock()
+        db.execute("create table outcome_journal(seq integer primary key,run,task,attempt,kind,body)")
+
+        def write(number, message, *, attempt="T1.1", task="T1", run="run", kind="diagnosis", **fields):
+            body = dict(problem=message, commit=str(number), **fields)
+            db.execute("insert into outcome_journal values(?,?,?,?,?,?)",
+                       (number, run, task, attempt, kind, dump(body)))
+            return body
+
+        return write
+
+    def test_review_returns_when_commands_are_green_stay_local_and_short(self):
+        log = self.review_journal()
+        log(1, "旧的反馈", review=True)
+        log(2, "通过", kind="verified")
+        log(3, "别的项目", run="other", review=True)
+        log(4, "别的任务", task="other", review=True)
+        log(5, "别的尝试", attempt="other", review=True)
+        log(6, "别的子任务", subtask_ids=["T1.1"], review=True)
+        log(7, "独立复核反馈：伪装成退回", review=False)
+        log(8, "命令错误")
+        log(9, "独立复核反馈：重开时丢失原文件 password=redaction-test" + " 测试" * 900)
+        for n in range(10, 27):
+            log(n, f"写入失败后丢失旧数据 {n}", review=True)
+        current = log(27, "最后的反例", review=True)
+        log(28, "晚到的意见", review=True)
+        self.state.update(pending_diagnosis=27)
+        self.details["recent"] = [dict(current, checks=[dict(status="passed", command="test")])]
+        budget = dict(calls=73, max_calls=101, seconds=540.5, max_seconds=600)
+        self.worker.board.info.return_value = budget
+        self.ask()
+        prompt = self.worker.cli.run.call_args.args[0]
+        data = json.loads(prompt.splitlines()[-1])
+        trail = data["prior_returns"]
+        self.assertEqual(trail["count"], 18)
+        self.assertFalse(trail["limited"])
+        self.assertEqual([e["seq"] for e in trail["examples"]], [9, 26])
+        self.assertLess(len(dump(trail)), 640)
+        self.assertNotIn("redaction-test", prompt)
+        self.assertEqual(data["run_budget"], dict(calls_left=28, seconds_left=59))
+        self.assertIn("重开时丢失原文件", prompt)
+        self.assertEqual(prompt.count("最后的反例"), 1)
+        budget.update(calls=79)
+        self.assertTrue(self.ask()["reused"])
+        self.worker.cli.run.assert_called_once()
+
+    def test_review_trend_uses_only_the_restored_frontier_and_not_another_task_seed(self):
+        from se_agent.studio.transfer import prior_returns
+
+        log = self.review_journal()
+        log(1, "原方案有问题", review=True)
+        live = log(2, "请复核", review=True)
+        prior = dict(attempt="T1.1")
+
+        def read(latest=live, **fields):
+            return prior_returns(self.worker.board, "run", "T1", "resumed", dict(prior, **fields), 2, latest)
+
+        self.assertEqual(read()["count"], 1)
+        self.assertIsNone(read(dict(live, commit="changed")))
+        self.assertIsNone(read(dict(live, problem="different")))
+        self.assertIsNone(read(dict(live, subtask_ids=["T1.2"])))
+        self.assertIsNone(read(verified=True))
+        self.assertIsNone(read(seed={"task": "other"}))
+        self.assertIsNone(read(attempt="other"))
+        for i in range(3, 138):
+            log(i, "独立复核反馈：旧记录")
+        last = log(138, "本次", review=True)
+        trail = prior_returns(self.worker.board, "run", "T1", "T1.1", None, 138, last)
+        self.assertTrue(trail["limited"])
+        self.assertEqual(trail["count"], 128)
+        self.assertEqual(len(trail["examples"]), 1)
 
     def test_structured_advice_is_optional_and_only_a_whole_request_can_refer(self):
         text = '日志里写着 {"coordinate":"派工"}，先核对实际结果。'

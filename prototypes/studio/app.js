@@ -401,6 +401,23 @@ function locationState(){
 function showError(error){
   if(error.code==='occupied'){
     const c=s.projects.find(v=>sameCard(v,s.jobId,s.scope));
+    if(c&&s.unified&&s.scope&&s.jobId){
+      s.card=c;s.title=c.title||'项目进度';s.job=null;
+      shell();
+      $('#rail').innerHTML=branding()+'<div class="navbody">'+link('projects','全部项目','back','backlink')+
+        '<div class="navlabel">只读查看</div><div class="navstack">'+link('progress','进度总览','pulse','navitem')+
+        link('cost','项目用量','chart','navitem')+'</div></div>';
+      $('#top .crumb span:last-child').textContent='实时进度 · 只读';
+      $('#topactions').innerHTML=b('retryOpen','repeat','重新连接','small');
+      document.title=s.title+' · 实时进度 · SE-Agent';
+      const content=$('#content');
+      content.className='view-progress';
+      const frame=document.createElement('iframe');
+      frame.id='progress-frame';frame.title='项目实时进度';
+      frame.src='/desktop/overview?'+params({library:s.scope,job:s.jobId});
+      content.replaceChildren(frame);
+      return;
+    }
     $('#content').innerHTML=empty('history',c?.title||'项目已在旧版运行',error.message,
       link('projects','全部项目','back','btn')+b('monitor','pulse','查看进度')+b('retryOpen','repeat','重试','primary'));
     return;

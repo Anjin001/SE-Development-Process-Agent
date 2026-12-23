@@ -875,6 +875,10 @@ class SourceDatabaseInUse(RuntimeError):
     pass
 
 
+class SourceDatabaseOccupied(SourceDatabaseInUse):
+    """A different writer holds the lock. Invalid paths and permission errors are distinct."""
+
+
 @contextmanager
 def source_database_lock(db):
     """Hold the same local database lock for the lifetime of a source CLI instance."""
@@ -916,7 +920,7 @@ def source_database_lock(db):
         except OSError as error:
             if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                 raise SourceDatabaseInUse("无法获取数据目录的启动锁。请检查目录并重试。") from error
-            raise SourceDatabaseInUse(
+            raise SourceDatabaseOccupied(
                 "此数据库已由另一个工作台占用。请先关闭旧实例，或用 --db 指定另一个数据库。"
             ) from error
         # A source CLI is not a reusable verified portable instance. While it holds

@@ -88,3 +88,41 @@ class AssignedReading(unittest.TestCase):
         self.assertNotIn("reading", assignment.capture(malformed, self.tasks, self.rows)["T1"])
         self.rows[0]["choice"] = "后来修订的文本"
         self.assertFalse(self.invoke(source=dump(self.rows))[1])
+
+    def test_scoped_development_reviewer_uses_pinned_plan_instead_of_writer_instructions(self):
+        task = self.tasks[0]
+        plan = assignment.saved_for(self.policy, task)
+        self.assertFalse(assignment.saved_for(self.policy, dict(task, title="已转派")))
+        docs = dict(product="真实产品验收条件\n" * 2100, technology="技术参考资料\n" * 2210)
+        checks = [dict(status="failed", detail="保存之前丢失了用户输入")]
+
+        def invoke(**kwargs):
+            r = Reading(SimpleNamespace(supports_references=True))
+            r.board = True
+            r.catalog = dict(docs, specification="正式规格\n" * 900, agreements=self.source)
+            r.sources.update(r.catalog)
+            r.review_scope = plan["reading"]
+            common = dict(action="review", task=task, role="develop", confirmed=self.confirmed)
+            text, meta = r.task_prompt("独立检查", {**common, **kwargs}, dict(checks=checks), docs,
+                                       include_product=True)
+            self.assertNotIn(plan["text"], text)
+            self.assertEqual(len(text), meta["inline_chars"])
+            result = json.loads(text.splitlines()[-1])
+            self.assertIn("保存之前丢失了用户输入", text)
+            self.assertEqual(r.sources["product"], docs["product"])
+            return r, result
+
+        reader, data = invoke()
+        self.assertEqual(reader.selection["allocation"]["inline"], ["D1", "D2", "D9"])
+        self.assertIn("excerpts", data["product_proposal"])
+        self.assertNotIn("excerpts", data["implementation_plan"])
+        self.assertEqual(reader.sources["technology"], docs["technology"])
+        self.assertEqual(data["confirmed"]["goal"], self.confirmed["goal"])
+        self.assertEqual(data["confirmed"]["clarification"], ["补充说明"])
+        for alternative in [dict(instructions=["用户要求"]), dict(previous_instructions=["跟进"]),
+                            dict(role="steward"), dict(task=self.tasks[-1]),
+                            dict(confirmed=dict(self.confirmed, resolutions=[dict(uid="update")]))]:
+            with self.subTest(change=list(alternative)):
+                reader, data = invoke(**alternative)
+                self.assertFalse(reader.selection["allocation"])
+                self.assertEqual(data["confirmed"]["decisions"], self.rows)

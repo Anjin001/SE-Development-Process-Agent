@@ -15,7 +15,8 @@ const sections={guide:'角色与操作说明',repository_index:'项目索引',wo
   blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',previous_repair:'上一步修复线索',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
   subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',review_feedback:'上次独立复核意见',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
   incident:'失败现场',assignment:'原任务简报',last_summary:'前次进展',goal:'当前目标',changed:'修改文件',change_locations:'修改行段',resolutions:'补充决定',
-  priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言'};
+  priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言',
+  prior_returns:'此前复核退回',run_budget:'项目剩余预算',earlier_attempts:'此前做法',available_sources:'可查资料',decision_index:'决定索引'};
 const stamp=t=>date(t,'full'),short=x=>String(x||'').slice(0,9);
 const pill=(v,cls='')=>`<span class="k-pill ${cls}">${e(v)}</span>`;
 const wrap=(t,inner,extra='')=>`<section class="k-section"><div class="k-line"><h3>${e(t)}</h3>${extra}</div>${inner}</section>`;
@@ -368,6 +369,32 @@ F.kSnapshotSearch=async d=>{
   }).join(''):note('当时的资料中没有匹配内容。可缩短关键词再查。');
 };
 
+function contextUsage(data){
+  const {context,cumulative}=data;
+  const peak=context?.peak;
+  const pct=peak?.window?(peak.tokens/peak.window*100).toFixed(1):null;
+  const observed=pct?'<p><b>单次占用峰值　'+num(peak.tokens)+' / '+num(peak.window)+' Token · '+pct+'%</b></p>'+
+    '<progress aria-label="上下文峰值占比" value="'+Number(peak.tokens)+'" max="'+Number(peak.window)+'"></progress>'+
+    '<p>最近一次上报 '+num(context.latest.tokens)+' Token · '+(context.compactions?'记录到 '+num(context.compactions)+' 次历史压缩':'未看到历史压缩记录')+'</p>':
+    '<p>没有匹配到本次的上下文窗口记录，无法判断占比和压缩情况。</p>';
+  const totals=Number.isSafeInteger(cumulative?.input_tokens)?'<p>多次请求累计输入 '+num(cumulative.input_tokens)+
+    (Number.isSafeInteger(cumulative.cached_input_tokens)?'，其中缓存 '+num(cumulative.cached_input_tokens):'')+
+    (Number.isSafeInteger(cumulative.output_tokens)?'，累计输出 '+num(cumulative.output_tokens):'')+' Token。</p>':'';
+  return observed+totals+'<small>峰值按单次请求上报，包含输入和输出。累计用量会重复计算多次请求中的相同材料。</small>';
+}
+A.kUsage=async el=>{
+  const x=m,seq=current()?.seq,box=el.closest('.k-context-use'),area=box.querySelector('[role=status]');
+  if(!seq)return;
+  el.disabled=true;area.textContent='核对本次调用的本机记录…';
+  try{
+    const data=await get('context_usage',{seq},x.signal);
+    if(box.isConnected&&valid(x)&&current()?.seq===seq){
+      area.innerHTML=contextUsage(data);el.textContent='刷新用量';
+    }
+  }catch{
+    if(box.isConnected)area.textContent='暂时无法读取本机用量。可继续查阅提示词和实测。';
+  }finally{el.disabled=false;}
+};
 function call(row,data){
   const c=data.call, st=c.strategy||{},v=data.versions;
   const title=name=>data.sources.find(r=>r.source===name)?.title||name;
@@ -394,13 +421,17 @@ function call(row,data){
   return `<div class="k-cap">${group('send','调用 #'+row.seq+' · '+stamp(row.created))}
     <div class="k-line"><h2>${e(row.task)} · ${e(verbs[c.action]||c.action||'协作讨论')}</h2>${toTask(row.task,row.steps?.[0])}</div>
     <div class="k-facts">${e(titleFor(row.task))} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
-    <div class="k-metrics">${card('提示词字符',c.inline_chars)}${card('可追溯资料',data.sources.length)}${card('返回正文次数',content.length)}${card('引用经验',c.lessons?.length||0)}</div>
-    ${st.reason?note(st.reason+(st.aliases?.length?'。同时检索 '+st.aliases.join('、'):'')+'。字符数不等于计费令牌。'):''}
+    ${S.promptSize(c)}
+    <div class="k-metrics">${card('可追溯资料',data.sources.length)}${card('资料请求次数',read.length)}${card('返回正文次数',content.length)}${card('引用经验',c.lessons?.length||0)}</div>
+    ${s.library?.desktop?`<section class="k-context-use"><div>${b('kUsage','pulse','查看上下文占用','small')}
+      <small>点击后只核对本次调用的 Codex 本机用量，其他执行器请见项目用量。</small></div><div role="status"></div></section>`:''}
+    ${st.reason?note(st.reason+(st.aliases?.length?'。同时检索 '+st.aliases.join('、'):'')+'。'):''}
+    ${S.promptNotes(S.promptInfo(c.prompt||'',c),'knowledge-'+row.seq)}
     ${stageBrief(st,c,data.sources)}
-    ${fold('查看完整提示词',code(c.prompt||''))}
+    ${fold('查看实发原文',code(c.prompt||''))}
     ${results?wrap('本次带入的经验',results):''}
     ${items?wrap('实际查阅',note(countText)+items):note(c.access==='inline'?'这个执行器使用直接附带的材料，未开启按需查阅。':'没有记录到资料工具调用。正文中直接提供的内容不另计查阅。')}
-    ${listed.length?wrap('哪些内容占用了上下文',listed.map(([key,len])=>`<div class="k-bar"><span>${e(sections[key]||key)}</span><progress max="${listed[0][1]}" value="${len}"></progress><small>${num(len)} 字符</small></div>`).join('')+`<p class="k-muted">同类内容全部传入约 ${num(c.full_chars)} 字符，实际传入 ${num(c.inline_chars)} 字符。</p>`):''}
+    ${listed.length?wrap('提示词各部分长度',listed.map(([key,len])=>`<div class="k-bar"><span>${e(sections[key]||key)}</span><progress max="${listed[0][1]}" value="${len}"></progress><small>${num(len)} 字符</small></div>`).join('')):''}
     ${c.transfer?fold('交接摘要',code(c.transfer)):''}
     ${wrap('当时的资料快照',`<form class="k-search" data-form="kSnapshotSearch"><div>${i('search',16)}
       <input type="search" name="q" maxlength="512" aria-label="搜索此次调用的快照" placeholder="查当时的代码、资源、决定或错误…">

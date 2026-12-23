@@ -38,6 +38,57 @@ def retained_review(board, run, task, prior):
         return dict(commit=item.get("commit"), problem=item["problem"])
 
 
+def prior_returns(board, run, task, attempt, previous, seq, latest):
+    """Summarize review returns on the active checkout, excluding the live finding.
+
+    Only the worker's matched restore can cross an attempt boundary. A repair
+    seed is another task's work. Do not infer a relation from adjacent events.
+    """
+    if not isinstance(seq, int) or not latest.get("problem"):
+        return None
+    previous = previous or {}
+    ancestor = None if previous.get("seed") or previous.get("verified") else previous.get("attempt")
+    with board.store._lock:
+        rows = board.db.execute(
+            "SELECT seq,kind,body FROM outcome_journal WHERE run=? AND task=? AND seq<=? "
+            "AND (kind='verified' OR (kind='diagnosis' AND attempt IN (?,?))) "
+            "ORDER BY seq DESC LIMIT 129", (run, task, seq, attempt, ancestor)
+        ).fetchall()
+    if not rows or rows[0][0] != seq or rows[0][1] != "diagnosis":
+        return None
+    anchor = json.loads(rows[0][2])
+    if any(anchor.get(k) != latest.get(k) for k in ("problem", "commit", "subtask_ids")):
+        return None
+    # Older journals have the coordinator's prefix but no explicit review flag.
+    prefix = "独立复核反馈："
+
+    def returned(item):
+        return item.get("review", str(item.get("problem")).startswith(prefix)) is True
+
+    if not returned(anchor):
+        return None
+    samples, count, limited = [], 0, False
+    for number, kind, body in rows[1:]:
+        if kind == "verified":
+            break
+        item = json.loads(body)
+        if not returned(item) or item.get("subtask_ids") != anchor.get("subtask_ids"):
+            continue
+        count += 1
+        # Quote a short piece of the review, never full logs or current truth.
+        text = " ".join(redact(str(item.get("problem") or "")).removeprefix(prefix).split())
+        sample = dict(seq=number, commit=str(item.get("commit") or "")[:12],
+                      finding=text[:190] + ("…" if len(text) > 190 else ""))
+        if not samples:
+            samples.append(sample)
+        elif samples[0]["finding"] != sample["finding"]:
+            samples[1:] = [sample]
+    else:
+        limited = len(rows) == 129
+    if count:
+        return dict(count=count, limited=limited, examples=samples[::-1])
+
+
 def with_review(details, feedback):
     """Two recent turns can age out a review while its findings still matter."""
     if not feedback or not feedback.get("problem"):

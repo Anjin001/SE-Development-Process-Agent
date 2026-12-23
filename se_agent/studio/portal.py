@@ -377,6 +377,10 @@ def read(server, q):
         if view == "lesson":
             return lessons.detail(store, row["project_id"], q.get("id"))
         return lessons.listing(store, row["project_id"])
+    if view == "context_usage" and row.get("run_id") and getattr(server, "desktop", False):
+        from . import context_usage
+
+        return context_usage.inspect(store, server.usage_index, row["run_id"], row["project_id"], int(q.get("seq") or 0))
     if view in ("knowledge", "contexts") and row.get("run_id"):
         from . import knowledge
 

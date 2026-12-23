@@ -2,8 +2,18 @@
 'use strict';
 (() => {
   const {$,esc:e,icon:i,label}=window.Studio;
+  if(Studio.liveProject?.())return;
   // Forward an address, never commands, database paths, or a message draft.
-  if(window.parent!==window||window.chrome?.webview){
+  if(document.body.dataset.occupied){
+    $('.watch-head p').textContent='项目库已在另一进程打开 · 只读查看';
+    $('.watch-foot').textContent='点「打开」实时查看节点和对话，不会重复执行。原进程退出后，重新启动工作台即可编辑。';
+    Studio.openFromOverview=(p,issue)=>{Studio.focusProject(p.library,p.id,!!issue);return true;};
+    window.chrome?.webview?.addEventListener('message',({data})=>{
+      if(data?.action!=='openTarget')return;
+      const hit=/^(default|[a-f0-9]{24}):([a-f0-9]{32}):(project|task|cli|workflow):\d+$/.exec(data.target);
+      if(hit)Studio.focusProject(hit[1],hit[2],hit[3]!=='project');
+    });
+  }else if(window.parent!==window||window.chrome?.webview){
     Studio.openFromOverview=(p,issue)=>{
       const origin=issue?Studio.issueOrigin(issue):'project';
       const target=[p.library||'default',p.id,origin,issue?.checks[0]?.seq||issue?.seq||0].join(':');
@@ -99,7 +109,7 @@
     if(b){filter=b.dataset.view;render();}
   });
   async function refresh(){
-    if(pending)return;
+    if(pending||Studio.inProject||document.hidden)return;
     pending=true;
     try{
       const response=await fetch('/native/progress',{cache:'no-store',signal:AbortSignal.timeout(12000)});

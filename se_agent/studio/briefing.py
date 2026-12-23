@@ -238,6 +238,7 @@ class Reading:
         self.memory = []
         self.code = {}
         self.assignment = None
+        self.review_scope = None
         self.lesson_signals = []
         self.transfer = None
 
@@ -532,12 +533,17 @@ class Reading:
             precedence = obligations.precedence(original, related, delta)
             confirmed, dedup = obligations.concise(original, self.sources if self.enabled else None)
             task = common.get("task") or {}
-            if (self.enabled and self.assignment and not include_product and role in ("implement", "repair")
+            scope = None
+            if self.assignment and not include_product and role in ("implement", "repair"):
+                scope = self.assignment.get("reading")
+            elif role == "review" and not self.assignment and not common.get("previous_instructions"):
+                scope = self.review_scope
+            if (self.enabled and scope
                     and isinstance(task, dict) and task.get("role") == "develop" and task.get("phase") == "development"
                     and common.get("role") in (None, "develop") and not common.get("instructions")):
-                advice = self.assignment.get("repair") or {}
+                advice = (self.assignment or {}).get("repair") or {}
                 confirmed, allocation = obligations.distribute(
-                    original, confirmed, self.assignment.get("reading"), precedence, self.sources,
+                    original, confirmed, scope, precedence, self.sources,
                     extra=advice.get("read_also") or (),
                 )
             common = dict(common, confirmed=confirmed)
@@ -554,6 +560,12 @@ class Reading:
         focused = self.enabled and self.board and (self.assignment or {}).get("repair")
         prior = (self.enabled and self.board and role == "review"
                  and repair.review_history(details.get("previous"), self.sources))
+        scoped = (role == "review" and allocation and self.pressure and self.board
+                  and common["confirmed"].get("goal") and "product" in self.sources
+                  and "technology" in self.sources and "specification" in self.sources)
+        if scoped:
+            guide += ("\n这是节点复核。随附本节点、共享和变更决定。其他决定仍有效，按范围查 agreements。"
+                      "涉及边界、跨模块或依据不全时，查 product、specification、technology 原文核对。")
         # Keep the actual recent evidence for the repair snapshot. Building
         # a second, pre-truncated history here would lose its original middle.
         inputs = details
@@ -586,19 +598,21 @@ class Reading:
         prefix = self.guide(guide) + "\n"
         payload = redact({**common, **material})
         moved = []
-        if focused or prior:
+        if focused or prior or scoped:
             unfocused = len(prefix) + len(dump(payload))
             if focused:
                 payload, moved = repair.focused(payload, focused, self.sources)
             else:
-                payload["previous"] = prior
+                if prior:
+                    payload["previous"] = prior
+                    moved.append("previous")
                 final = isinstance(payload.get("task"), dict) and payload["task"].get("phase") == "verification"
-                moved = ["previous", *repair.link_documents(payload, self.sources, keep_product=final)]
-            rows = payload.get("recent" if focused else "previous")
+                moved.extend(repair.link_documents(payload, self.sources, keep_product=final or bool(scoped)))
+            rows = payload.get("recent" if focused else "previous") if focused or prior else None
             if isinstance(rows, list) and rows and "read_check" in rows[-1]:
                 prefix += repair.READ_HINT + "\n"
         sent, usage = context_budget.fit(payload, self.sources, target, len(prefix), enabled=self.enabled and self.board)
-        if focused or prior:
+        if focused or prior or scoped:
             usage.update(initially=unfocused, saved=unfocused - usage["used"])
         usage["moved"] = list(dict.fromkeys(moved + usage["moved"]))
         prompt = prefix + dump(sent)
@@ -624,6 +638,7 @@ class Reading:
             assignment=self.assignment,
             dedup=dedup,
             reason="按最近一次失败重新交接，保留用户决定和复验要求" if focused else
+                   "按已确认的节点分工复核，共享约束和修改后的决定随附，其他材料可回查" if scoped else
                    "复核当前代码与实测，前次失败原文可按需查阅" if prior else
                    "上次上下文不足，优先保留当前问题" if self.compact else
                    "历史实测与回归清单较长，优先保留失败和当前步骤" if self.pressure else

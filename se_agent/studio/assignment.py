@@ -58,13 +58,17 @@ def capture(proposal, tasks, decisions=None):
     return briefs
 
 
+def saved_for(policy, task):
+    """Return the planner's original allocation only while the whole task still matches."""
+    saved = (policy.get("task_briefs") or {}).get(task["id"]) or {}
+    return saved if saved.get("scope") == _scope(task) else {}
+
+
 def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions=()):
     """Only applied, task-scoped direction can revise the next operational handoff."""
     task_id = task["id"]
     current = step and step.get("id")
-    saved = (policy.get("task_briefs") or {}).get(task_id) or {}
-    if saved.get("scope") != _scope(task):
-        saved = {}
+    saved = saved_for(policy, task)
     base = saved.get("text")
     reading = saved.get("reading")
     notes = []

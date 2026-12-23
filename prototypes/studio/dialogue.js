@@ -21,21 +21,65 @@ function decode(s){
   if(typeof s!=='string'||!s.trim())return null;
   try{const v=JSON.parse(s);return v&&typeof v==='object'?v:null;}catch{return null;}
 }
-function requestInfo(row){
-  const text=raw(row);
-  // A runtime can append tool instructions after the one-line assignment.
+function promptInfo(text,meta={}){
   const packet=text.split('\n').findLast(line=>line.trimStart().startsWith('{')&&line.trimEnd().endsWith('}'));
   const p=decode(text)||decode(packet)||{};
-  const action=row.body?.action||p.action||'';
   const step=p.current_subtask||p.subtask?.id||'';
-  const unit=Array.isArray(p.subtasks)?p.subtasks.find(st=>st.id===step):null;
-  const title=one([row.body?.question,p.question,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal,S.state.run?.nodes?.find(n=>n.id===row.node)?.title]);
-  const advice=row.body?.selection?.assignment?.repair;
+  const unit=Array.isArray(p.subtasks)?p.subtasks.find(st=>st?.id===step):null;
+  const action=meta.action||p.action||'';
+  const title=one([meta.question,p.question,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal]);
+  const advice=meta.selection?.assignment?.repair;
   const note=one([Array.isArray(p.instructions)?p.instructions.at(-1):null,advice?.text,advice?.issue?.observation,p.incident?.problem,p.incident?.observation,p.feedback?.message,p.feedback?.problem,p.error,p.recent?.at?.(-1)?.problem]);
-  const task=one([p.task?.completion_condition,p.task?.goal,p.task?.description,p.task?.objective]);
+  const task=one([unit?.acceptance,p.subtask?.acceptance,p.task?.completion_condition,p.task?.goal,p.task?.description,p.task?.objective]);
   const depends=Array.isArray(p.task?.depends_on)?p.task.depends_on.filter(x=>typeof x==='string'):[];
   const head=clean(text.split('\n',1)[0]);
-  return {action,step,title,depends,task,note,lead:head.startsWith('{')?'':head};
+  return {action,step,title,depends,task,note,lead:head.startsWith('{')?'':head,p};
+}
+function requestInfo(row){
+  const info=promptInfo(raw(row),row.body);
+  info.title ||= S.state.run?.nodes?.find(n=>n.id===row.node)?.title||'';
+  return info;
+}
+function promptSize(data){
+  const full=data.full_chars,sent=data.inline_chars;
+  if(!Number.isSafeInteger(sent)||sent<0)return '';
+  const basis=Number.isSafeInteger(full)&&full>0;
+  const ratio=basis&&full>sent?Math.min(99.9,Math.round((1-sent/full)*1000)/10):0;
+  return '<div class="prompt-size"><span>实际发送 <b>'+num(sent)+'</b> 字符</span>'+
+    (basis&&full!==sent?'<span>材料全展开约 '+num(full)+' 字符</span>':'')+
+    (ratio?'<strong>减少 '+ratio.toFixed(1)+'%</strong>':'')+
+    '<small>不含后续查阅，字符数不等于 Token 数。</small></div>';
+}
+function promptNotes(info,id){
+  const p=info.p||{}, rows=[];
+  const add=(name,line)=>{if(clean(line))rows.push('<div><dt>'+e(name)+'</dt><dd>'+e(line)+'</dd></div>');};
+  const array=key=>Array.isArray(key)?key:[];
+  const checks=array(p.checks).length?array(p.checks):array(p.checks?.summary);
+  const findings=array(p.prior_returns?.examples);
+  const history=p.prior_returns;
+  const decisions=array(p.confirmed?.decisions);
+  const related=array(p.task?.decision_ids);
+  const lines=(items,fn)=>items.map(fn).filter(Boolean).join('\n');
+  add('工作目标',one([p.goal,p.task?.completion_condition,info.task,info.title]));
+  add('当前进展',one([p.summary,p.last_summary,p.handoff?.summary]));
+  add('需核对的问题',one([p.incident?.problem,p.review_feedback?.problem,p.previous?.at?.(-1)?.problem,p.recent?.at?.(-1)?.problem]));
+  if(history?.count)add('此前复核',(history.limited?'至少 ':'')+num(history.count)+' 次退回，以下为历史节选\n'+lines(findings,r=>'#'+r.seq+'　'+clip(r.finding,195)));
+  if(p.run_budget)add('当时剩余预算',num(p.run_budget.calls_left)+' 次调用 · '+num(p.run_budget.seconds_left)+' 执行秒，供全项目共用');
+  add('任务分解',lines(array(p.subtasks),s=>[s?.id,s?.title,one([s?.acceptance,s?.summary])].filter(Boolean).join('　')));
+  add('本次实测',lines(checks,r=>{
+    const name=one([r?.preview,r?.command,r?.title,array(r?.argv).join(' '),array(r?.spec?.argv).join(' '),r?.kind]);
+    if(!name)return '';
+    const state=({passed:'通过',failed:'失败',blocked:'受阻'})[r?.status]||'';
+    return (state?state+'　':'')+clip(name,180);
+  }));
+  if(related.length)add('任务关联决定',related.join('、'));
+  const items=related.length?decisions.filter(r=>related.includes(r?.id)):decisions;
+  add('关联决定原文',lines(items,r=>[r?.id,r?.scope,one([r?.choice,r])].filter(Boolean).join('　')));
+  add('本轮补充',lines(array(p.instructions),v=>one([v,v?.text])));
+  add('涉及文件',array(p.paths).filter(v=>typeof v==='string').join('、'));
+  if(!rows.length)return '';
+  return '<details class="prompt-read" data-fold="'+e(id)+'-read"><summary>按任务阅读<span>目标、依据与进展</span></summary>'+
+      '<dl>'+rows.join('')+'</dl><p>以上按原记录整理，全部字段和操作说明可查实发原文。</p></details>';
 }
 function answerText(text){
   // Some CLIs put the result in a fenced object following a human-readable paragraph.
@@ -69,19 +113,23 @@ function eventBlock(row,prefix='trace',info=null){
   const {kind,seq,body:x}=row,id=prefix+seq;
   const send=kind==='prompt',human=kind==='human',reply=kind==='reply',tool=kind==='tool';
   const tag=send?'robot':reply?'response':human?'provided':tool?'tool':'fault';
-  const author=x?.action==='rebrief'?(reply?'主理人修复建议':'提交给主理人的现场'):row.title||(send?'主理人提示词':reply?'Agent 回复':human?'我的补充':label(kind));
-  const title=one([row.node,x?.action]);
-  const stamp=[title?label(title):'',attemptName(row.attempt)].filter(Boolean).join(' · ');
   const text=raw(row),sources=Object.keys(x?.references||{}).length;
   const call=send?(info||requestInfo(row)):null;
+  const action=call?.action||x?.action;
+  const author=action==='rebrief'?(reply?'主理人修复建议':'提交给主理人的现场'):
+    send&&action==='review'?'交给独立复核员':row.title||(send?'工作台发出的任务':reply?'Agent 回复':human?'我的补充':label(kind));
+  const title=one([row.node,action]);
+  const stamp=[known[action]||(title?label(title):''),attemptName(row.attempt),send&&x?.versions?'#'+seq:''].filter(Boolean).join(' · ');
   const focus=call&&[call.title,call.note,call.task||(!call.title?call.lead:'')].filter(Boolean);
-  const body=send?[...new Set(focus)].map(v=>clip(v,220)).join('\n'):reply?answerText(text):tool?'':text;
-  const caps=send?'完整提示词':reply?'回复原文':tool?'工具输入与输出':human?'原始消息':'详细信息';
+  const body=send?[...new Set(focus)].filter(v=>v!==call.title||!call.task.startsWith(v)).map(v=>clip(v,220)).join('\n'):reply?answerText(text):tool?'':text;
+  const caps=send?'实发原文':reply?'回复原文':tool?'工具输入与输出':human?'原始消息':'详细信息';
   return `<article class="transcript ${tag}"><div class="between"><span class="row">${i(send?'send':human?'user':tool?'terminal':'chip',15)}
     <b>${e(author)}</b><small>${e(stamp)}</small></span><small>${date(row.created||row.stamp,'full')}</small></div>
     ${send?`<p class="brieftext">${e(body||'调用内容可在下方展开。')}</p>`:narrative(body,id+'-md')}
     ${call?.depends.length?`<p class="smallmeta">依赖　${e(call.depends.join('、'))}</p>`:''}
-    ${sources?`<p class="smallmeta">附 ${sources} 份按需读取的资料 · 正文 ${num(x.inline_chars??text.length)} 字${Number.isFinite(x.full_chars)?' · 含资料 '+num(x.full_chars)+' 字':''}</p>`:''}
+    ${send?promptSize(x||{}):''}
+    ${sources?`<p class="smallmeta">可按需查阅 ${sources} 份资料</p>`:''}
+    ${send?promptNotes(call,id):''}
     ${send&&x?.versions&&S.actions.knowledgeJump?b('knowledgeJump','panels','查阅本次上下文','flat small',`data-tab="calls" data-task="${e(row.task||'')}" data-seq="${e(seq)}"`):''}
     ${trace(caps,text,id)}</article>`;
 }
@@ -228,5 +276,5 @@ const folds=parent=>new Map(S.$$('details[data-fold]',parent).map(el=>[el.datase
 function restore(parent,expanded){
   for(const el of S.$$('details[data-fold]',parent))if(expanded.has(el.dataset.fold))el.open=expanded.get(el.dataset.fold);
 }
-Object.assign(S,{attemptName,eventBlock,dialogue,folds,restoreFolds:restore});
+Object.assign(S,{attemptName,eventBlock,dialogue,folds,restoreFolds:restore,promptInfo,promptNotes,promptSize});
 })(Studio);

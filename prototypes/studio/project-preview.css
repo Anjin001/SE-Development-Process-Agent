@@ -42,6 +42,7 @@
 .pv-kind{font-size:12px;margin-top:4px;color:#617696}
 .pv-kind span{margin-left:10px;color:#087869}
 .pv-entry>.row{margin-top:14px}
+.pv-entry [data-action=previewOpen]{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
 .pv-result{font-size:13px;line-height:1.7;color:#146857;overflow-wrap:anywhere}
 .pv-result:not(:empty){margin-top:12px}
 .pv-good{flex-wrap:wrap}

@@ -316,6 +316,42 @@ class UnifiedHome(unittest.TestCase):
             self.assertEqual(7, len(current))
 
     @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
+    def test_locked_project_opens_live_reader_and_reconnects_in_the_same_window(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        old = self.prepare()
+        before = self.old.read_bytes()
+        with self.serving(self.root) as root, sync_playwright() as runtime:
+            uid = root.hub.attach(self.old)["id"]
+            browser = runtime.chromium.launch(
+                channel=os.getenv("SE_AGENT_BROWSER", "msedge"), headless=True, chromium_sandbox=True
+            )
+            page = browser.new_page(locale="zh-CN", viewport={"width": 1100, "height": 730},
+                                    extra_http_headers={"X-SE-Desktop": self.token})
+            posts, errors = [], []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("request", lambda req: posts.append(req.url) if req.method != "GET" else None)
+            with source_database_lock(str(self.old)):
+                page.goto(f"{self.url}/desktop#w/{old}/{uid}/home")
+                frame = page.frame_locator("#progress-frame")
+                expect(frame.locator(".live-view h1")).to_have_text("原项目", timeout=10000)
+                expect(frame.locator(".live-label")).to_contain_text("第 1 轮")
+                frame.locator("button[data-log=full]").click()
+                expect(frame.locator("#watchtitle")).to_have_text("原项目")
+                frame.locator("[data-act=close]").click()
+                self.assertFalse(root.hub.active)
+                self.assertEqual(before, self.old.read_bytes())
+                self.assertEqual([self.url+"/native/hub/activate/"+uid], posts)
+            page.get_by_role("button", name="重新连接").click()
+            expect(page.locator("#progress-frame")).to_have_count(0)
+            expect(page.locator("#rail")).to_contain_text("执行画布")
+            page.wait_for_selector("#content:not(:has(.boot))", timeout=10000)
+            self.assertIn(uid, root.hub.active)
+            self.assertEqual(len(page.context.pages), 1)
+            self.assertEqual(errors, [])
+            browser.close()
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires Playwright")
     def test_open_one_saved_issue_from_the_embedded_overview_without_submitting(self):
         from playwright.sync_api import expect, sync_playwright
 

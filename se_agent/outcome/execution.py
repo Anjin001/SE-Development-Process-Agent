@@ -56,7 +56,8 @@ from .runner import CHECK_KINDS, executable_check, observed_steps, run_check
 REVIEW = """你独立审查本次提交。只读当前副本，按本阶段承诺核对源码、实测和交付物。从输入到结果检查边界和失败保护。发现反例后，查清同一原因还影响哪些路径，查完本阶段再答。
 核对实际断言，含 evidence_from 指向的共用实测。命令成功、标题或文件存在不能单独证明内容正确。连续操作或重启需追踪同一份新数据，排除预置样例。
 若测试变化，对照差异、修改依据、历史失败和复测，确认仍能发现原错误。区分 runtime_inputs 中的正常数据与临时改写断言。不能降低原要求。
-通过只需回复 OK。需说明时将结论独立成行放在开头或末尾。一次列全有依据的阻塞，按原因合并，分清缺陷和实测缺口，给出修复建议。可选改进、格式偏好不拦交付。不向开发索要下游联调、向验收索要未来归档。不要修改文件。"""
+每个阻塞说明违反的已确认要求、可复现的影响或缺失的证据。区分本阶段承诺、下游分工与额外增强。新发现的反例也要核对适用范围，不因修复次数放宽标准。
+通过只需回复 OK。需说明时将结论独立成行放在开头或末尾。一次列全阻塞，按原因合并，分清缺陷和实测缺口。可选改进、格式偏好不拦交付。不向开发索要下游联调、向验收索要未来归档。不要修改文件。"""
 
 FINAL_REVIEW = """从交付入口核对全部用户流程及衔接。沿实际结果反查生成路径，留意测试直接填入待验证的值。涉及界面时区分操作成功与画面可用。标明未核实项，明确豁免的条件不拦交付。"""
 
@@ -650,6 +651,10 @@ class Attempt:
             compact=(self.previous or {}).get("category") == "context",
         ).bind(self.board, self.run, self.tid, pinned=docs)
         reading.assignment = brief
+        if label == "review" and not write:
+            # The reviewer can use the signed plan's scope. Never supply the
+            # writer's suggested solution as the basis for a verdict.
+            reading.review_scope = assignment.saved_for(self.policy, self.task).get("reading")
         reading.repository(self.branch.path, details.get("commit"), self.source_cache)
         if label == "review" and details.get("previous"):
             previous = details["previous"][-1]
@@ -1019,7 +1024,8 @@ class Attempt:
     def fail(self, problem, *, sha=None, strategy="", records=None, review=False):
         reason = redact(str(problem))
         fault = stable_problem(reason)
-        seq = self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy, has_checks=bool(records)))
+        seq = self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy,
+                                         has_checks=bool(records), review=review))
         state = dict(failure=reason, strategy=strategy, pending_diagnosis=seq)
         if review:
             self.review_feedback = state["review_feedback"] = dict(commit=sha, problem=reason)

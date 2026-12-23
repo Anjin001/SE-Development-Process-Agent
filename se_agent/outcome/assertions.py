@@ -35,6 +35,48 @@ def replaced(required, selected):
     return [c for c in required if digest(normalized(c)) in keys] + [c for c in selected if c not in required]
 
 
+RELATED_GUIDE = """
+test_change 默认只替换刚失败的项。若同一改动还使其他旧检查失效，可读 regression 核对原文，在一次说明里按 change_id 指明，例如 {"test_change":{"reason":"共同原因和等效覆盖依据","also_replace":["旧项编号"]},"checks":[...]}。新检查须保留各项行为，交独立复核。临时探测可用 inspect，不加入长期回归。"""
+
+
+def change_key(spec):
+    """Identify the entire declaration, not a command prefix or its position."""
+    return digest(normalized(spec))[:16]
+
+
+def change_choices(required, failed):
+    """Decorate the read-only prompt. The scheduler keeps the unmodified inputs."""
+    if not failed or len(required) < 2:
+        return required
+    current = {change_key(spec) for spec in failed}
+    return [dict(s, change_id=change_key(s))
+            if s.get("kind") in ("entry", "test", "browser") and change_key(s) not in current else s
+            for s in required]
+
+
+def change_targets(change, required, failed, checks, corrected):
+    """Resolve explicit companion edits before retiring anything. Never infer equivalence."""
+    if not isinstance(change, dict) or change.get("also_replace") in (None, []):
+        return failed
+    keys = change["also_replace"]
+    if not failed or corrected or not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+        raise ValueError("also_replace 仅用于本次失败的整项替换。请列出 regression 中要一起更新的 change_id。")
+    if not isinstance(change.get("reason"), str) or not change["reason"].strip() or not any(
+            c.get("kind") in ("entry", "test", "browser") for c in checks):
+        raise ValueError("一并修改旧检查时，请说明共同原因、等效覆盖并给出可运行的替代检查。")
+    selected = list(failed)
+    known = {change_key(s) for s in selected}
+    for key in dict.fromkeys(keys):
+        if key in known:
+            continue
+        matches = [s for s in required if s.get("kind") in ("entry", "test", "browser")
+                   and change_key(s) == key]
+        if len({digest(normalized(s)) for s in matches}) != 1:
+            raise ValueError("未能唯一定位要一并修订的旧检查，清单已保留。请核对本次 regression 的 change_id。")
+        selected.append(matches[0])
+    return selected
+
+
 def _variants(spec, required):
     # Different startup arguments can deliberately exercise different data.
     # Only include those cases at the agent's explicit request.
@@ -124,7 +166,9 @@ def expand_replacement(answer, failed, results):
         current = next((r for r in reversed(results or []) if failed == [r.get("spec")]), {})
         if current.get("check_id") != key or current.get("status") != "failed":
             raise ValueError("替代检查的编号与本次失败不符，请核对当前实测记录。")
-    return dict(answer, checks=checks, test_change=reason.strip())
+    update = (dict(reason=reason.strip(), also_replace=change["also_replace"])
+              if "also_replace" in change else reason.strip())
+    return dict(answer, checks=checks, test_change=update)
 
 
 def _clean(change, failed, required, results):

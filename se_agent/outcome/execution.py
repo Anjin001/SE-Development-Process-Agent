@@ -365,20 +365,46 @@ def declare_shared(items, other):
     return [promoted.get(digest(s), s) for s in items] if promoted else items
 
 
+def _operation(spec):
+    return digest({k: v for k, v in assertions.normalized(spec).items() if k not in ("expect", "produces")})
+
+
+def _covers(stronger, other):
+    wanted = other.get("expect")
+    if wanted and stronger.get("expect") != wanted:
+        available = stronger.get("expect")
+        literals = wanted if isinstance(wanted, list) else [wanted]
+        if not isinstance(available, list) or not all(s in available for s in literals):
+            return False
+    return all(name in stronger.get("produces", []) for name in other.get("produces", []))
+
+
+def inherited_builds(manifest, requested):
+    """Run adjacent, redundant output declarations once, using an existing stronger spec.
+
+    Keep explicit sequences and distinct requirements. No result is inferred
+    from prior runs. The representative must itself run on this candidate.
+    """
+    explicit = {_operation(s) for s in requested}
+    plan, positions = [], {}
+    for item in manifest:
+        old = plan[-1] if plan else None
+        if (old and item.get("produces") and old.get("produces") and item.get("workspace") != "shared"
+                and item.get("kind") not in ("setup", "inspect")
+                and _operation(old) == _operation(item) and _operation(item) not in explicit):
+            if _covers(old, item):
+                positions[digest(assertions.normalized(item))] = len(plan) - 1
+                continue
+            if _covers(item, old):
+                positions[digest(assertions.normalized(old))] = len(plan) - 1
+                plan[-1] = item
+                continue
+        plan.append(item)
+    return plan, {key: plan[index] for key, index in positions.items()}
+
+
 def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=False):
     """Avoid a second inherited command only when the requested run covers every assertion."""
-
-    def operation(spec):
-        return digest({k: v for k, v in assertions.normalized(spec).items() if k not in ("expect", "produces")})
-
-    def covers(stronger, other):
-        wanted = other.get("expect")
-        if wanted and stronger.get("expect") != wanted:
-            available = stronger.get("expect")
-            literals = wanted if isinstance(wanted, list) else [wanted]
-            if not isinstance(available, list) or not all(s in available for s in literals):
-                return False
-        return all(name in stronger.get("produces", []) for name in other.get("produces", []))
 
     # Earlier releases may have sealed deferred builds with the original CLI label.
     # Compare the command, deadline, assertions and outputs only after validating the upstream proof.
@@ -403,11 +429,11 @@ def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=F
         if anchor(check):
             matched.add(digest(assertions.normalized(check)))
             continue
-        proposed.setdefault(operation(check), []).append(check)
+        proposed.setdefault(_operation(check), []).append(check)
     remaining = {}
     for spec in inherited:
         key = digest(assertions.normalized(spec))
-        if key not in matched and any(covers(item, spec) for item in proposed.get(operation(spec), [])):
+        if key not in matched and any(_covers(item, spec) for item in proposed.get(_operation(spec), [])):
             continue
         if key not in remaining or spec in priority:
             remaining[key] = spec
@@ -1257,7 +1283,7 @@ class Attempt:
                 blackboard=board,
                 inputs=self.inputs,
                 checkout=branch.checkout,
-                regression=required,
+                regression=assertions.change_choices(required, last_failed),
                 priority_checks=last_failed,
                 full_regression=not can_defer,
                 **subtasks.context(self.steps, self.current),
@@ -1284,6 +1310,8 @@ class Attempt:
                             references=getattr(self.cli, "supports_references", False) is True,
                             browser=self.policy.get("browser"),
                         ) + (assertions.GUIDE if assertion else "")
+                        if any("change_id" in s for s in context["regression"]):
+                            guide += assertions.RELATED_GUIDE
                         if not last_failed and any(
                             c.get("expect") and c.get("kind") in ("test", "entry") for c in required
                         ):
@@ -1317,6 +1345,7 @@ class Attempt:
                 if options.get("observation") and response.get("test_change"):
                     raise ValueError("本次补测保留原检查。如果现有测试有错，请依据新证据另行说明。")
                 corrected = assertions.revise(response.get("test_change"), last_failed, required, assertion, results)
+                targets = assertions.change_targets(response.get("test_change"), required, last_failed, specs, corrected)
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")
                 continue
@@ -1397,7 +1426,7 @@ class Attempt:
                 if corrected:
                     previous_specs = [s for s in required if digest(s) in corrected]
                 elif explicit:
-                    previous_specs = assertions.replaced(required, last_failed)
+                    previous_specs = assertions.replaced(required, targets)
                 else:
                     previous_specs = last_failed
                 revision = dict(
@@ -1477,6 +1506,12 @@ class Attempt:
             if corrected:
                 specs = _unique([*corrected.values(), *specs])
                 focus = list(corrected.values())
+            aliases = {}
+            if not (replay_all or exploring):
+                manifest, aliases = inherited_builds(manifest, specs)
+            if aliases:
+                focus = _unique([aliases.get(digest(assertions.normalized(s)), s) for s in focus])
+                unrun = [digest(assertions.normalized(aliases[key])) if key in aliases else key for key in unrun]
             if focus and not any(s in manifest for s in focus):
                 focus = [s for s in specs if s["kind"] not in ("setup", "inspect")]
             intermediate = bool(
@@ -1520,6 +1555,8 @@ class Attempt:
                 plan["summary"] = f"单独诊断 · 计划执行 {len(all_checks)} 项"
             if filled_outputs:
                 plan["summary"] += "。相同构建沿用已有输出声明，在本次提交重新生成并核验文件"
+            if aliases:
+                plan["summary"] += f"。相邻构建有 {len(aliases)} 项重复声明，保留覆盖全部输出与断言的命令"
             if pending:
                 plan["continued"] = len(pending)
                 plan["summary"] += f"。本批接着跑上次未执行的 {len(pending)} 项"

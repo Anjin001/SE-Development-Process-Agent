@@ -8,6 +8,36 @@ from se_agent.outcome.runner import run_check
 
 
 class BuildDeclarations(unittest.TestCase):
+    def test_inherited_build_with_stronger_assertions_creates_exactly_one_output_set(self):
+        from se_agent.outcome import assertions
+        from se_agent.outcome.execution import inherited_builds
+        from se_agent.outcome.protocol import digest
+        thin = dict(kind="test", argv=["python", "make.py"], produces=["bundle"])
+        more = dict(thin, expect="checked")
+        full = dict(more, produces=["bundle", "launcher"])
+        for declarations in ([thin, more, full], [more, thin, full], [full, thin, more]):
+            plan, aliases = inherited_builds(declarations, [])
+            self.assertEqual(plan, [full])
+            self.assertEqual(aliases, {digest(assertions.normalized(s)): full for s in (thin, more)})
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "source"
+            root.mkdir()
+            (root / "make.py").write_text(
+                "for path in ('bundle','launcher'):\n with open(path,'x') as out: out.write('v1')\nprint('checked')\n"
+            )
+            check = run_check(root, plan[0], root.parent / 'receipts')
+            self.assertEqual(check["status"], "passed", check)
+            self.assertEqual({r["name"] for r in check["files"]}, {"bundle", "launcher", "output.log"})
+        for variant in (dict(thin, argv=["python", "other.py"]), dict(thin, expect="additional"),
+                        dict(thin, timeout_seconds=260), dict(thin, produces=["other"]),
+                        dict(thin, workspace="clean"), dict(thin, network="offline")):
+            self.assertEqual(inherited_builds([full, variant], []), ([full, variant], {}))
+        self.assertEqual(inherited_builds([full, thin], [thin]), ([full, thin], {}))
+        ordered = [dict(s, workspace="shared") for s in (thin, full)]
+        self.assertEqual(inherited_builds(ordered, []), (ordered, {}))
+        split = [thin, dict(kind="entry", argv=["python", "verify.py"]), full]
+        self.assertEqual(inherited_builds(split, []), (split, {}))
+
     def test_new_consumer_cannot_overtake_the_shared_preparation_it_requests(self):
         from se_agent.outcome.execution import declare_shared
 

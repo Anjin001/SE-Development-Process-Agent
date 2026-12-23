@@ -270,6 +270,85 @@ class AssertionChange(unittest.TestCase):
         with self.assertRaises(ValueError):
             revise(payload, [], [dict(original, kind="browser")], None)
 
+    def test_companion_changes_are_explicit_scoped_and_stale_safe(self):
+        from se_agent.outcome.assertions import change_choices, change_targets, replaced
+        from se_agent.outcome.execution import proposed_checks
+        from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT
+
+        stale = dict(kind="test", argv=["python", "old.py", "--a"])
+        other = dict(stale, argv=["python", "old.py", "--b"])
+        shared = dict(other, workspace="shared")
+        different = dict(other, expect="another result")
+        setup = dict(kind="setup", argv=["python", "prepare.py"])
+        initial = [setup, stale, other, shared, different]
+        original = deepcopy(initial)
+        self.assertIs(change_choices(initial, []), initial)
+        choice = change_choices(initial, [stale])
+        self.assertFalse(any("change_id" in c for c in choice[:2]))
+        key = choice[2]["change_id"]
+        self.assertEqual(3, len({c["change_id"] for c in choice[2:]}))
+        new = dict(kind="test", argv=["python", "new.py", "--both"])
+        spec = dict(also_replace=[key], reason="旧入口改名，两个模式都保留", replacement=new)
+        answer, checks = proposed_checks(dict(test_change=spec), [], [stale])
+        self.assertEqual(checks, [new])
+        self.assertNotIn("change_id", proposed_checks(dict(checks=[choice[2]]), [])[1][0])
+        reordered = [different, stale, shared, dict(other, cwd=".", timeout_seconds=DEFAULT_CHECK_TIMEOUT)]
+        targets = change_targets(answer["test_change"], reordered, [stale], checks, {})
+        self.assertEqual(replaced(initial, targets), [stale, other, reordered[-1]])
+        self.assertEqual(change_targets("旧方法已失效", initial, [stale], checks, {}), [stale])
+        self.assertEqual(change_targets({"also_replace": []}, initial, [], checks, {}), [])
+        for change in [dict(spec, reason=" "), dict(spec, also_replace=[key, "absent"]),
+                       dict(spec, also_replace=key), dict(spec, also_replace=[{}])]:
+            with self.assertRaises(ValueError):
+                change_targets(change, initial, [stale], checks, {})
+        for plan, failed, replacement, edits in [
+            (initial, [], checks, {}), ([stale, shared], [stale], checks, {}),
+            (initial, [stale], [dict(new, kind="inspect")], {}), (initial, [stale], checks, {"x": new}),
+        ]:
+            with self.assertRaises(ValueError):
+                change_targets(spec, plan, failed, replacement, edits)
+        self.assertEqual(initial, original)
+
+    def test_renamed_checks_run_together_without_dropping_a_companion_obligation(self):
+        f = flow.RealFlow()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        variants = [dict(kind="test", argv=["python", "old.py", mode], expect=mode) for mode in ("a", "b")]
+        unchanged = dict(kind="test", argv=["python", "other.py"], expect="unrelated")
+        entry = dict(kind="entry", argv=["python", "launch.py"], expect="published")
+
+        def work(tid, folder, payload):
+            if tid == "T3":
+                (folder / "old.py").write_text("import sys; print(sys.argv[1])", "utf8")
+                (folder / "other.py").write_text("print('unrelated')", "utf8")
+                return dict(summary="核对两种访问方式", checks=[*variants, unchanged])
+            if tid != "T4":
+                return
+            if payload["action"] == "implement":
+                (folder / "old.py").rename(folder / "renamed.py")
+                (folder / "launch.py").write_text("print('published')", "utf8")
+                return dict(summary="更换入口", checks=[entry])
+            also = [s["change_id"] for s in payload["regression"]
+                    if "old.py" in s["argv"] and "change_id" in s]
+            self.assertTrue(also)
+            checks = [dict(v, argv=["python", "renamed.py", v["expect"]]) for v in variants]
+            return dict(summary="验证改名后的两种启动方式", checks=checks,
+                        test_change=dict(reason="原脚本已改名，两个参数分别复验", also_replace=also))
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed", seconds=150)
+        rows = f.store.board.journal(job["run_id"], "T4", limit=300)
+        revision, = [r for r in rows if r["kind"] == "test_change" and r["body"]["previous"]]
+        self.assertCountEqual(revision["body"]["previous"], variants)
+        after = [r["body"] for r in rows if r["kind"] == "check" and r["seq"] > revision["seq"]]
+        self.assertTrue(all(r["status"] == "passed" for r in after))
+        self.assertCountEqual([r["spec"]["expect"] for r in after if "expect" in r["spec"]],
+                              ["a", "b", "unrelated", "published"])
+        self.assertCountEqual([r["spec"]["argv"][-1] for r in after if "expect" not in r["spec"]],
+                              ["check-page", "check-service"])
+        self.assertTrue(all("change_id" not in r["spec"] for r in after))
+        self.assertIn(("T4", "review"), f.cli.events)
+
     def test_delivery_can_revise_a_known_old_output_on_its_first_attempt(self):
         f = flow.RealFlow()
         self.addCleanup(f.doCleanups)

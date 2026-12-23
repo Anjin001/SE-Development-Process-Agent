@@ -51,6 +51,12 @@ def effective(store, run, task=None):
         return sorted(result, key=lambda r: r["decided"])
 
 
+def revised_tasks(db, run):
+    """Scope previously drafted examples to product decisions that are still current."""
+    rows = db.execute("SELECT body FROM studio_decisions WHERE run=? AND state='decided'", (run,))
+    return {key for row in rows for key in json.loads(row[0]).get("affected", ())}
+
+
 def _save(db, item):
     db.execute(
         "INSERT INTO studio_decisions VALUES(?,?,?,?,?,?) ON CONFLICT(run,uid) DO UPDATE SET "

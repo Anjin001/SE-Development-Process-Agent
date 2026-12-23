@@ -120,6 +120,11 @@ def overview(pipeline, pid, rid, owner, after=0):
         state, policy, job = identify(pipeline, pid, rid)
         ref = state["plan_ref"]
         tasks = store.plan_tasks(pid, ref["id"], ref["version"])
+        from ..studio import assignment, decisions
+
+        examples = {x["task"]: x for x in assignment.examples(
+            policy, tasks, changed=decisions.revised_tasks(store.db, rid)
+        )} if policy.get("task_briefs") else {}
         nodes = []
         temporary = temporary_tasks(store, rid)
         for spec in tasks:
@@ -137,6 +142,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     phase=spec["phase"],
                     role=spec["role"],
                     completion_condition=spec["completion_condition"],
+                    scenario=examples.get(tid),
                     depends_on=spec["depends_on"],
                     state=task["state"],
                     suspended=task["state"] == "failed" and data.get("category") == "suspended",

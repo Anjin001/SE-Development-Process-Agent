@@ -213,6 +213,12 @@ def _diagnose(pipeline, cli, run, task, error):
         history=recent_failures(board, rid, tid),
         actions=[r["payload"] for r in board.entries(rid, tid)[-6:]],
     )
+    from ..studio import triage
+
+    payload["remaining_work"] = triage.workload(payload["plan"], tid)
+    payload["related_observations"] = triage.related(board, rid, tid, payload["plan"])
+    payload["run_budget"] = dict(calls_left=max(0, policy["max_calls"] - policy["calls"]),
+                                 seconds_left=max(0, int(policy["max_seconds"] - policy["seconds"])))
     if candidate.get("failed_checks"):
         target = assertions.focus(candidate["failed_checks"], candidate.get("required", []), payload["evidence"])
         if target:

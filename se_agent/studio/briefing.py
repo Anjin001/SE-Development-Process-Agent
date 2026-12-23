@@ -465,6 +465,13 @@ class Reading:
         return result
 
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
+        examples = self.catalog.get("scenarios")
+        if examples and common.get("action") in ("implement", "merge", "review"):
+            guide += "\nscenarios 是规划时的举例。以确认原文为准，独立换一组输入核对结果，勿把示例当作新增承诺。"
+            if self.enabled and len(examples) > 720:
+                guide += "可按任务或决定编号查阅 scenarios。"
+            else:
+                common = dict(common, scenarios=[json.loads(line) for line in examples.splitlines()])
         if self.code.get("files"):
             common = dict(common, repository_index=self.code)
             guide += ("\n索引绑定所示提交。符号、文件资源和引用是查找线索，请结合当前工作区核对，未提交的改动不在索引内。")

@@ -9,9 +9,10 @@ import zlib
 from ..contracts import InvalidReference, InvalidState
 from ..outcome import references
 from ..outcome.protocol import agent_task, dump, redact
-from . import documents, lessons, obligations, retrieval, working_memory
+from . import assignment, documents, lessons, obligations, retrieval, working_memory
 
 LABELS = {
+    "scenarios": "主理人建议核对的场景",
     "code_map": "源码符号与行号", "asset_map": "文件资源与配置", "dependency_map": "跨文件引用线索",
     "working_memory": "本轮工作记忆", "incident_index": "项目待核实线索",
     "decision_history": "相对父版本的决定变化", "decision_links": "决定关联与变更说明",
@@ -79,11 +80,17 @@ def snapshot(store, run, task=None, *, project=None, pinned=None):
             ),
             handoffs=_series(_artifacts(db, run, project)),
         )
-        from .decisions import effective
+        from .decisions import effective, revised_tasks
 
         choices = effective(store, run, task)
         if choices:
             sources["resolutions"] = _series(choices)
+        elif info.get("task_briefs") and (examples := assignment.examples(
+            info, tasks, task, changed=revised_tasks(db, run)
+        )):
+            # A new product choice takes precedence over examples written under the old scope.
+            sources["scenarios"] = "\n".join(dump(e) for e in examples)
+            versions["scenarios"] = binding["plan_version"]
         if info.get("concepts"):
             sources["concepts"] = dump(info["concepts"])
         related = info.get("decision_updates") or obligations.links(info.get("decisions"))

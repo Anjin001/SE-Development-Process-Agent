@@ -47,13 +47,28 @@ def capture(proposal, tasks, decisions=None):
     notes = [u.get("brief") if isinstance(u, dict) else None for u in units]
     notes.extend([proposal.get("integration_brief"), proposal.get("acceptance_brief")])
     scopes = _distribution(units, proposal.get("shared_decision_ids"), decisions)
+    use_examples = any(isinstance(item, dict) and (item.get("example") or item.get("counterexample"))
+                       for item in units)
     for i, (task, text) in enumerate(zip(tasks, notes)):
         saved = dict(scope=_scope(task))
         if isinstance(text, str) and text.strip():
             saved["text"] = redact(text.strip())
         if i in scopes and task.get("role") == "develop":
             saved["reading"] = scopes[i]
-        if saved.get("text") or saved.get("reading"):
+        if i < len(units) and isinstance(units[i], dict):
+            unit = units[i]
+            examples = {
+                k: redact(unit[k].strip()) for k in ("example", "counterexample")
+                if isinstance(unit.get(k), str) and unit[k].strip()
+            }
+            # Task storage defaults to all clauses. Only explicit links imply a shared scenario.
+            requested = unit.get("decision_ids")
+            explicit = [k for k in task.get("decision_ids", ()) if isinstance(requested, list) and k in requested]
+            if use_examples and explicit:
+                saved["example_links"] = explicit
+            if examples:
+                saved["examples"] = dict(**examples, decisions=explicit, revision=digest(redact(decisions or [])))
+        if len(saved) > 1:
             briefs[task["id"]] = saved
     return briefs
 
@@ -62,6 +77,28 @@ def saved_for(policy, task):
     """Return the planner's original allocation only while the whole task still matches."""
     saved = (policy.get("task_briefs") or {}).get(task["id"]) or {}
     return saved if saved.get("scope") == _scope(task) else {}
+
+
+def examples(policy, tasks, focus=None, *, changed=()):
+    """Advisory scenarios from this revision. Never infer agreement from a title or a green test."""
+    revision = digest(redact(policy.get("decisions") or []))
+    here = next((t for t in tasks if t["id"] == focus), None)
+    if focus and not here:
+        return []
+    selected, shared = set(), set()
+    if here and here.get("phase") == "development":
+        selected = {focus, *here.get("depends_on", ())}
+        own = saved_for(policy, here)
+        shared = set(own.get("example_links", ()))
+    result = []
+    for task in tasks:
+        hint = saved_for(policy, task).get("examples")
+        if not hint or task["id"] in changed or hint.get("revision") != revision:
+            continue
+        if selected and task["id"] not in selected and not shared.intersection(hint["decisions"]):
+            continue
+        result.append(dict(task=task["id"], **{k: v for k, v in hint.items() if k != "revision"}))
+    return result
 
 
 def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions=()):

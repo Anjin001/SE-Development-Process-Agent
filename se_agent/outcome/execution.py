@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from ..studio import assignment, decisions, lessons, repair, source_map, transfer
+from ..studio import assignment, decisions, lessons, repair, source_map, transfer, triage
 from . import acceptance, assertions, continuation, instructions, rebrief, review_files, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
@@ -57,7 +57,8 @@ REVIEW = """你独立审查本次提交。只读当前副本，按本阶段承�
 核对实际断言，含 evidence_from 指向的共用实测。命令成功、标题或文件存在不能单独证明内容正确。连续操作或重启需追踪同一份新数据，排除预置样例。
 若测试变化，对照差异、修改依据、历史失败和复测，确认仍能发现原错误。区分 runtime_inputs 中的正常数据与临时改写断言。不能降低原要求。
 每个阻塞说明违反的已确认要求、可复现的影响或缺失的证据。区分本阶段承诺、下游分工与额外增强。新发现的反例也要核对适用范围，不因修复次数放宽标准。
-通过只需回复 OK。需说明时将结论独立成行放在开头或末尾。一次列全阻塞，按原因合并，分清缺陷和实测缺口。可选改进、格式偏好不拦交付。不向开发索要下游联调、向验收索要未来归档。不要修改文件。"""
+通过只需回复 OK。需说明时将结论独立成行放在开头或末尾。一次列全阻塞，按原因合并，分清缺陷和实测缺口。可选改进、格式偏好不拦交付。不向开发索要下游联调、向验收索要未来归档。不要修改文件。
+若仅缺一项可直接补做的观察，也可答 {"ok":false,"verify_next":"缺哪条承诺的证据，如何判断"}。不必修改实现即可先补测。"""
 
 FINAL_REVIEW = """从交付入口核对全部用户流程及衔接。沿实际结果反查生成路径，留意测试直接填入待验证的值。涉及界面时区分操作成功与画面可用。标明未核实项，明确豁免的条件不拦交付。"""
 
@@ -524,6 +525,7 @@ class Attempt:
         self.batch = 0
         self.check_sources = {}
         self.acceptance_plan = None
+        self.plan_seq = None
         self.requested = set()
         self.steps = []
         self.current = None
@@ -705,7 +707,7 @@ class Attempt:
                 )
         finally:
             self.board.charge(self.run, started)
-        self.log("reply", dict(role=self.role, action=label, text=reply))
+        self.log("reply", dict(role=self.role, action=label, text=reply, prompt_seq=seq))
         if label != "merge":
             self.board.consume(self.session, self.tid, [m["request_id"] for m in messages])
         try:
@@ -955,7 +957,8 @@ class Attempt:
             fingerprint = digest(spec)
             if fingerprint not in self.requested:
                 item["carried_from"] = self.check_sources.get(fingerprint, "之前保留的验收清单")
-            self.log("check", item)
+            # Trace metadata belongs to the journal, not the executable spec or the receipt hash.
+            self.log("check", dict(item, plan_seq=self.plan_seq))
             self.attempt_checks.append(item)
             checks.append(item)
             self.record(last_results=checks, test_inputs=self.test_inputs)
@@ -1021,16 +1024,18 @@ class Attempt:
             pass
         return context
 
-    def fail(self, problem, *, sha=None, strategy="", records=None, review=False):
+    def fail(self, problem, *, sha=None, strategy="", records=None, review=False, verify_next=""):
         reason = redact(str(problem))
         fault = stable_problem(reason)
         seq = self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy,
-                                         has_checks=bool(records), review=review))
+                                         has_checks=bool(records), review=review, verify_next=verify_next))
         state = dict(failure=reason, strategy=strategy, pending_diagnosis=seq)
         if review:
             self.review_feedback = state["review_feedback"] = dict(commit=sha, problem=reason)
         self.record(**state)
         failure = dict(problem=reason, commit=sha, strategy=strategy, checks=records)
+        if verify_next:
+            failure["verify_next"] = verify_next
         if self.scope:
             failure["subtask_ids"] = self.scope[:]
         self.history.append(failure)
@@ -1444,7 +1449,7 @@ class Attempt:
                 self.batch += 1
                 for signature in self.requested:
                     self.check_sources[signature] = f"本次尝试的第 {self.batch} 批"
-            self.log("check_plan", plan)
+            self.plan_seq = self.log("check_plan", dict(plan, commit=sha, batch=self.batch))
             self.record(check_plan=plan)
             queued = responsive and has_pending
             # A reservation interrupted by an explicit pause is not a failed repair.
@@ -1662,7 +1667,8 @@ class Attempt:
                     self.ask, verdict, sha=sha, checks=records, paths=paths, folder=review_tree
                 )
             if not accepted(verdict):
-                self.fail("独立复核反馈：" + str(verdict), sha=sha, strategy=strategy, records=records, review=True)
+                self.fail("独立复核反馈：" + str(verdict), sha=sha, strategy=strategy, records=records,
+                          review=True, verify_next=triage.evidence_request(verdict))
                 continue
             if self.review_feedback:
                 self.review_feedback = None

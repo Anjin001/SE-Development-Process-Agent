@@ -178,8 +178,9 @@ def confer(worker, request, fallback, sha, strategy):
     result = dict(**note, answer=redact(reply.strip()))
     with board.store.tx() as db:
         worker.session._active(db)
-        worker.log("consultation", result)
+        receipt = dict(result, request_seq=seq)
+        worker.log("consultation", receipt)
         if tid != "steward":
-            board.put(worker.run, tid, peer_attempt, "peer_reply", result)
+            board.put(worker.run, tid, peer_attempt, "peer_reply", receipt)
     worker.guard()
     return result, True

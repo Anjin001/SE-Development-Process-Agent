@@ -262,6 +262,10 @@ def live_history(catalog, query):
         if not item:
             raise ValueError("未找到此项目")
         job = json.loads(item[0])
+        if query.get("stream") == "trace":
+            from .trace import listing
+
+            return listing(SimpleNamespace(db=conn, _lock=RLock()), job, query)
         provider = job.get("bound_provider") or job.get("outcome_provider")
         if provider not in SUPPORTED:
             provider = "codebuddy"

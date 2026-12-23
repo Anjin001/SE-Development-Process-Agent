@@ -367,6 +367,10 @@ def read(server, q):
         from .decisions import listing
 
         return listing(store, row["run_id"])
+    if view == "trace" and row.get("run_id"):
+        from .trace import listing
+
+        return listing(store, row, q)
     if view == "transfers" and row.get("run_id"):
         from .transfer import listing
 

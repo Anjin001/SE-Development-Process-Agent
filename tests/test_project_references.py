@@ -20,6 +20,95 @@ from se_agent.studio.briefing import Reading, extract
 class ReadingList(unittest.TestCase):
     cli = SimpleNamespace(supports_references=True)
 
+    def test_cli_pages_use_the_transmitted_length_and_keep_every_character(self):
+        text = ("第七章🔎\n\"正文\"\\\t\x01é" * 870) + "末尾"
+        sources = {"product": text}
+        args = dict(source="product", length=16000)
+        first = references.read(sources, args)
+        self.assertIs(references.page(first, 0), first)
+        parts = []
+        while True:
+            data = references.page(references.read(sources, args), 860)
+            self.assertLessEqual(len(json.dumps(data, ensure_ascii=False).encode()), 860)
+            self.assertEqual(data["start"], args.get("start", 0))
+            self.assertEqual(data["text"], text[data["start"]:data["end"]])
+            self.assertGreater(data["end"], data["start"])
+            parts.append(data["text"])
+            if data["next_start"] is None:
+                break
+            args["start"] = data["next_start"]
+        self.assertGreater(len(parts), 1)
+        self.assertEqual("".join(parts), text)
+        self.assertEqual(references.read(sources, dict(source="product", length=16000)), first)
+
+    def test_short_page_cannot_push_the_requested_match_out_of_view(self):
+        text = "前" * 1500 + "关键依据" + "后" * 2100
+        raw = references.read({"product": text}, dict(source="product", query="关键依据"))
+        for budget in (365, 1830):
+            data = references.page(raw, budget)
+            self.assertEqual(data["match"], text.index("关键依据"))
+            self.assertIn("关键依据", data["text"])
+            self.assertEqual(data["text"], text[data["start"]:data["next_start"]])
+        last = references.read({"s": "页" * 800 + "完"}, dict(source="s", query="完"))
+        self.assertEqual(references.page(last, 256)["text"], "完")
+        self.assertIsNone(references.page(last, 256)["next_start"])
+        empty = references.read({"s": ""}, dict(source="s"))
+        self.assertIsNone(references.page(empty, 1)["next_start"])
+
+    def test_index_outline_and_ranked_search_can_resume_between_complete_rows(self):
+        body = "\n\n".join(f"## 条目 {i}\n核验文字 {i} " + "示例" * 40 for i in range(70))
+        sources = {"product": body, **{f"extra{i}": "内容" for i in range(18)}}
+        for args, key, cursor, offset in (
+            ({}, "sources", "next_skip", "skip"),
+            (dict(source="product", mode="outline"), "sections", "next_start", "start"),
+            (dict(query="核验文字", mode="literal"), "hits", "next_skip", "skip"),
+        ):
+            def collect(budget):
+                pos, rows = 0, []
+                while True:
+                    response = references.read(sources, {**args, offset: pos})
+                    data = references.page(response, budget, skip=pos if offset == "skip" else 0)
+                    rows.extend(data[key])
+                    if data.get(cursor) is None:
+                        return rows
+                    self.assertGreater(data[cursor], pos)
+                    pos = data[cursor]
+            with self.subTest(key=key):
+                expected = collect(0)
+                self.assertGreater(len(expected), 10)
+                self.assertEqual(collect(280), expected)
+
+    def test_only_codex_receives_its_own_page_limit_and_lookup_logs_the_returned_range(self):
+        text = "对照资料" * 2600
+        logged = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with references.attached({"product": text}, logged.extend), project_tools.session(root, root, read_only=True):
+                def server_args(limit):
+                    return json.loads(project_tools.codex_flags(limit)[-1].split("=", 1)[1])
+
+                flags = project_tools.flags("ask")
+                cfg = json.loads(Path(flags[flags.index("--mcp-config") + 1]).read_text("utf8"))
+                server = cfg["mcpServers"]["se_project"]
+                self.assertEqual(server_args(0), server["args"])
+                args = server_args(1024)
+                self.assertEqual(args[:-1], server["args"])
+                self.assertEqual(server_args(0), server["args"])
+                request = dict(id=1, method="tools/call", params=dict(
+                    name="project_reference", arguments=dict(source="product", length=16000)))
+                output = subprocess.run([server["command"], *args], cwd=root, capture_output=True, timeout=18,
+                                        input=json.dumps(request) + "\n", encoding="utf8", check=True)
+                reply = json.loads(output.stdout)["result"]
+                self.assertFalse(reply["isError"])
+                raw = reply["content"][0]["text"]
+                self.assertLessEqual(len(raw.encode("utf8")), int(args[-1]))
+                part = json.loads(raw)
+                self.assertEqual(part["text"], text[:part["next_start"]])
+                self.assertLess(part["end"], len(text))
+        self.assertEqual(len(logged), 1)
+        self.assertTrue(logged[0]["paged"])
+        self.assertEqual(logged[0]["end"], part["next_start"])
+
     def test_review_keeps_exact_differences_between_explicit_expectations(self):
         old = dict(action="contains", selector="#summary", value="计数 117")
         label = dict(old, value="计数")

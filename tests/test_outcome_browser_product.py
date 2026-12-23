@@ -9,6 +9,8 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
 
+from se_agent.outcome.planning import PLAN_GUIDE
+
 try:
     from . import test_outcome_flow as flow
 except ImportError:
@@ -124,7 +126,7 @@ class BrowserProduct(unittest.TestCase):
         reviewed = []
 
         def run(prompt, workdir=None, mode="ask", **kwargs):
-            if "按可独立验证" in prompt:
+            if prompt.startswith(PLAN_GUIDE):
                 return dict(
                     tasks=[
                         dict(id="store", title="保存预约并阻止重复提交"),
@@ -135,9 +137,14 @@ class BrowserProduct(unittest.TestCase):
                     browser=True,
                     entry="从浏览器预约、刷新、核对拒绝重复和中文导出",
                 )
-            if "实际入口验证" not in prompt and not prompt.startswith("你独立审查本次提交"):
+            # Route the fixture by the work request. A prose edit to the guide
+            # must never silently swap this web app for RealFlow's sample.
+            try:
+                payload = json.loads(prompt.splitlines()[-1])
+            except ValueError:
+                payload = None
+            if not isinstance(payload, dict) or payload.get("action") not in ("implement", "repair", "review"):
                 return original(prompt, workdir=workdir, mode=mode, **kwargs)
-            payload = json.loads(prompt.splitlines()[-1])
             tid = payload["task"]["id"]
             folder = Path(workdir)
             if payload["action"] == "review":

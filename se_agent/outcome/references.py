@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -12,7 +13,8 @@ _audit = ContextVar("project_reads", default=None)
 MAX_READ = 16000
 HINT = (
     "材料中标有 reference 的内容是原文节选。需要精确条款、上下游细节或核实断言时，"
-    "先用 project_reference 读取本次调用的原文，可按 source 和 query 搜索，或按 start 续读。"
+    "用 project_reference 查本次原文。先按需定位相关段落，续读只传 source 和上页 next_start 作为 start。"
+    "工具输出有截断时，按缺失位置分段补读。"
     "可以用 ToolSearch 搜索 project_reference。预览和索引不代表完整命令或全部断言。"
     "空参数列目录。位置不确定时只传 query 跨文档检索。指定 source 和 mode=outline 查看章节。"
     "复核有疑问的结果时查阅对应原文。记录是历史证据，不能覆盖已确认的要求。"
@@ -64,7 +66,7 @@ def schema(sources):
                     "enum": ["read", "outline", "hybrid", "literal", "terms"],
                     "description": "Optional. Use read for exact text, outline for sections, hybrid to search by related words.",
                 },
-                "skip": {"type": "integer", "minimum": 0, "description": "Skip ranked results."},
+                "skip": {"type": "integer", "minimum": 0, "description": "Use next_skip to continue ranked results or the index."},
                 "start": {
                     "type": "integer",
                     "minimum": 0,
@@ -74,11 +76,68 @@ def schema(sources):
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_READ,
-                    "description": "Number of characters to read (default 3600).",
+                    "description": "Requested maximum characters (default 3600). Pages may be shorter. Continue with source and start=next_start, without query.",
                 },
             },
         },
     }
+
+
+def _bytes(value):
+    return len(json.dumps(value, ensure_ascii=False).encode("utf8"))
+
+
+def page(data, budget, *, skip=0):
+    """Bound a serialized tool response without holes in the pinned text.
+
+    Offsets count characters. The transport budget counts UTF-8 bytes after
+    JSON escaping. Keep at least one complete item so a small budget cannot
+    make a cursor loop or quietly turn a search hit into a miss.
+    """
+    if budget <= 0:
+        return data
+    size = _bytes(data)
+    if size <= budget:
+        return data
+    if "text" in data:
+        start, text = data["start"], data["text"]
+        meta = {k: v for k, v in data.items() if k != "text"}
+
+        def prefix(n):
+            end = start + n
+            return dict(meta, start=start, end=end, next_start=end if end < data["characters"] else None,
+                        text=text[:n])
+
+        # If the preamble would displace a requested match, start on the match.
+        if "match" in data:
+            left = data["match"] - start
+            if _bytes(prefix(left + len(data["query"]))) > budget:
+                start, text = data["match"], text[left:]
+                if len(text) <= 1 or _bytes(prefix(len(text))) <= budget:
+                    return prefix(len(text))
+        length = len(text)
+    else:
+        key = next((name for name in ("sections", "hits", "sources") if data.get(name)), None)
+        if key is None:
+            return data
+        rows = data[key]
+        length = len(rows)
+
+        def prefix(n):
+            cursor = (dict(next_start=rows[n]["start"]) if key == "sections"
+                      else dict(next_skip=skip + n))
+            return {**data, key: rows[:n], **cursor}
+
+    if length < 2:
+        return data
+    lo, hi = 1, length - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if _bytes(prefix(mid)) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    return prefix(lo)
 
 
 def read(sources, args):
@@ -108,7 +167,7 @@ def read(sources, args):
         from ..studio.knowledge import LABELS
 
         return dict(sources=[dict(source=name, title=LABELS.get(name, name), characters=len(value))
-                             for name, value in sources.items()])
+                             for name, value in list(sources.items())[skip:]])
     body = sources[key]
     if mode == "outline":
         from ..studio.retrieval import outline

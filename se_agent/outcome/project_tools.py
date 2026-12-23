@@ -181,16 +181,22 @@ def available(sources, read_only=False):
     return ([] if read_only else [*TOOLS, OUTPUT]) + ([references.schema(sources)] if sources else [])
 
 
-def codex_flags():
+def codex_flags(tool_tokens=0):
     config = _config.get()
     if not config or not config[1]:
         return []
     server = config[2]
+    # Keep the MCP page inside the receiving CLI's output window. The byte
+    # estimate leaves headroom for the envelope. Other clients keep their own
+    # limits and the original server configuration.
+    args = server["args"]
+    if tool_tokens > 0:
+        args = [*args, str(3 * tool_tokens)]
     return [
         "-c",
         "mcp_servers.se_project.command=" + json.dumps(server["command"], ensure_ascii=False),
         "-c",
-        "mcp_servers.se_project.args=" + json.dumps(server["args"], ensure_ascii=False),
+        "mcp_servers.se_project.args=" + json.dumps(args, ensure_ascii=False),
     ]
 
 
@@ -256,7 +262,7 @@ def call(root, parent, deadline, params, outputs=None):
     }
 
 
-def respond(request, root, parent, deadline, sources=None, read_only=False, outputs=None):
+def respond(request, root, parent, deadline, sources=None, read_only=False, outputs=None, *, page_bytes=0):
     if not isinstance(request, dict) or "id" not in request:
         return None
     response = {"jsonrpc": "2.0", "id": request["id"]}
@@ -274,7 +280,8 @@ def respond(request, root, parent, deadline, sources=None, read_only=False, outp
         try:
             if sources and params.get("name") == "project_reference":
                 args = params.get("arguments") or {}
-                data = references.read(sources, args)
+                full = references.read(sources, args)
+                data = references.page(full, page_bytes, skip=args.get("skip", 0))
                 lookup = dict(
                     at=time.time(), mode=args.get("mode") or ("search" if "hits" in data else "read" if "source" in data else "index"),
                     source=data.get("source") or args.get("source"), start=data.get("start"), end=data.get("end"),
@@ -282,6 +289,8 @@ def respond(request, root, parent, deadline, sources=None, read_only=False, outp
                     found=bool(data["hits"]) if "hits" in data else data.get("found"),
                     hits=[dict(source=h["source"], start=h["start"]) for h in data.get("hits", [])],
                 )
+                if data is not full:
+                    lookup.update(paged=True, next_start=data.get("next_start"), next_skip=data.get("next_skip"))
                 try:
                     (parent / (uuid4().hex + ".lookup")).write_text(json.dumps(lookup), encoding="utf8")
                 except OSError:
@@ -315,11 +324,13 @@ def main():
     root, parent = map(Path, sys.argv[1:3])
     deadline = float(sys.argv[3])
     mode = sys.argv[5] if len(sys.argv) > 5 else None
+    page_bytes = int(sys.argv[6]) if len(sys.argv) > 6 else 0
     sources = json.loads((parent / "references.json").read_text(encoding="utf8")) if mode else None
     outputs = {}
     for raw in sys.stdin.buffer:
         try:
-            message = respond(json.loads(raw), root, parent, deadline, sources, mode == "reference", outputs)
+            message = respond(json.loads(raw), root, parent, deadline, sources, mode == "reference", outputs,
+                              page_bytes=page_bytes)
         except (TypeError, ValueError, AttributeError):
             message = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid message"}}
         if message is not None:

@@ -307,6 +307,9 @@ def decide(pipeline, project, run, body):
                     affected=view["affected"], retained=view["retained"], applied_plan=state["plan_ref"])
         item["revisions"] = _revise(pipeline, job, policy, item)
         _save(db, item)
+        from ..outcome.interventions import record
+
+        record(db, run, "product", item["uid"], task, "decision")
         store.board.operate(project, run, task, dict(
             intent="repair", owner="user-decision", request_id="decision-"+item["uid"],
             text="用户已确认本次取舍，按 confirmed.resolutions 中的最终决定继续，复验受影响行为。"

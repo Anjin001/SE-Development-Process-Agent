@@ -12,7 +12,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidReference, InvalidState, NotFound
 from ..studio.briefing import Reading
-from . import subtasks
+from . import interventions, landmarks, subtasks
 from .branches import changed, git
 from .protocol import POLICY, digest, dump, file_sha256, project_path, redact
 from .reassignment import active_attempt
@@ -60,23 +60,51 @@ def target_step(store, state, policy, task, body):
     return None
 
 
-def dispatch(pipeline, project, run, task, body):
+@contextmanager
+def _handback(pipeline, project, run, task, body):
+    """Use the same local lease as manual editing, with no write transaction during Git I/O."""
+    store = pipeline.db
+    lease = object()
+    with store._lock:
+        hold = store.board.hold(run, task) if body.get("intent") == "return" else None
+        if hold and hold["owner"] == body.get("owner") and hold["state"] == "held":
+            latest, data, root = locate(pipeline, project, run, task)
+            if root and data.get("checkout") and not data.get("merging"):
+                if (run, task) in store.board.tool_locks:
+                    raise InvalidState("正在执行人工操作，完成后再交还。")
+                store.board.tool_locks[run, task] = lease
+    if store.board.tool_locks.get((run, task)) is not lease:
+        yield None
+        return
+    try:
+        saved = landmarks.protect(landmarks.folder(pipeline.workspace.delivery.target(project)["repo"], data), data)
+        yield latest["id"], saved, lease
+    finally:
+        with store._lock:
+            if store.board.tool_locks.get((run, task)) is lease:
+                del store.board.tool_locks[run, task]
+
+
+def dispatch(pipeline, project, run, task, body, *, operator=True):
     store = pipeline.db
     restart = False
-    with store.tx():
+    with _handback(pipeline, project, run, task, body) as saved, store.tx() as db:
         state, policy, job = identify(pipeline, project, run, task)
         _active(state, policy, job)
         target_step(store, state, policy, task, body)
-        if body.get("intent") == "return":
-            _, _, folder = locate(pipeline, project, run, task)
-            if folder and (folder / ".git").is_dir():
-                head = git(folder, "rev-parse", "--verify", "HEAD", check=False)
-                if not head.returncode:
-                    paths = changed(folder, "HEAD")
-                    if paths and not store.board.hold(run, task):
-                        raise InvalidState("请先接管，再交还需要复验的改动。")
+        if saved:
+            aid, source, lease = saved
+            if (store.board.tool_locks.get((run, task)) is not lease
+                    or active_attempt(state["tasks"][task]).get("id") != aid):
+                raise InvalidState("交还前工作区已切换，请重新确认当前节点。")
+            del store.board.tool_locks[run, task]
         result = store.board.operate(project, run, task, body)
         if not result["duplicate"]:
+            if saved:
+                stamp = db.execute("SELECT stamp FROM outcome_attempts WHERE attempt=?", (aid,)).fetchone()[0]
+                landmarks.remember(db, run, task, aid, stamp, "handback", source, result["request_id"])
+            if operator:
+                interventions.record(db, run, "dispatch", result["request_id"], task, body["intent"])
             receipt = {
                 "note": "补充要求",
                 "repair": "定向修复",
@@ -326,6 +354,8 @@ def manual(pipeline, project, run, task, body):
         if (run, task) in board.tool_locks:
             raise InvalidState("当前节点已有人工操作，请等待结束。")
         db.execute("INSERT INTO outcome_commands VALUES (?,?,?,NULL)", (run, key, token))
+        if action != "question":
+            interventions.record(db, run, "tools", key, task, action)
         board.tool_locks[run, task] = key
     started = board.begin(run) if action in ("question", "command") else None
     try:

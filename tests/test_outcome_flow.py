@@ -784,6 +784,20 @@ class RealFlow(unittest.TestCase):
         with self.assertRaises(HTTPError):
             req(body=dict(take, request_id="8", intent="return", owner="other"))
         self.assertTrue(req(body=dict(take, request_id="9", intent="return"))["paused"])
+        self.assertTrue(req(body=dict(take, request_id="9", intent="return"))["duplicate"])
+        checkpoint = dict(query, view="recovery", attempt=aid)
+        with self.store._lock:
+            changes = self.store.db.total_changes
+            calls = self.store.board.info(rid)["calls"]
+        view = req(checkpoint)
+        self.assertTrue(view["available"], view)
+        self.assertEqual("handback", view["points"][0]["kind"])
+        self.assertFalse(view["changes"])
+        with self.assertRaises(HTTPError):
+            req(dict(checkpoint, task="T1"))
+        with self.store._lock:
+            self.assertEqual(changes, self.store.db.total_changes)
+            self.assertEqual(calls, self.store.board.info(rid)["calls"])
         self.assertEqual("paused", self.pipeline.public(key)["status"])
         self.assertEqual("paused", self.store.snapshot(rid)["dispatch"])
         self.pipeline.chat(key, "继续", "continue")

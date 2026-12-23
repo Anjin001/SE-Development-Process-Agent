@@ -439,6 +439,11 @@ def handle(handler):
                 result = overview(steward, pid, rid, owner, after)
             elif view == "working":
                 result = working(steward, pid, rid)
+            elif view == "recovery" and task:
+                from .landmarks import preview as recovery_preview
+
+                result = recovery_preview(steward, pid, rid, task, attempt=aid, point=q.get("point"),
+                                          path=q.get("path"))
             elif view == "task" and task:
                 result = detail(
                     steward, pid, rid, task, aid, owner, after, q.get("subtask"),

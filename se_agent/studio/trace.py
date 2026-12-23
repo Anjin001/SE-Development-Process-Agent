@@ -271,6 +271,12 @@ def listing(store, job, query):
         ))
         events = [_event(db, run, r, approved) for r in rows[:PAGE]]
         summary = {}
+        if node and not before and not query.get("step"):
+            from ..outcome.landmarks import history
+
+            points = history(db, run, node, query.get("attempt") or None)
+            if points:
+                summary["points"] = points
         if node and not before:
             latest = {key: seq for key, seq in db.execute(
                 "SELECT kind,max(seq) FROM outcome_journal WHERE " + where +

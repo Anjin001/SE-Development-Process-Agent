@@ -11,9 +11,12 @@ from uuid import uuid4
 from .protocol import Blocked, cached, file_sha256, project_path
 
 
-def git(root, *args, check=True, raw=False, input_bytes=None, timeout=90, stdin=None, stdout=None):
+def git(root, *args, check=True, raw=False, input_bytes=None, timeout=90, stdin=None, stdout=None,
+        private_index=None):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    if private_index is not None:
+        env["GIT_INDEX_FILE"] = str(private_index)
     p = subprocess.run(
         [
             "git",

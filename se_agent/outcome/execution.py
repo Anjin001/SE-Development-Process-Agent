@@ -851,6 +851,7 @@ class Attempt:
             ref=branch.ref,
             inputs=self.inputs,
             base=branch.base,
+            spec_ref=self.request["spec_ref"],
             observed_requests=[m["request_id"] for m in self.board.pending(self.run, self.tid)],
             **carry,
         )
@@ -892,6 +893,9 @@ class Attempt:
     def save_candidate(self, sha, paths, **values):
         # A restore can create a different commit with byte-identical files.
         tree = git(self.branch.path, "rev-parse", sha + "^{tree}")
+        if getattr(self, "_pinned", None) != sha:
+            git(self.branch.path, "update-ref", "refs/se-agent/points/" + sha, sha)
+            self._pinned = sha
         self.record(candidate=sha, tree=tree, paths=paths, **values)
         return tree
 

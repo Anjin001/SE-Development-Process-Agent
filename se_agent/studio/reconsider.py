@@ -128,6 +128,7 @@ def apply(pipeline, project, run, uid):
                 text=data["agreement"] + "\n" + data["strategy"],
                 role=str(choice.get("role") or "") or None,
             ),
+            operator=not item.get("automatic"),
         )
         result = _save(
             store, item, state="applied", note="", scope=receipt.get("impact") or change, technology=version

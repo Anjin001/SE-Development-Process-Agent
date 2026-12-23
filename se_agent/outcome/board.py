@@ -23,6 +23,16 @@ CREATE TABLE IF NOT EXISTS outcome_attempts(
  attempt TEXT PRIMARY KEY REFERENCES attempts(id), run TEXT, task TEXT,
  stamp TEXT, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS outcome_attempt_lookup ON outcome_attempts(run,task);
+CREATE TABLE IF NOT EXISTS outcome_points(
+ id TEXT PRIMARY KEY, run TEXT, task TEXT, attempt TEXT REFERENCES attempts(id),
+ stamp TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, created REAL,
+ identity TEXT NOT NULL, UNIQUE(attempt,identity));
+CREATE INDEX IF NOT EXISTS outcome_points_scope ON outcome_points(run,task,created);
+CREATE TABLE IF NOT EXISTS outcome_interventions(
+ run TEXT, origin TEXT, request TEXT, task TEXT, kind TEXT, created REAL,
+ PRIMARY KEY(run,origin,request));
+CREATE TABLE IF NOT EXISTS outcome_observation(
+ run TEXT PRIMARY KEY REFERENCES outcome_runs(run), recorded INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS outcome_parked_by_run ON events(run_id) WHERE type='repair.withdrawn';
 CREATE TABLE IF NOT EXISTS outcome_commands(
  run TEXT,request_id TEXT,digest TEXT NOT NULL,result TEXT,PRIMARY KEY(run,request_id));
@@ -74,6 +84,7 @@ class Board:
             "INSERT INTO outcome_runs(run,settings,calls,seconds) VALUES(?,?,?,?)",
             (run, dump(policy), policy.get("planning_calls", 0), policy.get("planning_seconds", 0)),
         )
+        db.execute("INSERT INTO outcome_observation(run) VALUES(?)", (run,))
         return policy
 
     def info(self, run):
@@ -221,6 +232,10 @@ class Board:
                 "data=excluded.data",
                 (session.attempt_id, session.run_id, task, stamp, dump(redact(data))),
             )
+            if values.get("candidate") and values.get("tree"):
+                from .landmarks import remember
+
+                remember(db, session.run_id, task, session.attempt_id, stamp, "candidate", data)
 
     def get(self, attempt):
         with self.store._lock:

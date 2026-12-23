@@ -37,7 +37,7 @@ function nextStep(x){
   if(reviewing(x)){
     const batch=x.checks[0]?.batch,v=x.processing;
     if(batch&&v.batch>batch&&v.attempt===x.attempt)return '第 '+batch+' 批留下的记录。当前正在复验，暂时不用介入。';
-    return '先等节点的处理结果。需要协调时可从工作台交给主理人。';
+    return '系统正在跟进，无需重复派发。有新的复现线索时，可以补充给主理人。';
   }
   if(x.follow==='节点执行中')return '这个节点还在执行，无需重新派发。';
   if(x.follow==='已有后续尝试')return '已有后续尝试，先查看最新一次的实测和诊断。';
@@ -53,7 +53,8 @@ function draft(x,mode,tasks){
   const facts=[info.title,info.expected?'预期为“'+info.expected+'”':'',info.actual?'实际为“'+info.actual+'”':'',
     info.impact,x.checks[0]?.command?'检查命令　'+x.checks[0].command:'',x.checks[0]?.check_id?'记录 '+x.checks[0].check_id:''].filter(Boolean).join('\n');
   const receipt=[x.follow,progressText(x),x.change?.empty&&x.change.command?'后续由 '+x.change.task+' 补上命令 '+x.change.command:'',proof(x)].filter(Boolean).join(' · ');
-  const ask=mode==='steward'?'请主理人核对最近一次实测和已有改动。若问题仍在，协调受影响的节点并复验，保留已通过的成果。只有产品目标相互冲突时再发起讨论。':
+  const ask=mode==='steward'&&reviewing(x)?'请主理人结合当前进展核对这条补充线索，保留正在执行的工作。若已解决，请告知结果，无需重复派发。\n补充线索：':
+    mode==='steward'?'请主理人核对最近一次实测和已有改动。若问题仍在，协调受影响的节点并复验，保留已通过的成果。只有产品目标相互冲突时再发起讨论。':
     mode==='note'?'请在当前进度上核对这条记录，若已解决请沿用现有成果。':
     mode==='question'?'请先解释哪里出了问题、影响哪些功能、是否已解决，并根据测试记录和当前代码说明下一步，不修改文件。':
     '请先检查当前分支和这条记录，确认问题仍存在再处理。'+info.advice+' 保留其他已通过的成果，报告实际运行的检查和结果。';
@@ -70,7 +71,8 @@ function renderCase(x,n,tasks,canAct){
   const canNote=target&&target.state!=='done';
   const choice=canAct&&S.pendingChoice?.(x.task);
   const primary=choice?b('decisions','people','讨论产品取舍','small primary',`data-uid="${e(choice.uid)}"`):
-    (!done&&canNote&&!reviewing(x)&&!['节点执行中','已有后续尝试'].includes(x.follow)?action('steward','交给主理人',reviewing(x)?'':'primary'):'');
+    (!done&&canNote&&reviewing(x)?action('steward','给主理人补充线索'):
+    !done&&canNote&&!['节点执行中','已有后续尝试'].includes(x.follow)?action('steward','交给主理人','primary'):'');
   const input=inspect&&S.state.run?.active?
     `${primary}${action('leadAsk','问主理人原因')}
     <details class="direct-tools" data-fold="direct-${e(x.scope)}-${x.seq}"><summary>直接跟进节点</summary>

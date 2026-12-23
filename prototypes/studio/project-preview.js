@@ -51,7 +51,7 @@ function entryCard(v,n,hasPackage=false){
   const attr=`data-index="${n}"`;
   return `<section class="pv-entry"><div class="pv-entry-title"><span class="pv-icon">${i(v.kind==='guide'?'document':isWeb?'panels':'box',21)}</span>
     <div><strong title="${e(info)}">${e(title)}</strong>
-    <div class="pv-kind">${labels[v.kind]}${v.matched?'<span>与交付包一致</span>':''}${v.running?'<span>运行中</span>':v.preferred?'<span>上次打开</span>':''}</div>
+    <div class="pv-kind">${labels[v.kind]}${v.matched?'<span>与交付包一致</span>':''}${v.running?'<span class="pv-live">运行中</span>':v.preferred?'<span>上次打开</span>':''}</div>
     ${v.observed?`<details class="pv-proof"><summary>${i('ok',14)} 验收时运行过此入口</summary>
       <small>${e(v.entry)} · ${v.observed.archive?'整包和入口均匹配':'入口文件匹配'}</small>
       <small>检查 ${e(v.observed.check_id.slice(0,10))} · 提交 ${e(v.observed.commit.slice(0,10))} · 入口校验值 ${e(v.observed.entry_sha256.slice(0,12))}</small>
@@ -151,9 +151,13 @@ function observe(x,el,entry,msg,result,count=0){
   if(!msg.isConnected||!alive(x)||!result.observation)return;
   const {state,message}=result.observation;
   entry.running=!!result.running;
+  const kind=el.closest('.pv-entry').querySelector('.pv-kind');
+  const live=kind.querySelector('.pv-live');
+  if(!entry.running)live?.remove();
+  else if(!live)kind.insertAdjacentHTML('beforeend','<span class="pv-live">运行中</span>');
   el.innerHTML=i('play',16)+(entry.running?'查看运行状态':'重新打开');
   msg.textContent=message;
-  if(state==='responding'||!entry.running||count>=5)return;
+  if(!state||state==='responding'||!entry.running||count>=5)return;
   const token=entry.watch;
   setTimeout(async()=>{
     if(!msg.isConnected||!alive(x)||token!==entry.watch)return;
@@ -166,10 +170,11 @@ function observe(x,el,entry,msg,result,count=0){
 async function run(el,op){
   const x=current,entry=x?.options[+el.dataset.index];
   if(!entry||!alive(x)||x.busy)return;
+  if(op==='open'&&entry.kind==='app'&&entry.running)op='status';
   const wrap=el.closest('.pv-entry'),msg=$('.pv-result',wrap);
   x.busy=true;x.root.setAttribute('aria-busy','true');
   entry.watch=(entry.watch||0)+1;
-  msg.innerHTML=loading(op==='stop'?'正在停止预览…':entry.zipped?'校验成品并准备本地副本…':'准备本轮成品…');
+  msg.innerHTML=loading(op==='status'?'正在核对预览状态…':op==='stop'?'正在停止预览…':entry.zipped?'校验成品并准备本地副本…':'准备本轮成品…');
   try{
     const result=await call(op,context(x,x.v),{entry:entry.id,confirm:op==='open'});
     if(!alive(x)||!msg.isConnected)return;
@@ -187,6 +192,9 @@ async function run(el,op){
       if(result.temporary_port)msg.insertAdjacentHTML('beforeend',errorView('原地址正被占用，已用临时地址打开。浏览器里上次保存的进度可能暂时不可见，原记录仍在原地址。'));
     }else if(entry.kind==='app'&&result.observation){
       observe(x,el,entry,msg,result);
+    }else if(entry.kind==='app'&&result.running){
+      // Historical desktop hosts can only report process state. Do not poll them.
+      observe(x,el,entry,msg,{running:true,observation:{message:'程序已启动，窗口状态与功能尚未核实。'}});
     }else{
       msg.textContent='已请求系统打开此成品。';
     }

@@ -129,7 +129,7 @@ function renderCase(x,n,tasks,canAct){
     ${tip?`<small class="issuetip">${e(tip)}</small>`:''}`;
   return `<article class="casefile" data-case="${n}" tabindex="-1">${content}</article>`;
 }
-function panel(items,tasks,mode='all',canAct=false){
+function panel(items,tasks,mode='all',canAct=false,separate=false){
   const relevant=items.map((x,n)=>({x,n})).filter(({x})=>mode==='checks'?x.checks.length:mode==='cli'?!x.attempt:true);
   const open=relevant.filter(({x})=>!settled(x)&&!reviewing(x)),history=relevant.filter(({x})=>settled(x));
   const active=relevant.filter(({x})=>reviewing(x));
@@ -141,13 +141,14 @@ function panel(items,tasks,mode='all',canAct=false){
   // Newest first. Folding earlier records never implies that those checks passed.
   const tasksSeen=new Set(),visible=[],prior=[];
   for(const row of active){
-    (tasksSeen.has(row.x.task)?prior:visible).push(row);
+    (!separate&&tasksSeen.has(row.x.task)?prior:visible).push(row);
     tasksSeen.add(row.x.task);
   }
   const earlier=prior.length?`<details data-fold="earlier-processing" class="olderissues">
     <summary>这些节点的较早记录 · ${prior.length} 组<small>保留原始失败与修复说明，节点仍待复核。</small></summary>
     <div class="journalitems">${list(prior)}</div></details>`:'';
-  const working=!showActive?'':active.length?`<div class="neednow inprogress">${i('pulse',17)}<div><b>系统处理中 · ${visible.length} 个节点</b><small>每个节点先显示最近一次异常。技术问题由团队处理，产品取舍才需要你确认。</small></div></div>${list(visible)}${earlier}`:
+  const hint=separate?'逐条显示原始问题。切换查看方式不会派工或修改记录。':'每个节点先显示最近一次异常。技术问题由团队处理，产品取舍才需要你确认。';
+  const working=!showActive?'':active.length?`<div class="neednow inprogress">${i('pulse',17)}<div><b>系统处理中 · ${tasksSeen.size} 个节点</b><small>${hint}</small></div></div>${list(visible)}${earlier}`:
     mode==='processing'?'<div class="allclear">当前没有正在处理的异常</div>':'';
   const older=!history.length||!['all','checks','cli'].includes(mode)?'':`<details data-fold="older-issues" class="olderissues">
     <summary>查看历史问题 · ${history.length} 组<small>最近　${e(history[0].x.task)}　${e(history[0].x.context.title)} · ${e(history[0].x.follow)}</small></summary>

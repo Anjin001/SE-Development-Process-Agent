@@ -320,14 +320,14 @@ def _symptom(info):
     )
 
 
-def _cases(group):
+def _cases(group, *, separate=False):
     """One attempt can contain several independent symptoms and several subtask targets."""
     if not group["checks"]:
         yield group
         return
     failures = {}
     for check in reversed(group["checks"]):
-        key = check["category"], tuple(check["step"]), _symptom(check["context"])
+        key = check["seq"] if separate else (check["category"], tuple(check["step"]), _symptom(check["context"]))
         failures.setdefault(key, []).append(check)
     for i, checks in enumerate(failures.values()):
         head = checks[0]
@@ -387,7 +387,7 @@ def _assertion_updates(previous, replacement):
     return changed
 
 
-def task_issues(store, run, node=None, *, job_status=None):
+def task_issues(store, run, node=None, *, job_status=None, separate=False):
     if not run:
         return []
     states, rows, counts, parked = _result_context(store, run, node)
@@ -493,7 +493,7 @@ def task_issues(store, run, node=None, *, job_status=None):
                     "runtime": "执行中断",
                 }.get(x.get("category"), "执行受阻")
                 group["context"] = explain(x, group["block"])
-    cases = [item for group in groups.values() for item in _cases(group)]
+    cases = [item for group in groups.values() for item in _cases(group, separate=separate)]
     for item in cases:
         key = item["task"]
         item["reason"] = item["reason"] or item["analysis"] or item.get("block") or "需查看当时的过程日志。"
@@ -532,7 +532,7 @@ def task_issues(store, run, node=None, *, job_status=None):
     return cases
 
 
-def grouped(records):
+def grouped(records, *, separate=False):
     """Combine identical symptoms by node and status, preserving links for every occurrence."""
     cards = {}
     for x in records:
@@ -540,6 +540,7 @@ def grouped(records):
             x["context"] = explain({}, x["reason"])
         info = x["context"]
         key = (
+            x["seq"] if separate else None,
             x["scope"],
             x["task"],
             x["follow"],
@@ -590,12 +591,13 @@ def _last_tool(con, where, params, since):
 
 
 def summary(server, job, q):
+    separate = q.get("layout") == "single"
     """Node activity and interrupt counts across the two distinct event sources."""
     provider = provider_name(q.get("provider") or job.get("outcome_provider"))
     node = q.get("node") or None
     run = job.get("run_id")
     result = {
-        "issues": task_issues(server.steward.db, run, node, job_status=job.get("status")),
+        "issues": task_issues(server.steward.db, run, node, job_status=job.get("status"), separate=separate),
         "scopes": {},
     }
     path = server.usage_index.paths.get(provider)
@@ -646,5 +648,5 @@ def summary(server, job, q):
         finally:
             con.close()
     result["issues"].sort(key=lambda x: (x["created"], x["seq"]), reverse=True)
-    result["issues"] = grouped(result["issues"])
+    result["issues"] = grouped(result["issues"], separate=separate)
     return redact(result)

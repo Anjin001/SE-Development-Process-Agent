@@ -155,6 +155,8 @@ class UnifiedHome(unittest.TestCase):
             if body["op"] == "inspect":
                 return dict(choices=choices)
             starts.append((body["op"], body["entry"], body["confirm"]))
+            if body["op"] == "status":
+                return dict(running=False, observation=dict(state="closed", message="预览程序已退出。"))
             return dict(running=True)
 
         with self.serving(self.root) as server, sync_playwright() as runtime:
@@ -178,12 +180,23 @@ class UnifiedHome(unittest.TestCase):
                 older = family.locator(".pv-entry").filter(has_text="检查 1")
                 older.locator('[data-action="previewOpen"]').click()
                 expect(older.locator(".pv-result")).to_contain_text("程序已启动")
+                expect(older.locator(".pv-result")).to_contain_text("功能尚未核实")
                 self.assertEqual(starts, [("open", "1", True)])
                 page.keyboard.press("Escape")
                 choices[0]["preferred"] = True
                 trigger.click()
                 expect(family.locator(".pv-entry").first).to_contain_text("上次打开")
                 self.assertEqual(len(starts), 1)
+                page.keyboard.press("Escape")
+                choices[0]["running"] = True
+                trigger.click()
+                last = family.locator(".pv-entry").first
+                last.get_by_role("button", name="查看运行状态").click()
+                expect(last.locator(".pv-result")).to_contain_text("预览程序已退出")
+                expect(last.locator(".pv-live")).to_have_count(0)
+                expect(last.get_by_role("button", name="重新打开")).to_be_visible()
+                self.assertEqual(starts[-1], ("status", "1", False))
+                self.assertEqual(len(starts), 2)
             browser.close()
 
     def test_explicit_mount_reuses_the_right_workspace_and_closes_every_lock(self):
@@ -363,6 +376,7 @@ class UnifiedHome(unittest.TestCase):
         wire = CodeBuddy(path, executable=self.home / "no-executable")
         target = ("workflow", old, "lead")
         wire._record(target, "failure", "历史库核对定位")
+        wire._record(target, "failure", "历史库核对定位")
         wire._record(target, "cli", dict(type="result", result="已恢复"))
         wire._record(target, "failure", "另外一条需要跟进")
         before = path.read_bytes()
@@ -396,6 +410,11 @@ class UnifiedHome(unittest.TestCase):
                 if frame.locator(".olderissues").count():
                     break
                 frame.locator("#panel [data-act=close]").click()
+            grouping = frame.get_by_label("问题归组")
+            grouping.select_option("single")
+            expect(frame.locator(".casefile").filter(has_text="历史库核对定位")).to_have_count(2)
+            grouping.select_option("group")
+            expect(frame.locator(".casefile").filter(has_text="历史库核对定位")).to_have_count(1)
             frame.locator(".olderissues > summary").click()
             source = frame.locator(".casefile").filter(has_text="历史库核对定位")
             expect(source).to_be_visible()
@@ -405,6 +424,8 @@ class UnifiedHome(unittest.TestCase):
             expect(p.locator(".casefile.located")).not_to_contain_text("另外一条需要跟进")
             expect(p.locator("#issuecount")).to_have_text("1")
             expect(p.locator("#streambody .olderissues")).to_have_attribute("open", "")
+            p.get_by_label("问题归组").select_option("single")
+            expect(p.locator(".casefile").filter(has_text="历史库核对定位")).to_have_count(2)
             self.assertEqual(len(p.context.pages), 1)
             self.assertTrue(all(url.endswith("/native/hub/activate/" + uid) for url in posts), posts)
             self.assertEqual(path.read_bytes(), before)

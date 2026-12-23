@@ -278,7 +278,7 @@ def live_history(catalog, query):
         q = dict(provider=provider, scope=query.get("scope") or ("task" if job.get("run_id") else "workflow"))
         if q["scope"] == "task" and query.get("node"):
             q["node"] = query["node"]
-        stats = summary(adapter, job, q)
+        stats = summary(adapter, job, dict(q, layout=query.get("layout")))
         if query.get("stream") == "issues":
             return dict(stats, events=[], provider=provider)
         q.update(

@@ -161,6 +161,11 @@ class Explanation(unittest.TestCase):
         self.assertEqual(3, card["failed_count"])
         self.assertEqual(2, card["distinct_checks"])
         self.assertEqual([3, 1, 1], [c["first_same_check"] for c in card["checks"]])
+        store = SimpleNamespace(db=db, _lock=RLock())
+        split = grouped(task_issues(store, "r", separate=True), separate=True)
+        self.assertEqual([c["seq"] for c in split], [3, 2, 1])
+        self.assertEqual([c["failed_count"] for c in split], [1, 1, 1])
+        self.assertEqual(grouped(task_issues(store, "r")), [card])
 
     def test_errors_from_one_attempt_keep_distinct_causes_and_subtask_targets(self):
         db = sqlite3.connect(":memory:")

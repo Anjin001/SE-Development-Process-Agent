@@ -11,6 +11,7 @@ async function update(v,older=false){
   try{
     const all=v.stream==='issues',params=new URLSearchParams({library:v.library,job:v.id,scope:v.scope,stream:v.stream});
     if(v.node)params.set('node',v.node);
+    if(all)params.set('layout',v.layout);
     if(v.rows.length)params.set(older?'before':'after',older?v.rows[0].seq:v.rows.at(-1).seq);
     const r=await fetch('/native/progress/records?'+params,{cache:'no-store',signal:AbortSignal.timeout(12000)});
     if(!r.ok)throw Error();
@@ -24,7 +25,7 @@ async function update(v,older=false){
     if(data.older!=null)$('#earlier').hidden=!data.older;
     const source=JSON.stringify(data.issues);
     if((all&&source!==v.snapshot)||data.events.length||!v.snapshot){
-      const html=all?S.issuePanel(data.issues,v.tasks):v.stream==='tools'?[...v.rows].reverse().map(row=>S.eventBlock(row)).join(''):S.dialogue(v.rows,'watch',false,previous);
+      const html=all?S.issuePanel(data.issues,v.tasks,'all',false,v.layout==='single'):v.stream==='tools'?[...v.rows].reverse().map(row=>S.eventBlock(row)).join(''):S.dialogue(v.rows,'watch',false,previous);
       const traces=new Map([...log.querySelectorAll('.ev-view[data-issue]')].map(t=>[t.dataset.issue,t]));
       log.innerHTML=html||empty('history','暂时还没有此类记录','新记录会自动出现在最上面。');
       if(all&&traces.size)for(const link of log.querySelectorAll('[data-action=watchTrace]')){
@@ -45,13 +46,14 @@ async function update(v,older=false){
   }catch{if(view===v&&panel().open)$('#watchstatus').textContent='暂时无法刷新，保留上次读取的结果。';}
   finally{v.busy=false;}
 }
-S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow',node='')=>{
+S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow',node='',layout='group')=>{
   const task=scope==='task'&&p.tasks.find(t=>t.id===node);
-  view={...p,scope,stream,node:task?.id,rows:[],busy:false};
+  view={...p,scope,stream,layout,node:task?.id,rows:[],busy:false};
   panel().innerHTML=`<div class="diahead"><div><h2 id="watchtitle">${e(task?task.id+' · '+task.title:p.title)}</h2><small>实时记录 · 最新在前 · 只读查看</small></div>
     <button type="button" class="ib" data-act="close" aria-label="关闭">${i('close',18)}</button></div>
     <div class="logtabs">${[['full','对话与提示词'],['issues','问题与异常'],['tools','工具调用']].map(([k,name])=>`<button data-tab="${k}" aria-pressed="${k===stream}">${name}${k==='issues'?'<span id="watchcount"></span>':''}</button>`).join('')}</div>
     <div class="logstatus"><div class="row">${stream==='issues'||task?'':`<select aria-label="阶段" id="watchscope"><option value="task" ${scope==='task'?'selected':''}>开发与验收</option><option value="workflow" ${scope==='workflow'?'selected':''}>讨论与规划</option></select>`}
+      ${stream==='issues'?`<select aria-label="问题归组" id="watchlayout"><option value="group">按现象归组</option><option value="single" ${layout==='single'?'selected':''}>逐条查看</option></select>`:''}
       <span id="watchstatus">正在读取…</span></div><button data-act="latest" id="fresh" class="btn small primary" hidden>有更新，回到最新</button></div>
     <div class="diabody" id="streambody"></div>
     <div class="diafoot"><small class="grow">每 4 秒刷新 · 如需跟进任务，请进入项目工作台</small>
@@ -82,6 +84,7 @@ S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow',node='')=>{
     }
   };
   if($('#watchscope'))$('#watchscope').onchange=ev=>S.watchLog(p,stream,ev.target.value);
+  if($('#watchlayout'))$('#watchlayout').onchange=ev=>S.watchLog(p,stream,scope,node,ev.target.value);
   update(view);
 };
 setInterval(()=>{if(view&&panel().open)update(view);},4000);

@@ -26,7 +26,7 @@ function defaultProvider(){
   return providers().includes(candidate)?candidate:'codebuddy';
 }
 const readScope=()=>s.run?'task':'workflow';
-const issueList=t=>S.issuePanel(t.summary.issues,s.run?.nodes,t.issue,true);
+const issueList=t=>S.issuePanel(t.summary.issues,s.run?.nodes,t.issue,true,t.layout==='single');
 A.issueMessage=async el=>{
   const t=s.stream,x=t.summary.issues[+el.dataset.n];
   if(!x||!s.run?.active)throw Error('节点已结束，请查看交付版本。');
@@ -62,7 +62,7 @@ function rememberIssues(t){
   t.folds=S.folds(box);
 }
 function pickStream(t,options={}){
-  return prompts({scope:t.scope,provider:t.provider,node:t.node,stream:t.stream,issue:t.issue,...options});
+  return prompts({scope:t.scope,provider:t.provider,node:t.node,stream:t.stream,issue:t.issue,layout:t.layout,...options});
 }
 A.inspectIssue=async el=>{
   const t=s.stream,x=t.summary.issues[+el.dataset.n],{tab,seq}=el.dataset;
@@ -134,7 +134,7 @@ async function loadEvents(t,signal,older=false){
     const issue=t.stream==='issues';
     const filter={provider:t.provider,node:t.node||null};
     const [summary,result]=await Promise.all([
-      get('log_summary',filter,signal),
+      get('log_summary',{...filter,layout:t.layout},signal),
       issue?null:get('transcript',{...filter,scope:t.scope,stream:t.stream,after:older?0:t.last,tail:!t.last?1:null,
         before:older?t.entries[0]?.seq:null},signal)
     ]);
@@ -167,9 +167,9 @@ async function loadEvents(t,signal,older=false){
     if(t.more&&!older)queueMicrotask(()=>loadEvents(t,signal).catch(messageError));
   }finally{t.fetching=false;}
 }
-async function prompts({scope=readScope(),node='',provider=defaultProvider(),stream='full',issue='all'}={}){
-  const t=s.stream={uid:key(),scope,node,provider,stream,issue,entries:[],last:0,unseen:0,job:s.jobId};
-  const field=(k,items)=>`<select name="${k}" aria-label="${k==='scope'?'阶段':k==='issue'?'异常类型':'执行器'}">${items.map(([v,name])=>`<option value="${v}" ${t[k]===v?'selected':''}>${e(name)}</option>`).join('')}</select>`;
+async function prompts({scope=readScope(),node='',provider=defaultProvider(),stream='full',issue='all',layout='group'}={}){
+  const t=s.stream={uid:key(),scope,node,provider,stream,issue,layout,entries:[],last:0,unseen:0,job:s.jobId};
+  const field=(k,items)=>`<select name="${k}" aria-label="${k==='scope'?'阶段':k==='issue'?'异常类型':k==='layout'?'问题归组':'执行器'}">${items.map(([v,name])=>`<option value="${v}" ${t[k]===v?'selected':''}>${e(name)}</option>`).join('')}</select>`;
   const tabs=[['full','chat','对话与提示词'],['issues','alert','问题与异常'],['tools','terminal','工具调用']];
   panel('提示词与执行日志',`<div class="logtabs" role="group" aria-label="记录分类">${tabs.map(([k,symbol,name])=>`<button
     data-action="streamTab" data-stream="${k}" aria-pressed="${k===stream}">${i(symbol,16)}${name}${k==='issues'?'<span id="issuecount"></span>':''}</button>`).join('')}</div>
@@ -177,6 +177,7 @@ async function prompts({scope=readScope(),node='',provider=defaultProvider(),str
    <input type="hidden" name="stream" value="${stream}">
    ${stream==='issues'?field('issue',[['all','全部问题'],['open','待跟进'],['processing','系统处理中'],['history','历史记录'],['checks','实测失败'],['cli','调用中断']]):
      field('scope',[['workflow','讨论与规划'],...(s.run?[['task','开发与验收']]:[])])}
+   ${stream==='issues'?field('layout',[['group','按现象归组'],['single','逐条查看']]):''}
    ${field('provider',providers().map(k=>[k,label(k)]))}
    <input aria-label="节点标识" name="node" value="${e(node)}" placeholder="按节点筛选，如 T1"><button class="btn small" type="submit">筛选</button>
    </form>

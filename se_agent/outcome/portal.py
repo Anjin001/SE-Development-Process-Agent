@@ -120,7 +120,8 @@ def overview(pipeline, pid, rid, owner, after=0):
         state, policy, job = identify(pipeline, pid, rid)
         ref = state["plan_ref"]
         tasks = store.plan_tasks(pid, ref["id"], ref["version"])
-        from ..studio import assignment, decisions
+        from ..studio import assignment, decisions, triage
+        from ..studio.trace import budget_at_stop
 
         examples = {x["task"]: x for x in assignment.examples(
             policy, tasks, changed=decisions.revised_tasks(store.db, rid)
@@ -205,6 +206,8 @@ def overview(pipeline, pid, rid, owner, after=0):
             runs=versions,
             releases=releases,
             active=active,
+            forecast=triage.forecast(store.db, rid, nodes) if active else {},
+            budget_at_stop=budget_at_stop(store.db, rid) if active and job["status"] != "running" else {},
             parent=(policy or {}).get("base"),
             job=(policy or {}).get("job"),
             job_status=(job or {}).get("status"),

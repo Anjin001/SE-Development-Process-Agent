@@ -46,7 +46,15 @@ def budget_at_stop(db, run):
 
 
 def _text(value, size=320):
-    return redact(" ".join(value.split()))[:size] if isinstance(value, str) else ""
+    if not isinstance(value, str):
+        return ""
+    text = redact(" ".join(value.split()))
+    return text[:size-1].rstrip() + "…" if len(text) > size else text
+
+
+def _headline(value, lines=1):
+    lead = [line.strip() for line in value.splitlines() if line.strip()] if isinstance(value, str) else []
+    return _text(" ".join(lead[:lines]), 116)
 
 
 def _object(raw):
@@ -124,6 +132,8 @@ def _event(db, run, row, approved):
             state = "unrun"
         elif not (data.get("tool") == "workbench" and data.get("check_id") and commit):
             state = "unknown"
+        elif state == "passed" and data.get("exit_code") != 0:
+            state = "unknown"
         label = {"passed": "该项实测通过", "failed": "实测失败", "blocked": "实测受阻",
                  "unrun": "未实际执行"}.get(state, "回执不完整")
         note = command_name(data.get("command"))
@@ -142,12 +152,19 @@ def _event(db, run, row, approved):
         note = data.get("question") if kind == "consult_request" else data.get("answer")
     elif kind in {"diagnosis", "blocked"}:
         state = "attention"
+        if kind == "diagnosis" and data.get("verify_next"):
+            label = "复核提出补测"
     elif kind == "checkout":
         note = data.get("branch")
     return dict(
         seq=seq, task=task, attempt=attempt, kind=kind, stamp=stamp, title=label, state=state,
         note=_text(note), commit=commit, steps=data.get("subtask_ids") or [], source=source,
         unlinked=kind in {"check", "reply", "consultation"} and not source,
+        next_test=_text(data.get("verify_next")),
+        elapsed=round(max(0, data["finished"] - data["started"]), 2) if kind == "check" and all(
+            isinstance(data.get(k), (float, int)) for k in ("finished", "started")) else None,
+        progress=(data.get("browser") or {}).get("steps_done") if isinstance(data.get("browser"), dict) else None,
+        steps_total=(data.get("browser") or {}).get("steps_total") if isinstance(data.get("browser"), dict) else None,
         check=data.get("check_id"), batch=data.get("batch"), deferred=data.get("deferred"),
         plan=data.get("planned"), action=data.get("action"), reason=_text(data.get("order_reason")),
         items=data.get("items") if kind == "check_plan" else None,
@@ -176,6 +193,12 @@ def listing(store, job, query):
         run = _scope(db, job, node)
         where = "run=? AND (? IS NULL OR task=?)"
         args = (run, node, node)
+        if query.get("attempt"):
+            where += " AND attempt=?"
+            args += (query["attempt"],)
+        if query.get("step"):
+            where += " AND EXISTS (SELECT 1 FROM json_each(body,'$.subtask_ids') WHERE value=?)"
+            args += (query["step"],)
         if anchor:
             if not db.execute("SELECT 1 FROM outcome_journal WHERE " + where + " AND seq=?",
                               (*args, anchor)).fetchone():
@@ -191,6 +214,37 @@ def listing(store, job, query):
             "AND a.status='approved' AND a.origin='agent'", (run,)
         ))
         events = [_event(db, run, r, approved) for r in rows[:PAGE]]
+        summary = {}
+        if node and not before:
+            latest = {key: seq for key, seq in db.execute(
+                "SELECT kind,max(seq) FROM outcome_journal WHERE " + where +
+                " AND kind IN ('diagnosis','consultation','check','verified','blocked','handoff') GROUP BY kind",
+                args,
+            )}
+            if latest.get("diagnosis"):
+                seq = latest["diagnosis"]
+                body = _object(db.execute("SELECT body FROM outcome_journal WHERE run=? AND seq=?",
+                                          (run, seq)).fetchone()[0])
+                summary["finding"] = dict(seq=seq, note=_headline(body.get("problem"), 2))
+            if latest.get("consultation", 0) > latest.get("verified", 0):
+                seq = latest["consultation"]
+                # A plan or an unstarted check is not evidence of action on the advice.
+                actual = db.execute(
+                    "SELECT 1 FROM outcome_journal WHERE " + where +
+                    " AND kind='check' AND seq>? AND json_extract(body,'$.tool')='workbench' "
+                    "AND json_extract(body,'$.check_id') IS NOT NULL "
+                    "AND coalesce(json_extract(body,'$.execution'),'')<>'not_started' "
+                    "AND coalesce(json_extract(body,'$.failure_stage'),'')<>'declaration' "
+                    "AND json_extract(body,'$.started') IS NOT NULL LIMIT 1", (*args, seq),
+                ).fetchone()
+                if not actual:
+                    body = _object(db.execute("SELECT body FROM outcome_journal WHERE run=? AND seq=?",
+                                              (run, seq)).fetchone()[0])
+                    summary["awaiting"] = seq
+                    summary["advice"] = _headline(body.get("answer"))
+            summary["approved"] = any(n == node and (not query.get("attempt") or query["attempt"] == a)
+                                      for n, a, _ in approved) if not query.get("step") else False
+            summary["saved"] = latest.get("handoff")
         budget = db.execute(
             "SELECT calls,seconds,settings,stop_reason FROM outcome_runs WHERE run=?", (run,)
         ).fetchone()
@@ -201,5 +255,5 @@ def listing(store, job, query):
                         max_seconds=limits.get("max_seconds"), stop=_text(budget[3]))
             if info["stop"]:
                 info["at_stop"] = budget_at_stop(db, run)
-    return redact(dict(run=run, node=node, events=events, budget=info,
+    return redact(dict(run=run, node=node, events=events, budget=info, summary=summary,
                        before=events[-1]["seq"] if len(rows)>PAGE else None))

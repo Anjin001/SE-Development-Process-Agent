@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from se_agent.contracts import InvalidReference
 from se_agent.studio.trace import PAGE, listing
+from se_agent.studio.triage import forecast
 
 
 class JournalTrace(unittest.TestCase):
@@ -35,6 +36,21 @@ class JournalTrace(unittest.TestCase):
             return listing(self.store, self.job, q)
         finally:
             self.db.execute("PRAGMA query_only=OFF")
+
+    def test_forecast_uses_observed_cost_and_does_not_guess_missing_phases(self):
+        nodes = [dict(id=x, phase="development", state="done" if x in "ab" else "ready") for x in "abcd"]
+        nodes.append(dict(id="v", phase="verification", state="blocked"))
+        seq = 0
+        for run, task, count in [("r","a",2), ("other","a",7), ("r","b",5), ("r","c",1), ("r","d",6)]:
+            for _ in range(count):
+                seq += 1
+                self.save(seq, run, task, "aa", "prompt", {})
+        self.db.execute("PRAGMA query_only=ON")
+        self.assertEqual(forecast(self.db, "r", nodes),
+                         dict(remaining=3, estimates=[dict(node="c",samples=2,spent=1,low=1,high=4)],
+                              delivery=["v"],unknown=["d","v"]))
+        self.assertFalse(forecast(self.db, "r", nodes[:2]))
+        self.assertEqual(forecast(self.db, "other", nodes)["unknown"], ["c","d","v"])
 
     def test_only_the_scheduled_operation_may_link_to_the_batch(self):
         self.save(1, "r", "a", "aa", "check_plan", dict(
@@ -86,6 +102,19 @@ class JournalTrace(unittest.TestCase):
         rows = self.view()["events"]
         self.assertEqual([e["state"] for e in rows], ["info","approved","unrun","info","info"])
         self.assertEqual(rows[3]["source"],1)
+
+    def test_an_unstarted_check_cannot_close_a_consultation(self):
+        self.save(1, "r", "a", "aa", "consultation", dict(answer="只补测本次问题。\n其余细节"))
+        self.save(2, "r", "a", "aa", "check", dict(tool="workbench", started=1, check_id="t",
+                                                  execution="not_started", status="passed"))
+        self.save(3, "r", "a", "aa", "check", dict(tool="workbench", commit_sha="abc",
+                                                  status="passed", check_id="z"))
+        report = self.view(node="a")
+        self.assertEqual(report["summary"]["advice"], "只补测本次问题。")
+        self.assertEqual(report["events"][0]["state"], "unknown")
+        self.save(4, "r", "a", "aa", "check", dict(tool="workbench", commit_sha="abc", started=10,
+                                                  status="failed", check_id="z"))
+        self.assertNotIn("awaiting", self.view(node="a")["summary"])
 
     def test_budget_changed_after_stop_does_not_prove_resumption(self):
         self.db.executescript("""

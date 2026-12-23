@@ -111,6 +111,21 @@ function leadText(){
   const active=runSummary().active;
   return active.length?active.length>1?active.length+' 个任务正在并行处理':active[0].title:j.activity;
 }
+function budgetOutlook(u){
+  const f=s.run?.forecast,prior=s.run?.budget_at_stop?.max_calls;
+  if(!f?.remaining||!Number.isFinite(u.max_calls))return '';
+  const balance=Math.max(0,u.max_calls-u.calls);
+  const range=f.estimates.map(x=>x.node+' 约 '+(x.low===x.high?x.high:x.low+'–'+x.high)+' 次（参考 '+x.samples+' 项）');
+  const items=f.delivery.length?'，含 '+f.delivery.length+' 项集成或验收':'';
+  return `<div class="ev-outlook">
+    <strong>剩余 ${num(balance)} 次调用</strong>
+    <span>还有 ${num(f.remaining)} 项${items}</span>
+    ${prior&&prior!==u.max_calls?`<span>暂停时上限 ${num(prior)} 次，之后已调整</span>`:''}
+    ${range.length?`<details><summary>查看同类任务的用量参考</summary>
+      <p>${range.map(e).join('<br>')}</p><small>参考本轮同阶段已完成任务的提示词次数，扣除各项已用次数。实际用量可能更高。</small></details>`:''}
+    ${f.unknown.length?`<span>${range.length?num(f.unknown.length)+' 项':''}缺少可比记录，暂时无法估算${range.length?'':'总用量'}</span>`:''}
+  </div>`;
+}
 function statusPanel(){
   const j=s.job,{nodes,done,active}=runSummary(),u=j.resource_usage;
   const phases=[['讨论方案',['goal','groups','intake','race','evaluate','merge','discussion','decisions']],
@@ -124,6 +139,7 @@ function statusPanel(){
        <div class="metricpair"><span>CLI 调用</span><span>${num(u.calls)} / ${num(u.max_calls)}</span></div>
        <div class="metricpair"><span title="并发任务耗时分别累计">累计执行</span><span id="liveTime" title="并发任务分别累计，上限 ${e(duration(u.max_seconds))}">${e(duration(u.seconds))}</span></div>
        <div id="liveCost" class="meterhint" ${usageText()?'':'hidden'}>${e(usageText())}</div>
+        ${budgetOutlook(u)}
        ${jobLink('usage','用量与费用','chart','btn small flat costlink')}`:''}</div>
     <div class="card pad"><div class="between"><h3>工作记录</h3>${b('timeline','','全部','flat small')}</div>
     <ul class="updates">${(j.events||[]).slice(-5).reverse().map(x=>`<li><small title="${date(x.time,'full')}">${date(x.time,'time')}</small><span title="${e(x.title)}">${e(x.title)}</span></li>`).join('')||'<li>收到需求后显示活动记录。</li>'}</ul></div>

@@ -25,7 +25,12 @@ async function update(v,older=false){
     const source=JSON.stringify(data.issues);
     if((all&&source!==v.snapshot)||data.events.length||!v.snapshot){
       const html=all?S.issuePanel(data.issues,v.tasks):v.stream==='tools'?[...v.rows].reverse().map(row=>S.eventBlock(row)).join(''):S.dialogue(v.rows,'watch',false,previous);
+      const traces=new Map([...log.querySelectorAll('.ev-view[data-issue]')].map(t=>[t.dataset.issue,t]));
       log.innerHTML=html||empty('history','暂时还没有此类记录','新记录会自动出现在最上面。');
+      if(all&&traces.size)for(const link of log.querySelectorAll('[data-action=watchTrace]')){
+        const entry=v.problems[+link.dataset.n],prior=traces.get(JSON.stringify([entry.task,entry.attempt,entry.seq]));
+        if(prior){link.closest('.casefile').append(prior);link.textContent='收起处理经过';}
+      }
       S.restoreFolds(log,previous);
       if(older)log.scrollTop=top;
       else if(top>25){log.scrollTop=top+log.scrollHeight-height;$('#fresh').hidden=false;}
@@ -59,6 +64,7 @@ S.watchLog=(p,stream='full',scope=p.tasks.length?'task':'workflow',node='')=>{
     if(act==='close')panel().close();
     if(act==='latest')recent();
     if(act==='refresh'||act==='earlier')await update(view,act==='earlier');
+    if(action==='watchTrace')return S.traceWatch(view,b);
     if(action==='watchIssue'){
       const item=view.problems[+b.dataset.n];
       if(item&&S.openFromOverview?.(p,item))b.textContent='已请求定位';

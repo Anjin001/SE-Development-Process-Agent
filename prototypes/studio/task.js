@@ -5,7 +5,7 @@ const {$,$$,esc:e,icon:i,label,badge,date,button:b,ib,empty,state:s,actions:A,fo
 const {panel,close,toast,get,refresh,operate,outcome,params,jobLink,messageError}=S;
 const bytes=n=>!Number.isFinite(n)?'':n>1048575?(n/1048576).toFixed(2)+' MB':n>1023?(n/1024).toFixed(1)+' KB':n+' B';
 const node=id=>s.run.nodes.find(n=>n.id===id);
-const active=t=>s.modalId===t.uid&&s.jobId===t.job&&s.run?.id===t.run;
+const active=t=>!!t&&s.modalId===t.uid&&s.jobId===t.job&&s.run?.id===t.run;
 const isLatest=t=>t.detail?.attempt?.id===node(t.id)?.attempt||(!t.detail?.attempt&&!node(t.id)?.attempt);
 const editable=t=>s.run.active&&isLatest(t);
 const held=t=>editable(t)&&t.detail.hold?.mine&&t.detail.hold.state==='held';
@@ -68,6 +68,11 @@ A.inspectIssue=async el=>{
   const t=s.stream,x=t.summary.issues[+el.dataset.n],{tab,seq}=el.dataset;
   if(tab==='stream')return pickStream(t,{scope:x.scope,node:x.task,stream:'full'});
   rememberIssues(t);
+  if(tab==='trace'){
+    await showTask(x.task,'trace',null,null,null,{},+seq||null);
+    if(active(s.inspector))$('#nodeTabs')?.insertAdjacentHTML('beforebegin',b('backIssues','back','返回问题','small'));
+    return;
+  }
   await showTask(x.task,tab,x.occurrences?.[+el.dataset.occurrence]?.attempt||x.attempt);
   const inspector=s.inspector;
   if(!active(inspector))return;
@@ -207,19 +212,34 @@ S.revealIssue=async(scope,seq)=>{
 };
 A.refreshEvents=A.moreEvents=()=>loadEvents(s.stream);
 A.olderEvents=()=>loadEvents(s.stream,null,true);
-const tabLabels={detail:'任务概览',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};
+const tabLabels={detail:'任务概览',trace:'处理经过',chat:'Agent 对话',files:'分支文件',tests:'实测记录',log:'过程日志',control:'人工接管'};
 const tabButtons=t=>Object.entries(tabLabels).map(([tab,name])=>b('taskTab','',name,'tab '+(tab===t.tab?'active':''),`data-tab="${tab}" aria-pressed="${tab===t.tab}"`)).join('');
-async function showTask(id,tab='detail',attempt=null,openPath=null,step=null,drafts={}){
+A.traceRecord=async el=>{
+  const t=s.inspector,seq=+el.dataset.seq;if(!t||!active(t))return;
+  rememberDraft(t);
+  await showTask(t.id,el.dataset.tab,el.dataset.attempt,null,t.step,t.drafts);
+  const next=s.inspector;
+  if(!next||!active(next))return;
+  while(next.older&&next.logs[0]?.seq>seq&&active(next)&&!next.loading){
+    const mark=next.logs[0]?.seq;
+    await readTask(next,null,true,true);
+    if(mark===next.logs[0]?.seq)break;
+  }
+  if(!active(next))return;
+  const anchor=$('#nodebody [data-check-seq="'+seq+'"],#nodebody [data-log-seq="'+seq+'"]');
+  if(anchor){anchor.classList.add('located');anchor.scrollIntoView({block:'center'});}
+};
+async function showTask(id,tab='detail',attempt=null,openPath=null,step=null,drafts={},traceAnchor=null){
   const n=node(id);if(!n)throw new Error('这个任务已变更，请刷新编排。');
   const owner=(n.phase==='development'&&n.role==='integrate'?'阶段联调 · ':'')+(S.roleLabel(n.role)||label(n.phase));
-  const t=s.inspector={uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,step,drafts,logs:[],after:0,path:openPath,folder:openPath?.split('/').slice(0,-1).join('/')||'',limit:120};
+  const t=s.inspector={traceAnchor,uid:key(),id,run:s.run.id,job:s.jobId,attempt,tab,step,drafts,logs:[],after:0,path:openPath,folder:openPath?.split('/').slice(0,-1).join('/')||'',limit:120};
   panel(id+' · '+n.title,`<div class="between nodebar"><nav class="tabs" id="nodeTabs">${tabButtons(t)}</nav><div id="tryMenu" class="row"></div></div>
    <div id="stepscope" hidden></div><div id="nodebody"><div class="boot"><span class="spin"></span> 正在读取任务…</div></div><div id="nodefoot"></div>`,
    {kind:'inspector editing',sub:owner+' · 编排 v'+s.run.plan_ref.version,symbol:n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code'});
   s.modalId=t.uid;await readTask(t,null,true);
 }
 S.showTask=showTask;
-A.node=el=>showTask(el.dataset.task,el.dataset.tab,null,null,el.dataset.step||null);
+A.node=el=>showTask(el.dataset.task,el.dataset.tab,null,null,el.dataset.step||null,{},+el.dataset.anchor||null);
 A.taskTab=async el=>{
   const t=s.inspector;
   if(!t||!active(t))return;
@@ -376,6 +396,10 @@ function summary(t){
     ${a?.parked?'<div class="planhint">本次改派已撤回，记录和分支仍可查阅。当前采用此前已通过的版本。</div>':n.adopted&&!history?`<div class="planhint">已恢复第 ${n.adopted} 次通过的成果。撤回的派发保留在尝试记录中。</div>`:''}
     ${S.nodeDiscussion?.(t)||''}
     ${breakdown(t)}
+    ${n.scenario&&!history?`<section class="ev-examples"><h4>企划里的使用情景</h4>
+      ${n.scenario.example?`<p><b>期望结果</b>${e(n.scenario.example)}</p>`:''}
+      ${n.scenario.counterexample?`<p><b>容易误判</b>${e(n.scenario.counterexample)}</p>`:''}
+      <small>示例帮助理解任务。验收仍以确认的要求为准。</small></section>`:''}
     ${!verified&&plan?`<div class="planhint">${i('shield',16)}<span>${e(plan)}</span></div>`:''}
     ${d.subtasks?.length?`<details class="unitreceipt"><summary>整个节点的验收条件</summary><p class="prewrap">${e(n.completion_condition)}</p></details>`:`<p class="prewrap">${e(n.completion_condition)}</p>`}
     ${!selected(t)?proof||(text?`<div class="resultsummary"><h4>${history||c.verified?'当时的工作说明':'最近进展'}</h4><p>${e(pretty(text))}</p></div>`:''):''}
@@ -573,6 +597,7 @@ async function renderTab(t,reset,force=false,older=false){
   body.dataset.tab=tab;
   drawFoot(t,reset);
   focusBar(t);
+  if(tab==='trace')return S.traceNode(t,body,reset);
   if(tab==='split'){
     if(reset)body.innerHTML=`<form data-form="stepList" class="operator"><label><b>把 ${e(t.id)} 拆成几件事</b><p class="hint">每行一项。可写明预期行为和最小测试。继续用当前代码和分支，已有记录保留。${t.detail.task.state==='done'?'发送后将重开此节点并复验受影响的下游。':''}</p>
     <textarea name="steps" required rows="8" placeholder="先验证正常输入，保留精度&#10;异常输入给出可读提示，并验证原数据不变"></textarea></label>

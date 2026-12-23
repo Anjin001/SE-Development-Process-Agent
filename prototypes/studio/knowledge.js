@@ -3,7 +3,7 @@
 ((S)=>{
 const {$,$$,esc:e,icon:i,button:b,ib,empty,num,state:s,actions:A,forms:F,views:V,get,post,
        date,markdown,colorize,pretty,close,panel,toast,jump,jobLink}=S;
-const tabs={docs:['document','项目资料'],calls:['panels','调用上下文'],handoff:['history','交接记录'],lessons:['focus','经验库']};
+const tabs={docs:['document','项目资料'],calls:['panels','调用上下文'],handoff:['history','交接记录'],lessons:['focus','经验库'],strategy:['sliders','简报策略']};
 const verbs={review:'独立复核',repair:'修复问题',rebrief:'主理人调整简报',implement:'开发与自测',merge:'合并冲突',diagnosis:'主理人诊断',
   design:'技术复议',question:'节点答疑',consultation:'协作讨论',source_review:'核实来源',confirm_review:'确认复核意见'};
 const events={verified:'提交复核',step:'子任务自测',blocked:'现场已保留',restored:'接续上次进度'};
@@ -43,7 +43,7 @@ function filters(){
 }
 function shell(){
   const sub=m.tab==='docs'?'在本轮已确认的版本中查找决定、约定与验收依据。':m.tab==='calls'?'从一条提示词追到它的来源、实际查阅记录和经验。':
-    m.tab==='handoff'?'按提交回看完成的工作，核对中断现场和下一步。':'把有复测依据的处理办法留给后续任务。建议不会改变验收条件。';
+    m.tab==='strategy'?'查看两版指令和对照记录，为后续轮次选择修复简报。':m.tab==='handoff'?'按提交回看完成的工作，核对中断现场和下一步。':'把有复测依据的处理办法留给后续任务。建议不会改变验收条件。';
   $('#content').innerHTML=`<div id="knowledge">
     <div class="k-head"><div><h1>资料与经验</h1><p>${sub}</p></div>
       <div class="k-head-tools">${canRead()?b('dHistory','people','产品讨论','small'):''}${s.run?pill('编排 v'+(s.run.plan_ref?.version||s.run.plan_version||1)):''}${ib('kRefresh','repeat','刷新当前记录')}</div></div>
@@ -68,7 +68,7 @@ async function select(tab,opt={}){
     status:'',term:'',query:'',mode:'hybrid',rows:[],signal:opt.signal||s.controller?.signal,ticket:0,
     anchor:s.run?.latest_journal,serial:0,step:opt.step||''};
   shell();
-  if(!canRead()&&(tab!=='lessons'||!s.job?.project_id)){emptyPage();return;}
+  if(!canRead()&&(!['lessons','strategy'].includes(tab)||!s.job?.project_id)){emptyPage();return;}
   await reload();
   if(valid(x))$('#k-list .selected')?.scrollIntoView({block:'nearest'});
 }
@@ -98,6 +98,7 @@ function filtered(){
 async function reload(more=false){
   const x=m;if(!valid(x))return;
   const serial=++x.serial, params={task:x.task,before:more?x.before:null};
+  if(x.tab==='strategy'&&s.job?.project_id)return strategies(x,serial);
   if(!canRead()&&x.tab!=='lessons'){emptyPage();return;}
   let rows, data;
   if(x.tab==='docs'){
@@ -395,6 +396,58 @@ A.kUsage=async el=>{
     if(box.isConnected)area.textContent='暂时无法读取本机用量。可继续查阅提示词和实测。';
   }finally{el.disabled=false;}
 };
+function explanation(strategy){
+  const how={inline:'已附全文',excerpt_lookup:'节选随附，可查原文',excerpt_only:'仅附节选，无法调取原文',lookup:'可按需查阅',unavailable:'本次未提供'};
+  const docs={technology:'技术规划',product:'产品企划',specification:'需求规格'};
+  const status=Object.entries(strategy.availability||{}).map(([k,v])=>pill((docs[k]||k)+' · '+(how[v]||v),['unavailable','excerpt_only'].includes(v)?'warn':'')).join('');
+  const selected=strategy.brief_strategy;
+  if(!status&&!selected)return '';
+  return `<section class="k-summary">
+    ${selected?`<div class="k-line"><b>简报策略 · ${e(selected.label)}</b>${b('kTab','next','对照与切换','flat small','data-tab="strategy"')}</div>`:''}
+    ${status?`<div class="k-tags">${status}</div>`:''}
+    ${strategy.passages?.length?'<small>目录和未选段落保存在本次快照中。实际查阅情况见下方记录。</small>':''}
+    </section>`;
+}
+async function strategies(x,serial){
+  const data=await get('brief_strategy',{},x.signal);
+  if(!valid(x)||x.serial!==serial)return;
+  const title=key=>data.strategies.find(v=>v.id===key)?.label||key;
+  x.strategy=data;
+  const body=$('#k-main'),r=data.report;
+  const cards=data.strategies.map((v,n)=>{
+    const current=v.id===data.active,selected=v.id===data.selected;
+    return `<section class="br-version ${selected?'selected':''}">
+      <div class="k-line"><div class="br-id">${n?'B':'A'}</div><div class="k-tags">${current?pill('本轮使用'):''}${selected?pill('后续轮次使用','yes'):''}</div></div>
+      <h3>${e(v.label)}</h3><p>${e(v.prompt.split('\n')[1])}</p>
+      ${fold('查看完整指令',`<p class="prewrap">${e(v.prompt)}</p><small>版本 ${e(v.id)} · 校验值 ${e(v.sha256.slice(0,12))}</small>`)}
+      <div class="br-end">${selected?'<span>'+i('ok',17)+' 已选择</span>':b('briefSelect',n?'next':'back',n?'下轮开始使用':'后续恢复原版','small',`data-strategy="${e(v.id)}"`)}</div>
+    </section>`;
+  }).join('');
+  const metric=(name,key,render)=>`<div class="br-metric"><span>${name}</span>${data.strategies.map(v=>`<b>${e(render(r.arms[v.id][key]))}</b>`).join('')}</div>`;
+  const ratio=([n,total])=>total?n+' / '+total:'暂无样本';
+  const table=r?`<div class="br-table"><div class="br-metric"><span>错误次数 / 对应样本</span><b>A · 原版</b><b>B · 候选</b></div>
+      ${metric('漏掉已知缺陷','missed',ratio)}
+      ${metric('误退合格结果','rejected',ratio)}
+      ${metric('未实测却判通过','untested_pass',ratio)}
+      ${metric('未完成判断','unfinished',String)}</div>
+      <p>每版 ${num(r.arms[data.strategies[0].id].count)} 次 · ${num(r.repetitions)} 轮交替执行 · 评估器 ${e(r.evaluator.slice(0,10))} · 样本 ${e(r.dataset.slice(0,10))}</p>`:'';
+  const history=data.history.map(h=>`<div class="k-line k-use"><span>${e(title(h.previous))} → ${e(title(h.selected))}</span><small>${date(h.created,'full')}</small></div>`).join('');
+  body.classList.add('br-stage');
+  body.innerHTML=`<div class="br-area">
+    <div class="br-top"><div>${group('history','主理人 · 修复简报')}<h2>遇到故障时，怎样给出下一步建议</h2></div>
+      ${pill('仅影响本项目')}</div>
+    <p>这里调整主理人整理简报的方式。切换后从下次新建运行开始生效，不改变当前轮次、确认文档或验收要求。</p>
+    <div class="br-cards">${cards}</div>
+    ${wrap('对照记录',r?note(r.mode==='control'?'离线校验已完成。固定程序核对测试材料与评分流程，未调用模型，无法据此判断哪版更好。':'以下结果只适用于对应模型和这批对照题。')+table:note('没有与这两版指令匹配的对照记录。'))}
+    ${history?wrap('本项目选择记录',history):''}</div>`;
+}
+A.briefSelect=async el=>{
+  const x=m;if(!valid(x)||!x.strategy||x.tab!=='strategy')return;
+  await post('brief_strategy',{strategy:el.dataset.strategy,revision:x.strategy.revision});
+  if(!valid(x))return;
+  await reload();
+  if(valid(x))toast('已保存，后续新轮次使用这版简报。');
+};
 function call(row,data){
   const c=data.call, st=c.strategy||{},v=data.versions;
   const title=name=>data.sources.find(r=>r.source===name)?.title||name;
@@ -417,11 +470,12 @@ function call(row,data){
     return srcButton(src.source,0,`<div>${i('document',15)}<span>${e(src.title)} ${src.version?'<small>v'+e(String(src.version).length>16?short(src.version):src.version)+'</small>':''}</span></div>
       <small>${direct?'已查阅 · ':hit?'检索命中 · ':''}${num(src.characters)} 字符</small>`);
   }).join('');
-  const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom)}</b><p>${e(l.action)}</p>${simple('原因分析',l.cause)}${simple('曾经未奏效',l.avoid||l.previously_failed?.join('、'))}<small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
+  const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom||'经验线索')}</b><p>${e(l.action)}</p>${simple('原因分析',l.cause)}${simple('曾经未奏效',l.avoid||l.previously_failed?.join('、'))}${simple('适用条件',l.when)}${simple('例外',l.exception)}${simple('再次发生',l.caution)}<small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
   return `<div class="k-cap">${group('send','调用 #'+row.seq+' · '+stamp(row.created))}
     <div class="k-line"><h2>${e(row.task)} · ${e(verbs[c.action]||c.action||'协作讨论')}</h2>${toTask(row.task,row.steps?.[0])}</div>
     <div class="k-facts">${e(titleFor(row.task))} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
     ${S.promptSize(c)}
+    ${explanation(st)}
     <div class="k-metrics">${card('可追溯资料',data.sources.length)}${card('资料请求次数',read.length)}${card('返回正文次数',content.length)}${card('引用经验',c.lessons?.length||0)}</div>
     ${s.library?.desktop?`<section class="k-context-use"><div>${b('kUsage','pulse','查看上下文占用','small')}
       <small>点击后只核对本次调用的 Codex 本机用量，其他执行器请见项目用量。</small></div><div role="status"></div></section>`:''}
@@ -489,12 +543,17 @@ function lesson(row,data){
   }).join('');
   const uses=(data.uses||[]).map(r=>`<div class="k-line k-use"><span>${e(r.task)} · ${e(r.reason)}<small>${e(outcome[r.outcome])} · ${stamp(r.created)}</small></span>
     ${r.run===s.run?.id?b('kCall','next','调用 #'+r.seq,'flat small',`data-task="${e(r.task)}" data-seq="${r.seq}"`):''}</div>`).join('');
+  const current=row.current_stats||{};
+  const examples=(data.counterexamples||[]).map(v=>`<div class="k-line k-use"><span>${e(v.task)} · ${e(v.problem)}
+    <small>${e(v.run)} · #${v.seq} · ${short(v.commit)}</small></span>
+    ${v.run===s.run?.id?b('node','next','处理经过','flat small',`data-task="${e(v.task)}" data-tab="trace" data-anchor="${v.seq}"`):''}</div>`).join('');
   return line+(notes[row.state]?note(notes[row.state]):'')+advice+actions+
     (row.headline?fold('当时的问题摘要',`<p>${e(g.symptom)}</p>`):'')+
     (row.published?fold('已共享的脱敏摘要',Object.entries(fields).map(([k,name])=>simple(name,row.published[k])).join('')):'')+
     wrap('依据与复测',(p.note&&notes[row.state]!==p.note?`<p>${e(p.note)}</p>`:'')+
       (rawChanges?fold('变更与尝试原文',rawChanges):'')+proof)+
-    wrap('后续使用',`<div class="k-tags">${pill('提示词引用 '+used)}${pill('随后节点通过 '+(stat.approved||0))}${pill('同项再失败 '+(stat.recurred||0))}</div>
+    (examples?wrap('再次发生的反例',examples):'')+
+    wrap('后续使用',`<div class="k-tags">${pill('本版引用 '+Object.values(current).reduce((a,n)=>a+n,0))}${pill('本版引用后再失败 '+(current.recurred||0),current.recurred?'warn':'')}${pill('全部版本引用 '+used)}${pill('随后节点通过 '+(stat.approved||0))}${pill('同项再失败 '+(stat.recurred||0))}</div>
       <p class="k-muted">节点通过只能说明后续结果，无法单凭引用次数判断经验是否有效。</p>${uses}`)+
     fold('修改记录',data.history.map(r=>`<div class="k-revision"><b>v${r.version} · ${e(r.action)}</b><small>${stamp(r.created)}</small>${simple('当时做法',r.guidance.action)}</div>`).join(''));
 }

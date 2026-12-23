@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 
 from ..outcome.protocol import redact
 from .repair import excerpt
@@ -21,6 +22,35 @@ def workload(board, task):
                 if task in t.get("depends_on", ())],
                 delivery_steps=[t["id"] for t in remaining if t.get("phase") in ("integration", "verification")],
                 baseline_calls=2 + len(others) + len(unopened))
+
+
+def forecast(db, run, nodes):
+    """Compare unfinished work only with completed steps of the same phase in this run.
+
+    Prompt counts are an observation, not a reservation or a completion guarantee.
+    Unknown phases and work beyond the observed range stay explicitly unpriced.
+    """
+    remaining = [n for n in nodes if n["state"] != "done"]
+    if not remaining:
+        return {}
+    counts = dict(db.execute(
+        "SELECT task,count(*) FROM outcome_journal WHERE run=? AND kind='prompt' GROUP BY task", (run,)
+    ))
+    seen = defaultdict(list)
+    for node in nodes:
+        if node["state"] == "done" and counts.get(node["id"]):
+            seen[node["phase"]].append(counts[node["id"]])
+    estimates, uncertain = [], []
+    for node in remaining:
+        sample = seen[node["phase"]]
+        spent = counts.get(node["id"], 0)
+        if len(sample) < 2 or spent >= max(sample):
+            uncertain.append(node["id"])
+            continue
+        estimates.append(dict(node=node["id"], samples=len(sample), spent=spent,
+                              low=max(0, min(sample)-spent), high=max(sample)-spent))
+    return dict(remaining=len(remaining), estimates=estimates, unknown=uncertain,
+                delivery=[n["id"] for n in remaining if n["phase"] in ("integration", "verification")])
 
 
 def related(board, run, task, graph, *, before=None, steps=(), limit=4):

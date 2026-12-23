@@ -65,7 +65,7 @@ function renderCase(x,n,tasks,canAct){
     `data-n="${n}" data-tab="${tab}" data-seq="${seq}" data-occurrence="${occurrence}"`);
   const target=tasks?.find(q=>q.id===x.task);
   const inspect=canAct&&x.attempt&&target;
-  const controls=inspect?`${jump('chat','查看本轮对话')}${jump('log','过程日志',x.seq)}`:x.attempt?'':jump('stream','相关对话');
+  const controls=inspect?`${jump('trace','处理经过',x.seq)}${jump('chat','查看本轮对话')}${jump('log','过程日志',x.seq)}`:x.attempt?'':jump('stream','相关对话');
   const action=(name,text,primary='')=>b('issueMessage',name==='question'?'chat':'send',text,'small '+primary,`data-n="${n}" data-mode="${name}"`);
   const canNote=target&&target.state!=='done';
   const choice=canAct&&S.pendingChoice?.(x.task);
@@ -91,7 +91,7 @@ function renderCase(x,n,tasks,canAct){
       .flatMap(v=>v.split('\n').map(l=>l.trim()).filter(Boolean)))].join('\n');
     return `<div class="erroroccurrence"><div class="between">
       <b>${e(attemptName(r.attempt))}　${date(r.created,'full')}</b>
-      ${inspect?jump('log','原始日志',r.seq,m):''}</div>
+      ${inspect?jump('trace','查看当时的处理',r.seq,m)+jump('log','原始日志',r.seq,m):''}</div>
       ${details.map((c,k)=>`<div class="brokencheck"><span>${e([c.step?.join('、')||'检查 '+(k+1),origin(c),position(c)].filter(Boolean).join(' · '))}　<code>${e(c.command||'未提供可执行命令')}</code></span>
         ${inspect?jump('tests','定位实测',c.seq,m):''}</div>`).join('')}
       <pre>${e(unique)}</pre></div>`;
@@ -123,9 +123,9 @@ function renderCase(x,n,tasks,canAct){
       ${!done&&x.follow!=='待跟进'?detail('仍失败时',ctx.advice):''}
     </dl>
     ${fix?.note&&!solution?`<details data-fold="change-${key}"><summary>查看 Agent 写下的检查调整说明</summary><p>${e(fix.note)}</p></details>`:''}
-    <details class="issuetrace" data-fold="proof-${key}"><summary>查看各次实测和诊断记录</summary>${records}</details>
+    <details class="issuetrace" data-fold="proof-${key}"><summary>${x.occurrences.length>1?'分开查看 '+x.occurrences.length+' 次记录':'查看各次实测和诊断记录'}</summary>${records}</details>
     <div class="between"><small>最近出现　${date(x.created,'full')}</small>
-    <div class="row wrap">${canAct?controls:b('watchCopy','copy','复制跟进建议','small',`data-n="${n}"`)}</div></div>
+    <div class="row wrap">${!canAct&&x.attempt?b('watchTrace','history','处理经过','small',`data-n="${n}"`):''}${canAct?controls:b('watchCopy','copy','复制跟进建议','small',`data-n="${n}"`)}</div></div>
     ${tip?`<small class="issuetip">${e(tip)}</small>`:''}`;
   return `<article class="casefile" data-case="${n}" tabindex="-1">${content}</article>`;
 }

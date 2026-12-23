@@ -154,6 +154,31 @@
 .k-editor textarea{margin-top:5px;min-height:42px}
 .k-editor .diafoot{flex-shrink:0}
 .k-shortcuts{margin-top:12px}
+#k-main.br-stage{display:block;min-height:0;overflow:auto;scrollbar-width:thin}
+.br-area{max-width:1100px;margin:0 auto;padding:2px 7px 24px 1px;color:var(--text);font-size:14px;line-height:1.75}
+.br-top,.br-end,.br-version>.k-line{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.br-area h2{font-size:21px;color:var(--ink);margin:3px 0 0}
+.br-area p{margin:7px 0;overflow-wrap:anywhere}
+.br-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr));gap:16px;margin:16px 0}
+.br-version,.br-area>.k-section{background:#fff;border:1px solid var(--line);border-radius:16px;padding:19px 21px;box-shadow:var(--shadow);min-width:0}
+.br-area>.k-section{margin:16px 0 0}
+.br-version{display:flex;flex-direction:column}
+.br-version.selected{border-color:#7faefb;background:linear-gradient(135deg,#f3f8ff,#fff 72%)}
+.br-version .k-tags{margin:0}
+.br-id{width:35px;height:35px;display:grid;place-items:center;border-radius:11px;background:#e5efff;color:#165ad3;font-weight:700;font-size:17px}
+.br-version h3{font-size:17px;color:var(--ink);margin:14px 0 0}
+.br-version .k-fold{margin:8px 0 0}
+.br-version .prewrap{white-space:pre-wrap;font-size:13px;line-height:1.8}
+.br-end{margin-top:auto;padding-top:16px;min-height:50px}
+.br-end>span{display:flex;gap:5px;align-items:center;color:#08745b;font-weight:600}
+.br-table{margin-top:14px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.br-metric{display:grid;grid-template-columns:2fr 1fr 1fr;align-items:center;gap:8px;padding:8px 14px;font-size:13px}
+.br-metric>b{text-align:center;font-variant-numeric:tabular-nums;color:var(--ink)}
+.br-metric:first-child{background:#f4f7fc}
+.br-metric+.br-metric{border-top:1px solid #eef2f8}
+.br-table+p{font-size:12px;color:var(--muted)}
+.k-summary{background:#f5f9ff;border:1px solid #d7e5fa;padding:14px 16px;border-radius:11px}
+.k-summary .k-tags{margin:6px 0}
 @media(max-width:1070px){
  #k-main{gap:10px;grid-template-columns:230px minmax(0,1fr)}
  #k-detail{padding:16px}

@@ -189,6 +189,8 @@ class DesktopHandler(Handler):
                     "/desktop/highlight.js",
                     "/desktop/dialogue.js",
                     "/desktop/incidents.js",
+                    "/desktop/trace.js",
+                    "/desktop/trace.css",
                     "/desktop/watchlog.js",
                     "/desktop/live-project.js",
                     "/desktop/visual.js",

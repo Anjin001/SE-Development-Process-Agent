@@ -67,6 +67,39 @@ class KnowledgeUI(unittest.TestCase):
         self.assertEqual(count, len(team.calls))
         self.assertFalse(self.errors)
 
+    def test_trace_and_strategy_selection_do_not_restart_completed_work(self):
+        from playwright.sync_api import expect
+
+        p, team = self.page, self.team
+        configure(team)
+        key = self.fixture.begin()
+        self.fixture.wait(key, "completed")
+        count = len(team.calls)
+        self.visit("w/" + key + "/graph")
+        p.locator(".tile[data-taskid=T1] .nodetitle").click()
+        p.locator("#nodeTabs [data-tab=trace]").click()
+        expect(p.locator(".ev-summary")).to_contain_text("有已通过的版本")
+        p.locator('[data-trace-filter="tests"]').click()
+        p.locator(".ev-checks summary").first.click()
+        self.shot("node-trace")
+        p.locator('.ev-navigation [data-trace-go="0"]').click()
+        expect(p.locator('[data-trace-filter="all"]')).to_have_attribute("aria-pressed", "true")
+        p.locator(".ev-row [data-action=knowledgeJump]").first.click()
+        p.locator("#k-list .selected").wait_for()
+        p.locator('[data-action=kTab][data-tab=strategy]').click()
+        expect(p.locator(".br-version")).to_have_count(2)
+        expect(p.locator(".br-version.selected")).to_contain_text("本轮使用")
+        expect(p.locator(".br-area")).to_contain_text("未调用模型")
+        self.shot("brief-strategy")
+        self.tap("briefSelect")
+        expect(p.locator(".br-version.selected .br-id")).to_have_text("B")
+        expect(p.locator(".br-version").first).to_contain_text("本轮使用")
+        self.tap("kRefresh")
+        self.tap("briefSelect")
+        expect(p.locator(".br-version.selected .br-id")).to_have_text("A")
+        self.assertEqual(count, len(team.calls))
+        self.assertFalse(self.errors)
+
     def test_repair_referral_shows_applied_dispatch_beside_original_advice(self):
         p, team = self.page, self.team
         team.supports_references = team.supports_repair_briefs = True

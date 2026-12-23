@@ -15,7 +15,7 @@ LABELS = {
     "code_map": "源码符号与行号", "asset_map": "文件资源与配置", "dependency_map": "跨文件引用线索",
     "working_memory": "本轮工作记忆", "incident_index": "项目待核实线索",
     "decision_history": "相对父版本的决定变化", "decision_links": "决定关联与变更说明",
-    "assignment": "本次任务简报",
+    "assignment": "本次任务简报", "repair_evidence": "本次失败现场", "repair_context": "本次修复的补充材料",
     "tool_help": "命令和协作示例", "review_feedback": "上次独立复核意见", "entry_changes": "复核后入口文件改动",
     "concepts": "项目别名", "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
     "technology": "技术规划", "workflow": "编排与验收", "agreements": "决定与开放问题", "resolutions": "用户补充决定",
@@ -156,7 +156,7 @@ def audit(board, seq):
 def archived(store, run, seq, project):
     with store._lock:
         row = store.db.execute(
-            "SELECT c.*,j.body FROM studio_contexts c JOIN outcome_journal j ON c.seq=j.seq AND c.run=j.run "
+            "SELECT c.*,j.body,j.attempt FROM studio_contexts c JOIN outcome_journal j ON c.seq=j.seq AND c.run=j.run "
             "WHERE c.run=? AND c.project=? AND c.seq=?", (run, project, seq)
         ).fetchone()
         if not row:
@@ -175,12 +175,28 @@ def archived(store, run, seq, project):
                 sources[key] = raw.decode()
             except (TypeError, ValueError, zlib.error) as exc:
                 raise InvalidState("资料内容与当时的快照不符，无法作为本次调用的原文展示。") from exc
-    body = json.loads(row["body"])
+        body = json.loads(row["body"])
+        extra = {}
+        if body.get("action") == "rebrief":
+            # Do not attach a later worker answer (or the next attempt's advice)
+            # to an interrupted call. Stay on this exact invocation.
+            event = store.db.execute(
+                "SELECT kind,body FROM outcome_journal WHERE seq>? AND run=? AND task=? AND attempt IS ? "
+                "AND kind IN ('prompt','reply','brief_unavailable','blocked') ORDER BY seq LIMIT 1",
+                (seq, run, row["task"], row["attempt"]),
+            ).fetchone()
+            response = json.loads(event["body"]) if event else {}
+            if event and event["kind"] == "reply" and response.get("action") == "rebrief":
+                extra["advice"] = dict(state="returned" if response.get("text") else "empty", text=response.get("text"))
+            elif event and event["kind"] == "brief_unavailable":
+                extra["advice"] = dict(state="unavailable", reason=response.get("reason"))
+            else:
+                extra["advice"] = dict(state="interrupted" if event else "pending")
     return sources, body.get("versions", {}), dict(
         seq=seq, task=row["task"], reads=json.loads(row["reads"]), action=body.get("action"),
         prompt=body.get("text", body.get("prompt")), strategy=body.get("selection"), access=body.get("access"),
         full_chars=body.get("full_chars"), inline_chars=body.get("inline_chars"),
-        lessons=body.get("recalled", []), transfer=body.get("transfer")
+        lessons=body.get("recalled", []), transfer=body.get("transfer"), **extra
     )
 
 

@@ -48,6 +48,29 @@ class Knowledge(unittest.TestCase):
         seq = self.board.put("R", "T1", self.attempt, "prompt", dict(text=message, **reading.trace(meta)))
         return reading, seq, message
 
+    def test_steward_response_never_crosses_an_interruption_or_borrows_the_next_reply(self):
+        def put(kind, **fields):
+            return self.board.put("R", "T1", self.attempt, kind, fields)
+
+        def ask():
+            return put("prompt", text="失败现场", action="rebrief", _materials={"repair_evidence": "记录"})
+
+        def advice(seq):
+            return knowledge.archived(self.store, "R", seq, "P")[2]["advice"]
+
+        first = ask()
+        self.assertEqual("pending", advice(first)["state"])
+        second = ask()
+        put("reply", action="rebrief", text="核查已有记录")
+        self.assertEqual(dict(state="interrupted"), advice(first))
+        self.assertEqual(dict(state="returned", text="核查已有记录"), advice(second))
+        third = ask()
+        put("brief_unavailable", reason="工具连接中断")
+        put("reply", action="repair", text="开发结果")
+        self.assertEqual(dict(state="unavailable", reason="工具连接中断"), advice(third))
+        with self.assertRaises(InvalidReference):
+            knowledge.archived(self.store, "R", second, "other")
+
     def test_call_is_pinned_across_plan_changes_and_archived_once_per_project(self):
         self.store.save_spec("P", dict(id="v2", version=2, markdown="未进入编排的规格"))
         reading, seq, text = self.prompt()

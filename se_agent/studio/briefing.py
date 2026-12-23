@@ -8,7 +8,7 @@ import json
 from ..outcome.protocol import dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
-from . import context_budget, obligations, source_map, working_memory
+from . import context_budget, obligations, repair, source_map, working_memory
 from .retrieval import aliases, blocks as _blocks, terms as _terms
 
 
@@ -489,7 +489,19 @@ class Reading:
         if self.compact:
             target //= 2
         self.pressure = self.enabled and (before > target or self.compact)
-        material = self.task(details, documents, include_product=include_product)
+        focused = self.enabled and self.board and (self.assignment or {}).get("repair")
+        prior = (self.enabled and self.board and role == "review"
+                 and repair.review_history(details.get("previous"), self.sources))
+        # Keep the actual recent evidence for the repair snapshot. Building
+        # a second, pre-truncated history here would lose its original middle.
+        inputs = details
+        if focused:
+            inputs = {k: v for k, v in details.items() if k != "recent"}
+        material = self.task(inputs, documents, include_product=include_product)
+        if focused:
+            material["recent"] = details["recent"]
+        elif prior:
+            material["previous"] = details["previous"]
         for field in ("blackboard", "board", "plan"):
             if field in material:
                 material[field] = self._board(field, material[field], common)
@@ -510,9 +522,20 @@ class Reading:
             if self.enabled:
                 material["available_sources"] = list(self.sources)
         prefix = self.guide(guide) + "\n"
-        sent, usage = context_budget.fit(
-            redact({**common, **material}), self.sources, target, len(prefix), enabled=self.enabled and self.board,
-        )
+        payload = redact({**common, **material})
+        moved = []
+        if focused or prior:
+            unfocused = len(prefix) + len(dump(payload))
+            if focused:
+                payload, moved = repair.focused(payload, focused, self.sources)
+            else:
+                payload["previous"] = prior
+                final = isinstance(payload.get("task"), dict) and payload["task"].get("phase") == "verification"
+                moved = ["previous", *repair.link_documents(payload, self.sources, keep_product=final)]
+        sent, usage = context_budget.fit(payload, self.sources, target, len(prefix), enabled=self.enabled and self.board)
+        if focused or prior:
+            usage.update(initially=unfocused, saved=unfocused - usage["used"])
+        usage["moved"] = list(dict.fromkeys(moved + usage["moved"]))
         prompt = prefix + dump(sent)
         if not self.sources and not self.board:
             return prompt, {}
@@ -533,7 +556,9 @@ class Reading:
             decision_context=precedence,
             assignment=self.assignment,
             dedup=dedup,
-            reason="上次上下文不足，优先保留当前问题" if self.compact else
+            reason="按最近一次失败重新交接，保留用户决定和复验要求" if focused else
+                   "复核当前代码与实测，前次失败原文可按需查阅" if prior else
+                   "上次上下文不足，优先保留当前问题" if self.compact else
                    "历史实测与回归清单较长，优先保留失败和当前步骤" if self.pressure else
                    "按当前任务、用户跟进和验收目标选择资料",
             aliases=getattr(self, "equivalents", []), target=target, original_chars=before, action=role, focus=details.get("current_subtask"),

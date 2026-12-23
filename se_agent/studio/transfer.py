@@ -176,6 +176,17 @@ def for_call(attempt, reading):
         return
     snapshot = build(attempt)
     reading.transfer = brief(snapshot)
+    repair = (reading.assignment or {}).get("repair")
+    if reading.enabled and repair and repair.get("text"):
+        # The same observation is already inline in recent. Retain the open
+        # check IDs, commitments, and any *different* failure in the handoff.
+        reading.transfer.pop("earlier_attempts", None)
+        if reading.transfer.get("open_failures"):
+            reading.transfer["open_failures"] = [
+                dict(item, problem="见本次 recent 的实测节选")
+                if item.get("check") and item["check"] == repair["issue"].get("check") else item
+                for item in snapshot["open_failures"]
+            ]
     reading.catalog["transfer"] = dump(snapshot)
     if reading.enabled:
         reading.sources["transfer"] = reading.catalog["transfer"]

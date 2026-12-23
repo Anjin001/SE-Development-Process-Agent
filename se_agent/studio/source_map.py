@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from posixpath import normpath
 import re
 import subprocess
+from tempfile import TemporaryFile
 
 from ..outcome.branches import git
 from ..outcome.protocol import Blocked, project_name, redact
@@ -235,6 +236,38 @@ def matches(maps, topic, budget=520):
             hints.append(lead)
             budget -= len(lead)
     return hints
+
+
+def changed_lines(repo, base, commit):
+    """Line ranges in the candidate, never source text or a substitute for review."""
+    if base == commit or not all(isinstance(v, str) and OBJECT.fullmatch(v) for v in (base, commit)):
+        return {}
+    try:
+        with TemporaryFile() as stream:
+            # Different indicators distinguish hunk content from Git headers.
+            git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+                "--no-prefix", "--diff-filter=M", "--unified=1", "--output-indicator-new=>",
+                "--output-indicator-old=<", base, commit, "--", stdout=stream, timeout=6)
+            stream.seek(0)
+            data = stream.read(MAX_BLOB + 1)
+        lines = {}
+        path = None
+        for line in data[:MAX_BLOB].decode("utf8", "replace").split("\n"):
+            if line.startswith("+++ "):
+                path = project_name(line[4:].rstrip("\t"))
+                if redact(path) != path or any(ord(c) < 32 for c in path):
+                    path = None
+            elif path and line.startswith("@@ "):
+                hit = re.match(r"@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@", line)
+                if hit:
+                    start = max(1, int(hit[1]))
+                    end = start + max(1, int(hit[2] or 1)) - 1
+                    lines.setdefault(path, []).append([start, end])
+                    if len(str(lines)) > 720:
+                        break
+        return lines
+    except (Blocked, OSError, ValueError, subprocess.SubprocessError):
+        return {}
 
 
 def attach(reading, repo, commit, cache=None):

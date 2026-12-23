@@ -180,6 +180,11 @@ def category(error):
     return "execution"
 
 
+def retry_excerpt(diagnostic):
+    """Use one representation for a stored error and its worker retry envelope."""
+    return diagnostic if len(diagnostic) <= 2400 else diagnostic[:850] + "\n…\n" + diagnostic[-1500:]
+
+
 def stable_problem(text):
     """Ignore test-runner noise, never discard assertion payloads or expected/actual."""
     value = str(text).replace("\\n", "\n")

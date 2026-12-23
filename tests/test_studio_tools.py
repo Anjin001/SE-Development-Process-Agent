@@ -177,7 +177,9 @@ print("completed", len(sys.argv))
         (self.project / "main.py").write_text("print(7*9)")
         with collect_results() as proof, session(self.project, self.folder):
             args = flags()
-            self.assertEqual(args.count("--allowedTools"), 2)
+            allowed = [args[i+1] for i, arg in enumerate(args) if arg == "--allowedTools"]
+            expected = ["project_command", "project_browser", "project_output"]
+            self.assertCountEqual(allowed, ["mcp__se_project__" + name for name in expected])
             self.assertIn("--mcp-config", cli._arguments(mode="craft")[0])
             self.assertNotIn("--mcp-config", cli._arguments(mode="ask")[0])
             cfg = Path(args[args.index("--mcp-config") + 1])
@@ -206,7 +208,10 @@ print("completed", len(sys.argv))
             self.assertEqual(p.returncode, 0, p.stderr)
             first, tools, answer = [json.loads(line)["result"] for line in p.stdout.splitlines()]
             self.assertEqual(first["protocolVersion"], "2025-03-26")
-            self.assertEqual(len(tools["tools"]), 2)
+            self.assertCountEqual([tool["name"] for tool in tools["tools"]], expected)
+            output = next(tool for tool in tools["tools"] if tool["name"] == "project_output")
+            self.assertTrue(output["annotations"]["readOnlyHint"])
+            self.assertNotIn("argv", output["inputSchema"]["properties"])
             self.assertFalse(answer["isError"], answer)
             self.assertEqual(json.loads(answer["content"][0]["text"])["detail"], "63")
         self.assertEqual(len(proof), 1)

@@ -3,7 +3,7 @@
 ((S)=>{
 const {esc:e,icon:i,label,num,date,pretty,markdown,button:b,ib}=S;
 const known={
-  implement:'开始实现',repair:'修复问题',review:'独立复核',diagnosis:'主理人诊断',clarify_review:'核实复核结论',
+  implement:'开始实现',repair:'修复问题',rebrief:'主理人调整简报',review:'独立复核',diagnosis:'主理人诊断',clarify_review:'核实复核结论',
   steward_chat:'主理人答疑',question:'只读提问',source_review:'检查交付范围',plan:'拆分任务',verify:'验收'
 };
 const clean=x=>typeof x==='string'?x.trim():'';
@@ -30,7 +30,8 @@ function requestInfo(row){
   const step=p.current_subtask||p.subtask?.id||'';
   const unit=Array.isArray(p.subtasks)?p.subtasks.find(st=>st.id===step):null;
   const title=one([row.body?.question,p.question,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal,S.state.run?.nodes?.find(n=>n.id===row.node)?.title]);
-  const note=one([Array.isArray(p.instructions)?p.instructions.at(-1):null,p.feedback?.message,p.feedback?.problem,p.error,p.recent?.at?.(-1)?.problem]);
+  const advice=row.body?.selection?.assignment?.repair;
+  const note=one([Array.isArray(p.instructions)?p.instructions.at(-1):null,advice?.text,advice?.issue?.observation,p.incident?.problem,p.incident?.observation,p.feedback?.message,p.feedback?.problem,p.error,p.recent?.at?.(-1)?.problem]);
   const task=one([p.task?.completion_condition,p.task?.goal,p.task?.description,p.task?.objective]);
   const depends=Array.isArray(p.task?.depends_on)?p.task.depends_on.filter(x=>typeof x==='string'):[];
   const head=clean(text.split('\n',1)[0]);
@@ -68,7 +69,7 @@ function eventBlock(row,prefix='trace',info=null){
   const {kind,seq,body:x}=row,id=prefix+seq;
   const send=kind==='prompt',human=kind==='human',reply=kind==='reply',tool=kind==='tool';
   const tag=send?'robot':reply?'response':human?'provided':tool?'tool':'fault';
-  const author=row.title||(send?'主理人提示词':reply?'Agent 回复':human?'我的补充':label(kind));
+  const author=x?.action==='rebrief'?(reply?'主理人修复建议':'提交给主理人的现场'):row.title||(send?'主理人提示词':reply?'Agent 回复':human?'我的补充':label(kind));
   const title=one([row.node,x?.action]);
   const stamp=[title?label(title):'',attemptName(row.attempt)].filter(Boolean).join(' · ');
   const text=raw(row),sources=Object.keys(x?.references||{}).length;
@@ -202,9 +203,11 @@ function round(group,prefix,first,task,expanded){
   // Older masked packets may no longer decode. Prefer the actual work summary
   // over an identical first line from the operating instructions.
   const answer=parts.find(r=>r.kind==='reply');
-  const excerpt=answer&&(!info.title||info.action==='repair')?answerText(raw(answer)):'';
+  const diagnostic=['repair','rebrief'].includes(info.action);
+  const excerpt=answer&&(!info.title||diagnostic)?answerText(raw(answer)):'';
   const summary=one([group.report,excerpt.startsWith('{')||excerpt.startsWith('[')?'':excerpt]);
-  const heading=one([row.kind==='human'?raw(row):'',info.action==='repair'?summary:'',info.title,info.note,summary,info.lead]);
+  const heading=one([row.kind==='human'?raw(row):'',diagnostic?summary:'',
+    diagnostic?info.note:'',info.title,info.note,summary,info.lead]);
   const sub=[steps,row.attempt?attemptName(row.attempt):'',row.node&&label(row.node)!==intent?label(row.node):''].filter(Boolean);
   const result=readout(group,task);
   const reply=parts.some(r=>r.kind==='reply'),error=parts.some(r=>r.kind==='error');

@@ -24,6 +24,43 @@ class KnowledgeUI(unittest.TestCase):
         if os.environ.get("SE_STEPS_SHOTS"):
             self.page.screenshot(path=str(Path(os.environ["SE_STEPS_SHOTS"]) / (name + ".png")),animations="disabled")
 
+    def test_failure_explanation_links_to_the_steward_and_pinned_evidence(self):
+        p, team = self.page, self.team
+        team.supports_references = team.supports_repair_briefs = True
+        configure(team)
+        normal = team.run
+        tip = "先核对展示入口是否读取同一个值，不要重复改动已经通过的计算逻辑。"
+
+        def run(prompt, *args, **kwargs):
+            if prompt.startswith("你是项目主理人。请直接"):
+                return tip
+            return normal(prompt, *args, **kwargs)
+
+        team.run = run
+        key = self.fixture.begin()
+        self.fixture.wait(key, "completed")
+        count = len(team.calls)
+        self.visit("w/" + key + "/knowledge")
+        p.locator('[data-action=kTab][data-tab=calls]').click()
+        p.locator("#k-tools select").select_option("T1")
+        p.locator("#k-list .k-row").filter(has_text="修复问题").first.click()
+        target = p.locator("#k-detail")
+        target.get_by_text("这次为什么要修", exact=True).first.wait_for()
+        self.assertIn(tip, target.inner_text())
+        self.assertIn("原任务与补充要求", target.inner_text())
+        jump = target.locator("[data-action=kCall]").filter(has_text="查看主理人调用")
+        jump.scroll_into_view_if_needed()
+        self.shot("repair-decision")
+        jump.click()
+        p.locator(".k-cap h2").filter(has_text="主理人调整简报").wait_for()
+        self.assertIn(tip, target.inner_text())
+        self.assertIn("python show.py", target.inner_text())
+        self.shot("repair-answer")
+        target.locator('[data-source="repair_evidence"]').first.click()
+        target.get_by_text("show.py", exact=False).first.wait_for()
+        self.assertEqual(count, len(team.calls))
+        self.assertFalse(self.errors)
+
     def test_wide_markdown_is_readable_by_row_without_modifying_the_document(self):
         import test_studio_documents as docs
 

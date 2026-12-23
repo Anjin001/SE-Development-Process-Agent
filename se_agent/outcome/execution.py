@@ -12,8 +12,8 @@ from uuid import uuid4
 from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
-from ..studio import assignment, decisions, lessons, transfer
-from . import acceptance, assertions, continuation, instructions, runtime_notes, subtasks
+from ..studio import assignment, decisions, lessons, repair, source_map, transfer
+from . import acceptance, assertions, continuation, instructions, rebrief, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -451,6 +451,7 @@ class Attempt:
         self.attempt_checks = []
         self.test_inputs = {}
         self.history = []
+        self.retry_feedback = req.get("retry_feedback")
         self.review_feedback = None
         self.role = self.task["role"]
         self.unfinished = None
@@ -487,6 +488,19 @@ class Attempt:
 
     def ask(self, guide, details, *, write=True, folder=None, label="implement", on_pause=None):
         self.guard()
+        docs = {}
+        if self.policy.get("documents"):
+            from ..studio.documents import read_pinned
+
+            docs = read_pinned(self.board.store, self.policy)
+            guide += "\n企划与明确用户决定是验收依据。技术规划是当前可调整的协作方案，与实测冲突时说明原因和替代做法。"
+        if label in ("repair", "review") and self.review_feedback:
+            details = transfer.with_review(details, self.review_feedback)
+            if "review_feedback" in details:
+                guide += "\nreview_feedback 是上一版复核意见。按已确认需求和本次证据逐项核对，单独判断哪些问题仍存在。"
+        advice = rebrief.prepare(self, details, docs) if write and label == "repair" else None
+        # Only the writer consumes pending requests. Read them after the
+        # advisory call, including follow-ups received while it was running.
         entries = self.board.entries(self.run, self.tid)
         messages = [r for r in entries if r["state"] == "queued"] if write else []
         previous = [
@@ -500,12 +514,6 @@ class Attempt:
         for m in messages:
             if m["payload"].get("role"):
                 self.role = str(m["payload"]["role"])
-        docs = {}
-        if self.policy.get("documents"):
-            from ..studio.documents import read_pinned
-
-            docs = read_pinned(self.board.store, self.policy)
-            guide += "\n企划与明确用户决定是验收依据。技术规划是当前可调整的协作方案，与实测冲突时说明原因和替代做法。"
         # Keep the immutable user text separate from optional supporting material.
         common = dict(
             action=label,
@@ -528,6 +536,7 @@ class Attempt:
         location, hint = instructions.terminal_context(self.cli, workdir, write=write)
         common.update(location)
         guide += hint
+        guide += "\n优先按行号、符号或失败用例定位，成批读取相关片段。避免输出整批文件或重读同一段，缺少证据再扩大范围。"
         guide += ("\n企划已确认。按原承诺处理可逆细节，先查证再修复；内部争议带证据交给主理人协调。"
                   "若发现无法兼顾的产品承诺，说明受影响的场景和替代方案，不擅自改需求或降低验收。")
         if resolutions:
@@ -542,22 +551,30 @@ class Attempt:
             guide += "\nrecent_tools 是本轮实测的环境限制和已跑通的例子。先核对是否适用，优先借用可行方法，保留断言并在本次提交复测。"
         if write and runtime.get("guidance"):
             common["runtime_note"] = "本机 Node.js 自检 " + runtime["guidance"]
-        if label in ("repair", "review") and self.review_feedback:
-            details = transfer.with_review(details, self.review_feedback)
-            if "review_feedback" in details:
-                guide += "\nreview_feedback 是上一版复核意见。按已确认需求和本次证据逐项核对，单独判断哪些问题仍存在。"
         brief = assignment.prepare(
             self.policy, self.task, entries=entries, step=self.current, resolutions=resolutions,
             instructions=common["instructions"],
         ) if write else None
+        if advice:
+            brief = repair.dispatch(brief, advice, lookup=getattr(self.cli, "supports_references", False) is True,
+                                    instructions=common["instructions"])
         reading = Reading(
             self.cli,
-            topic=dump([self.current or common["task"], common["instructions"], brief and brief["message"], details.get("feedback"),
+            topic=dump([self.current or common["task"], common["instructions"], brief and brief["message"],
+                        advice and advice["issue"], details.get("feedback"),
                         details.get("failed_assertion"), details.get("summary")]),
             compact=(self.previous or {}).get("category") == "context",
         ).bind(self.board, self.run, self.tid, pinned=docs)
         reading.assignment = brief
         reading.repository(self.branch.path, details.get("commit"), self.source_cache)
+        if label == "review" and details.get("previous"):
+            previous = details["previous"][-1]
+            base = previous.get("commit") or self.branch.checkout
+            ranges = source_map.changed_lines(self.branch.path, base, details.get("commit"))
+            if ranges:
+                common["change_locations"] = dict(base=base, lines=ranges)
+                guide += ("\nchange_locations 标出本次修复在当前源码中的部分行段。先核实这些修改、相关调用和原断言。"
+                          "checks 属于本次实测，previous 仅供比较。范围有疑问时继续检查其他文件和原文。")
         if reading.enabled:
             reading.sources["tool_help"] = instructions.TOOL_HELP
             if label == "review" and self.review_feedback and self.attach_entry_changes(reading, details):
@@ -716,6 +733,9 @@ class Attempt:
             if old and k in old
         }
         prior = old if old and not old.get("seed") else {}
+        if prior.get("pending_diagnosis") and not prior.get("verified"):
+            carry["pending_diagnosis"] = prior["pending_diagnosis"]
+            carry["repair_brief"] = prior.get("repair_brief")
         self.review_feedback = transfer.retained_review(self.board, self.run, self.tid, prior)
         if self.review_feedback:
             carry["review_feedback"] = self.review_feedback
@@ -745,7 +765,7 @@ class Attempt:
                 restored = self.restored if old.get("merging") else branch.restore(old)
             self.log("restore", dict(source=old["attempt"], paths=restored))
             self.history.append(
-                dict(
+                rebrief.restore(self, prior, dict(
                     previous=old.get("summary"),
                     diagnosis=old.get("failure"),
                     restored=restored,
@@ -753,8 +773,14 @@ class Attempt:
                     checks=handoff(old),
                     earlier=recent_failures(self.board, self.run, self.tid),
                     resumed_after=old.get("category"),
-                )
+                ))
             )
+            # An automatic retry envelope can repeat the restored diagnosis.
+            # Drop that copy once, before the rolling history moves past it.
+            if prior and not self.request.get("repair_note_event"):
+                self.retry_feedback = repair.distinct_feedback(
+                    dict(recent=self.history, feedback=self.retry_feedback)
+                )
         # A failed fetch or restore must not shadow the last recoverable workspace.
         self.record(checkout=branch.checkout, merging=None)
         self.log("checkout", dict(branch=branch.ref, checkout=branch.checkout, inputs=self.inputs))
@@ -909,12 +935,15 @@ class Attempt:
     def fail(self, problem, *, sha=None, strategy="", records=None, review=False):
         reason = redact(str(problem))
         fault = stable_problem(reason)
-        self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy))
-        state = dict(failure=reason, strategy=strategy)
+        seq = self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy, has_checks=bool(records)))
+        state = dict(failure=reason, strategy=strategy, pending_diagnosis=seq)
         if review:
             self.review_feedback = state["review_feedback"] = dict(commit=sha, problem=reason)
         self.record(**state)
-        self.history.append(dict(problem=reason, commit=sha, strategy=strategy, checks=records))
+        failure = dict(problem=reason, commit=sha, strategy=strategy, checks=records)
+        if self.scope:
+            failure["subtask_ids"] = self.scope[:]
+        self.history.append(failure)
         # Different evidence or a genuinely different strategy may proceed. Time,
         # the attempt number and empty commits do not represent progress.
         tree = git(self.branch.path, "rev-parse", "HEAD^{tree}")
@@ -1041,7 +1070,7 @@ class Attempt:
                 priority_checks=last_failed,
                 full_regression=not can_defer,
                 **subtasks.context(self.steps, self.current),
-                feedback=self.request.get("retry_feedback"),
+                feedback=self.retry_feedback,
                 recent=self.history[-2:],
                 coordination=self.request.get("contract_amendments", []),
                 profile=self.request.get("profile"),
@@ -1099,7 +1128,7 @@ class Attempt:
             self.scope = [s["id"] for s in group]
             summary = str(response.get("summary") or response.get("reason") or self.task["title"])
             strategy = rationale(redact(response.get("strategy"))) or rationale(redact(response.get("test_change")))
-            self.record(summary=summary, strategy=strategy)
+            self.record(summary=summary, strategy=strategy, pending_diagnosis=None, repair_brief=None)
             if response.get("decision_request"):
                 sha, paths = branch.save("Preserve work before product discussion " + self.tid)
                 self.save_candidate(sha, paths, decision_request=response["decision_request"])

@@ -85,14 +85,19 @@ class Board:
                 "stop_reason": row["stop_reason"],
             }
 
-    def reserve(self, run, *, probe=False):
+    def reserve(self, run, *, probe=False, leave_calls=0):
         with self.store.tx() as db:
             info = self.info(run)
             if info["stop_reason"] and not probe:
                 raise Blocked("suspended", info["stop_reason"])
             if info["calls"] >= info["max_calls"] or info["seconds"] >= info["max_seconds"]:
                 raise Blocked("budget", "本次运行的调用或执行时间预算已用完，保留候选和所有测试记录。")
+            # Optional advice shares the real budget. Leave room for the worker
+            # and its independent review even when several branches ask at once.
+            if leave_calls and info["max_calls"] - info["calls"] <= leave_calls:
+                return False
             db.execute("UPDATE outcome_runs SET calls=calls+1 WHERE run=?", (run,))
+            return True
 
     def begin(self, run):
         with self.store._lock:

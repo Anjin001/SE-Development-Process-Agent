@@ -201,6 +201,7 @@ class CodeBuddy:
     base_url = ""
     api_key = None
     supports_project_tools = True
+    supports_repair_briefs = True
 
     @property
     def supports_references(self):

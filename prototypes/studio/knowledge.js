@@ -4,7 +4,7 @@
 const {$,$$,esc:e,icon:i,button:b,ib,empty,num,state:s,actions:A,forms:F,views:V,get,post,
        date,markdown,colorize,pretty,close,panel,toast,jump,jobLink}=S;
 const tabs={docs:['document','项目资料'],calls:['panels','调用上下文'],handoff:['history','交接记录'],lessons:['focus','经验库']};
-const verbs={review:'独立复核',repair:'修复问题',implement:'开发与自测',merge:'合并冲突',diagnosis:'主理人诊断',
+const verbs={review:'独立复核',repair:'修复问题',rebrief:'主理人调整简报',implement:'开发与自测',merge:'合并冲突',diagnosis:'主理人诊断',
   design:'技术复议',question:'节点答疑',consultation:'协作讨论',source_review:'核实来源',confirm_review:'确认复核意见'};
 const events={verified:'提交复核',step:'子任务自测',blocked:'现场已保留',restored:'接续上次进度'};
 const states={active:'可推荐',candidate:'待核实',disabled:'已停用',conflict:'做法有分歧',superseded:'版本已替换',stale:'长期未复验'};
@@ -14,6 +14,7 @@ const fields={symptom:'遇到的问题',when:'适用条件',action:'处理办法
 const sections={guide:'角色与操作说明',repository_index:'项目索引',working_memory:'工作记忆',decision_context:'决定变化',task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
   blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',previous_repair:'上一步修复线索',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
   subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',review_feedback:'上次独立复核意见',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
+  incident:'失败现场',assignment:'原任务简报',last_summary:'前次进展',goal:'当前目标',changed:'修改文件',change_locations:'修改行段',resolutions:'补充决定',
   priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言'};
 const stamp=t=>date(t,'full'),short=x=>String(x||'').slice(0,9);
 const pill=(v,cls='')=>`<span class="k-pill ${cls}">${e(v)}</span>`;
@@ -256,13 +257,44 @@ A.kOutline=async el=>{
   box.hidden=false;
 };
 
+function incidentDetails(issue){
+  if(!issue)return '';
+  let command='';
+  try{
+    const spec=JSON.parse(issue.command);
+    const argv=Array.isArray(spec)?spec:spec?.argv;
+    if(Array.isArray(argv))command=argv.map(x=>/\s/.test(x)?JSON.stringify(x):x).join(' ');
+  }catch{}
+  const actual=simple('实测节选',issue.observation);
+  return simple('当时的问题',issue.problem)+simple('检查命令',command)+simple('该版已通过',issue.passed_commands?.join('、'))+simple('已尝试',issue.tried)+
+    (issue.observation?.length>180?fold('查看当时的实测节选',actual):actual);
+}
 const stageBrief=(st,call,registry)=>{
   const brief=st.assignment, memory=st.memory||[], usage=st.budget, repo=st.repository;
   const evidence=st.decision_context||{},dedup=st.dedup||{};
   let result='';
+  if(call.action==='rebrief'){
+    const status={empty:'这次没有返回建议',unavailable:'这次未能取得简报',interrupted:'这次调用已中断',pending:'暂无回复'};
+    let packet;
+    try{packet=JSON.parse(call.prompt.trim().split('\n').at(-1));}catch{}
+    const answer=call.advice;
+    result+=wrap('主理人的判断',answer?.text?'<div class="k-brief">'+simple('修复建议',answer.text)+'</div>':
+      note(status[answer?.state]||'没有保存这次回复')+(answer?.reason?fold('查看原因',code(answer.reason)):''),
+      pill('仅作建议，仍需复验'));
+    result+=wrap('交给主理人的现场',simple('当前目标',packet?.goal)+simple('前次进展',packet?.last_summary)+incidentDetails(packet?.incident));
+  }
   if(brief){
     const source={task:'沿用编排任务',planner:'主理人编写',steward:'主理人已跟进'};
-    result+=wrap(brief.origin==='task'?'本次任务':'主理人简报',
+    const repair=brief.repair,issue=repair?.issue;
+    if(repair){
+      const explanation={budget:'预留执行和复核的额度',empty:'主理人未返回有效简报',unavailable:'本次未取得主理人建议',superseded:'已收到更新的要求',evidence:'沿用实测证据'};
+      const jump=repair.seq?b('kCall','next','查看主理人调用 #'+num(repair.seq),'flat small',`data-task="${e(brief.task)}" data-seq="${e(repair.seq)}"`):'';
+      result+=wrap('这次为什么要修',
+        (repair.text?'<div class="k-brief">'+simple('主理人建议',repair.text)+'</div>':note((explanation[repair.source]||'简报暂不可用')+'，已带上失败现场继续。'))+
+        incidentDetails(issue)+jump,
+        pill(repair.text?(repair.reused?'沿用同一现场的简报':'已按本次失败调整'):'直接交接证据'));
+    }
+    result+=wrap(repair?'原任务与补充要求':brief.origin==='task'?'本次任务':'主理人简报',
         '<div class="k-brief">'+brief.notes.map(item=>simple(item.origin==='steward'?'最新处理策略':brief.title,item.text)).join('')+'</div>'+
         simple('当前子任务',brief.step_goal)+(brief.resolutions?.length?note('有生效中的用户补充决定，优先核对本次取舍。'):''),
         pill((source[brief.origin]||'任务')+' · '+short(brief.version)));

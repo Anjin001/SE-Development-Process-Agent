@@ -33,6 +33,14 @@ class Codex(CodeBuddy):
     def _arguments(self, *, mode, session=None, permissions=()):
         from .outcome.project_tools import codex_flags
         args = [str(self.executable), *codex_flags(), *codex_windows_flags()]
+        # Limit history in the CLI itself. Trimming JSONL after a call only
+        # changes the dashboard and cannot reduce the next turn's context.
+        try:
+            limit = int(os.getenv("SE_AGENT_CODEX_TOOL_OUTPUT_TOKENS", "4096"))
+        except ValueError:
+            limit = 0
+        if limit > 0:
+            args.extend(["-c", f"tool_output_token_limit={limit}"])
         effort = self.reasoning_effort or os.getenv("SE_AGENT_CODEX_REASONING_EFFORT", "low")
         if effort in self.effort_levels:
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])

@@ -816,6 +816,7 @@ class Store:
     def _repair_history(db, run_id, task_id, current_id, *, for_worker=False):
         """Tie each failure to its own attempt; an intervening approval ends a streak."""
         from .execution_context import resumable_error
+        from .outcome.protocol import retry_excerpt
         result = {"retry_feedback": ""}
         count = 0
         fingerprint = None
@@ -874,8 +875,7 @@ class Store:
                 break
             if not count:
                 diagnostic = str(feedback)
-                result["retry_feedback"] = (diagnostic if len(diagnostic) <= 2400 else
-                                            diagnostic[:850] + "\n…\n" + diagnostic[-1500:])
+                result["retry_feedback"] = retry_excerpt(diagnostic)
                 fingerprint = key
             count += 1
         if cli_failure:

@@ -1,8 +1,57 @@
 """Recognize the same failure across attempts without treating fresh IDs as evidence."""
 
 import json
+import re
 
 from .protocol import digest, dump, object_reply, redact, stable_problem
+
+
+_SIGNAL = re.compile(r"(?i)\b(?:[\w.]*error|[\w.]*exception|fail(?:ed|ure)?|fatal|expected|actual|timed out)\b"
+                     r"|失败|异常|错误|超时|不符|预期|实际值")
+_LOCATION = re.compile(r"(?i)(?:\bline\s+|:)\d+\b")
+
+
+def diagnostic_excerpt(text, limit=980, *, cwd=None):
+    """Rank lines for display only. Never classify execution or replace the receipt."""
+    if len(text) <= limit:
+        return text
+    if isinstance(cwd, str) and len(cwd) > 2:
+        for separator in ("\\", "/"):
+            text = text.replace(cwd.rstrip("\\/") + separator, "." + separator)
+    if len(text) <= limit:
+        return text
+    lines = [line.rstrip() for line in text.splitlines()]
+    signals = [i for i, line in enumerate(lines) if _SIGNAL.search(line)]
+    if not signals or len(lines) < 3:
+        return text[:limit // 3] + " … " + text[-(limit - limit // 3 - 3):]
+    # Prefer distinct diagnostics over repeated traces. Keep the nearest
+    # context, the first line and the final result in their original order.
+    order = [len(lines) - 1]
+    for i in reversed(signals):
+        if lines[i].startswith((" ", "\t")):
+            continue
+        order.append(i)
+        location = next((k for k in range(i - 1, max(-1, i - 4), -1) if _LOCATION.search(lines[k])), None)
+        if location is not None:
+            order.append(location)
+    order.extend([0, *reversed(signals)])
+    order.extend(i + n for n in (-1, -2, 1) for i in reversed(signals))
+    order.extend(reversed(range(len(lines))))
+    selected, seen, left = {}, set(), limit
+    for i in order:
+        if not 0 <= i < len(lines) or not (key := lines[i].strip()) or key in seen:
+            continue
+        line = lines[i]
+        if len(line) > 220 and not _SIGNAL.search(line) and not _LOCATION.search(line):
+            continue
+        if len(line) > 220:
+            line = line[:86] + " … " + line[-128:]
+        if len(line) + 3 > left:
+            continue
+        left -= len(line) + 3
+        selected[i] = line
+        seen.add(key)
+    return "\n".join(("… " if i and i - 1 not in selected else "") + selected[i] for i in sorted(selected))
 
 
 def normalize(value):

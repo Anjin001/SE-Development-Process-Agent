@@ -254,6 +254,55 @@ class RealFlow(unittest.TestCase):
         self.assertEqual(result["resource_usage"]["calls"], len(wire.prompts))
         self.assertTrue(any("仅自己管理的设备" in q and "独立分支" in q for q in wire.prompts))
 
+    def test_steward_handoff_follows_the_failure_not_the_attempt_number(self):
+        prior = self.cli.run
+        self.cli.supports_references = self.cli.supports_repair_briefs = True
+        notes, repairs, rejected = [], [], []
+
+        def invoke(prompt, **options):
+            if prompt.startswith("你是项目主理人。请直接"):
+                self.assertEqual("ask", options["mode"])
+                entry = json.loads(prompt.splitlines()[-1])
+                notes.append(entry["incident"])
+                return "查阅前后端路由" if "route mismatch" in entry["incident"].get("observation", "") else "补查服务入口是否可达"
+            if prompt.startswith(("你负责当前独立分支", "你独立审查")):
+                request = json.loads(prompt.splitlines()[-1])
+                if request["task"]["id"] == "T3":
+                    if request["action"] == "repair":
+                        repairs.append(prompt)
+                        if rejected:
+                            (Path(options["workdir"]) / "check-entry.py").write_text(
+                                "import service\nassert service.routes['/booking'] == 'ok'\n")
+                            return dict(summary="补测服务入口", checks=[["python", "check-entry.py"]])
+                    if request["action"] == "review" and not rejected:
+                        rejected.append(True)
+                        return "请确认服务入口可达"
+            return prior(prompt, **options)
+
+        self.cli.run = invoke
+        job = self.wait(self.begin(), "completed")
+        self.assertEqual(len(repairs), 2)
+        self.assertEqual(len(notes), 2)
+        self.assertIn("route mismatch", notes[0]["observation"])
+        self.assertIn("请确认服务入口可达", notes[1]["problem"])
+        self.assertIn("查阅前后端路由", repairs[0])
+        self.assertIn("补查服务入口是否可达", repairs[1])
+        self.assertNotIn("查阅前后端路由", repairs[1])
+        board = self.store.board
+        calls = [r for r in board.journal(job["run_id"], "T3", limit=300) if r["kind"] == "prompt"]
+        actions = [r["body"]["action"] for r in calls]
+        self.assertEqual(actions[-6:], ["rebrief", "repair", "review"] * 2)
+        from se_agent.studio.knowledge import archived
+        for call in calls:
+            if call["body"]["action"] != "repair":
+                continue
+            raw, _, entry = archived(self.store, job["run_id"], call["seq"], job["project_id"])
+            handoff = entry["strategy"]["assignment"]["repair"]
+            self.assertIn("repair_evidence", raw)
+            self.assertEqual("steward", handoff["source"])
+            self.assertIn(handoff["text"], entry["prompt"])
+            self.assertIn(handoff["seq"], [c["seq"] for c in calls if c["body"]["action"] == "rebrief"])
+
     def test_parallel_real_merge_repair_and_release(self):
         job = self.wait(self.begin(), "completed")
         run = self.server.workspace.run(job["project_id"], job["run_id"])

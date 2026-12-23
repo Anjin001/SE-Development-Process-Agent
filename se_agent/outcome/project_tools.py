@@ -24,6 +24,7 @@ if __name__ == "__main__":
         sys.path.append(sys.argv[4])
 
 from se_agent.outcome import references
+from se_agent.outcome.diagnostics import diagnostic_excerpt
 from se_agent.outcome.protocol import redact
 from se_agent.outcome.replay import operation, remember
 from se_agent.outcome.runner import DEFAULT_CHECK_TIMEOUT, run_check
@@ -62,6 +63,22 @@ _STEPS = {
         "required": ["action"],
     },
     "description": "Playwright steps, with at least one visible, contains, value or download assertion.",
+}
+
+OUTPUT = {
+    "name": "project_output",
+    "description": "Read a longer diagnostic by output_id from this call. No re-execution or file access.",
+    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "output_id": {"type": "string"},
+            "start": {"type": "integer", "minimum": 0},
+            "length": {"type": "integer", "minimum": 1},
+            "query": {"type": "string"},
+        },
+        "required": ["output_id"],
+    },
 }
 
 TOOLS = [
@@ -161,7 +178,7 @@ def session(root, folder, deadline=None, *, read_only=False):
 
 
 def available(sources, read_only=False):
-    return ([] if read_only else TOOLS) + ([references.schema(sources)] if sources else [])
+    return ([] if read_only else [*TOOLS, OUTPUT]) + ([references.schema(sources)] if sources else [])
 
 
 def codex_flags():
@@ -191,7 +208,7 @@ def flags(mode="craft"):
     return args
 
 
-def call(root, parent, deadline, params):
+def call(root, parent, deadline, params, outputs=None):
     name = params["name"]
     description = next((tool for tool in TOOLS if tool["name"] == name), None)
     if not description:
@@ -225,13 +242,21 @@ def call(root, parent, deadline, params):
              "operation": operation(request), "check_id": result["check_id"],
              "started": result["started"], "finished": result["finished"]}
     out.with_suffix(".result").write_text(json.dumps(proof), encoding="utf8")
+    detail = reply.get("detail") or ""
+    if outputs is not None and len(detail) > 1600:
+        # This is the runner's redacted diagnostic (at most 6000 characters).
+        # Only the live stdio session holds it. Keep the exit code, hints and
+        # replay untouched; never run a command again to page through output.
+        outputs[out.name] = detail
+        reply.update(output_id=out.name, output_chars=len(detail),
+                     detail=diagnostic_excerpt(detail, 1450, cwd=result.get("cwd")) + "\n… 用 project_output 按 output_id 查阅 …")
     return {
         "isError": result["status"] != "passed",
         "content": [{"type": "text", "text": json.dumps(reply, ensure_ascii=False)}],
     }
 
 
-def respond(request, root, parent, deadline, sources=None, read_only=False):
+def respond(request, root, parent, deadline, sources=None, read_only=False, outputs=None):
     if not isinstance(request, dict) or "id" not in request:
         return None
     response = {"jsonrpc": "2.0", "id": request["id"]}
@@ -267,8 +292,16 @@ def respond(request, root, parent, deadline, sources=None, read_only=False):
                 }
             elif read_only:
                 raise ValueError("只读会话仅提供本轮项目资料。")
+            elif params.get("name") == "project_output":
+                args = params.get("arguments") or {}
+                key = args.get("output_id")
+                if not isinstance(key, str) or not outputs or key not in outputs:
+                    raise ValueError("找不到本次会话的输出编号。")
+                query = {k: args[k] for k in ("start", "length", "query") if k in args}
+                page = references.read(outputs, dict(query, source=key))
+                result = {"isError": False, "content": [{"type": "text", "text": json.dumps(page, ensure_ascii=False)}]}
             else:
-                result = call(root, parent, deadline, params)
+                result = call(root, parent, deadline, params, outputs)
         except Exception as exc:
             result = {"isError": True, "content": [{"type": "text", "text": redact(str(exc))[:2048]}]}
     elif method == "ping":
@@ -283,9 +316,10 @@ def main():
     deadline = float(sys.argv[3])
     mode = sys.argv[5] if len(sys.argv) > 5 else None
     sources = json.loads((parent / "references.json").read_text(encoding="utf8")) if mode else None
+    outputs = {}
     for raw in sys.stdin.buffer:
         try:
-            message = respond(json.loads(raw), root, parent, deadline, sources, mode == "reference")
+            message = respond(json.loads(raw), root, parent, deadline, sources, mode == "reference", outputs)
         except (TypeError, ValueError, AttributeError):
             message = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid message"}}
         if message is not None:

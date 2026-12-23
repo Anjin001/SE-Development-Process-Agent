@@ -27,6 +27,17 @@ class SourceMap(unittest.TestCase):
         git(self.root, "commit", "-qm", "sample")
         return git(self.root, "rev-parse", "HEAD")
 
+    def test_review_ranges_are_only_navigation_hints_for_the_pinned_commit(self):
+        name = "模块/a file.py"
+        base = self.commit({name: "a\nb\nc\nd\ne\nf\n"})
+        head = self.commit({name: "a\nb\n++ fake\nd\ne\nf\n", "fresh": "do not index content here"})
+        (self.root / name).write_text("not the candidate\n")
+        self.assertEqual({name: [[2, 4]]}, source_map.changed_lines(self.root, base, head))
+        for old in (None, "HEAD", "--help", head, "0" * 40):
+            self.assertEqual({}, source_map.changed_lines(self.root, old, head))
+        with patch.object(source_map, "git", side_effect=OSError("not available")):
+            self.assertEqual({}, source_map.changed_lines(self.root, base, head))
+
     def test_frozen_symbols_resources_and_links_are_searchable_without_exporting_bodies(self):
         initial = self.commit({
             "app/clock.py": "def move_playhead(frame):\n    return frame+1\n",

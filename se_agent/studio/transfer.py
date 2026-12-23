@@ -136,7 +136,8 @@ def build(attempt, *, event="progress", problem=None):
              summary=_brief(s.get("summary"), 220), paths=s.get("paths", []), receipts=s.get("check_ids", []))
         for s in steps if s.get("state") == "checked"
     ]
-    latest = data.get("candidate") or prev.get("candidate")
+    origin = data.get("origin") or {}
+    latest = data.get("candidate") or origin.get("commit") or prev.get("candidate")
     revisions = data.get("test_revisions", [])
     with board.store._lock:
         actions = board.entries(attempt.run, attempt.tid)
@@ -178,7 +179,7 @@ def build(attempt, *, event="progress", problem=None):
             next_action = progress if next_action == task["completion_condition"] else next_action.rstrip("。") + "。" + progress
     return redact(dict(
         event=event, task=attempt.tid, title=task["title"], goal=task["completion_condition"],
-        attempt=attempt.aid, restored_from=prev.get("attempt"), base=attempt.request["base_commit"],
+        attempt=attempt.aid, restored_from=origin.get("attempt") or prev.get("attempt"), base=attempt.request["base_commit"],
         checkout=attempt.branch.checkout, candidate=latest, inputs=attempt.inputs, completed=done,
         remaining=[dict(id=s["id"], title=s["title"]) for s in waiting],
         focus=active and {k: active.get(k) for k in ("id", "title", "acceptance", "tests")},
@@ -227,6 +228,15 @@ def for_call(attempt, reading):
         return
     snapshot = build(attempt)
     reading.transfer = brief(snapshot)
+    if getattr(attempt, "resume", {}).get("fresh"):
+        # Keep the complete recap addressable, but don't put a rejected
+        # hypothesis back into the live brief through the handoff summary.
+        reading.transfer.pop("earlier_attempts", None)
+        if not data.get("summary"):
+            reading.transfer.pop("summary", None)
+        reading.transfer["last_steps"] = [
+            {k: v for k, v in row.items() if k != "summary"} for row in reading.transfer["last_steps"]
+        ]
     repair = (reading.assignment or {}).get("repair")
     if reading.enabled and repair and repair.get("text"):
         # The same observation is already inline in recent. Retain the open

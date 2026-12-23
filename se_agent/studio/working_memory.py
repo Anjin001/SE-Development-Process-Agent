@@ -16,12 +16,19 @@ def recent(db, run):
     """Group repeated symptoms across attempts. Close the loop on a verified handoff."""
     rows = db.execute(
         "SELECT seq,task,kind,body FROM outcome_journal WHERE run=? AND "
-        "(kind IN ('diagnosis','blocked','verified') OR (kind='change' AND json_extract(body,'$.working_note') IS NOT NULL)) "
+        "(kind IN ('diagnosis','blocked','verified','context_reset') OR "
+        "(kind='change' AND json_extract(body,'$.working_note') IS NOT NULL)) "
         "ORDER BY seq DESC LIMIT 256", (run,)
     )
-    done, notes = {}, {}
+    done, notes, reset = {}, {}, set()
     for row in rows:
         task, kind = row["task"], row["kind"]
+        # Prior hypotheses stay in the journal. The resumed attempt carries
+        # the exact failed observations separately from its new working notes.
+        if kind == "context_reset":
+            reset.add(task)
+        if task in reset:
+            continue
         if kind == "verified":
             done[task] = row["seq"]
             continue

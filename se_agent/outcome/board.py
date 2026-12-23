@@ -386,6 +386,7 @@ class Board:
                 **({"subtasks": body["subtasks"]} if body.get("subtasks") else {}),
                 **({"fields": body["fields"]} if body.get("fields") else {}),
                 **({"withdraw": body["withdraw"]} if body.get("withdraw") is not None else {}),
+                **({"recovery": body["recovery"]} if body.get("recovery") else {}),
             }
         )
         with self.store.tx() as db:
@@ -396,7 +397,9 @@ class Board:
                 "SELECT * FROM outcome_actions WHERE run=? AND request_id=?", (run, request)
             ).fetchone()
             if saved:
-                if (saved["task"], saved["intent"], saved["owner"], saved["payload"]) != (
+                original = json.loads(saved["payload"])
+                original.pop("resume_anchor", None)
+                if (saved["task"], saved["intent"], saved["owner"], dump(original)) != (
                     task,
                     intent,
                     owner,
@@ -423,6 +426,13 @@ class Board:
             state = rows[task]["state"]
             if self.tool_locks.get((run, task)):
                 raise InvalidState("正在执行人工操作，完成后再交还。")
+            if payload.get("recovery"):
+                from .resume import bind
+
+                if intent != "repair":
+                    raise InvalidReference("恢复工作副本与调整依赖分开执行。")
+                payload["resume_anchor"] = bind(self, db, current, task, state, payload["recovery"],
+                                                body.get("attempt_id"))
             if intent == "takeover":
                 if held:
                     if held["state"] != "held" or body.get("replace") != held["request_id"]:

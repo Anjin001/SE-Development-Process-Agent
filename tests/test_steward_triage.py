@@ -53,6 +53,9 @@ class TriageRun(unittest.TestCase):
                 if len(reviews)==1:
                     return json.dumps({"ok":False,"verify_next":"请从新进程检查地址"})
             if tid=="T1" and req.get("action")=="repair":
+                self.assertEqual(kw["mode"], "ask")
+                self.assertNotEqual(kw["workdir"], f.cli.roots["T1"])
+                (kw["workdir"] / "page.py").write_text("raise AssertionError('must not be adopted')")
                 return json.dumps(dict(summary="补做观察",checks=[["python","-c",
                       "import page; print('observed',page.path); assert page.path.startswith('/')"]]))
             return invoke(prompt,*args,**kw)

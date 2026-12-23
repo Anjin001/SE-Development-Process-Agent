@@ -96,7 +96,7 @@ def remedy_key(decision, tid):
     """Only fields with an effect count. Model commentary and wrapper IDs do not."""
     action = {
         k: decision[k]
-        for k in ("strategy", "repair", "depends_on", "withdraw", "agreement", "review")
+        for k in ("strategy", "repair", "depends_on", "withdraw", "agreement", "review", "recovery")
         if k in decision and decision[k] is not None
     }
     action.update(target=decision.get("target") or tid, role=decision.get("role") or "steward")

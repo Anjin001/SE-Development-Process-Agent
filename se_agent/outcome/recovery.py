@@ -7,7 +7,7 @@ from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState
 from ..studio.briefing import Reading
 from ..studio import decisions
-from . import assertions
+from . import assertions, resume as resumption
 from .changes import amend, impact, next_task_number
 from .diagnostics import failure_key, recent_failures, remedy_key
 from .protocol import (
@@ -26,6 +26,7 @@ DIAGNOSE = """当前节点受阻。对照输入、失败输出和已尝试策略
 target 指的是实际工作的分支。派回已通过节点时，它和相关下游会重新排队，原分支可能没有后续实现。
 若只是继承的验收声明过期，当前节点可通过 test_change 说明等效替换并实测，通常保留当前 target 即可。
 请先考虑候选版本、受影响范围和验证成本。只有实测记录中已通过的项目可以算作通过。
+需要时可在原节点的修复建议中附 recovery。fresh 为 true 表示保留实测反例重新分析，observe 为 true 表示先在副本补测。确有回归时可用 point 指定 recovery_points 中的旧版本编号，说明依据。默认保留现有代码。
 请返回 {"strategy":"诊断依据与具体操作","target":"节点编号"}，可选 role、repair（新增任务标题）、
 depends_on（目标节点的前置任务数组，或同时调整多处连接的节点到依赖数组映射）、agreement（内部约定）。
 临时任务（temporary）已无用时，withdraw 写要撤回的一个临时任务编号，target 写继续承接工作的原节点。
@@ -211,6 +212,7 @@ def _diagnose(pipeline, cli, run, task, error):
         evidence=candidate.get("last_results"),
         last_summary=candidate.get("summary"),
         history=recent_failures(board, rid, tid),
+        recovery_points=resumption.options(board, rid, tid),
         actions=[r["payload"] for r in board.entries(rid, tid)[-6:]],
     )
     from ..studio import triage
@@ -263,6 +265,11 @@ def _diagnose(pipeline, cli, run, task, error):
                 decisions.propose(pipeline, rid, tid, decision["decision_request"], attempt=aid)
                 return None
             target = decision.get("target") or tid
+            recovery = None
+            if (decision.get("recovery") and target == tid and candidate.get("checkout")
+                    and not any(decision.get(k) for k in ("repair", "withdraw", "agreement", "depends_on", "review"))):
+                recovery = resumption.suggested(pipeline, run["project_id"], rid, tid, decision["recovery"],
+                                                automatic=True)
             if not (decision.get("blocked") or decision.get("review")):
                 if not isinstance(target, str) or target not in run["tasks"]:
                     raise ValueError(
@@ -372,6 +379,7 @@ def _diagnose(pipeline, cli, run, task, error):
             owner="steward",
             request_id=digest(aid, decision),
             role=decision.get("role") or "steward",
+            **(dict(recovery=recovery, attempt_id=aid) if recovery else {}),
         )
         dispatched = board.operate(run["project_id"], rid, target, receipt)
         affected = adjustment or dispatched.get("impact") or {}

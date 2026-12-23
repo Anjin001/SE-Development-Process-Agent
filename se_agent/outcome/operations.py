@@ -88,6 +88,15 @@ def _handback(pipeline, project, run, task, body):
 def dispatch(pipeline, project, run, task, body, *, operator=True):
     store = pipeline.db
     restart = False
+    choice = body.get("recovery")
+    if isinstance(choice, dict) and choice.get("point"):
+        with store._lock:
+            prior = store.db.execute("SELECT 1 FROM outcome_actions WHERE run=? AND request_id=?",
+                                     (run, body.get("request_id"))).fetchone()
+        if not prior:
+            view = landmarks.preview(pipeline, project, run, task, point=choice["point"])
+            if not view.get("state_id") or view["state_id"] != choice.get("state_id"):
+                raise InvalidState("代码已变化或保存的版本不可用，请刷新差异后再选择。")
     with _handback(pipeline, project, run, task, body) as saved, store.tx() as db:
         state, policy, job = identify(pipeline, project, run, task)
         _active(state, policy, job)

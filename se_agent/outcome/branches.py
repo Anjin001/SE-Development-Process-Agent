@@ -355,6 +355,21 @@ class Branch:
             git(self.path, "restore", "--source=" + sha, "--staged", "--worktree", "--", ".")
         return paths
 
+    def use_point(self, saved):
+        """Move only this fresh, isolated branch. Never reset the user's old checkout."""
+        old, sha = self.prior_source(saved), saved["candidate"]
+        if not old or self.checkout != saved["checkout"] or self.head() != self.checkout:
+            raise Blocked("isolation", "来源分支或合并基线不匹配，保留原工作区。")
+        _copy_commits(old, self.path, [sha])
+        validate_tree(self.path, sha)
+        if (git(self.path, "rev-parse", sha + "^{tree}") != saved["tree"]
+                or git(self.path, "merge-base", "--is-ancestor", self.checkout, sha, check=False).returncode):
+            raise Blocked("isolation", "保存的提交与基线或文件树不一致。")
+        git(self.path, "merge", "--ff-only", sha)
+        if self.head() != sha or changed(self.path, sha):
+            raise Blocked("isolation", "新副本与保存时的代码不符。")
+        return sorted(names(self.path, "diff", "--name-only", "--no-renames", self.checkout, sha))
+
     def restore(self, previous, *, include=()):
         old = self.prior_source(previous)
         if not old:

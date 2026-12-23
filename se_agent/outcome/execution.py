@@ -13,7 +13,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import assignment, decisions, lessons, repair, source_map, transfer, triage
-from . import acceptance, assertions, continuation, instructions, rebrief, review_files, runtime_notes, subtasks
+from . import acceptance, assertions, continuation, instructions, rebrief, resume, review_files, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -541,6 +541,7 @@ class Attempt:
         self.current = None
         self.scope = []
         self.previous, self.restored = None, []
+        self.resume = {}
         self.tool_history = []
 
     def log(self, kind, value):
@@ -564,7 +565,7 @@ class Attempt:
             if self.board.info(self.run)["stop_reason"]:
                 raise Blocked("suspended", "本轮已挂起，改动已保留。")
 
-    def ask(self, guide, details, *, write=True, folder=None, label="implement", on_pause=None):
+    def ask(self, guide, details, *, write=True, folder=None, label="implement", on_pause=None, observation=False):
         self.guard()
         docs = {}
         if self.policy.get("documents"):
@@ -625,7 +626,7 @@ class Attempt:
         )
         resolutions = decisions.effective(self.board.store, self.run, self.tid)
         workdir = folder or self.branch.path
-        location, hint = instructions.terminal_context(self.cli, workdir, write=write)
+        location, hint = instructions.terminal_context(self.cli, workdir, write=write and not observation)
         common.update(location)
         guide += hint
         guide += "\n优先按行号、符号或失败用例定位，成批读取相关片段。避免输出整批文件或重读同一段，缺少证据再扩大范围。"
@@ -660,7 +661,7 @@ class Attempt:
             topic=dump([self.current or common["task"], common["instructions"], brief and brief["message"],
                         symptom, repair.distinct_feedback(details) if advice else details.get("feedback"),
                         details.get("failed_assertion"), details.get("summary")]),
-            compact=(self.previous or {}).get("category") == "context",
+            compact=(self.previous or {}).get("category") == "context" or bool(self.resume.get("fresh")),
         ).bind(self.board, self.run, self.tid, pinned=docs)
         reading.assignment = brief
         if label == "review" and not write:
@@ -691,6 +692,8 @@ class Attempt:
             include_product=self.task["phase"] != "development" or not write,
         )
         self.board.reserve(self.run)
+        if observation:
+            metadata["observation_only"] = True
         if messages and label != "merge":
             metadata["instruction_ids"] = [m["request_id"] for m in messages]
         seq = self.log("prompt", dict(role=self.role, action=label, text=prompt, **reading.trace(metadata)))
@@ -712,7 +715,7 @@ class Attempt:
                 reply = self.cli.run(
                     prompt,
                     workdir=workdir,
-                    mode="craft" if write else "ask",
+                    mode="craft" if write and not observation else "ask",
                     progress=self.progress,
                 )
         finally:
@@ -816,6 +819,7 @@ class Attempt:
         old = self.board.previous(self.run, self.tid, self.stamp, self.aid)
         if not old:
             old = self.board.repair_seed(self.run, self.tid, self.stamp)
+        self.resume, source = resume.activate(self, old)
         self.progress("准备独立分支并纳入上游提交")
         branch = self.branch
         carry = {
@@ -834,7 +838,12 @@ class Attempt:
             if old and k in old
         }
         prior = old if old and not old.get("seed") else {}
-        if prior.get("pending_diagnosis") and not prior.get("verified"):
+        if self.resume.get("fresh"):
+            carry.pop("strategy", None)
+            carry.pop("summary", None)
+            if not self.request.get("repair_note_event"):
+                self.retry_feedback = None
+        elif prior.get("pending_diagnosis") and not prior.get("verified"):
             carry["pending_diagnosis"] = prior["pending_diagnosis"]
             carry["repair_brief"] = prior.get("repair_brief")
         self.review_feedback = transfer.retained_review(self.board, self.run, self.tid, prior)
@@ -842,6 +851,9 @@ class Attempt:
             carry["review_feedback"] = self.review_feedback
         self.tool_history = runtime_notes.inherit(self.board, self.run, self.inputs, prior)
         self.steps = [dict(step) for step in subtasks.outline(self.policy, self.tid, prior)]
+        if source and source["tree"] != prior.get("tree"):
+            self.steps = [{k: v for k, v in step.items() if k in ("id", "title", "acceptance", "tests", "depends_on")}
+                          for step in self.steps]
         self.current = subtasks.find(self.steps, prior.get("current_subtask"))
         self.record(
             subtasks=self.steps,
@@ -857,15 +869,18 @@ class Attempt:
         )
         self.previous, self.restored = old, []
         branch.init()
-        branch.resume_checkout(old)
+        branch.resume_checkout(source or old)
         branch.merge(self.resolve)
         if old:
-            if old.get("seed"):
+            if source:
+                restored = resume.restore(self, old, source)
+            elif old.get("seed"):
                 restored = branch.seed_repair(old)
                 self.log("repair_seed", old["seed"])
             else:
                 restored = self.restored if old.get("merging") else branch.restore(old)
-            self.log("restore", dict(source=old["attempt"], paths=restored))
+            self.log("restore", dict(source=(source or old)["attempt"], paths=restored,
+                                     context=old["attempt"], recovery=self.resume))
             self.history.append(
                 rebrief.restore(self, prior, dict(
                     previous=old.get("summary"),
@@ -877,6 +892,9 @@ class Attempt:
                     resumed_after=old.get("category"),
                 ))
             )
+            if self.resume.get("fresh"):
+                self.history[-1] = resume.facts(old, self.history[-1])
+                self.log("context_reset", dict(source=old["attempt"], summary="保留决定和失败实测，重新分析原因"))
             # An automatic retry envelope can repeat the restored diagnosis.
             # Drop that copy once, before the rolling history moves past it.
             if prior and not self.request.get("repair_note_event"):
@@ -1192,6 +1210,7 @@ class Attempt:
             if assertion:
                 context["failed_assertion"] = assertion
             proofs = []
+            options = {}
             if adjusted and not self.board.pending(self.run, self.tid):
                 answer = adjusted
             else:
@@ -1218,12 +1237,12 @@ class Attempt:
                             guide += "\n" + subtasks.GUIDE
                         elif self.task["phase"] == "development":
                             guide += "\n如果本任务包含多件事，可随本次验证附带 subtasks（标题和最小自测的列表），以便逐项推进。已实测多项可在 completed_subtasks 列出本次覆盖的子编号。"
-                        answer = self.ask(
-                            guide,
-                            context,
-                            label="repair" if self.history or last_failed else "implement",
-                            on_pause=lambda answer: self.remember_plan(answer, required, proofs, last_failed, results),
-                        )
+                        with resume.implementation_call(self, context, guide) as (guide, context, options):
+                            answer = self.ask(
+                                guide, context, **options,
+                                label="repair" if self.history or last_failed else "implement",
+                                on_pause=lambda answer: self.remember_plan(answer, required, proofs, last_failed, results),
+                            )
                 except RepeatedToolDenial as exc:
                     sha, paths = branch.save("Preserve candidate before switching tools " + self.tid)
                     self.save_candidate(sha, paths)
@@ -1233,6 +1252,8 @@ class Attempt:
             adjusted = None
             try:
                 response, specs = proposed_checks(answer, proofs, last_failed, results)
+                if options.get("observation") and response.get("test_change"):
+                    raise ValueError("本次补测保留原检查。如果现有测试有错，请依据新证据另行说明。")
                 corrected = assertions.revise(response.get("test_change"), last_failed, required, assertion, results)
             except (ValueError, TypeError) as exc:
                 self.fail(exc, strategy="修正命令协议")

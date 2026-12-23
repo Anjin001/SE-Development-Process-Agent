@@ -214,8 +214,8 @@ class AcceptanceFlow(unittest.TestCase):
 
         def review(prompt, *args, **kw):
             answer = original(prompt, *args, **kw)
-            if prompt.startswith("你独立审查本次提交"):
-                data = json.loads(prompt.splitlines()[-1])
+            data = flow.task_request(prompt)
+            if data.get("action") == "review":
                 review_guides[data["task"]["id"]] = prompt.rsplit("\n", 1)[0]
                 if data["task"]["id"] == "T3":
                     reviews.append(data)

@@ -12,6 +12,15 @@ from se_agent.workbench import make_server
 from se_agent.worker import Worker
 
 
+def task_request(prompt):
+    """Identify a task by its wire payload, independently of the role's prose."""
+    try:
+        body = json.loads(prompt.rstrip().rpartition("\n")[2])
+    except json.JSONDecodeError:
+        return {}
+    return body if isinstance(body, dict) and isinstance(body.get("task"), dict) else {}
+
+
 class Team:
     execution_backend = "offline-fixture"
     model = "offline-fixture"
@@ -260,23 +269,21 @@ class RealFlow(unittest.TestCase):
         notes, repairs, rejected = [], [], []
 
         def invoke(prompt, **options):
-            if prompt.startswith("你是项目主理人。请直接"):
+            request = task_request(prompt)
+            if request.get("action") == "rebrief":
                 self.assertEqual("ask", options["mode"])
-                entry = json.loads(prompt.splitlines()[-1])
-                notes.append(entry["incident"])
-                return "查阅前后端路由" if "route mismatch" in entry["incident"].get("observation", "") else "补查服务入口是否可达"
-            if prompt.startswith(("你负责当前独立分支", "你独立审查")):
-                request = json.loads(prompt.splitlines()[-1])
-                if request["task"]["id"] == "T3":
-                    if request["action"] == "repair":
-                        repairs.append(prompt)
-                        if rejected:
-                            (Path(options["workdir"]) / "check-entry.py").write_text(
-                                "import service\nassert service.routes['/booking'] == 'ok'\n")
-                            return dict(summary="补测服务入口", checks=[["python", "check-entry.py"]])
-                    if request["action"] == "review" and not rejected:
-                        rejected.append(True)
-                        return "请确认服务入口可达"
+                notes.append(request["incident"])
+                return "查阅前后端路由" if "route mismatch" in request["incident"].get("observation", "") else "补查服务入口是否可达"
+            if request.get("task", {}).get("id") == "T3":
+                if request.get("action") == "repair":
+                    repairs.append(prompt)
+                    if rejected:
+                        (Path(options["workdir"]) / "check-entry.py").write_text(
+                            "import service\nassert service.routes['/booking'] == 'ok'\n")
+                        return dict(summary="补测服务入口", checks=[["python", "check-entry.py"]])
+                if request.get("action") == "review" and not rejected:
+                    rejected.append(True)
+                    return "请确认服务入口可达"
             return prior(prompt, **options)
 
         self.cli.run = invoke
@@ -310,8 +317,9 @@ class RealFlow(unittest.TestCase):
         self.cli.supports_references = self.cli.supports_repair_briefs = True
 
         def invoke(prompt, **options):
-            if prompt.startswith("你是项目主理人。请直接"):
-                referrals.append(json.loads(prompt.splitlines()[-1]))
+            request = task_request(prompt)
+            if request.get("action") == "rebrief":
+                referrals.append(request)
                 return dict(coordinate="分支间路径不一致，请接手对照实测协调")
             return prior(prompt, **options)
 
@@ -352,7 +360,7 @@ class RealFlow(unittest.TestCase):
         self.cli.supports_references = self.cli.supports_repair_briefs = True
 
         def invoke(prompt, **options):
-            if prompt.startswith("你是项目主理人。请直接"):
+            if task_request(prompt).get("action") == "rebrief":
                 if not updates:
                     return dict(coordinate="核对分支冲突")
                 return "按新证据保留页面"

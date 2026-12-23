@@ -7,6 +7,7 @@ import unittest
 
 import test_studio_ui as desk
 import test_studio_decisions as decisions
+from test_outcome_flow import task_request
 from test_scoped_checks import configure
 from se_agent.outcome import references
 from se_agent.studio import lessons
@@ -32,7 +33,7 @@ class KnowledgeUI(unittest.TestCase):
         tip = "先核对展示入口是否读取同一个值，不要重复改动已经通过的计算逻辑。"
 
         def run(prompt, *args, **kwargs):
-            if prompt.startswith("你是项目主理人。请直接"):
+            if task_request(prompt).get("action") == "rebrief":
                 return tip
             return normal(prompt, *args, **kwargs)
 
@@ -67,7 +68,7 @@ class KnowledgeUI(unittest.TestCase):
         original = team.run
 
         def run(prompt, *args, **kwargs):
-            if prompt.startswith("你是项目主理人。请直接"):
+            if task_request(prompt).get("action") == "rebrief":
                 return dict(coordinate="两条分支使用了不同地址")
             return original(prompt, *args, **kwargs)
 

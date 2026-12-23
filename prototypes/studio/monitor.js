@@ -14,7 +14,8 @@
     };
   }
   const groups=[['all','全部项目'],['active','执行中'],['attention','待处理'],['done','已交付'],['other','已结束']];
-  const bucket=p=>p.choices?.length?'attention':({running:'active',pausing:'active',gate:'attention',failed:'attention',paused:'attention',completed:'done'}[p.status]||'other');
+  const bucket=p=>p.host_closed||p.choices?.length?'attention':({running:'active',pausing:'active',gate:'attention',failed:'attention',paused:'attention',completed:'done'}[p.status]||'other');
+  const taskState=(p,t)=>p.host_closed&&t.state==='running'?'上次执行中':t.state==='blocked'?'等待前置':label(t.state);
   const ranks=new Map(groups.map(([id],n)=>[id,n]));
   const records=new Map();
   let filter='all', data=null, pending=false;
@@ -31,12 +32,12 @@
     const caption=p.choices?.length?'产品取舍待确认 · '+p.choices.join('、'):
       p.status==='completed'?'已生成交付版本':head||label(p.status);
     const waiting=p.tasks.filter(t=>t.state==='blocked').length;
-    const sub=p.status==='completed'?'全部步骤已结束':p.activity||label(p.status);
+    const sub=p.host_closed?'仅显示上次记录，打开后可能续跑并使用额度':p.status==='completed'?'全部步骤已结束':p.activity||label(p.status);
     const done=p.tasks.filter(t=>t.state==='done').length;
-    const nodes=p.tasks.map(t=>`<span class="part ${e(t.state)}" title="${e(t.id+' · '+t.title+' · '+label(t.state))}"></span>`).join('');
+    const nodes=p.tasks.map(t=>`<span class="part ${p.host_closed&&t.state==='running'?'paused':e(t.state)}" title="${e(t.id+' · '+t.title+' · '+taskState(p,t))}"></span>`).join('');
     return `<div class="project">
       <h2>${i('next',14)}<span title="${e(p.title)}">${e(p.title||'未命名项目')}</span></h2>
-      <div class="meta"><strong>${e(label(p.status))}</strong><span>${e(label(p.provider))}${p.rounds>1?' · 第 '+e(p.rounds)+' 轮':''}</span></div>
+      <div class="meta"><strong>${p.host_closed?'工作台已关闭':e(label(p.status))}</strong><span>${e(label(p.provider))}${p.rounds>1?' · 第 '+e(p.rounds)+' 轮':''}</span></div>
     </div><div class="current"><h3 title="${e(caption)}">${e(caption)}</h3>
       <p title="${e(sub)}"><time>${e(time(p.updated))}</time>${e(sub)}</p></div>
     <div class="progress-cell"><div>${p.tasks.length?`<b>${done}</b> / ${p.tasks.length} <small>${waiting?waiting+' 项等待':'完成'}</small>`:'规划中'}</div>
@@ -68,7 +69,7 @@
       }
       row.querySelector('.expand').setAttribute('aria-label','展开或收起 '+p.title+' 的任务列表');
       row.querySelector('.open-work').setAttribute('aria-label','打开 '+p.title+' 所在工作台');
-      row.querySelector('.open-work').title=p.choices?.length?'到工作台与主理人讨论产品取舍':'查看项目工作台';
+      row.querySelector('.open-work').title=p.host_closed?'打开工作台可能恢复任务并使用额度':p.choices?.length?'到工作台与主理人讨论产品取舍':'查看项目工作台';
       row.project=p;row.dataset.group=group;
       row.hidden=filter!=='all'&&filter!==group;
       const html=summary(p);
@@ -77,7 +78,7 @@
         row.snapshot=change;
         row.querySelector('.facts').innerHTML=html;
         row.querySelector('.node-list').innerHTML=p.tasks.length?p.tasks.map(t=>
-          `<li><b>${e(t.id)}</b> <span>${e(t.title)}</span><em>${e(t.state==='blocked'?'等待前置':label(t.state))}</em></li>`
+          `<li><b>${e(t.id)}</b> <span>${e(t.title)}</span><em>${e(taskState(p,t))}</em></li>`
         ).join(''):'<li>项目正在准备中，尚未建立任务。</li>';
         row.output=html;
       }

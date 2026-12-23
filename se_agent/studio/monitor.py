@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime
@@ -113,8 +114,29 @@ def snapshot(db):
         yield conn
 
 
+def _released_desktop(db):
+    """Recognize a released Windows workspace without acquiring its lock.
+
+    source_database_lock writes one space under a mandatory first-byte lock.
+    A second handle can read that marker only after release, including a crash.
+    Missing, legacy and unreadable markers give us no evidence of shutdown.
+    """
+    path = Path(db)
+    if os.name != "nt" or path.name.casefold() != "workbench.sqlite3":
+        return False
+    marker = path.with_name("workbench.lock")
+    try:
+        if marker.is_file() and marker.resolve() == marker:
+            with marker.open("rb", buffering=0) as handle:
+                return handle.read(2) == b" "
+    except (OSError, RuntimeError):
+        pass
+    return False
+
+
 def inspect_database(db):
     with snapshot(db) as conn:
+        released = _released_desktop(db)
         groups = {}
         for (body,) in conn.execute("SELECT payload FROM steward_jobs ORDER BY rowid DESC"):
             job = json.loads(body)
@@ -129,9 +151,12 @@ def inspect_database(db):
             if pref.get("archived"):
                 continue
             chosen = next((x for x in group if x["status"] not in ("completed", "cancelled")), group[0])
+            detail = _detail(conn, chosen)
+            if released and detail["status"] in ("running", "pausing"):
+                detail["host_closed"] = True
             projects.append(
                 dict(
-                    _detail(conn, chosen),
+                    detail,
                     title=_brief(pref.get("title") or original.get("title"), 135),
                     rounds=len(group),
                 )

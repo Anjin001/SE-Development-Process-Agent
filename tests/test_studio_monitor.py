@@ -1,6 +1,7 @@
 """The monitor must not recover, migrate or dispatch work in a watched library."""
 
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -128,6 +129,65 @@ class ReadOnlyMonitor(unittest.TestCase):
             db.execute("UPDATE studio_preferences SET data=?", ('{"archived":true}',))
             db.commit()
             self.assertEqual([], overview(self.catalog)["projects"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows mandatory byte locks")
+    def test_released_desktop_displays_last_activity_without_resuming_the_job(self):
+        from se_agent.workbench import source_database_lock
+
+        marker = self.other.with_name("workbench.lock")
+        before = self.other.read_bytes()
+        saved = overview(self.catalog)["projects"][0]
+        self.assertNotIn("host_closed", saved)
+        self.assertFalse(marker.exists())
+        marker.write_bytes(b"older version")
+        self.assertEqual(saved, overview(self.catalog)["projects"][0])
+        for _ in range(2):
+            with source_database_lock(str(self.other)):
+                self.assertEqual(saved, overview(self.catalog)["projects"][0])
+            self.assertEqual(dict(saved, host_closed=True), overview(self.catalog)["projects"][0])
+        self.assertEqual(before, self.other.read_bytes())
+        self.assertEqual(marker.read_bytes(), b" ")
+
+    def test_only_live_states_can_be_marked_as_interrupted(self):
+        seed(self.file, "测试")
+        with closing(sqlite3.connect(self.file)) as db:
+            db.execute("DELETE FROM steward_jobs WHERE json_extract(payload, '$.status')='running'")
+            db.commit()
+        with patch("se_agent.studio.monitor._released_desktop", return_value=True):
+            rows = {r["status"]: r for r in overview(self.catalog)["projects"]}
+        self.assertNotIn("host_closed", rows["completed"])
+        self.assertTrue(rows["running"]["host_closed"])
+
+    @unittest.skipUnless(os.name == "nt" and os.getenv("SE_AGENT_CLI_UI_TEST"), "Windows and local browser")
+    def test_overview_separates_saved_activity_from_live_execution(self):
+        from playwright.sync_api import expect, sync_playwright
+        from se_agent.workbench import source_database_lock
+
+        with monitor_server(self.home, self.token) as http, sync_playwright() as runtime:
+            serving = threading.Thread(target=http.serve_forever, daemon=True)
+            serving.start()
+            try:
+                browser = runtime.chromium.launch(channel=os.getenv("SE_AGENT_BROWSER", "msedge"),
+                                                  headless=True, chromium_sandbox=True)
+                page = browser.new_page(extra_http_headers={"X-SE-Desktop": self.token})
+                writes = []
+                page.on("request", lambda request: writes.append(request.method) if request.method != "GET" else None)
+                with source_database_lock(str(self.other)):
+                    page.goto(f"http://127.0.0.1:{http.server_port}/desktop")
+                    expect(page.locator(".watch-row[data-group=active]")).to_have_count(1)
+                row = page.locator(".watch-row[data-group=attention]")
+                expect(row).to_contain_text("工作台已关闭", timeout=12000)
+                expect(row).to_contain_text("仅显示上次记录")
+                expect(row).to_contain_text("打开后可能续跑并使用额度")
+                row.locator(".expand").click()
+                expect(row.locator(".node-list")).to_contain_text("上次执行中")
+                with source_database_lock(str(self.other)):
+                    expect(page.locator(".watch-row[data-group=active]")).to_have_count(1, timeout=12000)
+                self.assertFalse(writes)
+                browser.close()
+            finally:
+                http.shutdown()
+                serving.join(3)
 
     def test_monitor_handler_only_offers_protected_read_routes(self):
         with (

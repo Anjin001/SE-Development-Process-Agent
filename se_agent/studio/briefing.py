@@ -8,7 +8,7 @@ import json
 from ..outcome.protocol import dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
-from . import context_budget, obligations, repair, source_map, working_memory
+from . import context_budget, focus, obligations, repair, source_map, working_memory
 from .retrieval import aliases, blocks as _blocks, terms as _terms
 
 
@@ -618,9 +618,15 @@ class Reading:
             rows = payload.get("recent" if focused else "previous") if focused or prior else None
             if isinstance(rows, list) and rows and "read_check" in rows[-1]:
                 prefix += repair.READ_HINT + "\n"
+        selections = []
+        if self.enabled and self.board:
+            payload, selections = focus.select(payload, self.sources)
         sent, usage = context_budget.fit(payload, self.sources, target, len(prefix), enabled=self.enabled and self.board)
         if focused or prior or scoped:
             usage.update(initially=unfocused, saved=unfocused - usage["used"])
+        elif selections:
+            saved = sum(note["saved"] for note in selections)
+            usage.update(initially=usage["initially"] + saved, saved=usage["saved"] + saved)
         usage["moved"] = list(dict.fromkeys(moved + usage["moved"]))
         prompt = prefix + dump(sent)
         if not self.sources and not self.board:
@@ -638,6 +644,8 @@ class Reading:
         self.selection = dict(
             budget=usage,
             earlier_attempts=common.get("earlier_attempts"),
+            passages=selections,
+            availability=focus.availability(sent, self.catalog, lookup=self.enabled),
             repository=self.code,
             memory=self.memory,
             decision_context=precedence,

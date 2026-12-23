@@ -340,6 +340,14 @@ class Lessons(unittest.TestCase):
         self.assertEqual(self.rows()[0]["stats"], {"presented": 1})
         self.board.put("R", "T1", self.aid, "check", dict(failed, check_id="again"))
         self.assertEqual(self.rows()[0]["stats"], {"recurred": 1})
+        lesson = self.rows()[0]
+        self.assertEqual(lesson["current_stats"], {"recurred": 1})
+        project = self.store.db.execute("SELECT project_id FROM runs WHERE id='R'").fetchone()[0]
+        past = lessons.detail(self.store, project, lesson["id"])["counterexamples"]
+        self.assertEqual([item["check"] for item in past], ["again"])
+        clue = lessons.recall(self.store, "R", "T2", "并发请求造成重复预约", failed=[failed])[0]
+        self.assertIn("同类故障", clue["caution"])
+        self.assertEqual("same_fault", clue["match"])
 
     def test_only_the_receiving_projects_own_failure_can_suppress_a_shared_tip(self):
         self.learn()

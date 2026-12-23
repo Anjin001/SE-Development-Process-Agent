@@ -551,10 +551,25 @@ def _pool(db, project):
     yield from _published(db, project)
 
 
+def current_faults(records):
+    """Use only unresolved observations as retrieval hints. Never change the evidence log."""
+    resolved = set()
+    open_faults = []
+    for row in reversed(list(records or [])):
+        if not isinstance(row, dict) or not row.get("spec"):
+            continue
+        key = _check_signature(row)
+        if (row.get("status") == "passed" and row.get("tool") == "workbench"
+                and row.get("exit_code") == 0 and row.get("check_id") and row.get("commit_sha")):
+            resolved.add(key)
+        elif row.get("status") == "failed" and key not in resolved:
+            open_faults.append(row)
+    return open_faults[::-1]
+
+
 def signals(records):
     """Keep only local hashes. A different failure of the same command is not a recurrence."""
-    return sorted({_family(row) for row in (records or []) if isinstance(row, dict)
-                   and row.get("status") == "failed" and row.get("spec") and _problem(row)})
+    return sorted({_family(row) for row in current_faults(records) if _problem(row)})
 
 
 def recall(store, run, task, topic, *, failed=None, budget=1500):
@@ -572,6 +587,16 @@ def recall(store, run, task, topic, *, failed=None, budget=1500):
                 "WHERE j.run=? AND j.task=? AND u.outcome='recurred'", (run, task)
             )
         }
+        # Only this project's observations about this particular revision.
+        # A shared opt-in never exposes another project's history.
+        recurrence = {
+            (row["id"], row["version"]): row["n"] for row in db.execute(
+                "SELECT u.id,u.version,COUNT(*) AS n FROM studio_lesson_uses u "
+                "JOIN outcome_journal j ON j.seq=u.seq JOIN runs r ON j.run=r.id "
+                "WHERE r.project_id=? AND u.outcome='recurred' GROUP BY u.id,u.version", (project,)
+            )
+        }
+    failed = current_faults(failed)
     failures = set(signals(failed))
     fault = " ".join(_problem(r) for r in (failed or []) if isinstance(r, dict) and r.get("status") == "failed")
     query = (fault + " " + topic).strip()
@@ -594,7 +619,11 @@ def recall(store, run, task, topic, *, failed=None, budget=1500):
         else:
             why = "项目内关联表达" + "、".join(bridge)
         payload = dict(id=item["id"], version=item["version"], origin=item["origin"],
-                       reason=why, **item["guidance"])
+                       reason=why, match="same_fault" if same else "clue", **item["guidance"])
+        count = recurrence.get((item["id"], item["version"]), 0)
+        if count:
+            payload["caution"] = f"本项目收到此版建议后有 {count} 次记录仍出现同类故障。先核对适用条件。"
+            relevance /= 1 + math.log1p(count)
         if evidence and evidence.get("passed_seq"):
             payload["source"] = dict(run=evidence["run"], task=evidence["task"], commit=str(evidence["commit"])[:10],
                                      check=evidence["passed_seq"])
@@ -604,13 +633,18 @@ def recall(store, run, task, topic, *, failed=None, budget=1500):
             if past:
                 payload["previously_failed"] = past[-2:]
         ranked.append((relevance + int(same), payload))
-    chosen = []
+    chosen, seen = [], set()
     for _, item in sorted(ranked, key=lambda x: -x[0]):
+        identity = tuple(item.get(k) for k in FIELDS)
+        if identity in seen:
+            continue
         if len(dump(item)) > budget and not chosen:
-            item = {k: (v[:180] if k in FIELDS else v) for k, v in item.items()}
+            # Never cut off the action's preconditions, exception or counterexample.
+            item = {k: v for k, v in item.items() if k not in ("tags", "previously_failed", "cause", "symptom")}
         size = len(dump(item))
         if size <= budget:
             chosen.append(item)
+            seen.add(identity)
             budget -= size
     return chosen
 
@@ -659,6 +693,36 @@ def _stats(db, key):
     return dict(db.execute("SELECT outcome,count(*) FROM studio_lesson_uses WHERE id=? GROUP BY outcome", (key,)))
 
 
+def _revision_stats(db, project, row):
+    """A later approval is correlation, not evidence that the advice was used."""
+    return dict(db.execute(
+        "SELECT u.outcome,COUNT(*) FROM studio_lesson_uses u JOIN outcome_journal j ON j.seq=u.seq "
+        "JOIN runs r ON r.id=j.run WHERE r.project_id=? AND u.id=? AND u.version=? GROUP BY u.outcome",
+        (project, row["id"], row["version"]),
+    ))
+
+
+def _exceptions(db, project, row):
+    """Report only subsequent, independently observed repetitions in this project."""
+    events = db.execute(
+        "SELECT DISTINCT c.seq,c.run,c.task,c.body FROM studio_lesson_uses u "
+        "JOIN outcome_journal j ON u.seq=j.seq JOIN runs r ON r.id=j.run "
+        "JOIN outcome_journal c ON c.run=j.run AND c.task=j.task AND c.attempt=j.attempt AND c.seq>j.seq "
+        "WHERE r.project_id=? AND u.id=? AND u.outcome='recurred' AND c.kind='check' "
+        "AND json_extract(c.body,'$.status')='failed' ORDER BY c.seq DESC",
+        (project, row["id"]),
+    )
+    results = []
+    for seq, run, task, body in events:
+        record = json.loads(body)
+        if record.get("spec") and _family(record) == row["family"]:
+            results.append(dict(seq=seq, run=run, task=task, commit=record.get("commit_sha"),
+                                check=record.get("check_id"), problem=_problem(record)))
+            if len(results) == 12:
+                break
+    return results
+
+
 def listing(store, project, *, include_shared=True):
     with store._lock:
         db = store.db
@@ -670,6 +734,7 @@ def listing(store, project, *, include_shared=True):
                 id=row["id"], origin="private", version=row["version"], state=_status(db, row),
                 guidance=_display_advice(db, row, proof), evidence=proof, headline=_headline(db, row, proof),
                 updated=row["updated"], tested=row["tested"], stats=_stats(db, row["id"]),
+                  current_stats=_revision_stats(db, project, row),
                 published=_mapping(published[0]) if published else None
             ))
         if include_shared:
@@ -705,7 +770,8 @@ def detail(store, project, key):
             "JOIN outcome_journal j ON u.seq=j.seq JOIN runs r ON r.id=j.run WHERE u.id=? AND r.project_id=? "
             "ORDER BY u.seq DESC LIMIT 60", (key, project)
         )]
-        return redact(dict(history=history, sources=sources, uses=uses))
+        return redact(dict(history=history, sources=sources, uses=uses,
+                           counterexamples=_exceptions(db, project, row)))
 
 
 def manage(store, project, body):

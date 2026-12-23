@@ -12,7 +12,9 @@
 
 ## 快速开始
 
-**已经有 Windows 桌面包**　解压整个 `SE-Agent` 目录，保留同级的 `app`、`runtime` 和 DLL，双击 `SE-Agent.exe`。桌面包自带 Python 环境。请准备 Git、Edge、WebView2 Runtime 以及已登录的 CodeBuddy CLI 或 Codex CLI。
+**已经有 Windows 桌面包**　运行 `Setup-x64.exe` 结尾的安装程序，或解压整个 `SE-Agent` 目录，保留同级的 `app`、`runtime` 和 DLL，双击 `SE-Agent.exe`。桌面包自带 Python。请准备 Git、Edge、WebView2 Runtime 及已登录的本机 CLI。
+
+在项目卡片点「预览项目」，每次先选版本。有多份产物时，工作台优先列出同一提交、同一文件和入口都有验收记录的选项。点击后直接使用现有文件。仅有启动记录时，仍需核对软件的具体功能。
 
 **从 GitHub 下载了源码**　仓库里的 [desktop](desktop/) 包含宿主与构建脚本。可按[桌面版构建步骤](desktop/README.md#从源码构建)生成 EXE，也可以先在仓库根目录用 Python 3.11 预览界面。
 
@@ -72,6 +74,10 @@ Windows「进度总览」只读查看已保存的记录。如果项目上次还�
 
 先看「问题与异常」中的**待跟进**。一次分支尝试可以包含多批复测。旧批次失败会留在历史里，当前状态单独显示。
 
+从问题或执行画布进入节点的「处理经过」。下图来自自动化回归。命令第一次输出了 `0`，修复后该项复测通过。点击「对应实测」查看失败现场，点击「最近回执」查看后续结果，展开检查计划可以看到哪些项目留给最终验收。
+
+![数量汇总节点中原断言、实测值、修复记录与未复测项](docs/screenshots/node-trace.png)
+
 ![进度总览回放。上批预期为 9，页面为 10，当前已在第 14 批复验，待跟进为零。](docs/screenshots/studio-recheck.png)
 
 *使用桥湾报修台的只读记录回放。上批发现的数量差异仍能查看，当前由系统处理。*
@@ -98,6 +104,16 @@ Windows「进度总览」只读查看已保存的记录。如果项目上次还�
 </details>
 
 ## 项目资料与经验
+
+「简报策略」显示本轮使用的主理人指令和下一轮的选择。候选版先归纳用户受到的影响、已有反例和待补的证据。内置离线对照可检查配对、计分与版本切换，真实节省多少需要另行测量。
+
+<details>
+<summary>查看两版简报指令和离线对照记录</summary>
+
+![原版和候选修复简报，当前使用的版本和后续轮次选择](docs/screenshots/brief-strategy.png)
+
+对照方法和统计口径见[评测说明](eval/README.md)。
+</details>
 
 一次实测失败后，打开「资料与经验 → 调用上下文 → 修复问题」。在「这次为什么要修」里可以核对失败命令、主理人建议和初始任务。点「查看主理人调用」能追到当时的判断和原始证据。断线后若现场和要求都没变，工作台可以复用已有简报。
 
@@ -133,10 +149,11 @@ Windows「进度总览」只读查看已保存的记录。如果项目上次还�
 | 命令、浏览器与异常恢复 | [实测执行](se_agent/outcome/runner.py) · [复验顺序](se_agent/outcome/regression.py) · [诊断与恢复](se_agent/outcome/recovery.py) |
 | 上下文与经验 | [调用资料](se_agent/studio/knowledge.py) · [检索](se_agent/studio/retrieval.py) · [经验管理](se_agent/studio/lessons.py) |
 | 交付、版本与下一轮 | [发布回执](se_agent/outcome/delivery.py) · [继承选定版本](se_agent/outcome/iterations.py) |
+| 实测依据与版本预览 | [处理经过](se_agent/studio/trace.py) · [入口核对](se_agent/outcome/launch_evidence.py) · [版本选择](se_agent/studio/project_preview.py) |
 
 ## 构建与测试
 
-[Windows 构建与运行](desktop/README.md) · [从需求到交付](docs/outcome-workbench.md) · [P8–P14 协作与复盘](docs/desktop-p8-p14.md) · [经典工作台与独立原型](docs/legacy-workbench.md)
+[Windows 构建与运行](desktop/README.md) · [从需求到交付](docs/outcome-workbench.md) · [P8–P14 协作与复盘](docs/desktop-p8-p14.md) · [P15–P21 上下文与验收](docs/desktop-p15-p21.md) · [P22–P28 复测、简报与交付](docs/desktop-p22-p28.md) · [经典工作台与独立原型](docs/legacy-workbench.md)
 
 在安装工作台依赖后，从仓库根目录运行。第一条命令聚焦资料、决定、交接与经验，第二条和 [GitHub Actions](.github/workflows/smoke.yml) 一样执行全量发现。
 

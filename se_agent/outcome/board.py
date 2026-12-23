@@ -164,6 +164,7 @@ class Board:
                 "change": ("commit", "summary", "files"),
                 "manual": ("action", "file", "command", "exit_code", "status", "error"),
                 "diagnosis": ("strategy", "problem"),
+                "coordination": ("target", "role", "candidate", "strategy", "new_task", "withdrawn", "affected"),
                 "check_plan": ("summary", "planned", "deferred", "focused", "remaining", "merged_deadlines", "order_reason"),
                 "check_stage": ("summary", "completed", "remaining"),
                 "subtask": ("summary",),

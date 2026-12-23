@@ -1092,7 +1092,7 @@
       'run.started':'本轮开始','run.completed':'本轮完成','task.dispatched':'分配任务','task.failed':'任务未通过',
       'task.retry':'发起修复','task.retried':'重新派发','task.started':'执行任务','worker.check_finished':'实测结束',
       'worker.progress':'工作进展','worker.repair_scope':'确认改动范围','worker.failed':'执行失败','artifact.approved':'成果已采纳',
-      'node.consultation':'节点协商','node.change':'工作区产生改动','node.diagnosis':'诊断失败原因','node.conflict':'合并遇到冲突','node.restore':'恢复中断前的文件',
+      'node.consultation':'节点协商','node.coordination':'主理人已调整分工','node.change':'工作区产生改动','node.diagnosis':'诊断失败原因','node.conflict':'合并遇到冲突','node.restore':'恢复中断前的文件',
       'node.resolution':'人工解决冲突','node.test_change':'调整测试','plan.adjusted':'修改依赖或编排','task.reopened':'重新验证受影响的任务',
       'node.verified':'完成复验','node.manual':'人工操作','node.blocked':'当前节点受阻','artifact.submitted':'提交成果','release.completed':'交付已生成','budget.adjusted':'调整预算','executor.authorized':'授权备用执行器',
       'executor.revoked':'撤回备用授权','executor.switched':'切换执行器','plan.amended':'调整任务编排','run.paused':'暂停派发','run.resumed':'恢复派发'
@@ -1121,6 +1121,7 @@
         case 'task.dispatched':return (roleNames[n?.role]||'Agent')+' 已收到任务，正在准备工作区。';
         case 'node.verified':return (d.summary||'检查通过')+(d.commit?' · 提交 '+short(d.commit):'');
         case 'node.change':return [d.summary,d.files?.length?d.files.length+' 个路径发生变化':null,d.commit?'提交 '+short(d.commit):null].filter(Boolean).join(' · ');
+        case 'node.coordination':return (d.new_task?'新增 '+d.new_task+'，':'')+(d.role==='steward'?'主理人接手 ':'交给 ')+d.target+' 继续处理\n'+d.strategy;
         case 'node.consultation':return d.source+' 向 '+(d.target==='steward'?'主理人':d.target)+' 提问　'+d.question+'\n答复　'+d.answer;
         case 'node.conflict':return '文件冲突　'+(d.files||[]).join('、');
         case 'node.diagnosis':return [d.strategy?'处理思路　'+d.strategy:'',shortProblem(d.problem)].filter(Boolean).join(' · ');

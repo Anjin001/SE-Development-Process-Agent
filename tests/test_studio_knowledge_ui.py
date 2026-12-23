@@ -61,6 +61,31 @@ class KnowledgeUI(unittest.TestCase):
         self.assertEqual(count, len(team.calls))
         self.assertFalse(self.errors)
 
+    def test_repair_referral_shows_applied_dispatch_beside_original_advice(self):
+        p, team = self.page, self.team
+        team.supports_references = team.supports_repair_briefs = True
+        original = team.run
+
+        def run(prompt, *args, **kwargs):
+            if prompt.startswith("你是项目主理人。请直接"):
+                return dict(coordinate="两条分支使用了不同地址")
+            return original(prompt, *args, **kwargs)
+
+        team.run = run
+        team.diagnosis = lambda _: dict(strategy="保留当前页面并核对服务地址", target="T3")
+        key = self.fixture.begin()
+        self.fixture.wait(key, "completed")
+        self.visit("w/" + key + "/knowledge")
+        p.locator('[data-action=kTab][data-tab=calls]').click()
+        p.locator("#k-tools select").select_option("T3")
+        p.locator("#k-list .k-row").filter(has_text="主理人调整简报").first.click()
+        target = p.locator("#k-detail")
+        target.get_by_text("实际派发的修复", exact=True).wait_for()
+        for text in ("两条分支使用了不同地址", "T3 · 主理人接手", "保留当前页面并核对服务地址", "该次任务复验通过"):
+            self.assertIn(text, target.inner_text())
+        self.shot("coordination")
+        self.assertFalse(self.errors)
+
     def test_wide_markdown_is_readable_by_row_without_modifying_the_document(self):
         import test_studio_documents as docs
 
@@ -157,7 +182,8 @@ class KnowledgeUI(unittest.TestCase):
                 result["strategy"] = dict(reason="核实显示层的输入", trace="first-diagnostic")
             if tid == "T1" and context["action"] == "repair":
                 result["lesson"] = dict(
-                    symptom="大整数在数量展示时变成零", when="计算结果传递给展示层", action="保留整数计算结果，再进行展示",
+                    symptom="大整数在数量展示时变成零", cause="展示层读取了错误的值",
+                    when="计算结果传递给展示层", action="保留整数计算结果，再进行展示",
                     avoid="重复改写已经通过的计算模块", exception="输入校验本身出错时先修复输入",
                 )
             if references.current():
@@ -212,6 +238,8 @@ class KnowledgeUI(unittest.TestCase):
         p.locator(".k-advice").wait_for()
         self.shot("k-lessons")
         panel = p.locator("#k-detail")
+        self.assertIn("展示层读取了错误的值", panel.inner_text())
+        self.assertIn("当时仍未通过的做法", panel.inner_text())
         self.assertNotIn("first-diagnostic", panel.inner_text())
         raw = panel.locator("summary").filter(has_text="变更与尝试原文")
         raw.click()

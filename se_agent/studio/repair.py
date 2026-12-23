@@ -141,7 +141,7 @@ def link_documents(view, sources, *, keep_product=False):
 def focused(data, advice, sources):
     """Expose the new failure once and pin the remaining material for lookup.
 
-    The full signed decisions, active step, instructions, reviewer findings,
+    The signed decision view, active step, instructions, reviewer findings,
     pending checks and changed assertions are not optional context.
     """
     view = dict(data)

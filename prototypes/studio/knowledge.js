@@ -10,7 +10,7 @@ const events={verified:'提交复核',step:'子任务自测',blocked:'现场已�
 const states={active:'可推荐',candidate:'待核实',disabled:'已停用',conflict:'做法有分歧',superseded:'版本已替换',stale:'长期未复验'};
 const outcome={presented:'已送入提示词',approved:'所在尝试通过',interrupted:'所在尝试中断',recurred:'同一检查再次失败'};
 const reasons={literal:'原文匹配',terms:'关键词',related:'上下文关联',concept:'项目同义词'};
-const fields={symptom:'遇到的问题',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
+const fields={symptom:'遇到的问题',cause:'原因分析',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
 const sections={guide:'角色与操作说明',repository_index:'项目索引',working_memory:'工作记忆',decision_context:'决定变化',task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
   blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',previous_repair:'上一步修复线索',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
   subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',review_feedback:'上次独立复核意见',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
@@ -272,22 +272,35 @@ function incidentDetails(issue){
 const stageBrief=(st,call,registry)=>{
   const brief=st.assignment, memory=st.memory||[], usage=st.budget, repo=st.repository;
   const evidence=st.decision_context||{},dedup=st.dedup||{};
-  let result='';
+  let result='',scene='';
   if(call.action==='rebrief'){
     const status={empty:'这次没有返回建议',unavailable:'这次未能取得简报',interrupted:'这次调用已中断',pending:'暂无回复'};
     let packet;
     try{packet=JSON.parse(call.prompt.trim().split('\n').at(-1));}catch{}
     const answer=call.advice;
-    result+=wrap('主理人的判断',answer?.text?'<div class="k-brief">'+simple('修复建议',answer.text)+'</div>':
+    result+=wrap('主理人的判断',answer?.text?'<div class="k-brief">'+simple(answer.coordinate?'需要协调的原因':'修复建议',answer.text)+simple('建议补读',answer.read_also?.join('、'))+'</div>':
       note(status[answer?.state]||'没有保存这次回复')+(answer?.reason?fold('查看原因',code(answer.reason)):''),
-      pill('仅作建议，仍需复验'));
-    result+=wrap('交给主理人的现场',simple('当前目标',packet?.goal)+simple('前次进展',packet?.last_summary)+incidentDetails(packet?.incident));
+      pill(answer?.coordinate?'提请项目协调':'仅作建议，仍需复验'));
+    scene=wrap('交给主理人的现场',incidentDetails(packet?.incident)+simple('当前目标',packet?.goal)+simple('前次进展',packet?.last_summary));
+  }
+  if(call.coordination){
+    const c=call.coordination;
+    const status={queued:'等待执行',applied:'已交给执行者',verified:'该次任务复验通过',attempted:'该次执行未通过',withdrawn:'已撤回'};
+    result+=wrap('实际派发的修复',
+      simple('交给谁处理',c.target+' · '+(c.role==='steward'?'主理人接手':c.role))+
+      simple('处理办法',c.strategy)+simple('从哪个版本继续',c.candidate?.slice(0,12))+
+      simple('新增任务',c.new_task)+simple('撤回任务',c.withdrawn)+simple('受影响的节点',c.affected?.join('、'))+
+      simple('协作约定',c.agreement),pill(status[call.dispatch_state]||'已派发',call.dispatch_state==='verified'?'yes':''));
+  }
+  result+=scene;
+  if(st.earlier_attempts?.length){
+    result+=wrap('这项检查之前怎样试过',st.earlier_attempts.map(m=>simple('版本 '+m.commit,m.tried)+simple('当时仍未通过',m.observed)).join(''));
   }
   if(brief){
     const source={task:'沿用编排任务',planner:'主理人编写',steward:'主理人已跟进'};
     const repair=brief.repair,issue=repair?.issue;
     if(repair){
-      const explanation={budget:'预留执行和复核的额度',empty:'主理人未返回有效简报',unavailable:'本次未取得主理人建议',superseded:'已收到更新的要求',evidence:'沿用实测证据'};
+      const explanation={directed:'按主理人已派发的策略继续',budget:'预留执行和复核的额度',empty:'主理人未返回有效简报',unavailable:'本次未取得主理人建议',superseded:'已收到更新的要求',evidence:'沿用实测证据'};
       const jump=repair.seq?b('kCall','next','查看主理人调用 #'+num(repair.seq),'flat small',`data-task="${e(brief.task)}" data-seq="${e(repair.seq)}"`):'';
       result+=wrap('这次为什么要修',
         (repair.text?'<div class="k-brief">'+simple('主理人建议',repair.text)+'</div>':note((explanation[repair.source]||'简报暂不可用')+'，已带上失败现场继续。'))+
@@ -298,6 +311,15 @@ const stageBrief=(st,call,registry)=>{
         '<div class="k-brief">'+brief.notes.map(item=>simple(item.origin==='steward'?'最新处理策略':brief.title,item.text)).join('')+'</div>'+
         simple('当前子任务',brief.step_goal)+(brief.resolutions?.length?note('有生效中的用户补充决定，优先核对本次取舍。'):''),
         pill((source[brief.origin]||'任务')+' · '+short(brief.version)));
+  }
+  const allocation=st.allocation;
+  if(allocation?.on_demand?.length){
+    const read=allocation.on_demand.map(r=>srcButton('agreements',r.start,e(r.id)+' · '+e(r.scope),'btn flat small')).join('');
+    result+=wrap('主理人选给这个分支的决定',
+      simple('任务直接涉及',allocation.assigned.join('、'))+simple('全组共用或尚未分配',allocation.shared.join('、'))+
+      simple('处理故障时补充',allocation.added?.join('、'))+simple('本次随提示词发送',allocation.inline.join('、'))+
+      note('其余决定仍然有效，点开可核对本次调用时的原文。')+'<div class="k-tags">'+read+'</div>',
+      pill('按需查阅 '+num(allocation.on_demand.length)+' 条'));
   }
   if(usage){
     const moved=(usage.moved||[]).map(k=>sections[k]||k);
@@ -366,7 +388,7 @@ function call(row,data){
     return srcButton(src.source,0,`<div>${i('document',15)}<span>${e(src.title)} ${src.version?'<small>v'+e(String(src.version).length>16?short(src.version):src.version)+'</small>':''}</span></div>
       <small>${direct?'已查阅 · ':hit?'检索命中 · ':''}${num(src.characters)} 字符</small>`);
   }).join('');
-  const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom)}</b><p>${e(l.action)}</p><small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
+  const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom)}</b><p>${e(l.action)}</p>${simple('原因分析',l.cause)}${simple('曾经未奏效',l.avoid||l.previously_failed?.join('、'))}<small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
   return `<div class="k-cap">${group('send','调用 #'+row.seq+' · '+stamp(row.created))}
     <div class="k-line"><h2>${e(row.task)} · ${e(verbs[c.action]||c.action||'协作讨论')}</h2>${toTask(row.task,row.steps?.[0])}</div>
     <div class="k-facts">${e(titleFor(row.task))} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
@@ -413,7 +435,8 @@ function lesson(row,data){
   const line=`<div class="k-cap">${group('focus',isShared?'其他项目主动共享的摘要':p.task+' · '+p.run+' · '+stamp(row.tested))}
     <div class="k-line"><h2>${e(row.headline||g.symptom)}</h2>${pill(states[row.state],active?'yes':'warn')}</div>
     <div class="k-facts">${isShared?'不含原项目的对话与文件':`版本 v${row.version} · ${row.published?'已分享脱敏摘要':'仅本项目可见'}`}</div></div>`;
-  const advice=`<div class="k-advice"><h3>${i('focus',17)} ${p.trial?'本轮处理记录':'处理办法'}</h3><p>${e(g.action)}</p>${simple('适用条件',g.when)}${simple('避免重复',g.avoid)}${simple('不适用于',g.exception)}${simple('检索词',g.tags)}</div>`;
+  const advice=`<div class="k-advice"><h3>${i('focus',17)} ${p.trial?'本轮处理记录':'处理办法'}</h3><p>${e(g.action)}</p>${simple('原因分析',g.cause)}${simple('适用条件',g.when)}${simple('避免重复',g.avoid)}${simple('不适用于',g.exception)}${simple('检索词',g.tags)}</div>`+
+    (p.failed_methods?.length?wrap('当时仍未通过的做法',p.failed_methods.map(m=>simple('版本 '+m.commit,m.tried)+simple('实测反馈',m.observed)).join('')):'');
   if(isShared)return line+advice+note('只作为排查参考。是否适用需要结合本项目重新验证。')+b('kManage','minus','不再显示这条摘要','small','data-op="dismiss"');
   const notes={candidate:p.note,disabled:'这条经验不会再进入后续提示词。',stale:'距上次复测超过半年，已停止推荐。',
     superseded:'关联成果已被替换，保留原有证据供追溯。',conflict:'同一个问题出现不同做法，已暂停推荐。选用此条会停用同一问题的其他版本。'};

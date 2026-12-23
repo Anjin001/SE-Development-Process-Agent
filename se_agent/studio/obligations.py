@@ -2,7 +2,7 @@
 
 import re
 
-from ..outcome.protocol import dump, redact
+from ..outcome.protocol import digest, dump, redact
 from ..synthesis import render_spec_markdown
 
 
@@ -159,3 +159,53 @@ def concise(confirmed, sources):
     if rationale and "agreements" not in sources:
         sources["agreements"] = dump(redact(confirmed))
     return result, dict(exact_copies=copies, reasons_on_demand=rationale, saved_chars=saved)
+
+
+def distribute(original, view, allocation, context, sources, *, extra=()):
+    """Use a steward's reading list only when the exact original can be fetched.
+
+    This is a view, independent of the task's trace links. Requiring an exact
+    source match also makes older clients, drafts and stale plans fail open.
+    """
+    if not allocation or not isinstance(original, dict) or not sources:
+        return view, {}
+    rows = original.get("decisions")
+    raw = sources.get("agreements", "")
+    if (not rows or digest(redact(rows)) != allocation.get("revision") or
+            dump(redact(rows)) not in raw or original.get("resolutions")):
+        return view, {}
+    known = _unique(rows)
+    assigned, shared = allocation["assigned"], allocation["shared"]
+    if (not assigned or len(known) != len(rows)
+            or any(not isinstance(k, str) or k not in known for k in [*shared, *assigned, *extra])):
+        return view, {}
+    keep = set(shared) | set(assigned) | set(extra)
+    keep.update(context.get("added", ()))
+    keep.update(context.get("revised", ()))
+    for item in context.get("changes", ()):
+        keep.update([item["earlier"], item["later"]])
+    for key, referenced in context.get("read_together", {}).items():
+        keep.update([key, *referenced])
+    # A deduplicated answer must always point at a visible choice.
+    for answer in view.get("answers") or ():
+        if isinstance(answer, dict) and isinstance(answer.get("see"), str):
+            keep.add(answer["see"])
+    inline, index = [], []
+    for row in view["decisions"]:
+        key = row["id"]
+        if key in keep or not row.get("scope") or not row.get("choice"):
+            inline.append(row)
+        else:
+            start = raw.find(dump(redact(known[key])))
+            if start < 0:
+                return view, {}
+            index.append(dict(id=key, scope=row["scope"], start=start))
+    if not index:
+        return view, {}
+    candidate = dict(view, decisions=inline, reference="agreements", other_decisions=index,
+                     lookup="其他分支决定仍有效。涉及对应范围时用 project_reference 查 agreements 的 start 处原文。")
+    saving = len(dump(view)) - len(dump(candidate))
+    if saving <= 0:
+        return view, {}
+    return candidate, dict(assigned=assigned, shared=shared, added=list(extra),
+                           inline=[r["id"] for r in inline], on_demand=index, saved_chars=saving)

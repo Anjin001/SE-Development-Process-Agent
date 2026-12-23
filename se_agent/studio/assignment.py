@@ -14,15 +14,47 @@ def _scope(task):
     )))
 
 
-def capture(proposal, tasks):
+def _distribution(units, shared, decisions):
+    """Index only explicit, unambiguous allocations by the planner.
+
+    A task's storage default is all decisions. Never infer ownership from it.
+    Unallocated decisions, like explicit shared decisions, go to everybody.
+    """
+    if not isinstance(shared, list) or not decisions:
+        return {}
+    keys = [r.get("id") for r in decisions if isinstance(r, dict)]
+    if (len(keys) != len(decisions) or not all(isinstance(k, str) and k for k in keys)
+            or len(set(keys)) != len(keys)):
+        return {}
+    if any(k not in keys for k in shared):
+        return {}
+    by_task = {}
+    for i, unit in enumerate(units):
+        selected = unit.get("decision_ids") if isinstance(unit, dict) else None
+        if isinstance(selected, list) and selected and all(k in keys for k in selected):
+            by_task[i] = selected
+    covered = {k for group in by_task.values() for k in group}
+    common = [k for k in keys if k in shared or k not in covered]
+    revision = digest(redact(decisions))
+    return {i: dict(shared=common, assigned=selected, revision=revision)
+            for i, selected in by_task.items() if any(k not in common and k not in selected for k in keys)}
+
+
+def capture(proposal, tasks, decisions=None):
     """Use normalized IDs, even when the planner chose symbolic task names."""
     briefs = {}
     units = proposal.get("tasks") or proposal.get("modules") or []
     notes = [u.get("brief") if isinstance(u, dict) else None for u in units]
     notes.extend([proposal.get("integration_brief"), proposal.get("acceptance_brief")])
-    for task, text in zip(tasks, notes):
+    scopes = _distribution(units, proposal.get("shared_decision_ids"), decisions)
+    for i, (task, text) in enumerate(zip(tasks, notes)):
+        saved = dict(scope=_scope(task))
         if isinstance(text, str) and text.strip():
-            briefs[task["id"]] = dict(scope=_scope(task), text=redact(text.strip()))
+            saved["text"] = redact(text.strip())
+        if i in scopes and task.get("role") == "develop":
+            saved["reading"] = scopes[i]
+        if saved.get("text") or saved.get("reading"):
+            briefs[task["id"]] = saved
     return briefs
 
 
@@ -31,7 +63,10 @@ def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions
     task_id = task["id"]
     current = step and step.get("id")
     saved = (policy.get("task_briefs") or {}).get(task_id) or {}
-    base = saved.get("text") if saved.get("scope") == _scope(task) else None
+    if saved.get("scope") != _scope(task):
+        saved = {}
+    base = saved.get("text")
+    reading = saved.get("reading")
     notes = []
     if base:
         notes.append(dict(origin="planner", text=base))
@@ -66,7 +101,8 @@ def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions
     return redact(dict(
         task=task_id, focus=current, title=heading, origin=origin, notes=notes,
         step_goal=step.get("acceptance") if step and origin != "task" else None,
-        resolutions=revisions, version=digest(_scope(task), notes, step and {
+        resolutions=revisions, **({"reading": reading} if reading else {}),
+        version=digest(_scope(task), notes, reading, step and {
             k: step.get(k) for k in ("id", "title", "acceptance", "tests")
         }, list(resolutions), policy.get("documents"), list(instructions))[:12],
         message=caption + "\n" + "\n".join(body)

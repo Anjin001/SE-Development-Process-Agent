@@ -78,6 +78,59 @@ class Lessons(unittest.TestCase):
     def rows(self, project="P"):
         return lessons.listing(self.store, project)["lessons"]
 
+    def test_diagnosis_and_rebrief_match_failed_methods_only_within_the_live_episode(self):
+        def event(kind, **value):
+            return self.board.put("R", "T1", self.aid, kind, value)
+
+        failed = dict(status="failed", spec=self.spec, tool="workbench",
+                      check_id="now", commit_sha="b", detail="重复登记 password=private")
+        event("change", commit="closed", strategy="旧做法")
+        event("check", **dict(failed, check_id="a0", commit_sha="closed"))
+        event("check", **dict(failed, check_id="a1", status="passed"))
+        event("change", commit="a", strategy="尝试刷新本地缓存 password=private")
+        event("check", **dict(failed, check_id="a2", commit_sha="a"))
+        event("diagnosis", strategy="仅供讨论的建议")
+        event("change", commit="mismatch", strategy="不属于该提交")
+        event("check", **dict(failed, check_id="a3", commit_sha="elsewhere"))
+        event("change", commit="b", strategy="这次重新读取")
+        event("check", **failed)
+        trace = lessons.earlier_methods(self.store, "R", "T1", [failed])
+        self.assertEqual(len(trace), 1)
+        self.assertIn("尝试刷新本地缓存", trace[0]["tried"])
+        self.assertNotIn("private", dump(trace))
+        self.assertEqual(trace[0]["check"], "now")
+        self.assertFalse(lessons.earlier_methods(self.store, "run2", "T1", [failed]))
+        self.assertFalse(lessons.earlier_methods(self.store, "R", "T1", [dict(failed, spec={"unknown": 1})]))
+        r = Reading(SimpleNamespace(supports_references=True), "登记问题").bind(self.board, "R", "T1")
+        packet, note = r.repair_notes([failed], "登记失败")
+        self.assertEqual(packet["earlier_attempts"], trace)
+        self.assertIn("同项检查", note)
+        prompt, _ = r.task_prompt("guide", dict(action="diagnosis"), dict(evidence=[failed]), {})
+        self.assertEqual(json.loads(prompt.splitlines()[-1])["earlier_attempts"], trace)
+        event("verified", commit="b")
+        self.assertFalse(lessons.earlier_methods(self.store, "R", "T1", [failed]))
+
+    def test_remember_cause_and_unsuccessful_approach_without_promoting_a_guess(self):
+        self.guidance.pop("avoid")
+        self.guidance["cause"] = "事务边界漏掉冲突检查"
+        self.board.put("R", "T1", self.aid, "change", dict(commit="before", strategy="重置缓存后重放并发请求"))
+        failed = self.learn()
+        row = self.rows()[0]
+        self.assertEqual(row["guidance"]["cause"], self.guidance["cause"])
+        self.assertEqual(row["evidence"]["failed_methods"][0]["tried"], "重置缓存后重放并发请求")
+        reading = Reading(SimpleNamespace(supports_references=True)).bind(self.board, "R", "T1")
+        packet, _ = reading.repair_notes([failed], "并发预约")
+        lesson, = packet["lessons"]
+        self.assertEqual(lesson["previously_failed"], ["重置缓存后重放并发请求"])
+        self.assertEqual(lesson["cause"], self.guidance["cause"])
+        self.assertNotIn("只检查缓存", dump(lesson))
+        self.assertNotIn("password=private", dump(lesson))
+        self.assertTrue(reading.lesson_signals)
+        self.assertFalse(packet.get("earlier_attempts"))
+        self.apply("disable", row)
+        again = Reading(SimpleNamespace(supports_references=True)).bind(self.board, "R", "T1")
+        self.assertEqual(again.repair_notes([failed], "并发预约"), ({}, ""))
+
     def test_working_memory_folds_repeats_scopes_notes_and_expires_closed_faults(self):
         for strategy in ("探测窗口", "核对运行环境"):
             self.board.put("R", "T1", self.aid, "diagnosis",

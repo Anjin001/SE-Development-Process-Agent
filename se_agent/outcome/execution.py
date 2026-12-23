@@ -503,6 +503,18 @@ class Attempt:
         # advisory call, including follow-ups received while it was running.
         entries = self.board.entries(self.run, self.tid)
         messages = [r for r in entries if r["state"] == "queued"] if write else []
+        if advice and advice.get("coordinate"):
+            if not messages:
+                # Never change a live graph from the writer's lease. Preserve
+                # even unsaved protocol-error edits and let recovery re-check
+                # the full plan before any graph or product decision.
+                self.guard()
+                sha, paths = self.branch.save("Preserve work for coordination " + self.tid)
+                self.save_candidate(sha, paths, proposal=dict(
+                    origin="steward", reason=advice["text"], brief_seq=advice["seq"],
+                ))
+                raise Blocked("reassign", "主理人已保留当前分支，正在结合整个项目协调修复。")
+            advice = dict(advice, text="", source="superseded", coordinate=False)
         previous = [
             r["payload"]["text"]
             for r in entries
@@ -514,6 +526,8 @@ class Attempt:
         for m in messages:
             if m["payload"].get("role"):
                 self.role = str(m["payload"]["role"])
+        if write and self.role == "steward":
+            guide += "\n你已接手当前分支。核对保留的改动和派发依据，先解决阻塞并复测受影响的行为；不需要重建已完成的模块。"
         # Keep the immutable user text separate from optional supporting material.
         common = dict(
             action=label,

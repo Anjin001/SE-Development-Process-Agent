@@ -16,7 +16,7 @@ from ..contracts import InvalidReference, InvalidState
 from ..outcome.protocol import digest, dump, redact, stable_problem
 from .retrieval import scores, terms
 
-FIELDS = ("symptom", "when", "action", "avoid", "exception", "tags")
+FIELDS = ("symptom", "cause", "when", "action", "avoid", "exception", "tags")
 NOTE = "以下经验只供排查。先核实当前版本、适用条件与例外，尊重本轮需求和源码。不得凭经验跳过实测、降低要求或改变权限。"
 
 
@@ -66,6 +66,65 @@ def _workspace_change(before, after):
 
 def _family(record):
     return digest(_check_signature(record), stable_problem(_problem(record)))
+
+
+def _failed_method(data, change, seq):
+    """Only link a strategy reported for the actual failing candidate."""
+    if (not change or not data.get("commit_sha") or data["commit_sha"] != change.get("commit")
+            or not data.get("check_id") or data.get("tool") != "workbench" or data.get("status") != "failed"):
+        return None
+    strategy = explanation(change.get("strategy"))
+    if strategy:
+        return dict(seq=seq, commit=data["commit_sha"][:10], tried=strategy[:180],
+                    observed=_problem(data)[:160])
+
+
+def earlier_methods(store, run, task, records, *, budget=800):
+    """Find earlier failures of the same operation in the still-open episode.
+
+    Do not infer causality from nearby messages, a later proposal or a
+    different attempt. A successful replay closes that operation's history.
+    """
+    current = {_check_signature(r): r["check_id"] for r in records if isinstance(r, dict)
+               and r.get("spec") and r.get("check_id") and r.get("status") == "failed"}
+    if not current:
+        return []
+    with store._lock:
+        rows = store.db.execute(
+            "SELECT seq,attempt,kind,body FROM outcome_journal WHERE run=? AND task=? "
+            "AND kind IN ('change','check','verified') ORDER BY seq DESC LIMIT 256", (run, task)
+        ).fetchall()
+    seen, pending, matches = set(), [], []
+    for row in rows:
+        if row["kind"] == "verified":
+            break
+        data = _mapping(row["body"])
+        if row["kind"] == "change":
+            for attempt, seq, failed, key in pending:
+                if attempt == row["attempt"]:
+                    item = _failed_method(failed, data, seq)
+                    if item:
+                        matches.append(dict(item, check=key))
+            pending.clear()
+            continue
+        key = _check_signature(data)
+        if key not in current or data.get("tool") != "workbench":
+            continue
+        if data.get("status") == "passed":
+            del current[key]
+        elif data.get("check_id") == current[key]:
+            seen.add(key)
+        elif key in seen and data.get("status") == "failed":
+            pending.append((row["attempt"], row["seq"], data, current[key]))
+    selected, unique = [], set()
+    for item in matches:
+        marker = (item["check"], item["tried"], item["observed"])
+        size = len(dump(item))
+        if marker not in unique and size <= budget:
+            unique.add(marker)
+            selected.append(item)
+            budget -= size
+    return selected
 
 
 def _change(db, row, action, *, state=None, guidance=None):
@@ -299,12 +358,12 @@ def learn(db, run, task, attempt):
         "AND kind IN ('check','change','diagnosis','test_change') ORDER BY seq",
         (run, task, since, approved[0])
     )
-    pending, history, count = {}, {}, 0
+    pending, history, attempts, count = {}, {}, {}, 0
     change = None
     for row in rows:
         kind, data = row["kind"], json.loads(row["body"])
         if kind == "change":
-            change = {**data, "seq": row["seq"]}
+            change = {**data, "seq": row["seq"], "attempt": row["attempt"]}
             for probe in change.get("trials") or []:
                 if (not isinstance(probe, dict) or
                         not all(isinstance(probe.get(k), str) for k in ("signature", "failed", "recovered", "problem"))):
@@ -333,9 +392,16 @@ def learn(db, run, task, attempt):
         signature = _check_signature(data)
         if data.get("status") == "failed" and data.get("commit_sha") and _problem(data):
             tried = history.setdefault(signature, [])
+            failed_methods = attempts.setdefault(signature, [])
+            if change and change["attempt"] == row["attempt"]:
+                method = _failed_method(data, change, row["seq"])
+                if method:
+                    failed_methods.append(method)
             pending[signature] = dict(key=signature, failed=data, seq=row["seq"], attempt=row["attempt"],
-                                      tried=tried, alternatives=set())
+                                      tried=tried, methods=failed_methods, alternatives=set())
             continue
+        if data.get("status") == "passed":
+            attempts.pop(signature, None)
         if data.get("status") != "passed" or not change or change.get("commit") != data.get("commit_sha"):
             continue
         for key, pos in list(pending.items()):
@@ -383,6 +449,8 @@ def learn(db, run, task, attempt):
                 when=proposal.get("when") or clean(item["title"]), exception=proposal.get("exception", ""),
                 avoid=proposal.get("avoid", ""), tags=proposal.get("tags", "")
             )
+            if proposal.get("cause"):
+                guidance["cause"] = proposal["cause"]
             evidence = dict(
                 run=run, task=task, attempt=attempt, phase=item["phase"], commit=commit,
                 spec=item["spec_version"], plan=item["plan_version"], failed_seq=pos["seq"], failed=symptom,
@@ -396,6 +464,8 @@ def learn(db, run, task, attempt):
                       "同一提交重复运行后通过，修复原因尚未证实"),
                 basis="agent" if proposal.get("action") else "change", reason=pos.get("reason", "")
             )
+            if pos.get("methods"):
+                evidence["failed_methods"] = pos["methods"][-4:]
             if _workspace_change(before, data):
                 evidence["note"] = "同一检查更换了工作区模式后通过，需核实数据是否沿用。仅供复盘，不自动推荐。"
             if trial:
@@ -505,7 +575,7 @@ def recall(store, run, task, topic, *, failed=None, budget=1500):
     failures = set(signals(failed))
     fault = " ".join(_problem(r) for r in (failed or []) if isinstance(r, dict) and r.get("status") == "failed")
     query = (fault + " " + topic).strip()
-    documents = [" ".join(r["guidance"].get(k, "") for k in ("when", "symptom", "tags", "action")) for r in pool]
+    documents = [" ".join(r["guidance"].get(k, "") for k in ("when", "symptom", "cause", "tags", "action")) for r in pool]
     ranked = []
     for item, doc, (match, related, bridge) in zip(pool, documents, scores(query, documents)):
         if (item["id"], item["version"]) in prior:
@@ -528,6 +598,11 @@ def recall(store, run, task, topic, *, failed=None, budget=1500):
         if evidence and evidence.get("passed_seq"):
             payload["source"] = dict(run=evidence["run"], task=evidence["task"], commit=str(evidence["commit"])[:10],
                                      check=evidence["passed_seq"])
+        if same and not payload.get("avoid") and evidence.get("failed_methods"):
+            past = list(dict.fromkeys(m["tried"] for m in evidence["failed_methods"]
+                                      if isinstance(m, dict) and m.get("tried") and m.get("tried") != payload["action"]))
+            if past:
+                payload["previously_failed"] = past[-2:]
         ranked.append((relevance + int(same), payload))
     chosen = []
     for _, item in sorted(ranked, key=lambda x: -x[0]):

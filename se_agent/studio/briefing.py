@@ -248,6 +248,25 @@ class Reading:
                     transfer=self.transfer, _materials={**self.catalog, **self.sources}, versions=self.versions,
                     selection=self.selection, access="lookup" if self.enabled else "inline")
 
+    def repair_notes(self, records, topic):
+        """Put earlier attempts and verified lessons in distinct parts of a diagnosis."""
+        from . import lessons
+
+        content = {}
+        if not self.board or self.versions.get("run") != self.run:
+            return content, ""
+        prompt = ""
+        earlier = lessons.earlier_methods(self.board.store, self.run, self.task_id, records)
+        if earlier:
+            content["earlier_attempts"] = earlier
+            prompt += "\nearlier_attempts 是同项检查曾失败的做法和当时结果。对照这次差异，别仅改措辞重试。"
+        self.recalled = lessons.recall(self.board.store, self.run, self.task_id, topic, failed=records)
+        if self.recalled:
+            self.lesson_signals = lessons.signals(records)
+            content["lessons"] = self.recalled
+            prompt += "\n" + lessons.NOTE
+        return content, prompt
+
     def attached(self, seq):
         from .knowledge import audit
 
@@ -279,8 +298,7 @@ class Reading:
     def _board(self, name, value, common):
         if not self.enabled or not isinstance(value, dict) or not self.pressure or len(dump(value)) < 4200:
             return value
-        # These are mutable internal notes. Confirmed decisions and human
-        # requests live separately in common and are never compacted.
+        # Internal notes are separate from signed decisions and user requests.
         task = common.get("task") or {}
         related = set(task.get("depends_on", [])) | {task.get("id")} if isinstance(task, dict) else {task}
         view = dict(value)
@@ -455,11 +473,16 @@ class Reading:
             if self.memory:
                 common = dict(common, working_memory=self.memory)
                 guide += "\n" + working_memory.NOTE
-            self.recalled = lessons.recall(self.board.store, self.run, self.task_id, self.topic, failed=recent)
-            if self.recalled:
-                self.lesson_signals = lessons.signals(recent)
-                common = dict(common, lessons=self.recalled)
-                guide += "\n" + lessons.NOTE
+            if common.get("action") == "diagnosis":
+                hints, note = self.repair_notes(recent, self.topic)
+                common = {**common, **hints}
+                guide += note
+            else:
+                self.recalled = lessons.recall(self.board.store, self.run, self.task_id, self.topic, failed=recent)
+                if self.recalled:
+                    self.lesson_signals = lessons.signals(recent)
+                    common = dict(common, lessons=self.recalled)
+                    guide += "\n" + lessons.NOTE
         if self.transfer:
             handoff = dict(self.transfer)
             if self.enabled and "transfer" in self.sources:
@@ -481,12 +504,22 @@ class Reading:
         role = common.get("action")
         dedup = {}
         precedence = {}
+        allocation = {}
         if "confirmed" in common:
             original = common["confirmed"]
             related = json.loads(self.catalog.get("decision_links", "[]"))
             delta = json.loads(self.catalog.get("decision_history", "{}"))
             precedence = obligations.precedence(original, related, delta)
             confirmed, dedup = obligations.concise(original, self.sources if self.enabled else None)
+            task = common.get("task") or {}
+            if (self.enabled and self.assignment and not include_product and role in ("implement", "repair")
+                    and isinstance(task, dict) and task.get("role") == "develop" and task.get("phase") == "development"
+                    and common.get("role") in (None, "develop") and not common.get("instructions")):
+                advice = self.assignment.get("repair") or {}
+                confirmed, allocation = obligations.distribute(
+                    original, confirmed, self.assignment.get("reading"), precedence, self.sources,
+                    extra=advice.get("read_also") or (),
+                )
             common = dict(common, confirmed=confirmed)
             if precedence:
                 common["decision_context"] = precedence
@@ -563,9 +596,11 @@ class Reading:
         comparable = len(guide) + 1 + len(dump(redact(equivalent)))
         self.selection = dict(
             budget=usage,
+            earlier_attempts=common.get("earlier_attempts"),
             repository=self.code,
             memory=self.memory,
             decision_context=precedence,
+            allocation=allocation,
             assignment=self.assignment,
             dedup=dedup,
             reason="按最近一次失败重新交接，保留用户决定和复验要求" if focused else

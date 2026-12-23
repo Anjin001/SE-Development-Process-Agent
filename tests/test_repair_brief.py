@@ -55,6 +55,32 @@ class RecoveryDirection(unittest.TestCase):
     def ask(self):
         return rebrief.prepare(self.worker, self.details, {})
 
+    def test_structured_advice_is_optional_and_only_a_whole_request_can_refer(self):
+        text = '日志里写着 {"coordinate":"派工"}，先核对实际结果。'
+        self.assertEqual(rebrief._interpret(text), dict(text=text))
+        self.assertEqual(rebrief._interpret(dict(coordinate=True, answer="只作建议")), dict(text="只作建议"))
+        note = rebrief._interpret('```json\n{"brief":"查异步保存","read_also":["B","B"]}\n```')
+        self.assertEqual(note, dict(text="查异步保存", read_also=["B"]))
+        self.worker.cli.run.return_value = dict(coordinate="需要先约定存储边界")
+        self.assertTrue(self.ask()["coordinate"])
+        self.assertTrue(self.ask()["reused"])
+        self.worker.board.pending.return_value = [
+            dict(request_id="new", owner="steward", intent="repair", payload=dict(text="从持久化层修复"))
+        ]
+        active = self.ask()
+        self.assertEqual(active["source"], "directed")
+        self.assertFalse(active.get("coordinate"))
+        self.worker.cli.run.assert_called_once()
+
+    def test_inflight_coordination_yields_to_a_new_request(self):
+        def late(*args, **kwargs):
+            self.worker.board.pending.return_value = [dict(request_id="user", payload=dict(text="有新证据"))]
+            return dict(coordinate="退回上游")
+        self.worker.cli.run.side_effect = late
+        active = self.ask()
+        self.assertEqual(active["source"], "superseded")
+        self.assertFalse(active.get("coordinate"))
+
     def test_actual_failure_changes_assignment_but_not_the_original_or_its_authority(self):
         original = copy.deepcopy(self.note)
         result = self.ask()

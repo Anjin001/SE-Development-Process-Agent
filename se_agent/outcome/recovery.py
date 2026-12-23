@@ -8,7 +8,7 @@ from ..contracts import InvalidReference, InvalidState
 from ..studio.briefing import Reading
 from ..studio import decisions
 from . import assertions
-from .changes import amend, next_task_number
+from .changes import amend, impact, next_task_number
 from .diagnostics import failure_key, recent_failures, remedy_key
 from .protocol import (
     Blocked,
@@ -32,7 +32,7 @@ depends_on（目标节点的前置任务数组，或同时调整多处连接的�
 撤回会保留记录、恢复上游连线。集成始终自动汇合所有有效开发分支。仅修改下游依赖不能撤销多余的任务。
 修复任务默认接收失败分支的候选快照并插入目标之前，可直接省略 depends_on。生成物只指命令新生成的文件。
 不要重新生成已有源代码来满足交付声明，源码由版本库自动归档。无安全可行途径时请写 {"blocked":"原因和恢复条件"}。
-核对 history 中之前的方法和后果。若代码与证据未变，请换一个有依据的方法，不能只改措辞或重复同一次派发。
+核对 history 中之前的方法和后果。proposal 是局部建议，请结合项目全局独立判断。若代码与证据未变，请换一个有依据的方法，不能只改措辞或重复同一次派发。
 不得降低用户确认的要求。技术问题无需用户重做方案。
 技术路线与实际条件出现重大冲突时可单独回复 {"review":"待复议的具体技术问题及证据"}，
 主理人将征询独立意见并在本轮修订技术规划。
@@ -179,6 +179,23 @@ def _diagnose(pipeline, cli, run, task, error):
     board = store.board
     rid, tid = run["id"], task["task_id"]
     aid = task["attempts"][-1]["id"]
+
+    def still_current():
+        # Other branches may progress while the CLI is thinking. Only an
+        # actual plan revision, pause or replacement of this case invalidates it.
+        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
+            return False
+        with store._lock:
+            current, tasks = store._task_map(store.db, rid)
+            if (current["state"] != "active" or current["dispatch"] != "active"
+                    or current["plan_version"] != run["plan_ref"]["version"]
+                    or tid not in tasks or tasks[tid]["state"] != "failed"):
+                return False
+            latest = store.db.execute(
+                "SELECT id FROM attempts WHERE run_id=? AND task_id=? ORDER BY number DESC LIMIT 1", (rid, tid)
+            ).fetchone()
+            return latest and latest[0] == aid
+
     candidate = board.get(aid) or {}
     reading = Reading(cli, topic=tid + " " + str(error), compact=True).bind(board, rid, tid)
     reading.repository(candidate.get("workspace"), candidate.get("candidate"))
@@ -202,8 +219,6 @@ def _diagnose(pipeline, cli, run, task, error):
             payload["failed_assertion"] = target
     proposed = (candidate.get("proposal") or {}).get("target")
     if isinstance(proposed, str) and run["tasks"].get(proposed, {}).get("state") == "done":
-        from .changes import impact
-
         with store._lock:
             scope = impact(store, rid, proposed)
         payload["reassignment_impact"] = dict(
@@ -220,7 +235,7 @@ def _diagnose(pipeline, cli, run, task, error):
     fingerprint = failure_key(candidate, error)
     current_prompt = prompt
     while True:
-        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
+        if not still_current():
             return None
         board.reserve(rid)
         meta = reading.metadata(metadata["full_chars"] + len(current_prompt) - len(prompt), len(current_prompt))
@@ -234,7 +249,7 @@ def _diagnose(pipeline, cli, run, task, error):
         finally:
             board.charge(rid, start)
         board.put(rid, tid, aid, "reply", dict(role="steward", action="diagnosis", text=reply))
-        if not board.ready(rid, tid):
+        if not still_current():
             return None
         try:
             decision = object_reply(reply)
@@ -247,8 +262,9 @@ def _diagnose(pipeline, cli, run, task, error):
                     raise ValueError(
                         "目标不是当前运行中的节点，将新增任务的标题放在 repair，target 写已存在的节点。"
                     )
+                scope = {}
                 if decision.get("repair") or "depends_on" in decision or decision.get("withdraw"):
-                    amend(
+                    scope = amend(
                         store,
                         rid,
                         target,
@@ -258,6 +274,12 @@ def _diagnose(pipeline, cli, run, task, error):
                         depends_on=decision.get("depends_on"),
                         preview=True,
                     )
+                elif run["tasks"][target]["state"] == "done":
+                    with store._lock:
+                        scope = impact(store, rid, target)
+                if scope.get("busy"):
+                    raise ValueError("这项改动会打断正在写入的节点 " + "、".join(scope["busy"]) +
+                                     "。可从当前候选直接修复，或改用不影响这些节点的分工。")
             if not decision.get("blocked") and (decision.get("strategy") or decision.get("review")):
                 solution = remedy_key(decision, tid)
                 if board.seen(rid, tid, fingerprint, solution):
@@ -287,7 +309,7 @@ def _diagnose(pipeline, cli, run, task, error):
     if decision.get("review"):
         from ..studio.reconsider import start
 
-        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
+        if not still_current():
             return None
         uid = digest(tid, fingerprint, solution)
         if board.repeated(rid, tid, fingerprint, solution):
@@ -308,12 +330,13 @@ def _diagnose(pipeline, cli, run, task, error):
         return "主理人指定的节点不在当前运行中，请核对任务。"
     strategy = str(decision["strategy"])
     with store.tx():
-        if pipeline._current_status(board.info(rid)["job"]) != "running" or not board.ready(rid, tid):
+        if not still_current():
             return None
         if board.repeated(rid, tid, fingerprint, solution):
             return "同一问题没有新策略，已保留现场。可补充要求或接管后交还。"
+        adjustment = {}
         if decision.get("repair") or "depends_on" in decision or decision.get("withdraw"):
-            amend(
+            adjustment = amend(
                 store,
                 rid,
                 target,
@@ -344,7 +367,16 @@ def _diagnose(pipeline, cli, run, task, error):
             request_id=digest(aid, decision),
             role=decision.get("role") or "steward",
         )
-        board.operate(run["project_id"], rid, target, receipt)
+        dispatched = board.operate(run["project_id"], rid, target, receipt)
+        affected = adjustment or dispatched.get("impact") or {}
+        referral = candidate.get("repair_brief") or {}
+        board.put(rid, tid, aid, "coordination", dict(
+            diagnosis=seq, brief_seq=referral.get("seq") if referral.get("coordinate") else None,
+            request_id=receipt["request_id"], target=target, role=receipt["role"],
+            candidate=candidate.get("candidate"), strategy=strategy, agreement=agreement,
+            new_task=adjustment.get("new_task"), withdrawn=adjustment.get("withdrawn"),
+            affected=affected.get("affected"), depends_on=decision.get("depends_on"),
+        ))
         if target != tid and store.snapshot(rid)["tasks"].get(tid, {}).get("state") == "failed":
             store.retry(rid, tid, note=strategy)
     return None

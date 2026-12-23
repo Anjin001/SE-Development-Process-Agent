@@ -177,6 +177,21 @@ def archived(store, run, seq, project):
                 raise InvalidState("资料内容与当时的快照不符，无法作为本次调用的原文展示。") from exc
         body = json.loads(row["body"])
         extra = {}
+        if body.get("action") in ("rebrief", "diagnosis"):
+            # Referrals may survive a pause. Link by the original prompt.
+            action = store.db.execute(
+                "SELECT body FROM outcome_journal WHERE run=? AND task=? AND seq>? AND kind='coordination' "
+                "AND (json_extract(body,'$.diagnosis')=? OR json_extract(body,'$.brief_seq')=?) "
+                "ORDER BY seq LIMIT 1", (run, row["task"], seq, seq, seq)
+            ).fetchone()
+            if action:
+                extra["coordination"] = json.loads(action[0])
+                receipt = store.db.execute(
+                    "SELECT state FROM outcome_actions WHERE run=? AND request_id=? AND owner='steward'",
+                    (run, extra["coordination"]["request_id"]),
+                ).fetchone()
+                if receipt:
+                    extra["dispatch_state"] = receipt["state"]
         if body.get("action") == "rebrief":
             # Do not attach a later worker answer (or the next attempt's advice)
             # to an interrupted call. Stay on this exact invocation.
@@ -188,6 +203,9 @@ def archived(store, run, seq, project):
             response = json.loads(event["body"]) if event else {}
             if event and event["kind"] == "reply" and response.get("action") == "rebrief":
                 extra["advice"] = dict(state="returned" if response.get("text") else "empty", text=response.get("text"))
+                for key in ("read_also", "coordinate"):
+                    if response.get(key):
+                        extra["advice"][key] = response[key]
             elif event and event["kind"] == "brief_unavailable":
                 extra["advice"] = dict(state="unavailable", reason=response.get("reason"))
             else:

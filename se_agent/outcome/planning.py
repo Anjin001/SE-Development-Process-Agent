@@ -40,7 +40,8 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 多个模块存在关键衔接风险时，可按需安排阶段联调任务，role 取 integrate，依赖需要接入的分支。后续工作可直接依赖联调结果，其他分支继续并行。
 若用户和工程团队对同一概念有不同叫法，可附 concepts（每组为同义表达数组）帮助检索，避免将相关但有区别的概念混为一谈。
 按需给出 agreements 说明共享约定、变更影响和回退办法。开放问题写清在哪项工作中验证，不用等待内部决定。
-任务可用 requirement_ids、decision_ids、open_item_ids 关联实际涉及的条目，引用提供的编号；不确定可省略。
+为各任务挑选应随简报直接读的决定，decision_ids 写相关编号，顶层 shared_decision_ids 写全组要遵守的编号（无则 []）。考虑隐含依赖与跨模块约束。未分配和变更内容仍会保留，别的分支细节可查原文。不确定可省略。
+可用 requirement_ids、open_item_ids 关联需求和开放问题。
 为执行者写一小段自然语言 brief。交代承接哪个成果、用户操作后应看到什么、此刻最需要验证的风险。让执行者自己决定实现。
 沿用确认的原意，区分环境前置、可降级路径与未实测条件。无需复制整份企划、历史讨论或测试清单。
 有跨模块和交付注意事项时可分别写 integration_brief、acceptance_brief，避免把最终验收压给开发节点。
@@ -54,7 +55,7 @@ PLAN_REVIEW = """你是独立可行性审查人。对照确认结果、仓库、
 只阻止确实缺少的用户行为、真实依赖错误或不可实施的任务，允许不同的实现和测试办法。
 检查前置任务是否过大导致多人空等、可否抽出最小依赖，同一分支的不同功能能否分别测试和修复。
 核对多团队能否尽早跑通主要流程、验证彼此约定，指出会拖到最终交付才暴露的实质风险。
-核对任务简报、决定变更和验收前提是否与确认材料一致。较新的例外只影响其明确范围，不得把缺少前置环境等同于产品失败或通过。
+核对任务简报、共享约束、决定变更和验收前提是否与确认材料一致。较新的例外只影响其明确范围，不得把缺少前置环境等同于产品失败或通过。
 可对照原始需求提出调整。不强制固定数量、文件结构或测试框架。核对是否有分支依赖尚不存在的产品却从空目录开始。
 可行时只答 OK，不需要再论证。否则说清必须怎样调整，可直接给修订的 tasks。"""
 
@@ -383,7 +384,7 @@ def plan_job(pipeline, row, cli):
         store._insert_plan(db, pid, plan)
         settings = dict(
             policy=POLICY,
-            task_briefs=capture(proposal, tasks),
+            task_briefs=capture(proposal, tasks, spec["decisions"]),
             decision_updates=links(spec["decisions"], proposal.get("decision_updates")),
             agreements=redact(proposal.get("agreements") or []),
             concepts=concepts(redact(proposal.get("concepts"))),

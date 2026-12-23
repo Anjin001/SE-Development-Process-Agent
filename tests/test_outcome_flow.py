@@ -303,6 +303,79 @@ class RealFlow(unittest.TestCase):
             self.assertIn(handoff["text"], entry["prompt"])
             self.assertIn(handoff["seq"], [c["seq"] for c in calls if c["body"]["action"] == "rebrief"])
 
+    def test_first_failed_check_can_trigger_live_coordination_and_continue_from_candidate(self):
+        from se_agent.studio.knowledge import archived
+
+        prior, referrals, routed = self.cli.run, [], []
+        self.cli.supports_references = self.cli.supports_repair_briefs = True
+
+        def invoke(prompt, **options):
+            if prompt.startswith("你是项目主理人。请直接"):
+                referrals.append(json.loads(prompt.splitlines()[-1]))
+                return dict(coordinate="分支间路径不一致，请接手对照实测协调")
+            return prior(prompt, **options)
+
+        def diagnose(prompt):
+            packet = json.loads(prompt.splitlines()[-1])
+            self.assertEqual(packet["proposal"]["origin"], "steward")
+            self.assertIn("路径不一致", packet["proposal"]["reason"])
+            return dict(strategy="保留已有页面与服务，在当前分支核对路由", target="T3", role="steward")
+
+        def check(tid, path, packet):
+            if tid == "T3" and packet["action"] == "repair":
+                routed.append(packet["instructions"])
+                self.assertEqual(packet["role"], "steward")
+                self.assertTrue((path / "flow.py").is_file())
+                self.assertIn("保留已有页面", packet["instructions"][0])
+
+        self.cli.fail, self.cli.run, self.cli.diagnosis = check, invoke, diagnose
+        job = self.wait(self.begin(), "completed")
+        self.assertEqual((len(referrals), len(routed)), (1, 1))
+        self.assertIn("route mismatch", referrals[0]["incident"]["observation"])
+        run = job["run_id"]
+        rows = self.store.board.journal(run, "T3", limit=300)
+        self.assertEqual(sum(r["kind"] == "check" and r["body"]["status"] == "failed" for r in rows), 1)
+        dispatch, = [r["body"] for r in rows if r["kind"] == "coordination"]
+        self.assertEqual(dispatch["candidate"], referrals[0]["incident"]["commit"])
+        self.assertEqual(dispatch["target"], "T3")
+        self.assertTrue(any(r["kind"] == "restore" for r in rows))
+        self.assertEqual(self.cli.events.count(("T3", "merge")), 1)
+        for key in ("brief_seq", "diagnosis"):
+            _, _, entry = archived(self.store, run, dispatch[key], job["project_id"])
+            self.assertEqual(entry["coordination"], dispatch)
+            self.assertEqual(entry["dispatch_state"], "verified")
+            if key == "brief_seq":
+                self.assertTrue(entry["advice"]["coordinate"])
+
+    def test_a_new_operator_repair_supersedes_an_inflight_project_diagnosis(self):
+        prior, updates = self.cli.run, []
+        self.cli.supports_references = self.cli.supports_repair_briefs = True
+
+        def invoke(prompt, **options):
+            if prompt.startswith("你是项目主理人。请直接"):
+                if not updates:
+                    return dict(coordinate="核对分支冲突")
+                return "按新证据保留页面"
+            return prior(prompt, **options)
+
+        def during_call(prompt):
+            with self.store._lock:
+                pid, rid = self.store.db.execute("SELECT project_id,id FROM runs WHERE state='active'").fetchone()
+            updates.append(self.store.board.operate(pid, rid, "T3", dict(
+                request_id="live-update", text="保留页面，用实际入口检查路由", intent="repair"
+            )))
+            return dict(strategy="过期的建议", repair="无须新增的节点", target="T3")
+
+        self.cli.run, self.cli.diagnosis = invoke, during_call
+        job = self.wait(self.begin(), "completed")
+        run = job["run_id"]
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(len(self.store.snapshot(run)["tasks"]), 4)
+        operations = self.store.board.entries(run, "T3")
+        self.assertEqual([(r["request_id"], r["state"]) for r in operations], [("live-update", "verified")])
+        rows = self.store.board.journal(run, "T3", limit=300)
+        self.assertFalse(any(r["kind"] == "coordination" for r in rows))
+
     def test_parallel_real_merge_repair_and_release(self):
         job = self.wait(self.begin(), "completed")
         run = self.server.workspace.run(job["project_id"], job["run_id"])

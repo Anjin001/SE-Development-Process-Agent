@@ -600,6 +600,11 @@ class StewardPipeline:
             if record.get("deliberations"):
                 output["deliberations"] = list(record["deliberations"].values())
             if output["execution_policy"]=="outcome-v1":
+                from .outcome import interventions
+
+                output["operator_activity"] = interventions.report(
+                    self.db.db, key, record.get("run_id"),
+                    detail=record["status"] in ("failed", "completed", "paused", "cancelled"))
                 info = self.db.board.info(record["run_id"]) if record["run_id"] else None
                 if info:
                     from .studio.decisions import summary
@@ -4497,6 +4502,9 @@ class StewardPipeline:
             new = self.start(markdown, cfg, phase=row["phase"]+1, prior_messages=previous)
             self._message(new["id"], "steward", "已保留上一轮。我会按你的调整重新生成方案、任务和交付。")
             return self.public(new["id"])
+        from .outcome import interventions
+
+        request_id = settings.get("request_id") if isinstance(settings, dict) else None
         if intent == "pause":
             if row["status"] == "completed" and row.get("next_iteration_at"):
                 with self.db.tx():
@@ -4510,6 +4518,7 @@ class StewardPipeline:
             with self.db.tx():
                 self._update(key, status="pausing")
                 self._pause_run(row, origin="operator")
+                interventions.operator(self.db.db, row, "pause", request_id)
             self._message(key, "steward", "已停止派发新任务；已发出的调用会收尾，之后停在当前检查点。")
         elif intent in ("continue","retry"):
             feedback = row.get("spec_return", {})
@@ -4543,6 +4552,13 @@ class StewardPipeline:
                         row.setdefault("confirmed_versions", {})[row["gate"]] = ref
                     row["accepted"] = [*row["accepted"], row["gate"]]
                 if row["status"] in ("gate", "paused", "pausing", "failed"):
+                    if row.get("execution_policy") == "outcome-v1":
+                        if row["status"] == "gate" and row["gate"] == "spec":
+                            if not interventions.confirm(self.db.db, key):
+                                interventions.operator(self.db.db, row, "requirements", request_id)
+                        else:
+                            interventions.operator(self.db.db, row,
+                                                   "confirm" if row["status"] == "gate" else "resume", request_id)
                     was_pausing = row["status"] == "pausing"
                     if row["status"] != "gate" and row["stage"] == "develop" and row["run_id"]:
                         run = self.workspace.run(row["project_id"], row["run_id"])
@@ -4701,6 +4717,10 @@ class StewardPipeline:
                            "WHERE project=? AND plan=? AND version=?",
                            (limits["max_calls"],limits["max_seconds"],row["project_id"],ref["id"],ref["version"]))
             if not row.get("run_id"):
+                if any(old[k] != limits[k] for k in keys):
+                    from .outcome import interventions
+
+                    interventions.operator(db, row, "budget", body.get("request_id"), origin="authorization")
                 self.db.board.clock.adjust(("plan", key), limits["max_seconds"]-old["max_seconds"])
             self._save(row)
             self._event(key, f"调整本轮总预算 · {limits['max_calls']} 次调用，{limits['max_seconds']} 秒执行时间")
@@ -4714,6 +4734,10 @@ class StewardPipeline:
                 settings["gates"].append("spec")
             if row.get("qa_fresh_return_requires_plan_gate") and "plan" not in settings["gates"]:
                 raise InvalidState("隔离复验必须保留开工确认。")
+            if row["settings"]["gates"] != settings["gates"]:
+                from .outcome import interventions
+
+                interventions.operator(self.db.db, row, "gates", origin="authorization")
             row["settings"] = settings
             resume = (row["status"] == "gate" and row["gate"] not in ("discussion","boundary")
                       and row["gate"] not in settings["gates"] and not row.get("clarification_hold"))
@@ -4730,6 +4754,10 @@ class StewardPipeline:
             locations = {name:body[name] for name in ("directory", "delivery_directory", "repository_intent")
                          if name in body}
             cfg = options(locations, row["settings"])
+            if any(row["settings"].get(k) != cfg.get(k) for k in locations):
+                from .outcome import interventions
+
+                interventions.operator(self.db.db, row, "location", body.get("request_id"), origin="authorization")
             pid = row["project_id"]
             if pid:
                 current = self.workspace.delivery.target(pid)

@@ -170,6 +170,8 @@ def adjust_budget(pipeline, project, run, body):
         pipeline._update(job["id"], settings={**job["settings"], **limits})
         pipeline.db.board.clock.adjust(run, limits["max_seconds"] - info["max_seconds"])
         pipeline.db._emit(db, run, "budget.adjusted", payload=limits)
+        if any(limits[k] != info[k] for k in limits):
+            interventions.operator(db, job, "budget", body.get("request_id"), origin="authorization")
         pipeline.db._bump(db, run)
         return limits
 

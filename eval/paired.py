@@ -124,20 +124,85 @@ def costs(records):
                 exhausted=sum(bool(r.get("exhausted")) for r in records))
 
 
+def observed_product(report):
+    """A check on a source tree or a different release is not a product check."""
+    product = report.get("product") or {}
+    release = report.get("delivery") or {}
+    files = release.get("products") or {}
+    products = release.get("result_meta") or {}
+    if (product.get("status") != "passed" or product.get("started") is not True
+            or not product.get("checks") or not all(c.get("status") == "passed" for c in product["checks"])
+            or not product.get("commit") or product["commit"] != release.get("git_commit")
+            or not product.get("release") or product["release"] != release.get("release_id")
+            or not product.get("entry") or not product.get("entry_sha256") or not product.get("sha256")):
+        return False
+    return sum(
+        name == product.get("package") and products.get(key, {}).get("kind") == "product"
+        and products[key].get("sha256") == product["sha256"] == release.get("hashes", {}).get(key)
+        for key, name in files.items()
+    ) == 1
+
+
 def delivery_costs(reports):
-    """Aggregate eval/runner reports from one arm. Never count a release without independent checks."""
-    trials = []
+    """Keep the full confirmed cohort. Report legacy source tests and real products separately."""
+    trials, products, seen = [], [], set()
+    automatic = changed = assisted = unknown = 0
+    metrics_rows = []
+    errors = {k: [0, 0] for k in ("missed", "rejected", "untested_pass")}
+    before_confirmation = 0
     for report in reports:
+        uid = report.get("job_id")
+        if uid and uid in seen:
+            raise ValueError("duplicate delivery report for this job")
+        seen.add(uid)
         metrics = report["metrics"]
-        passed = (metrics.get("release") is True and metrics.get("hidden_tests_passed") is True
+        if metrics.get("confirmed") is False:
+            before_confirmation += 1
+            continue
+        metrics_rows.append(metrics)
+        source = (metrics.get("release") is True and metrics.get("hidden_tests_passed") is True
                   and metrics.get("scope_violation") is False and bool(report.get("checks"))
                   and all(c.get("status") == "passed" for c in report["checks"]))
-        changes = [metrics.get(key) for key in ("human_edits", "human_approvals")]
-        trials.append(dict(qualified_delivery=passed, calls=metrics.get("calls"),
-                           seconds=report.get("elapsed_seconds"), credits=metrics.get("credits"),
-                           interventions=sum(changes) if None not in changes else None,
-                           unfinished=not passed, exhausted=metrics.get("budget_exhausted")))
-    return costs(trials)
+        product = bool(source and observed_product(report))
+        passed = product if metrics.get("product_required") or report.get("product") else source
+        stats = [metrics.get(key) for key in ("human_edits", "human_approvals")]
+        count = metrics.get("interventions")
+        kinds = metrics.get("intervention_kinds")
+        covered = (metrics.get("coverage") is True and type(count) is int and count >= 0 and isinstance(kinds, dict)
+                   and all(type(n) is int and n >= 0 for n in kinds.values()) and sum(kinds.values()) == count
+                   and not (count == 0 and any(stats + [metrics.get("product_changes")])))
+        if not covered:
+            unknown += 1
+        elif count:
+            assisted += 1
+            changed += bool(metrics.get("product_changes"))
+        elif product:
+            automatic += 1
+        if "coverage" not in metrics and None not in stats:
+            # Older reports only counted these two fields. Never infer autonomy from them.
+            legacy_count = sum(stats)
+        else:
+            legacy_count = count if covered else None
+        item = dict(qualified_delivery=passed, calls=metrics.get("calls"), seconds=report.get("elapsed_seconds"),
+                    credits=metrics.get("credits"), interventions=legacy_count,
+                    unfinished=not passed, exhausted=metrics.get("budget_exhausted"))
+        trials.append(item)
+        products.append(dict(item, qualified_delivery=product, unfinished=not product,
+                             interventions=count if covered else None))
+        for category, truth in (("missed", "defect"), ("rejected", "ready"), ("untested_pass", "unobserved")):
+            if report.get("held_out_label") == truth:
+                errors[category][1] += 1
+                errors[category][0] += int(not passed if truth == "ready" else passed)
+    result = costs(trials)
+    n = len(products)
+    result.update(confirmed_rounds=n, before_confirmation=before_confirmation, product_costs=costs(products),
+                  unattended=dict(deliveries=automatic, rate=automatic / n if n else None,
+                                  assisted=assisted, changed=changed, unknown=unknown),
+                  quality={k: pair if pair[1] else None for k, pair in errors.items()})
+    for name in ("calls_at_first_measurement", "repeated_prompts", "unrelated_reruns"):
+        samples = [m[name] for m in metrics_rows if m.get(name) is not None]
+        result[name] = dict(observed=len(samples), total=sum(samples) if samples else None)
+    return result
 
 
 def summary(records):

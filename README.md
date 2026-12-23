@@ -74,6 +74,8 @@ Windows「进度总览」只读查看已保存的记录。如果项目上次还�
 
 先看「问题与异常」中的**待跟进**。一次分支尝试可以包含多批复测。旧批次失败会留在历史里，当前状态单独显示。
 
+点开节点的「版本对照」，可以查看某次保存的代码、当时检查和当前文件的差异。需要跟进时，可以选择先补测、重新分析或从旧候选另开分支。主理人的建议与实际检查会分别显示。详见[从现场恢复到成品验收](docs/desktop-p29-p35.md)。
+
 从问题或执行画布进入节点的「处理经过」。下图来自自动化回归。命令第一次输出了 `0`，修复后该项复测通过。点击「对应实测」查看失败现场，点击「最近回执」查看后续结果，展开检查计划可以看到哪些项目留给最终验收。
 
 ![数量汇总节点中原断言、实测值、修复记录与未复测项](docs/screenshots/node-trace.png)
@@ -153,7 +155,7 @@ Windows「进度总览」只读查看已保存的记录。如果项目上次还�
 
 ## 构建与测试
 
-[Windows 构建与运行](desktop/README.md) · [从需求到交付](docs/outcome-workbench.md) · [P8–P14 协作与复盘](docs/desktop-p8-p14.md) · [P15–P21 上下文与验收](docs/desktop-p15-p21.md) · [P22–P28 复测、简报与交付](docs/desktop-p22-p28.md) · [经典工作台与独立原型](docs/legacy-workbench.md)
+[Windows 构建与运行](desktop/README.md) · [从需求到交付](docs/outcome-workbench.md) · [P8–P14 协作与复盘](docs/desktop-p8-p14.md) · [P15–P21 上下文与验收](docs/desktop-p15-p21.md) · [P22–P28 复测、简报与交付](docs/desktop-p22-p28.md) · [P29–P35 版本恢复与成品验收](docs/desktop-p29-p35.md) · [经典工作台与独立原型](docs/legacy-workbench.md)
 
 在安装工作台依赖后，从仓库根目录运行。第一条命令聚焦资料、决定、交接与经验，第二条和 [GitHub Actions](.github/workflows/smoke.yml) 一样执行全量发现。
 

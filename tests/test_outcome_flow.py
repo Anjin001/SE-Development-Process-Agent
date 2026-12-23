@@ -386,6 +386,12 @@ class RealFlow(unittest.TestCase):
 
     def test_parallel_real_merge_repair_and_release(self):
         job = self.wait(self.begin(), "completed")
+        history = job["operator_activity"]
+        self.assertTrue(history["complete"])
+        self.assertEqual(history["total"], 0)
+        self.assertGreater(history["calls_at_first_measurement"], 0)
+        self.assertLessEqual(history["calls_at_first_measurement"], job["resource_usage"]["calls"])
+        self.assertGreaterEqual(history["attempts"], 4)
         run = self.server.workspace.run(job["project_id"], job["run_id"])
         self.assertEqual("completed", run["state"])
         self.assertEqual(4, len(set(self.cli.roots.values())))
@@ -804,6 +810,16 @@ class RealFlow(unittest.TestCase):
         final = self.wait(key, "completed")
         self.assertEqual(rid, final["run_id"])
         self.assertEqual("name='manual'\n", (self.cli.roots["T4"] / "partial.py").read_text())
+        ledger = final["operator_activity"]
+        self.assertTrue(ledger["complete"])
+        self.assertEqual(ledger["human_edits"], 1)
+        for kind in ("takeover", "return", "command", "note", "pause", "resume"):
+            self.assertEqual(ledger["kinds"][kind], 1)
+        with self.store.tx() as db:
+            db.execute("DELETE FROM outcome_interventions WHERE run=?", (rid,))
+        missing = self.pipeline.public(key)["operator_activity"]
+        self.assertFalse(missing["complete"])
+        self.assertIsNone(missing["total"])
         summary = req(address)
         self.assertEqual(summary["state"], "completed")
         self.assertEqual(len(summary["releases"]), 1)
@@ -1133,6 +1149,7 @@ class RealFlow(unittest.TestCase):
         self.pipeline.chat(key, "继续", "continue")
         done = self.wait(key, "completed")
         self.assertEqual(len(self.cli.calls), self.store.board.info(done["run_id"])["calls"])
+        self.assertEqual(done["operator_activity"]["kinds"], {"budget": 1, "resume": 1})
 
     def test_takeover_during_unfinished_merge_preserves_the_manual_resolution(self):
         from se_agent.agent_client import AgentError

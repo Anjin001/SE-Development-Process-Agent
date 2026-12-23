@@ -73,3 +73,44 @@ python eval/paired.py --delivery-reports eval/reports/one.json eval/reports/two.
 ```
 
 每次只汇总同一策略的一批独立报告。分子包含成功、失败和中断任务的总消耗，分母只计有交付物、独立检查非空且全部通过、文件范围符合案例要求的任务。没有合格交付时单位成本为空。流程本身没有提供的数据会保留为空，不能当成零。发布前还需逐项核对需求、人工介入与交付包入口。
+
+## 用已经交付的程序做独立检查
+
+源代码和制品分开验证。案例中的 `product` 可指定实际交付包和独立观察脚本。下面是一个测试配置示例，字段属于外部评测用例，工作台生成的软件无需遵循这套目录约定。
+
+```json
+{
+  "id": "example",
+  "checks": ["hidden_tests/check_source.py"],
+  "product": {
+    "package": "pkg.zip",
+    "entry": "build/tool.py",
+    "command": ["{python}", "{entry}", "--list"],
+    "checks": ["hidden_tests/check_behavior.py"],
+    "timeout": 90
+  }
+}
+```
+
+- `package` 使用交付回执里记录的原产品相对路径。选择器要求能唯一确定成品，核对归档 SHA-256 和提交，再把同一份归档展开到干净目录。旧回执包含此入口的启动记录时还要核对当时的提交、包和入口文件。
+- `command` 由独立评测者提供，工作目录是展开后的根目录。默认直接运行 `{entry}`。命令行程序退出后运行观察脚本，默认预期退出码为 0，可用 `expected_exit` 指定。桌面程序可以加 `"while_running": true`，由观察脚本等待窗口、操作和断言，完成后正常关闭应用。
+- 观察脚本通过 `CASE_WORKSPACE`、`CASE_ENTRY`、`CASE_PROCESS_ID`、`CASE_STDOUT`、`CASE_STDERR` 获取独立副本、入口、进程号及两个日志路径。命令与观察脚本均需可信。临时目录只能隔离文件位置，程序仍有当前账户的权限。涉及真实客户数据的测试应改用隔离测试设备和脱敏副本。
+- 归档缺失或已替换、入口不匹配、独立脚本缺失时标记为 `unobserved`，有实测且断言不成立时记录 `failed`。只有实际从包内启动、行为检查通过、源码检查和文件范围也符合要求时，才计为 `qualified_product`。
+
+已有运行可使用 SQLite 一致性备份和指定交付根目录检查，无需再创建任务。第一条命令只读回放，不运行成品。第二条会执行评测者指定的产品和脚本。
+
+```powershell
+python eval/cutoff.py --backup snapshot.sqlite3 --run RUN-01 --task T1 --through 42
+python eval/released.py --backup snapshot.sqlite3 --job JOB_ID --case-dir path/to/case --delivery-root path/to/delivery --report new-report.json
+```
+
+`cutoff.py` 仅读取指定序号以前的任务日志，包括该序号。没有明确的计划关联时保留实测记录，并将关联数单列。引用先前的检查方法仍可能产生新的实测。查看当前文件或当前数据库里的最终批准会泄露后续结果，回放时不使用这些资料。
+
+## 统计边界
+
+`paired.py --delivery-reports` 保留原有源码评测口径，另外给出 `product_costs` 和 `unattended`。每份正式报告对应一次启动，重复任务编号会被拒绝。明确尚未确认企划的任务单列。对于没有企划状态的旧报告，保守地保留在分母中。
+
+- 无人值守率按通过独立成品验收、工作台记录完整且零介入的轮次除以全部确认并启动的轮次。人工介入、产品变动和记录不完整分别列出，产品变动属于介入的一种。初次确认和只读查看不计入。
+- 每次合格成品的成本包含失败与中断的消耗。任何一轮缺少费用，这项汇总保留为空。合格成品为零时不计算单位成本。
+- 首次实测时的累计调用数包含前期企划。重复提示词只统计同一节点在没有新观察或代码变更时原样重复的执行请求。无关重跑只统计明确保留的已批准节点，在没有后续重开或复验要求时又被派发的次数。三项都是保守观测，未观测到数据时单列。
+- 对预先标注的反例，评估方可在报告中附 `held_out_label`，值为 `defect`、`ready` 或 `unobserved`。质量统计分别给出漏检、误退和未测误判的分子及样本数。没有样本时返回空值。真实项目不能用模型自己的完成声明产生这些标签。

@@ -45,7 +45,7 @@ function nextStep(x){
 }
 const position=c=>c?.position?'浏览器第 '+c.position[0]+' 步，共 '+c.position[1]+' 步':'';
 function origin(c){
-  return c?.batch?'第 '+c.batch+' 批'+(c.carried_from?' · 沿用'+c.carried_from:''):'';
+  return c?.batch?'第 '+c.batch+' 批'+(c.carried_from?' · 检查方法来自'+c.carried_from:''):'';
 }
 function draft(x,mode,tasks){
   const info=x.context;

@@ -66,6 +66,10 @@ def interrupt(pipeline, pid, rid, tid, body):
     # The process may exit here. The adapter rechecks its call token under its
     # own lock immediately before touching a process handle, never by image name.
     agent.control(("task", rid, tid), "stop_call", project_id=pid, call_token=token)
+    from .interventions import record
+
+    with store.tx() as db:
+        record(db, rid, "tools", body.get("request_id") or token, tid, "interrupt")
     store.board.put(
         rid,
         tid,

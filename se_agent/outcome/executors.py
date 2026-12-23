@@ -126,6 +126,8 @@ def _write(db, run, **fields):
 
 
 def authorize(pipeline, pid, rid, body):
+    from . import interventions
+
     store = pipeline.db
     state, info, job = identify(pipeline, pid, rid)
     _active(state, info, job)
@@ -136,6 +138,8 @@ def authorize(pipeline, pid, rid, body):
             pool.spares.pop(rid, None)
             _write(db, rid, fallback=None, deferred_fallback=None)
             store._emit(db, rid, "executor.revoked")
+            if info.get("fallback") or info.get("deferred_fallback"):
+                interventions.operator(db, job, "revoke", body.get("request_id"), origin="authorization")
         return dict(fallback=None)
     if body.get("authorized") is not True:
         raise InvalidReference("请明确授权该执行器在本轮读取项目并使用其额度。")
@@ -164,6 +168,7 @@ def authorize(pipeline, pid, rid, body):
             pool.spares[rid] = cli
             _write(db, rid, fallback=key, deferred_fallback=None)
         store._emit(db, rid, "executor.authorized", payload=dict(provider=key))
+        interventions.operator(db, job, "provider", body.get("request_id"), origin="authorization")
     return dict(fallback=key, environment=report)
 
 

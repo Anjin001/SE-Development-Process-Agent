@@ -107,6 +107,8 @@ class Decisions(unittest.TestCase):
         self.assertNotEqual(applied["revisions"]["product"], before["product"])
         self.assertNotEqual(applied["revisions"]["technology"], before["technology"])
         done = self.wait(key, "completed", seconds=145)
+        self.assertEqual(done["operator_activity"]["product_changes"], 1)
+        self.assertEqual(done["operator_activity"]["total"], 1)
         self.assertEqual(run, done["run_id"])
         self.assertEqual(self.branched.count("T2"), 1)
         self.assertEqual(self.branched.count("T1"), 2)

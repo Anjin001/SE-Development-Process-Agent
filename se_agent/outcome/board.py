@@ -8,7 +8,7 @@ import json
 import time
 
 from ..contracts import InvalidReference, InvalidState, NotFound
-from . import followup
+from . import followup, interventions
 from .protocol import Blocked, dump, redact
 from .resources import ExecutionTime
 from .trials import SCHEMA as TRIAL_SCHEMA
@@ -67,7 +67,7 @@ class Board:
     def __init__(self, store):
         self.store = store
         self.db = store.db
-        self.db.executescript(SCHEMA + TRIAL_SCHEMA + followup.SCHEMA)
+        self.db.executescript(SCHEMA + TRIAL_SCHEMA + followup.SCHEMA + interventions.SCHEMA)
         self.tool_locks = {}
         self.inflight = set()
         self.clock = ExecutionTime()
@@ -87,7 +87,7 @@ class Board:
             "INSERT INTO outcome_runs(run,settings,calls,seconds) VALUES(?,?,?,?)",
             (run, dump(policy), policy.get("planning_calls", 0), policy.get("planning_seconds", 0)),
         )
-        db.execute("INSERT INTO outcome_observation(run) VALUES(?)", (run,))
+        interventions.attach(db, policy.get("job"), run)
         return policy
 
     def info(self, run):
@@ -163,6 +163,7 @@ class Board:
                 observed(db, run, task, attempt, clean)
             if kind == "check" and clean.get("plan_seq"):
                 followup.link(db, run, task, attempt, record.lastrowid, clean)
+            interventions.observe(db, run, task, record.lastrowid, kind, clean)
             # Publish in the same transaction. Final validation alone would hide
             # failures fixed during this attempt and all mid-flight progress.
             fields = {

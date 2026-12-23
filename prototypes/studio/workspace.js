@@ -12,7 +12,7 @@ S.activity=n=>{
 };
 S.activityTime=n=>latest(n)?.elapsed_seconds??null;
 const activeKey=run=>run?.nodes?.filter(n=>n.state==='running').map(n=>n.id+S.activity(n)).join('|');
-const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.decisions_waiting?.length,j.summary?.version,j.confirmation?.version,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time].join('-');
+const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.decisions_waiting?.length,j.summary?.version,j.confirmation?.version,j.operator_activity?.total,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time].join('-');
 async function loadWorkspace(signal){
   const j=await S.request('/workspace/steward/'+s.jobId,null,signal);
   if(signal.aborted)return;
@@ -126,6 +126,19 @@ function budgetOutlook(u){
     ${f.unknown.length?`<span>${range.length?num(f.unknown.length)+' 项':''}缺少可比记录，暂时无法估算${range.length?'':'总用量'}</span>`:''}
   </div>`;
 }
+function operatorSummary(job){
+  const data=job.operator_activity;
+  if(!data||(!job.run_id&&!data.complete))return '';
+  if(!data.complete)return '<p class="meterhint">缺少完整的介入记录，本轮自动执行程度未知。</p>';
+  const names={takeover:'接管',write:'写入',delete:'删除',command:'终端操作',return:'交还',note:'补充指令',
+    amend:'调整编排',repair:'定向修复',decision:'产品决定',requirements:'需求修改',confirm:'追加确认',
+    budget:'预算调整',pause:'暂停',resume:'继续',interrupt:'停止调用',provider:'执行器授权',revoke:'撤销授权',
+    withdraw_repair:'撤回改派',gates:'确认点调整',location:'位置调整'};
+  const lines=Object.entries(data.kinds).map(([key,count])=>`<div class="metricpair"><span>${e(names[key]||key)}</span><span>${count} 次</span></div>`).join('');
+  return `<details class="op-ledger" data-fold="operator"><summary>企划确认后 · ${data.total?'人工介入 '+data.total+' 次':'暂无人工介入记录'}</summary>
+    ${lines}<small>只统计工作台已受理的操作。浏览记录、只读提问不计入。成品是否合格需另行验收。</small>
+    ${data.calls_at_first_measurement!=null?`<small>首次实测时累计 ${data.calls_at_first_measurement} 次调用，含企划。</small>`:''}</details>`;
+}
 function statusPanel(){
   const j=s.job,{nodes,done,active}=runSummary(),u=j.resource_usage;
   const phases=[['讨论方案',['goal','groups','intake','race','evaluate','merge','discussion','decisions']],
@@ -140,7 +153,7 @@ function statusPanel(){
        <div class="metricpair"><span title="并发任务耗时分别累计">累计执行</span><span id="liveTime" title="并发任务分别累计，上限 ${e(duration(u.max_seconds))}">${e(duration(u.seconds))}</span></div>
        <div id="liveCost" class="meterhint" ${usageText()?'':'hidden'}>${e(usageText())}</div>
         ${budgetOutlook(u)}
-       ${jobLink('usage','用量与费用','chart','btn small flat costlink')}`:''}</div>
+       ${jobLink('usage','用量与费用','chart','btn small flat costlink')}${operatorSummary(j)}`:''}</div>
     <div class="card pad"><div class="between"><h3>工作记录</h3>${b('timeline','','全部','flat small')}</div>
     <ul class="updates">${(j.events||[]).slice(-5).reverse().map(x=>`<li><small title="${date(x.time,'full')}">${date(x.time,'time')}</small><span title="${e(x.title)}">${e(x.title)}</span></li>`).join('')||'<li>收到需求后显示活动记录。</li>'}</ul></div>
     <div class="card pad locations"><h3>项目位置</h3>${[['代码',j.target?.repo],['交付',j.delivery?.release_directory||j.target?.path]].map(([name,path])=>path?`<small>${name}</small><code>${e(path)}</code>`:'').join('')||'<p class="hint">开始编排后会显示代码与交付位置。</p>'}</div>`;
@@ -223,7 +236,9 @@ function renderChat(initial){
   $('#chatbox').classList.toggle('coordinating',coordinating||consulting);
   $('#chatbox .keys').textContent=consulting?'Enter 提交答复　Shift + Enter 换行':'Enter 发送　Shift + Enter 换行';
   $('#submitText').textContent=coordinating?'交给主理人':j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
+  const tracking=$('#statuspanel .op-ledger')?.open;
   $('#statuspanel').innerHTML=statusPanel();
+  if(tracking&&$('#statuspanel .op-ledger'))$('#statuspanel .op-ledger').open=true;
   $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
     <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):j.stage==='confirm'&&s.docs?.drafting?b('readDoc','document','看草稿','small',`data-kind="${e(s.docs.drafting.kind)}"`):jobLink('proposal','查看讨论','people','btn small')}`;
   if(sticky&&newMessages){

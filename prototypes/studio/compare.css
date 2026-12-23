@@ -64,3 +64,6 @@
 .pv-provenance small{display:block;color:#546685}
 .choice-link{color:#935304;display:inline-flex;align-items:center;gap:6px}
 .choice-link:hover{text-decoration:underline}
+.op-ledger{padding:9px 0 0;font-size:12px;color:#546886;line-height:1.65;border-top:1px solid var(--line)}
+.op-ledger summary{cursor:pointer;color:#2459ab}
+.op-ledger small{display:block;margin-top:5px;font-size:12px}

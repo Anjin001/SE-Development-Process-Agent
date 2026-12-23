@@ -196,6 +196,9 @@ def withdraw(pipeline, project, run, body):
                 (run, tid),
             )
         store._emit(db, run, "repair.withdrawn", scope["root"], payload=scope)
+        from .interventions import record
+
+        record(db, run, "control", scope["request"], scope["root"], "withdraw_repair")
         store._recompute(db, run)
         store._bump(db, run)
         text = "已撤回对 " + scope["root"] + " 的改派，恢复 " + str(len(scope["approved"])) + " 个已通过节点"

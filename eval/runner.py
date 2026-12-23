@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 DEFAULT_BASE = "http://127.0.0.1:8008"
 
 
@@ -156,7 +157,7 @@ def extract_source(release_dir: Path, target: Path, expected_hash=None) -> Path:
     return target
 
 
-def run_checks(case_dir: Path, workspace: Path, declared=None) -> list[dict[str, Any]]:
+def run_checks(case_dir: Path, workspace: Path, declared=None, *, extra=None, deadline=None) -> list[dict[str, Any]]:
     results = []
     root = (case_dir / "hidden_tests").resolve()
     checks = ([case_dir / name for name in declared] if declared is not None
@@ -176,10 +177,14 @@ def run_checks(case_dir: Path, workspace: Path, declared=None) -> list[dict[str,
                                          "LANG", "LC_ALL", "TEMP", "TMP", "TMPDIR") if k in os.environ}
         env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
         env["CASE_WORKSPACE"] = str(workspace)
+        env.update(extra or {})
         started = time.time()
         try:
+            remaining = 300 if deadline is None else min(300, deadline - time.monotonic())
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, 0)
             proc = subprocess.run(command, cwd=str(case_dir), env=env, capture_output=True,
-                                  encoding="utf-8", errors="replace", timeout=300)
+                                  encoding="utf-8", errors="replace", timeout=remaining)
         except (OSError, subprocess.TimeoutExpired) as exc:
             results.append(dict(name=check.name, status="unobserved", exit_code=None,
                                 seconds=round(time.time() - started, 2), error=type(exc).__name__))
@@ -209,11 +214,72 @@ def release_path(final: dict, output: Path) -> Path | None:
 
 def observed_metrics(final: dict) -> dict:
     used = final.get("resource_usage") or {}
+    ledger = final.get("operator_activity") or {}
+    count = ledger.get("total")
+    kinds = ledger.get("kinds")
+    complete = (ledger.get("complete") is True and type(count) is int and count >= 0 and isinstance(kinds, dict)
+                and all(type(v) is int and v >= 0 for v in kinds.values()) and sum(kinds.values()) == count)
     spent = any(isinstance(used.get(field), (float, int)) and used.get("max_" + field)
                 and used[field] >= used["max_" + field] for field in ("calls", "seconds"))
     return dict(calls=used.get("calls"), execution_seconds=used.get("seconds"), credits=used.get("credits"),
                 budget_exhausted=bool(spent and final.get("status") != "completed"),
-                timed_out=bool(final.get("_timeout")), human_edits=None, human_approvals=None)
+                timed_out=bool(final.get("_timeout")), coverage=complete,
+                interventions=count if complete else None, intervention_kinds=kinds if complete else None,
+                human_edits=ledger.get("human_edits") if complete else None,
+                human_approvals=ledger.get("human_approvals") if complete else None,
+                product_changes=ledger.get("product_changes") if complete else None,
+                confirmed=bool(final.get("run_id") or ledger.get("started")) if "operator_activity" in final else None,
+                attempts=ledger.get("attempts"), unrelated_reruns=ledger.get("unrelated_reruns"),
+                calls_at_first_measurement=ledger.get("calls_at_first_measurement"),
+                repeated_prompts=ledger.get("repeated_prompts"))
+
+
+def check_product(report, case, case_dir, release_dir):
+    """A source-only check can never grant an observed product delivery."""
+    from eval.product import assess
+
+    metrics = report["metrics"]
+    receipt = report.get("delivery") or {}
+    packaged = any(v.get("kind") == "product"
+                   for v in (receipt.get("result_meta") or {}).values())
+    metrics["product_required"] = "product" in case or packaged
+    if "product" in case and release_dir:
+        report["product"] = assess(receipt, release_dir, case_dir, case["product"], run_checks)
+    metrics["product_observed"] = (report.get("product") or {}).get("status") == "passed"
+    metrics["qualified_product"] = bool(metrics["release"] and metrics["product_observed"]
+                                        and metrics["hidden_tests_passed"] and metrics["scope_violation"] is False)
+    metrics["unattended_delivery"] = (metrics["qualified_product"] and metrics["interventions"] == 0
+                                       if metrics.get("coverage") else None)
+
+
+def inspect_delivery(report, final, case, case_dir, run_root, delivery):
+    """Use the same independent checks for a new run and an already archived one."""
+    release_dir = release_path(final, delivery)
+    if final.get("delivery"):
+        report["delivery"] = final["delivery"]
+        report["metrics"]["release"] = release_dir is not None
+
+    if report["metrics"]["release"]:
+        expected_hash = (final["delivery"].get("hashes") or {}).get("source.zip")
+        try:
+            artifact = extract_source(release_dir, run_root / "artifact", expected_hash)
+        except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            report["checks"] = [dict(name="source", status="unobserved", error=str(exc))]
+        else:
+            report["artifact_root"] = str(artifact)
+            # Measure the original contents before a hidden test can create files.
+            expected = case.get("expected") or {}
+            missing = [name for name in expected.get("files", []) if not (artifact / name).exists()]
+            forbidden = [name for name in expected.get("forbidden", []) if (artifact / name).exists()]
+            report["metrics"].update(missing_files=missing, forbidden_files=forbidden,
+                                     scope_violation=bool(missing or forbidden))
+            report["checks"] = run_checks(case_dir, artifact, case.get("checks", case.get("hidden_tests")))
+            report["metrics"]["hidden_tests_passed"] = bool(report["checks"]) and all(
+                item["status"] == "passed" for item in report["checks"])
+    elif final.get("status") == "gate":
+        report["metrics"]["gate_blocked"] = True
+
+    check_product(report, case, case_dir, release_dir)
 
 
 def main() -> int:
@@ -290,36 +356,11 @@ def main() -> int:
             "hidden_tests_passed": False,
             "scope_violation": None,
             **observed_metrics(final),
-            "attempts": None,
             "cost_usd": None,
         },
     }
 
-    release_dir = release_path(final, delivery)
-    if final.get("delivery"):
-        report["delivery"] = final["delivery"]
-        report["metrics"]["release"] = release_dir is not None
-
-    if report["metrics"]["release"]:
-        expected_hash = (final["delivery"].get("hashes") or {}).get("source.zip")
-        try:
-            artifact = extract_source(release_dir, run_root / "artifact", expected_hash)
-        except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as exc:
-            report["checks"] = [dict(name="source", status="unobserved", error=str(exc))]
-        else:
-            report["artifact_root"] = str(artifact)
-            # Measure the original contents before a hidden test can create files.
-            expected = case.get("expected") or {}
-            missing = [name for name in expected.get("files", []) if not (artifact / name).exists()]
-            forbidden = [name for name in expected.get("forbidden", []) if (artifact / name).exists()]
-            report["metrics"].update(missing_files=missing, forbidden_files=forbidden,
-                                     scope_violation=bool(missing or forbidden))
-            report["checks"] = run_checks(case_dir, artifact, case.get("checks", case.get("hidden_tests")))
-            report["metrics"]["hidden_tests_passed"] = bool(report["checks"]) and all(
-                item["status"] == "passed" for item in report["checks"])
-    elif final.get("status") == "gate":
-        report["metrics"]["gate_blocked"] = True
-
+    inspect_delivery(report, final, case, case_dir, run_root, delivery)
     report["final_events"] = final.get("events", [])[-8:]
     report_path = (Path(args.report) if args.report else ROOT / "eval" / "reports"
                    / f"baseline-{case_dir.name}-{time.time_ns()}.json")
@@ -334,7 +375,8 @@ def main() -> int:
     else:
         shutil.rmtree(run_root, ignore_errors=True)
     metrics = report["metrics"]
-    return 0 if (metrics["release"] and metrics["hidden_tests_passed"] and not metrics["scope_violation"]) else 1
+    return 0 if (metrics["release"] and metrics["hidden_tests_passed"] and not metrics["scope_violation"]
+                 and (not metrics["product_required"] or metrics["product_observed"])) else 1
 
 
 if __name__ == "__main__":

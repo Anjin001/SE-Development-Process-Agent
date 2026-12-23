@@ -1502,6 +1502,12 @@ class Store:
             run, _ = self._task_map(db, run_id)
             if run["state"] != "active":
                 raise InvalidState("这次运行已结束。")
+            if origin == "api" and (run["dispatch"] == "paused") != paused:
+                from .outcome.interventions import record
+
+                if db.execute("SELECT 1 FROM outcome_observation WHERE run=?", (run_id,)).fetchone():
+                    record(db, run_id, "api", str(run["latest_event_seq"] + 1), None,
+                           "pause" if paused else "resume")
             db.execute("UPDATE runs SET dispatch=? WHERE id=?",
                        ("paused" if paused else "active", run_id))
             if paused:      # the contract clears unconsumed manual slots

@@ -19,6 +19,8 @@ def impact(store, run, task, *, also=()):
         "affected": affected,
         "retained": [t for t in tasks if t not in affected],
         "busy": [t for t in affected if rows[t]["state"] == "running"],
+        "direct": list(dict.fromkeys(roots)),
+        "revalidate": [t for t in affected if t not in roots and rows[t]["state"] == "done"],
     }
 
 

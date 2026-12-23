@@ -13,7 +13,10 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import assignment, decisions, lessons, repair, source_map, transfer, triage
-from . import acceptance, assertions, continuation, instructions, rebrief, resume, review_files, runtime_notes, subtasks, trials
+from . import (
+    acceptance, assertions, continuation, handoffs, instructions, rebrief, resume, review_files,
+    runtime_notes, subtasks, trials,
+)
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -542,6 +545,8 @@ class Attempt:
         self.scope = []
         self.previous, self.restored = None, []
         self.resume = {}
+        self.revalidation = None
+        self.handoff_examples = []
         self.tool_history = []
 
     def log(self, kind, value):
@@ -636,6 +641,9 @@ class Attempt:
         if resolutions:
             common["confirmed"]["resolutions"] = resolutions
             guide += "\n用户补充决定按确认时间从早到晚排列。同一事项以最新决定为准，只更新明确涉及的产品取舍。沿用原授权和其余验收条件。"
+        if self.handoff_examples and write and not resolutions:
+            sources = "、".join(dict.fromkeys(x["task"] for x in self.handoff_examples))
+            guide += f"\n优先对照 {sources} 的交接示例核实两端，用另一组输入检查边界。"
         if self.policy.get("agreements"):
             details = dict(details, initial_agreements=self.policy["agreements"])
             guide += "\ninitial_agreements 是编排时的约定，以已确认产品目标和后续有效协作变更为准。"
@@ -831,6 +839,9 @@ class Attempt:
         if not old:
             old = self.board.repair_seed(self.run, self.tid, self.stamp)
         self.resume, source = resume.activate(self, old)
+        self.handoff_examples = handoffs.examples(self)
+        if self.handoff_examples:
+            self.log("handoff_examples", dict(inputs=self.inputs, examples=self.handoff_examples))
         self.progress("准备独立分支并纳入上游提交")
         branch = self.branch
         carry = {
@@ -882,6 +893,8 @@ class Attempt:
         branch.init()
         branch.resume_checkout(source or old)
         branch.merge(self.resolve)
+        if not old:
+            self.revalidation = handoffs.prepare(self)
         if old:
             if source:
                 restored = resume.restore(self, old, source)
@@ -1181,6 +1194,10 @@ class Attempt:
             self.history.append(dict(problem=reason))
         checked_summary = previous.get("summary")
         adjusted, reservation = continuation.read(self)
+        if self.revalidation and not adjusted:
+            adjusted = handoffs.replay(self, self.revalidation, inherited)
+            if adjusted:
+                required = _unique([*required, *adjusted["checks"]])
         step_base, step_owner = branch.head(), None
         shareable_batch = None
         while True:
@@ -1551,6 +1568,9 @@ class Attempt:
                 self.record(check_plan={**plan, "summary": reason}, unrun_checks=unrun)
                 self.progress(reason)
                 continue
+            if self.revalidation and not exploring:
+                handoffs.assess(self, self.revalidation, manifest, records)
+                self.revalidation = None
             if not exploring:
                 checked_summary = summary
             setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] == "passed"]
@@ -1750,6 +1770,7 @@ class Attempt:
                 verified=sha,
                 proof=proof(sha, records, self.inputs, paths, redact(manifest)),
                 regression_manifest=manifest,
+                recheck_scope=handoffs.scope(self, manifest),
                 verified_checks=records,
                 summary=summary,
                 review=str(verdict),

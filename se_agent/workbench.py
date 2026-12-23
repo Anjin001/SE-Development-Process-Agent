@@ -257,11 +257,11 @@ class Handler(WorkbenchHandler):
             self.send_header("Content-Length", str(os.fstat(file.fileno()).st_size))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
             try:
+                self.end_headers()
                 copyfileobj(file, self.wfile, length=256 * 1024)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
 
     def render_release_example(self, project_id, release_id):
         from .windows_build_env import build_process_env

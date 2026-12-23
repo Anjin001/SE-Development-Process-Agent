@@ -85,6 +85,25 @@ def more_history(store, run):
     return attempt
 
 
+class ResponseDisconnect(unittest.TestCase):
+    def test_cancelled_refresh_wont_send_an_output_folder_error_to_a_closed_window(self):
+        from unittest.mock import Mock
+
+        from se_agent.synthesis_preview import PreviewHandler
+
+        for error in (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            for headers in (True, False):
+                handler = Mock(close_connection=False)
+                (handler.end_headers if headers else handler.wfile.write).side_effect = error
+                PreviewHandler.respond(handler, 200, {"ok": True})
+                self.assertTrue(handler.close_connection)
+                handler.send_response.assert_called_once_with(200)
+        handler = Mock(close_connection=False)
+        handler.wfile.write.side_effect = PermissionError
+        with self.assertRaises(PermissionError):
+            PreviewHandler.respond(handler, 200, {"ok": True})
+
+
 class Reader(unittest.TestCase):
     def setUp(self):
         self.f = flow.RealFlow()

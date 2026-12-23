@@ -399,8 +399,13 @@ class PreviewHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # A cancelled refresh or a closed WebView cannot receive an error
+            # response. Do not report a client disconnect as a workspace write.
+            self.close_connection = True
 
     def change_review(self, project_id, action, payload, progress=None):
         if progress is None:

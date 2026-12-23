@@ -8,6 +8,47 @@ from se_agent.outcome.runner import run_check
 
 
 class BuildDeclarations(unittest.TestCase):
+    def test_bare_preparation_keeps_the_bound_assertion_and_files_before_a_consumer(self):
+        build = dict(kind="test", argv=["python", "build.py"], timeout_seconds=300)
+        contract = dict(build, expect="ready", produces=["out/first", "out/second"])
+        read = dict(kind="test", argv=["python", "read.py"], expect="inspected")
+        req = complete_build_outputs([build, read], [contract])
+        plan = regression_checks(req, [contract])
+        self.assertEqual(plan, [contract, read])
+        self.assertNotIn("expect", build)
+        self.assertNotIn("produces", build)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "source"
+            root.mkdir()
+            (root / "build.py").write_text(
+                "from pathlib import Path\nPath('out').mkdir()\n"
+                "for name in ('first','second'): (Path('out') / name).write_text('ok')\n"
+                "print('ready')\n"
+            )
+            (root / "read.py").write_text(
+                "from pathlib import Path\nassert Path('out/second').read_text() == 'ok'\nprint('inspected')\n"
+            )
+            for n, spec in enumerate(plan):
+                result = run_check(root, spec, root.parent / str(n))
+                self.assertEqual(result["status"], "passed", result["detail"])
+                if n == 0:
+                    self.assertTrue(set(contract["produces"]) <= {f["name"] for f in result["files"]})
+            other = root.parent / "new"
+            other.mkdir()
+            (other / "build.py").write_text((root / "build.py").read_text().replace("ready", "unexpected"))
+            self.assertEqual(run_check(other, plan[0], other.parent / "negative")["status"], "failed")
+
+    def test_omitting_an_assertion_is_not_permission_to_choose_between_contracts(self):
+        build = dict(kind="test", argv=["python", "build.py"])
+        release = dict(build, expect="release", produces=["portable.bin"])
+        debug = dict(release, expect="debug")
+        self.assertEqual(complete_build_outputs([build], [release, debug]), [build])
+        self.assertEqual(complete_build_outputs([build], [release, release]), [release])
+        for variant in (dict(build, workspace="shared"), dict(build, expect="different"), dict(build, produces=[])):
+            self.assertEqual(complete_build_outputs([variant], [release]), [variant])
+        explicit = [build, dict(build, expect="other")]
+        self.assertEqual(complete_build_outputs(explicit, [release]), explicit)
+
     def test_inherited_build_with_stronger_assertions_creates_exactly_one_output_set(self):
         from se_agent.outcome import assertions
         from se_agent.outcome.execution import inherited_builds

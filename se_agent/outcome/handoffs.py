@@ -38,6 +38,40 @@ def scope(worker, manifest):
                   decisions.effective(worker.board.store, worker.run, worker.tid))
 
 
+def input_stamp(spec, base, inputs, policy):
+    stamp = digest(spec, base, inputs)
+    material = policy.get("build_material")
+    return digest(stamp, material) if material else stamp
+
+
+def _draft(worker):
+    """A new prerequisite can arrive after a writer already has a working draft.
+
+    A previous failure is never an approval. Offer only that task's last
+    preserved candidate when its existing inputs are unchanged.
+    """
+    if not worker.inputs or worker.task["phase"] != "development" or worker.resume:
+        return
+    board = worker.board
+    with board.store._lock:
+        row = board.db.execute(
+            "SELECT b.attempt,b.stamp,b.data,a.state FROM outcome_attempts b JOIN attempts a "
+            "ON a.id=b.attempt AND a.run_id=b.run AND a.task_id=b.task "
+            "WHERE b.run=? AND b.task=? AND b.attempt<>? ORDER BY a.number DESC LIMIT 1",
+            (worker.run, worker.tid, worker.aid),
+        ).fetchone()
+        if not row or row[3] != "failed" or row[0] in board.parked(worker.run):
+            return
+        old = json.loads(row[2])
+        inputs = old.get("inputs")
+        if (old.get("category") != "reassign" or old.get("verified") or old.get("merging")
+                or not old.get("paths") or not isinstance(inputs, list)
+                or len(inputs) >= len(worker.inputs) or not all(i in worker.inputs for i in inputs)
+                or input_stamp(worker.request["spec_ref"], worker.branch.base, inputs, worker.policy) != row[1]):
+            return
+        return dict(old, attempt=row[0])
+
+
 def _prior(worker):
     board = worker.board
     with board.store._lock:
@@ -97,6 +131,9 @@ def prepare(worker):
     branch = worker.branch
     try:
         old = _prior(worker)
+        draft = not old
+        if draft:
+            old = _draft(worker)
         if not old:
             return
         source = landmarks.folder(branch.repo, old)
@@ -107,6 +144,8 @@ def prepare(worker):
         prior = landmarks._entries(source, old["candidate"])
         base = landmarks._entries(branch.path, branch.checkout)
         restore, upstream, conflicts = overlay(before, prior, base)
+        if draft and (not restore or changed(branch.path, branch.checkout)):
+            return
         if conflicts:
             worker.log("handoff_scope", dict(source=old["attempt"], conflicts=conflicts, changed=upstream,
                                              summary="两边修改了相同位置，交给当前节点联调。"))
@@ -125,6 +164,16 @@ def prepare(worker):
         raise Blocked("isolation", "交接副本与预计保留的改动不一致，请核对原分支。")
     info = dict(source=old["attempt"], prior=old["candidate"], restored=restore, changed=upstream,
                 summary="保留下游原实现，按最新上游输入完整复验。此前批准已失效。")
+    if draft:
+        # Keep the normal writer and independent review. Never replay commands,
+        # subtask statuses or receipts from a draft as an approved manifest.
+        info.update(draft=True, summary="已把新增依赖前的未验收改动带到当前分支。请核对差异并重新实测。")
+        worker.restored = restore
+        worker.history.append(dict(reason=info["summary"], previous=old.get("summary"),
+                                   restored=restore, changed_inputs=upstream))
+        worker.record(draft_origin=info)
+        worker.log("handoff_scope", info)
+        return
     worker.record(revalidation=info)
     worker.log("handoff_scope", info)
     return old, info

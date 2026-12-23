@@ -17,6 +17,7 @@ LABELS = {
     "working_memory": "本轮工作记忆", "incident_index": "项目待核实线索",
     "decision_history": "相对父版本的决定变化", "decision_links": "决定关联与变更说明",
     "assignment": "本次任务简报", "repair_evidence": "本次失败现场", "repair_context": "本次修复的补充材料",
+    "steward_followup": "主理人转述全文与引用的历史实测",
     "tool_help": "命令和协作示例", "review_feedback": "上次独立复核意见", "entry_changes": "复核后入口文件改动",
     "concepts": "项目别名", "requirement": "原始需求", "specification": "已确认规格", "product": "产品企划",
     "technology": "技术规划", "workflow": "编排与验收", "agreements": "决定与开放问题", "resolutions": "用户补充决定",

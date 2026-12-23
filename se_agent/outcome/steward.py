@@ -3,6 +3,7 @@
 import json
 import re
 from contextlib import nullcontext
+from dataclasses import dataclass
 
 from ..agent_client import AgentError, inspection_snapshot
 from ..codebuddy_runtime import cli_node
@@ -168,7 +169,14 @@ def _context(pipeline, row, message, question, focus=None):
     return state, info, stamps, context, tid, aid, source
 
 
-def _apply(pipeline, row, message, parsed, question, state, stamps, *, request=None):
+@dataclass(frozen=True)
+class _NewCandidate:
+    task: str
+    stamp: tuple
+    plan: dict
+
+
+def _apply(pipeline, row, message, parsed, question, state, stamps, *, request=None, refresh=None):
     target = parsed.get("target")
     task = target
     step = parsed.get("subtask")
@@ -203,6 +211,8 @@ def _apply(pipeline, row, message, parsed, question, state, stamps, *, request=N
         raise InvalidState("指定的依赖不是本轮的任务编号。")
     text = (agreement + "\n" if agreement else "") + (instruction if isinstance(instruction, str) else "")
     change = agreement or parsed.get("repair") or dependencies is not None
+    if refresh and (task != refresh.task or change or conflict or parsed.get("recovery")):
+        raise InvalidState("复查发现处理范围已改变，原任务保持不变。")
     recovery = None
     if parsed.get("recovery") and not change and not conflict and state["tasks"][task]["state"] != "running":
         from .resume import suggested
@@ -216,8 +226,17 @@ def _apply(pipeline, row, message, parsed, question, state, stamps, *, request=N
             job["id"] != row["id"]
             or job["status"] != row["status"]
             or state["plan_ref"] != latest["plan_ref"]
-            or _stamp(board, rid, task, latest["tasks"][task]) != stamps[task]
         ):
+            raise InvalidState("讨论期间任务有了新进展，未按过时的状态派发。")
+        prior, current = stamps[task], _stamp(board, rid, task, latest["tasks"][task])
+        if current != prior:
+            # A writer can save a new candidate during a dialogue. Re-read it
+            # before deciding. Never replay the old instruction after a lease,
+            # control, plan, executor or another operator's action has changed.
+            if (not refresh and not change and not conflict and not parsed.get("recovery")
+                    and job["status"] == "running" and current[0] == "running" and not current[2]
+                    and current[4] and prior[:4] == current[:4] and prior[5:] == current[5:]):
+                return _NewCandidate(task, current, latest["plan_ref"])
             raise InvalidState("讨论期间任务有了新进展，未按过时的状态派发。")
         if conflict:
             case = decisions.propose(pipeline, rid, task, conflict, from_steward=True)
@@ -265,11 +284,16 @@ def _apply(pipeline, row, message, parsed, question, state, stamps, *, request=N
     return "\n".join(filter(None, (receipt + next_step, explanation)))
 
 
-def advise(pipeline, row, message, *, question, focus=None, request_id=None):
+def advise(pipeline, row, message, *, question, focus=None, request_id=None, _refresh=None):
     rid = row["run_id"]
     board = pipeline.db.board
     try:
         state, info, stamps, context, tid, aid, source = _context(pipeline, row, message, question, focus)
+        if _refresh:
+            if (tid != _refresh.task or stamps.get(tid) != _refresh.stamp or state["plan_ref"] != _refresh.plan
+                    or context["status"] != row["status"]):
+                raise InvalidState("复查前任务又有变化，未按过时的状态派发。")
+            context["revision_update"] = "对话期间此节点刚保存了新代码。请重新核对原问题，仅在这个节点仍需修复时提出指令。"
         cli = for_run(pipeline, rid)
         if getattr(cli, "execution_backend", None) != info["provider"]:
             raise InvalidState("本轮执行器暂时不可用。")
@@ -318,7 +342,13 @@ def advise(pipeline, row, message, *, question, focus=None, request_id=None):
             return str(reply)
         if not isinstance(parsed, dict):
             return str(reply)
-        return _apply(pipeline, row, message, parsed, question, state, stamps, request=request_id)
+        result = _apply(pipeline, row, message, parsed, question, state, stamps, request=request_id, refresh=_refresh)
+        if isinstance(result, _NewCandidate):
+            # One operator request, one fresh decision at most. Both calls
+            # reserve budget and are attributable to that same request ID.
+            return advise(pipeline, row, message, question=question, focus=result.task,
+                          request_id=request_id, _refresh=result)
+        return result
     except (AgentError, ValueError, OSError) as exc:
         from .recovery import guidance
 

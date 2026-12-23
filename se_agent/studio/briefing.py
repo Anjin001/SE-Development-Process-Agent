@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 import json
+import re
 
 from ..outcome.protocol import dump, redact
 from ..outcome import references
@@ -254,6 +255,46 @@ class Reading:
         if self.enabled:
             self.sources.update(self.catalog)
         return self
+
+    def attach_followup(self, note, *, shortened=False, review_repo=None):
+        """Keep the full handoff and any cited check receipts available on demand.
+
+        The handoff is an assertion from the conversation. The journal is a
+        separate historical source. Neither modifies the current check list.
+        """
+        if not self.enabled or not note or not self.task_id:
+            return False
+        receipts = []
+        # Only explicit references in this one message, never a project-wide
+        # search for similar outputs. Do not read paths supplied by the sender.
+        cited = dict.fromkeys(re.findall(r"[#＃]([1-9][0-9]{0,17})(?![0-9])", note))
+        for ref in list(cited)[:12]:
+            seq = int(ref)
+            rows = self.board.journal(self.run, self.task_id, after=seq - 1, before=seq + 1, limit=1)
+            if not rows or rows[0]["kind"] != "check":
+                continue
+            row = rows[0]
+            item = row["body"]
+            if not isinstance(item, dict) or not isinstance(item.get("files", []), list):
+                continue
+            files = [
+                {k: f[k] for k in ("name", "sha256", "size") if k in f}
+                for f in item.get("files") or [] if isinstance(f, dict)
+            ]
+            receipt = dict(seq=seq, attempt=row["attempt"], files=files, check=_check(item))
+            if review_repo and files:
+                from ..outcome.review_files import cited_members
+
+                members = cited_members(review_repo, self.board.get(row["attempt"]), item, note)
+                if members:
+                    receipt["rechecked_members"] = members
+            receipts.append(receipt)
+        if not (receipts or shortened):
+            return False
+        self.sources["steward_followup"] = dump(redact(dict(
+            message=note, historical_checks=receipts,
+        )))
+        return True
 
     def repository(self, repo, commit=None, cache=None):
         source_map.attach(self, repo, commit, cache)

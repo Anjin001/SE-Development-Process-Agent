@@ -1,10 +1,104 @@
 """Dependency changes must trigger a real check even for indirect resource access."""
 
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from threading import RLock
 import unittest
 from types import SimpleNamespace
 
 import test_outcome_flow as flow
 from se_agent.outcome import handoffs
+from se_agent.outcome.board import Board
+from se_agent.outcome.branches import Branch, changed, git
+
+
+class DraftInputs(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        repo = Path(temp.name).resolve()
+        git(repo, "init", "-q")
+        (repo / "style").write_bytes(b"old")
+        (repo / "unused").write_bytes(b"old")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "base")
+        base = git(repo, "rev-parse", "HEAD")
+        spec = dict(id="spec", version=2)
+        policy = dict(build_material={"sha256": "e" * 64})
+        task = dict(id="front", phase="development")
+        req = dict(run_id="run", task=task, base_commit=base, inputs=[], attempt_id="prior", spec_ref=spec)
+        self.old = old = Branch(repo, req)
+        old.init()
+        old.merge(None)
+        (old.path / "style").write_bytes(b"saved draft")
+        (old.path / "unused").unlink()
+        (old.path / "test.py").write_text("print('new check')")
+        sha, self.paths = old.save("saved before adding an upstream task")
+        data = dict(workspace=str(old.path), checkout=base, inputs=[], category="reassign",
+                    candidate=sha, tree=git(old.path, "rev-parse", "HEAD^{tree}"), paths=self.paths,
+                    required=[dict(argv=["stale"])], last_results=[dict(status="passed")])
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+          CREATE TABLE events(seq INTEGER PRIMARY KEY,run_id,type,payload);
+          CREATE TABLE attempts(id PRIMARY KEY,run_id,task_id,number,state);
+          INSERT INTO attempts VALUES('prior','run','front',1,'failed');
+        """)
+        board = Board(SimpleNamespace(db=db, _lock=RLock()))
+        stamp = handoffs.input_stamp(spec, base, [], policy)
+        db.execute("INSERT INTO outcome_attempts VALUES('prior','run','front',?,?)", (stamp, json.dumps(data)))
+        (repo / "build").write_bytes(b"new prerequisite")
+        git(repo, "add", "build")
+        git(repo, "commit", "-qm", "upstream")
+        current = dict(req, inputs=[dict(commit_sha=git(repo, "rev-parse", "HEAD"))], attempt_id="current")
+        self.new = branch = Branch(repo, current)
+        branch.init()
+        branch.merge(None)
+        self.saved, self.log = {}, []
+        self.worker = SimpleNamespace(
+            board=board, branch=branch, request=current, inputs=current["inputs"], task=task,
+            run="run", tid="front", aid="current", policy=policy, resume={}, history=[],
+            record=self.saved.update, log=lambda kind, row: self.log.append((kind, row)))
+
+    def test_draft_survives_a_new_prerequisite_without_inheriting_success(self):
+        self.assertIsNone(handoffs.prepare(self.worker))  # no automatic reviewer replay
+        self.assertEqual(changed(self.new.path, self.new.checkout), self.paths)
+        self.assertEqual((self.new.path / "style").read_bytes(), b"saved draft")
+        self.assertEqual((self.new.path / "build").read_bytes(), b"new prerequisite")
+        self.assertFalse((self.new.path / "unused").exists())
+        self.assertEqual((self.new.path / "test.py").read_text(), "print('new check')")
+        self.assertEqual(self.saved.keys(), {"draft_origin"})
+        self.assertEqual(self.saved["draft_origin"]["restored"], self.paths)
+        self.assertEqual(self.saved["draft_origin"]["changed"], ["build"])
+        self.assertTrue(self.saved["draft_origin"]["draft"])
+        self.assertEqual(self.worker.restored, self.paths)
+        self.assertEqual(changed(self.old.path, "HEAD"), [])
+        self.assertEqual((self.old.repo / "style").read_bytes(), b"old")
+
+    def test_current_edits_and_changed_contract_are_never_overwritten(self):
+        (self.new.path / "style").write_bytes(b"new work")
+        self.assertIsNone(handoffs.prepare(self.worker))
+        self.assertEqual((self.new.path / "style").read_bytes(), b"new work")
+        self.assertEqual(self.saved, {})
+        self.new.checkout, _ = self.new.save("conflicting upstream file")
+        self.assertIsNone(handoffs.prepare(self.worker))
+        self.assertEqual(self.log[-1][1]["conflicts"], ["style"])
+        self.assertEqual(changed(self.new.path, self.new.checkout), [])
+        self.worker.request["spec_ref"]["version"] += 1
+        self.assertIsNone(handoffs._draft(self.worker))
+
+    def test_dirty_or_withdrawn_attempt_does_not_supply_a_draft(self):
+        (self.old.path / "style").write_bytes(b"new local work")
+        self.assertIsNone(handoffs.prepare(self.worker))
+        self.assertEqual(self.saved, {})
+        self.assertEqual(changed(self.new.path, self.new.checkout), [])
+        self.worker.board.db.execute(
+            "INSERT INTO events(run_id,type,payload) VALUES('run','repair.withdrawn',?)",
+            (json.dumps({"parked": ["prior"]}),))
+        self.assertIsNone(handoffs._draft(self.worker))
 
 
 class RecheckScope(unittest.TestCase):

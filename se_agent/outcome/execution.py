@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 import re
 from shutil import copytree
@@ -291,30 +292,35 @@ def complete_scenes(requested, inherited, proofs=()):
 
 
 def complete_build_outputs(requested, inherited):
-    """Run a matching build once, retaining the files to verify on this checkout."""
+    """Use the unambiguous build declaration when a caller requests just its command."""
 
     def signature(spec):
         key = assertions.normalized(executable_check(spec))
         key.pop("produces", None)
         key.pop("screenshots", None)
+        key.pop("expect", None)
         return digest(key)
 
-    # Only fill an omission. A different assertion, deadline, working directory
-    # or isolation mode makes a different request. Never infer new file names.
+    # A preparation command often omits both the expected output text and the
+    # files. Retain both together. Never infer a new assertion or file name.
     candidates = {}
     for spec in inherited:
         files = spec.get("produces")
         if isinstance(files, list) and files and all(isinstance(f, str) and f for f in files):
-            candidates.setdefault(signature(spec), set()).add(tuple(files))
+            contract = {k: spec[k] for k in ("expect", "produces") if k in spec}
+            candidates.setdefault(signature(spec), {})[digest(contract)] = contract
     if not candidates:
         return requested
     counts = Counter(map(signature, requested))
     resolved = []
     for spec in requested:
         key = signature(spec)
-        outputs = candidates.get(key, ())
-        if spec["kind"] == "test" and "produces" not in spec and counts[key] == 1 and len(outputs) == 1:
-            spec = dict(spec, produces=list(next(iter(outputs))))
+        if spec["kind"] == "test" and "produces" not in spec and counts[key] == 1:
+            bare = "expect" not in spec and spec.get("workspace") != "shared"
+            choices = [item for item in candidates.get(key, {}).values()
+                       if bare or item.get("expect") == spec.get("expect")]
+            if len(choices) == 1:
+                spec = {**spec, **deepcopy(choices[0])}
         resolved.append(spec)
     return resolved
 
@@ -554,9 +560,7 @@ class Attempt:
             {k: ref[k] for k in ("id", "version", "commit_sha", "task_id", "output_id")}
             for ref in req["inputs"]
         ]
-        self.stamp = digest(req["spec_ref"], req["base_commit"], self.inputs)
-        if self.policy.get("build_material"):
-            self.stamp = digest(self.stamp, self.policy["build_material"])
+        self.stamp = handoffs.input_stamp(req["spec_ref"], req["base_commit"], self.inputs, self.policy)
         self.branch = Branch(worker.repo_root, req)
         self.source_cache = {}
         self.attempt_checks = []
@@ -711,11 +715,22 @@ class Attempt:
             compact=(self.previous or {}).get("category") == "context" or bool(self.resume.get("fresh")),
         ).bind(self.board, self.run, self.tid, pinned=docs)
         reading.assignment = brief
-        if label == "review" and not write:
-            _, exchange = assignment.directions(entries, self.tid, self.current)
+        reviewing = label == "review" and not write
+        if reviewing or (write and not trial):
+            latest, exchange = assignment.directions(entries, self.tid, self.current)
+            if write and latest and latest.get("from_dialogue") and latest["state"] == "queued":
+                exchange = latest
             if exchange:
-                common["steward_context"] = repair.excerpt(exchange["payload"]["text"], 480)
-                guide += "\nsteward_context 是此前对话中主理人转述的意见。请独立核对当前源码、要求与实测，切勿将意见当作通过依据。"
+                note = exchange["payload"]["text"]
+                if reviewing:
+                    common["steward_context"] = repair.excerpt(note, 480)
+                    guide += "\nsteward_context 是此前对话中主理人转述的意见。请独立核对当前源码、要求与实测，切勿将意见当作通过依据。"
+                if reading.attach_followup(
+                    note, shortened=len(note) > 480 and note not in common["instructions"],
+                    review_repo=self.branch.repo if reviewing else None,
+                ):
+                    guide += "\n可按需查阅 steward_followup 的转述全文与所引历史实测。区分消息和工作台记录，核对版本与文件摘要，不得替代本次检查。"
+        if reviewing:
             # The reviewer can use the signed plan's scope. Never supply the
             # writer's suggested solution as the basis for a verdict.
             reading.review_scope = assignment.saved_for(self.policy, self.task).get("reading")
@@ -1483,14 +1498,14 @@ class Attempt:
                 self.log("test_change", revision)
                 self.record(test_revisions=revisions)
                 placeholders = []
-            resolved = specs if exploring else complete_build_outputs(specs, required)
+            replay_all = response.get("check_order") == "replay_all"
+            resolved = specs if exploring or replay_all else complete_build_outputs(specs, required)
             filled_outputs = specs != resolved
             specs = resolved
             final_batch = self.task["phase"] == "verification" and not exploring and not asking
             # The submitted sequence (including a request to "preserve" it)
             # already keeps its order. Replaying the entire inherited manifest
             # is a different operation from running build before launch.
-            replay_all = response.get("check_order") == "replay_all"
             if not (exploring or replay_all):
                 specs, required = combine_observations(specs, required)
                 required, specs = declare_shared(required, specs), declare_shared(specs, required)

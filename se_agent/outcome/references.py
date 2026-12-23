@@ -9,6 +9,7 @@ from .protocol import redact
 
 _sources = ContextVar("project_references", default=None)
 _audit = ContextVar("project_reads", default=None)
+MAX_READ = 16000
 HINT = (
     "材料中标有 reference 的内容是原文节选。需要精确条款、上下游细节或核实断言时，"
     "先用 project_reference 读取本次调用的原文，可按 source 和 query 搜索，或按 start 续读。"
@@ -72,7 +73,7 @@ def schema(sources):
                 "length": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 16000,
+                    "maximum": MAX_READ,
                     "description": "Number of characters to read (default 3600).",
                 },
             },
@@ -114,7 +115,7 @@ def read(sources, args):
 
         return outline(key, body, start)
     start = min(start, len(body))
-    size = min(length, 16000)
+    size = min(length, MAX_READ)
     result = dict(source=key, characters=len(body))
     if query:
         match = body.find(query, start)

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from ..outcome.diagnostics import diagnostic_excerpt
 from ..outcome.protocol import digest, dump, redact, retry_excerpt
+from ..outcome.references import MAX_READ
+
+
+READ_HINT = "需要核对失败原文时，把 read_check 直接传给 project_reference 即可定位这一项。长记录可续读。"
 
 
 def excerpt(value, size=720):
@@ -76,6 +80,25 @@ def incident(details):
     return redact({k: v for k, v in issue.items() if v is not None and v != ""})
 
 
+def locate_check(issue, rows, name, raw):
+    """Point at an exact record inside the same redacted snapshot, without another copy."""
+    view = dict(issue, reference=name)
+    if not issue.get("failed") or not rows:
+        return view
+    record = next((r for r in rows[-1].get("checks") or ()
+                   if r.get("status") not in (None, "passed")), None)
+    if (not record or not record.get("detail") or record.get("detail") == issue.get("observation")
+            or record.get("check_id") != issue.get("check")):
+        return view
+    # Whole-record matching includes the command and commit even when two
+    # diagnostics are identical. Offsets in project_reference count characters.
+    body = dump(redact(record))
+    start = raw.rfind(body)
+    if start >= 0 and redact(raw) == raw:
+        view["read_check"] = dict(source=name, start=start, length=min(len(body), MAX_READ))
+    return view
+
+
 def dispatch(brief, advice, *, lookup, instructions=()):
     """The signed task stays on the wire. Preserve the initial plan in the snapshot."""
     if not advice:
@@ -134,7 +157,7 @@ def focused(data, advice, sources):
                 issue[field] = view["recent"][-1][field]
         raw = dump(view["recent"])
         sources["repair_evidence"] = raw
-        view["recent"] = [dict(issue, reference="repair_evidence")]
+        view["recent"] = [locate_check(issue, view["recent"], "repair_evidence", raw)]
         moved.append("recent")
     # Preserve the exact slices as well as the original underlying materials.
     # Reusing a catalog key here could silently replace a different snapshot.
@@ -162,7 +185,7 @@ def review_history(previous, sources):
     if not issue or not issue.get("failed"):
         return None
     raw = dump(redact(previous))
-    summary = [dict(issue, reference="previous")]
+    summary = [locate_check(issue, previous, "previous", raw)]
     if len(dump(summary)) >= len(raw):
         return None
     sources["previous"] = raw

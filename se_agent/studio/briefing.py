@@ -461,7 +461,16 @@ class Reading:
                 common = dict(common, lessons=self.recalled)
                 guide += "\n" + lessons.NOTE
         if self.transfer:
-            common = dict(common, handoff=self.transfer)
+            handoff = dict(self.transfer)
+            if self.enabled and "transfer" in self.sources:
+                # The full handoff stays pinned. Only remove literal copies of
+                # text already present in this same call, never similar advice.
+                task = common.get("task")
+                if isinstance(task, dict) and handoff.get("next") == task.get("completion_condition"):
+                    handoff.pop("next", None)
+                if handoff.get("summary") == details.get("summary"):
+                    handoff.pop("summary", None)
+            common = dict(common, handoff=handoff)
         full = {**common, **details}
         if documents:
             full["implementation_plan"] = documents.get("technology")
@@ -532,6 +541,9 @@ class Reading:
                 payload["previous"] = prior
                 final = isinstance(payload.get("task"), dict) and payload["task"].get("phase") == "verification"
                 moved = ["previous", *repair.link_documents(payload, self.sources, keep_product=final)]
+            rows = payload.get("recent" if focused else "previous")
+            if isinstance(rows, list) and rows and "read_check" in rows[-1]:
+                prefix += repair.READ_HINT + "\n"
         sent, usage = context_budget.fit(payload, self.sources, target, len(prefix), enabled=self.enabled and self.board)
         if focused or prior:
             usage.update(initially=unfocused, saved=unfocused - usage["used"])

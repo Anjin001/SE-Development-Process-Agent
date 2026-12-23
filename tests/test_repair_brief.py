@@ -17,6 +17,7 @@ from se_agent.outcome.board import Board
 from se_agent.outcome.diagnostics import diagnostic_excerpt
 from se_agent.outcome.protocol import Blocked, dump, retry_excerpt
 from se_agent.studio import assignment, repair
+from se_agent.studio.briefing import Reading
 
 
 class RecoveryDirection(unittest.TestCase):
@@ -162,6 +163,81 @@ class RecoveryDirection(unittest.TestCase):
         note = self.ask()
         self.assertEqual(("superseded", ""), (note["source"], note["text"]))
         self.worker.board.consume.assert_not_called()
+
+    def test_one_lookup_reads_only_the_failed_check_in_all_three_roles(self):
+        rows = self.details["recent"]
+        failed = rows[-1]["checks"][0]
+        failed["detail"] = '读取 "文件" 😀\n' * 240 + 'AssertionError: 值过期'
+        rows[-1].update(problem="失败\n" + failed["detail"], earlier="更早的操作")
+        rows[-1]["checks"].insert(0, dict(status="passed", detail="已通过，不用重复", check_id="other"))
+        rows.insert(0, dict(checks=[dict(failed, check_id="older")]))
+        sources = {}
+        result = self.ask()
+        prompt = self.worker.cli.run.call_args.args[0]
+        self.assertIn(repair.READ_HINT, prompt)
+        lead = json.loads(prompt.splitlines()[-1])["incident"]
+        dev = repair.focused(self.details, result, sources)[0]["recent"][0]
+        review = repair.review_history(rows, sources)[0]
+        for issue in (lead, dev, review):
+            args = issue["read_check"]
+            self.assertEqual(issue["reference"], args["source"])
+            with references.attached(sources):
+                hit = references.read(references.current(), args)
+            self.assertEqual(failed, json.loads(hit["text"]))
+            self.assertLess(len(hit["text"]), len(sources[args["source"]]))
+            self.assertEqual(rows, json.loads(sources[args["source"]]))
+        self.assertNotIn("read_check", result["issue"])
+
+        # The reviewer must be able to follow the locator after serializing
+        # the actual prompt, even with another source for archived checks.
+        reader = Reading(SimpleNamespace(supports_references=True))
+        reader.board = object()
+        text, _ = reader.task_prompt("核查", dict(action="review"), dict(previous=rows), {})
+        self.assertIn(repair.READ_HINT, text)
+        args = json.loads(text.splitlines()[-1])["previous"][0]["read_check"]
+        self.assertEqual(failed, json.loads(references.read(reader.sources, args)["text"]))
+
+    def test_no_range_guess_for_inline_short_or_mismatched_records(self):
+        rows = self.details["recent"]
+        issue = repair.incident(self.details)
+        self.assertNotIn("read_check", repair.locate_check(issue, rows, "previous", dump(rows)))
+        rows[-1]["checks"][0]["detail"] = "故障" * 20000
+        long_issue = repair.incident(self.details)
+        self.assertNotIn("read_check", repair.locate_check(long_issue, rows, "previous", "[]"))
+        self.assertNotIn("read_check", repair.locate_check(dict(long_issue, check="other"), rows,
+                                                           "previous", dump(rows)))
+        raw = dump(rows)
+        args = repair.locate_check(long_issue, rows, "previous", raw)["read_check"]
+        self.assertEqual(references.MAX_READ, args["length"])
+        first = references.read({"previous": raw}, args)
+        self.assertEqual(first["next_start"], args["start"] + references.MAX_READ)
+        self.worker.cli.supports_references = False
+        self.ask()
+        prompt = self.worker.cli.run.call_args.args[0]
+        self.assertNotIn("read_check", prompt)
+        self.assertNotIn("project_reference", prompt)
+
+    def test_exact_handoff_duplicates_can_be_removed_without_changing_the_checkpoint(self):
+        raw = dict(next="用户目标", summary="本次改动", open_failures=[{"check": "w"}])
+        reader = Reading(SimpleNamespace(supports_references=True))
+        reader.board = object()
+        reader.transfer = copy.deepcopy(raw)
+        reader.sources = {"transfer": dump(raw)}
+        common = dict(action="review", task={"completion_condition": "用户目标"})
+
+        def body(summary, enabled=True):
+            reader.enabled = enabled
+            text, _ = reader.task_prompt("核查", common, {"summary": summary}, {})
+            return json.loads(text.splitlines()[-1])
+
+        sent = body(raw["summary"])
+        self.assertEqual({"open_failures": raw["open_failures"]}, sent["handoff"])
+        self.assertEqual(raw["summary"], sent["summary"])
+        self.assertEqual(common["task"], sent["task"])
+        self.assertEqual(raw, reader.transfer)
+        self.assertEqual(raw, json.loads(reader.sources["transfer"]))
+        self.assertEqual(raw["summary"], body("本次改动，但有补充")["handoff"]["summary"])
+        self.assertEqual(raw, body(raw["summary"], enabled=False)["handoff"])
 
     def test_previous_attempt_echo_does_not_reopen_a_different_failure(self):
         old = dict(problem="上一项检查" * 1000, checks=[], strategy="先检查原文件")

@@ -558,10 +558,15 @@ class Attempt:
         if advice:
             brief = repair.dispatch(brief, advice, lookup=getattr(self.cli, "supports_references", False) is True,
                                     instructions=common["instructions"])
+        # Search the candidate for the symbols in the failure itself. The
+        # reviewer's index must not depend on adopting the steward's solution.
+        symptom = advice and advice["issue"]
+        if label == "review" and details.get("previous"):
+            symptom = repair.incident({"recent": details["previous"]})
         reading = Reading(
             self.cli,
             topic=dump([self.current or common["task"], common["instructions"], brief and brief["message"],
-                        advice and advice["issue"], details.get("feedback"),
+                        symptom, repair.distinct_feedback(details) if advice else details.get("feedback"),
                         details.get("failed_assertion"), details.get("summary")]),
             compact=(self.previous or {}).get("category") == "context",
         ).bind(self.board, self.run, self.tid, pinned=docs)
@@ -573,8 +578,8 @@ class Attempt:
             ranges = source_map.changed_lines(self.branch.path, base, details.get("commit"))
             if ranges:
                 common["change_locations"] = dict(base=base, lines=ranges)
-                guide += ("\nchange_locations 标出本次修复在当前源码中的部分行段。先核实这些修改、相关调用和原断言。"
-                          "checks 属于本次实测，previous 仅供比较。范围有疑问时继续检查其他文件和原文。")
+                guide += ("\n先按 change_locations 的行段和索引中符号后的 @行号定位修改与失败用例，核对相关调用和原断言。"
+                          "行段只覆盖部分变更，按需扩大范围。checks 是本次实测，previous 仅供比较。")
         if reading.enabled:
             reading.sources["tool_help"] = instructions.TOOL_HELP
             if label == "review" and self.review_feedback and self.attach_entry_changes(reading, details):

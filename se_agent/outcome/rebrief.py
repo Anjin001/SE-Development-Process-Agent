@@ -53,7 +53,10 @@ def _request(worker, details, issue, direction, reading):
     guide = GUIDE
     if reading.enabled:
         reading.sources["repair_evidence"] = source
+        packet["incident"] = repair.locate_check(issue, details["recent"], "repair_evidence", source)
         guide += "\n确有必要才用 project_reference 查 repair_evidence 现场原文或确认资料（如 product、specification）。"
+        if "read_check" in packet["incident"]:
+            guide += repair.READ_HINT
     prefix = guide + "\n"
     prompt = prefix + dump(redact(packet))
     reading.selection = dict(action="rebrief", parts={"guide": len(prefix), **{

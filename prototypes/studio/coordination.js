@@ -17,7 +17,7 @@ function steps(){
 function status(x,n){
   const match=x.attempt&&x.attempt===n?.attempt;
   if(x.state==='withdrawn')return ['past','已撤回','这次调整已撤回，保留操作记录。'];
-  if(x.state==='superseded')return ['past','已被接管','原建议没有继续派发，保留在此供核对。'];
+  if(x.state==='superseded')return ['past','现场已变化','原建议已撤回，保留在此供核对。'];
   if(x.state==='verified'){
     if(!match||n.state!=='done')return ['past','此前已处理','节点已有新进展，旧结果不能代表当前版本。'];
     if(n.verified)return ['ok','节点已复验',n.verified+' 项实测通过 · '+n.commit.slice(0,8)];

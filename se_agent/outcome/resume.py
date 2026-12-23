@@ -82,16 +82,20 @@ def activate(worker, old):
             root = landmarks.folder(worker.branch.repo, old)
             if digest(*landmarks._work(root)) != choice["state_id"]:
                 reason = "比较后当前工作区有新变化，保留最新文件，撤回旧恢复选择。"
-        except (OSError, ValueError, SubprocessError):
-            reason = "无法核对此时的工作区，保留当前进度。"
+            if not reason:
+                with board.store._lock:
+                    saved = landmarks.load(board.db, worker.run, worker.tid, choice["point"])
+                landmarks.verify(landmarks.folder(worker.branch.repo, saved), saved)
+        except (OSError, ValueError, SubprocessError, InvalidReference, InvalidState, Blocked):
+            reason = "所选来源或当前工作区已无法核对，撤回这次选择，保留原有工作。"
     with board.store.tx() as db:
+        latest = board.pending(worker.run, worker.tid)
         plan = db.execute("SELECT plan_version FROM runs WHERE id=?", (worker.run,)).fetchone()[0]
         if (not old or old["attempt"] != anchor["attempt"] or worker.stamp != anchor["stamp"]
-                or plan != anchor["version"] or pending[-1]["request_id"] != order["request_id"]):
+                or plan != anchor["version"] or not latest or latest[-1]["request_id"] != order["request_id"]):
             reason = "已收到新的输入或用户指令，原恢复选择只保留在历史中。"
         elif choice.get("point") and not reason:
-            saved = landmarks.load(db, worker.run, worker.tid, choice["point"])
-            if saved["stamp"] != worker.stamp or saved["attempt"] in board.parked(worker.run):
+            if not saved or saved["stamp"] != worker.stamp or saved["attempt"] in board.parked(worker.run):
                 reason = "来源已撤回或不再匹配本次输入。"
         if reason:
             db.execute("UPDATE outcome_actions SET state='superseded' WHERE run=? AND request_id=? AND state='queued'",

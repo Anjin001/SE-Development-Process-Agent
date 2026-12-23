@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from ..contracts import InvalidReference, InvalidState
 from .branches import changed, checked_file, git, validate_tree
-from .protocol import digest, dump, project_name, redact
+from .protocol import Blocked, digest, dump, project_name, redact
 
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 FIELDS = ("candidate", "tree", "checkout", "base", "spec_ref", "workspace", "inputs", "origin")
@@ -250,7 +250,7 @@ def preview(pipeline, project, run, task, *, attempt=None, point=None, path=None
         info.update(compare(old, saved, live, path))
     except InvalidReference:
         raise
-    except InvalidState as exc:
+    except (InvalidState, Blocked) as exc:
         info["reason"] = str(exc)
     except (OSError, ValueError, TimeoutExpired):
         info["reason"] = "当前无法核对本机提交或工作区。原目录未改变，可以继续查阅当时的记录。"

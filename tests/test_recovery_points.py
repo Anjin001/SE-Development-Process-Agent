@@ -94,3 +94,26 @@ class RecoveryPoints(unittest.TestCase):
             landmarks.verify(self.root, saved)
         self.assertEqual(2, len(landmarks.history(db, "r", "T1")))
         self.assertEqual(b"new", (self.root / "readme").read_bytes())
+
+        # Simulate losing the source object after the operator has already submitted the request.
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from threading import RLock
+        from se_agent.outcome import resume
+        from se_agent.outcome.protocol import digest
+
+        db.execute("PRAGMA query_only=OFF")
+        db.executescript("CREATE TABLE runs(id,plan_version); INSERT INTO runs VALUES('r',1);"
+                         "INSERT INTO outcome_actions(run,task,request_id,state) VALUES('r','T1','q','queued');")
+        choice = dict(point=key, state_id=digest(*landmarks._work(self.root)))
+        anchor = dict(attempt="a", version=1, stamp="inputs")
+        queued = [dict(request_id="q", payload=dict(recovery=choice, resume_anchor=anchor))]
+        board = SimpleNamespace(store=SimpleNamespace(_lock=RLock(), tx=lambda: nullcontext(db)), db=db,
+                                pending=lambda *_: queued, parked=lambda _: set())
+        log = []
+        worker = SimpleNamespace(board=board, run="r", tid="T1", stamp="inputs", branch=SimpleNamespace(repo=self.repo),
+                                 log=lambda *args: log.append(args))
+        self.assertEqual(({}, None), resume.activate(worker, dict(self.data, attempt="a")))
+        self.assertEqual("superseded", db.execute("SELECT state FROM outcome_actions").fetchone()[0])
+        self.assertEqual("recovery_skipped", log[0][0])
+        self.assertEqual(b"new", (self.root / "readme").read_bytes())

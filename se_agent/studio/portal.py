@@ -375,6 +375,10 @@ def read(server, q):
         from .transfer import listing
 
         return listing(store, row["run_id"], q.get("task") or None, int(q["before"]) if q.get("before") else None)
+    if view == "brief_strategy" and row.get("project_id"):
+        from . import brief_strategy
+
+        return brief_strategy.view(store, row["project_id"], row.get("run_id"))
     if view in ("lessons", "lesson") and row.get("project_id"):
         from . import lessons
 
@@ -457,6 +461,10 @@ def write(server, body):
     key = body.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if action == "brief_strategy" and row.get("project_id"):
+        from . import brief_strategy
+
+        return brief_strategy.choose(store, row["project_id"], body)
     if action == "lesson" and row.get("project_id"):
         from . import lessons
 

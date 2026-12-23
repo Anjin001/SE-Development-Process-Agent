@@ -963,7 +963,7 @@ class Attempt:
             if fingerprint not in self.requested:
                 item["carried_from"] = self.check_sources.get(fingerprint, "之前保留的验收清单")
             # Trace metadata belongs to the journal, not the executable spec or the receipt hash.
-            self.log("check", dict(item, plan_seq=self.plan_seq))
+            self.log("check", dict(item, plan_seq=self.plan_seq, plan_item=fingerprint[:16]))
             self.attempt_checks.append(item)
             checks.append(item)
             self.record(last_results=checks, test_inputs=self.test_inputs)
@@ -1458,8 +1458,7 @@ class Attempt:
             schedule_notes = check_rationale(
                 manifest, all_checks, requested, focus, pending, plan, intermediate=intermediate,
             )
-            self.plan_seq = self.log("check_plan", dict(plan, commit=sha, batch=self.batch, items=schedule_notes,
-                                                        subtask_ids=self.scope or []))
+            self.plan_seq = self.log("check_plan", dict(plan, commit=sha, batch=self.batch, items=schedule_notes))
             self.record(check_plan=plan)
             queued = responsive and has_pending
             # A reservation interrupted by an explicit pause is not a failed repair.

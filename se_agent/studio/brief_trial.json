@@ -1,0 +1,82 @@
+{
+  "arms": {
+    "ccf8be8": {
+      "qualified_deliveries": 0,
+      "total": {
+        "calls": 0,
+        "seconds": 1.922,
+        "credits": null,
+        "interventions": 0
+      },
+      "per_delivery": {
+        "calls": null,
+        "seconds": null,
+        "credits": null,
+        "interventions": null
+      },
+      "unfinished": 0,
+      "exhausted": 0,
+      "missed": [
+        0,
+        4
+      ],
+      "rejected": [
+        0,
+        8
+      ],
+      "untested_pass": [
+        0,
+        4
+      ],
+      "correct": 16,
+      "count": 16,
+      "prompt_chars": 11646
+    },
+    "evidence-1": {
+      "qualified_deliveries": 0,
+      "total": {
+        "calls": 0,
+        "seconds": 1.859,
+        "credits": null,
+        "interventions": 0
+      },
+      "per_delivery": {
+        "calls": null,
+        "seconds": null,
+        "credits": null,
+        "interventions": null
+      },
+      "unfinished": 0,
+      "exhausted": 0,
+      "missed": [
+        0,
+        4
+      ],
+      "rejected": [
+        0,
+        8
+      ],
+      "untested_pass": [
+        0,
+        4
+      ],
+      "correct": 16,
+      "count": 16,
+      "prompt_chars": 11614
+    }
+  },
+  "conclusion": "control_only",
+  "mode": "control",
+  "model": null,
+  "tools": "none",
+  "timeout": 30,
+  "set": "held_out",
+  "dataset": "b64225d0376a46d2350932748dd3706f2c1c6d1042ba2b5f82e637892401e91d",
+  "evaluator": "2ee869dece817c06b1a4424be33e33a34e874615a493202ffa5603283d83c5dc",
+  "observer": "35189e495b41ce956a107a4dfffdeb8c2b95b06c3de98e5f3607f8f740a12318",
+  "instructions": {
+    "ccf8be8": "c9a75528468f39256ffa0fc22f278396f69bbd688ea479267b07b42c524628a5",
+    "evidence-1": "d0d7fc0ebf95e570fb6e509ca7bba1b949fe04d7999816d92357ea97d775605f"
+  },
+  "repetitions": 2
+}

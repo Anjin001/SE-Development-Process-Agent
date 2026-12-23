@@ -66,10 +66,13 @@ class Board:
         ).fetchone()
         if not row:
             return None
+        from ..studio.brief_strategy import pin
+
         policy = json.loads(row["settings"])
+        policy["brief_strategy"] = pin(db, plan["project_id"])
         db.execute(
             "INSERT INTO outcome_runs(run,settings,calls,seconds) VALUES(?,?,?,?)",
-            (run, row["settings"], policy.get("planning_calls", 0), policy.get("planning_seconds", 0)),
+            (run, dump(policy), policy.get("planning_calls", 0), policy.get("planning_seconds", 0)),
         )
         return policy
 

@@ -92,7 +92,13 @@ def _source(db, run, row, data):
     prev = _object(before[0])
     if kind == "check":
         if (not data.get("commit_sha") or not data.get("batch") or prev.get("commit") != data["commit_sha"]
-                or prev.get("batch") != data.get("batch") or prev.get("subtask_ids") != data.get("subtask_ids")):
+                or prev.get("batch") != data.get("batch")
+                or prev.get("subtask_ids", []) != data.get("subtask_ids", [])):
+            return None
+        if data.get("plan_item") and not any(
+            isinstance(item, dict) and item.get("key") == data["plan_item"]
+            and item.get("when") in ("planned", "remaining") for item in (prev.get("items") or [])
+        ):
             return None
     elif kind == "reply":
         if not data.get("action") or prev.get("action") != data["action"]:
@@ -146,6 +152,7 @@ def _event(db, run, row, approved):
         plan=data.get("planned"), action=data.get("action"), reason=_text(data.get("order_reason")),
         items=data.get("items") if kind == "check_plan" else None,
         launch=data.get("launch") if kind == "check" else None,
+        plan_item=data.get("plan_item") if kind == "check" else None,
     )
 
 

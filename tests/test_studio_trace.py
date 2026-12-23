@@ -36,6 +36,16 @@ class JournalTrace(unittest.TestCase):
         finally:
             self.db.execute("PRAGMA query_only=OFF")
 
+    def test_only_the_scheduled_operation_may_link_to_the_batch(self):
+        self.save(1, "r", "a", "aa", "check_plan", dict(
+            commit="x", batch=1, subtask_ids=[], items=[
+                dict(key="first", when="planned"), dict(key="unrun", when="deferred")]))
+        for n, key in enumerate(["first", "unrun", "absent"], 2):
+            self.save(n, "r", "a", "aa", "check", dict(
+                commit_sha="x", batch=1, plan_seq=1, plan_item=key, check_id=key, status="passed"))
+        self.assertEqual([(r["plan_item"], r["source"]) for r in self.view(node="a")["events"]
+                          if r["kind"] == "check"], [("absent", None), ("unrun", None), ("first", 1)])
+
     def test_run_boundary_source_version_scope_and_paging(self):
         self.save(1,"other","a","aa","check_plan",dict(commit="x",batch=1))
         self.save(2,"r","a","aa","check_plan",dict(commit="x",batch=1))

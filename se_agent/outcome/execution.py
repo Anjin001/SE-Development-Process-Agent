@@ -296,6 +296,25 @@ def complete_build_outputs(requested, inherited):
     return resolved
 
 
+def declare_shared(items, other):
+    """Keep the explicit sharing declaration across a command handoff.
+
+    Terminal commands already run on one tree. Keep the stronger ordering in
+    the manifest, without inserting a second writer between build and launch.
+    Never collapse two variants the author deliberately submitted together.
+    """
+    candidates = {digest(s) for s in items}
+    submitted = {digest(s) for s in other}
+    promoted = {}
+    for spec in other:
+        if (spec.get("workspace") == "shared" and spec["kind"] in ("test", "entry")
+                and digest(spec) not in candidates):
+            default = digest({k: v for k, v in spec.items() if k != "workspace"})
+            if default not in submitted:
+                promoted[default] = spec
+    return [promoted.get(digest(s), s) for s in items] if promoted else items
+
+
 def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=False):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
@@ -1271,6 +1290,8 @@ class Attempt:
             # already keeps its order. Replaying the entire inherited manifest
             # is a different operation from running build before launch.
             replay_all = response.get("check_order") == "replay_all"
+            if not (exploring or replay_all):
+                required, specs = declare_shared(required, specs), declare_shared(specs, required)
             preserve = final_batch and (
                 replay_all
                 or any(c.get("workspace") == "shared" or linked(c) for c in [*specs, *required])

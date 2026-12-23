@@ -272,8 +272,13 @@ def _interact(start_context, url, steps, output, progress, *, blocked=None):
             if action=="reload":
                 page.reload(timeout=10000)
             elif action=="reopen":
-                ctx.close()
+                # Close the document while the persistent browser is still alive.
+                # The next process must read its own profile, never a supplied
+                # storage_state or data copied from the previous page.
+                page.close()
                 page = None
+                ctx.close()
+                ctx = None
                 ctx = start_context()
                 page = new_page()
             else:

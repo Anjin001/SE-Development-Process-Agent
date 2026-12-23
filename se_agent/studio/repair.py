@@ -68,7 +68,7 @@ def incident(details):
                 break
         issue.update(passed=len(passed), passed_commands=list(reversed(commands)))
     if failures:
-        issue.update(check=item.get("check_id"), exit_code=item.get("exit_code"),
+        issue.update(check=item.get("check_id"), exit_code=item.get("exit_code"), failure_stage=item.get("failure_stage"),
                      command=excerpt(item.get("spec") or item.get("command") or {}, 330),
                      observation=diagnostic_excerpt(str(detail or item.get("hint") or ""), cwd=item.get("cwd")),
                      failed=len(failures), ran=len(checks))

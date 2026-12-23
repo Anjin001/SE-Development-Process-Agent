@@ -72,6 +72,19 @@ class RecoveryDirection(unittest.TestCase):
         self.assertFalse(active.get("coordinate"))
         self.worker.cli.run.assert_called_once()
 
+    def test_output_expectation_guidance_follows_the_measured_failure_stage(self):
+        check = self.details["recent"][-1]["checks"][-1]
+        check.update(exit_code=0, failure_stage="expectation", detail="版本名不匹配")
+        self.ask()
+        prompt = self.worker.cli.run.call_args.args[0]
+        self.assertIn("稳定", prompt)
+        self.assertIn("原行为", prompt)
+        self.assertEqual(repair.incident(self.details)["failure_stage"], "expectation")
+        check.update(failure_stage="command", exit_code=1)
+        self.ask()
+        self.assertNotIn("原行为", self.worker.cli.run.call_args.args[0])
+        self.assertEqual(self.worker.cli.run.call_count, 2)
+
     def test_inflight_coordination_yields_to_a_new_request(self):
         def late(*args, **kwargs):
             self.worker.board.pending.return_value = [dict(request_id="user", payload=dict(text="有新证据"))]

@@ -96,19 +96,21 @@ class RealFileBrowserTest(unittest.TestCase):
               <input id='loan'><button id='save'>Save</button><output id='record'></output>
               <script>
                 const field = document.querySelector('#loan'), record = document.querySelector('#record');
+                const session = sessionStorage.getItem('tab') ? 'same tab' : 'new tab';
+                sessionStorage.setItem('tab', 'seen');
                 document.querySelector('#save').onclick = () => {
                   localStorage.setItem('loan', field.value); record.textContent = field.value;
                 };
-                record.textContent = localStorage.getItem('loan') || 'empty';
+                record.textContent = (localStorage.getItem('loan') || 'empty') + ' / ' + session;
               </script>""", encoding="utf-8")
             steps = [
                 {"action":"fill","selector":"#loan","value":"original loan"},
                 {"action":"click","selector":"#save"},
                 {"action":"contains","selector":"#record","value":"original loan"},
                 {"action":"reload"},
-                {"action":"contains","selector":"#record","value":"original loan"},
+                {"action":"contains","selector":"#record","value":"original loan / same tab"},
                 {"action":"reopen"},
-                {"action":"contains","selector":"#record","value":"original loan"},
+                {"action":"contains","selector":"#record","value":"original loan / new tab"},
             ]
             (root/FILE_SCENARIO).write_text(json.dumps(steps), encoding="utf-8")
             actual = []

@@ -14,6 +14,29 @@ from se_agent.outcome.planning import normalize
 
 
 class Scheduling(unittest.TestCase):
+    def test_explicit_shared_commands_only_promote_matching_inherited_defaults(self):
+        from se_agent.outcome.execution import declare_shared
+
+        original = dict(kind="test", argv=["pack"], produces=["out.bin"], expect="built")
+        shared = dict(original, workspace="shared")
+        launch = dict(kind="entry", argv=["open"], desktop="isolated", network="offline")
+        read = dict(launch, workspace="shared")
+        old = [original, launch]
+        self.assertEqual(declare_shared(old, [shared, read]), [shared, read])
+        self.assertNotIn("workspace", original)
+        self.assertEqual(declare_shared(old, [shared, original]), old)
+        self.assertEqual(declare_shared([shared], [original]), [shared])
+        self.assertEqual(declare_shared([original, shared], [shared]), [original, shared])
+        variants = [dict(original, **change) for change in (
+            dict(produces=["different"]), dict(expect="other"), dict(timeout_seconds=30),
+            dict(cwd="src"), dict(workspace="clean"), dict(workspace="isolated"),
+            dict(desktop="isolated"), dict(network="offline"), dict(kind="entry"),
+        )]
+        self.assertEqual(declare_shared(variants, [shared]), variants)
+        for kind in ("browser", "setup", "inspect"):
+            item = dict(kind=kind, argv=["go"])
+            self.assertEqual(declare_shared([item], [dict(item, workspace="shared")]), [item])
+
     def test_unrun_steps_keep_request_order_and_omit_unrelated_historical_entries(self):
         from se_agent.outcome.assertions import normalized
         from se_agent.outcome.execution import regression_checks
@@ -33,6 +56,23 @@ class Scheduling(unittest.TestCase):
         stronger = dict(second, expect=["loaded", "visible"])
         self.assertEqual(regression_checks([failed, stronger], required, unrun=pending),
                          [build, failed, stronger, third, old])
+
+    def test_shared_repair_keeps_one_producer_and_defers_unrelated_prefix_until_delivery(self):
+        from se_agent.outcome.execution import declare_shared, regression_checks
+
+        primer = dict(kind="test", argv=["prepare"], produces=["input.dat"])
+        other = [dict(kind="test", argv=["regression", suite]) for suite in ("a", "b", "c")]
+        chain = [dict(kind="test", argv=["pack"], produces=["bundle"]),
+                 dict(kind="test", argv=["probe"], expect="ready"),
+                 dict(kind="entry", argv=["launch"], network="offline")]
+        current = [dict(s, workspace="shared") for s in chain]
+        inherited = [primer, *other, *chain]
+        updated = declare_shared(inherited, current)
+        plan = regression_checks(current, updated)
+        focused = regression.selection(plan, current, [], allow_defer=True)
+        self.assertEqual(focused, [primer, *current])
+        self.assertEqual(regression.selection(plan, current, [], allow_defer=False), [primer, *current, *other])
+        self.assertEqual(regression_checks(current, updated, preserve=True), [primer, *other, *current])
 
     def test_only_an_intermediate_test_can_defer_unrelated_trailing_builds(self):
         setup = dict(kind="setup", argv=["prepare"])
@@ -340,6 +380,40 @@ class ScopedRun(unittest.TestCase):
             self.assertEqual(record["spec"]["produces"], ["out.txt"])
             self.assertIn("out.txt", [file["name"] for file in record["files"]])
         self.assertTrue(any("沿用已有输出声明" in r["body"]["summary"] for r in journal if r["kind"] == "check_plan"))
+
+    def test_shared_handoff_builds_one_copy_and_opens_that_copy_in_each_batch(self):
+        f = self.fixture
+        build = dict(kind="test", argv=["python", "pack.py"], produces=["out.txt"])
+        read = dict(kind="entry", argv=["python", "check.py"], expect="10000000000000001")
+
+        def work(tid, folder, data):
+            if tid == "T1" and data.get("current_subtask") == "T1.2":
+                (folder / "show.py").write_text("from value import value\nprint(value())\n")
+                return dict(summary="用本批的同一份输出核对数值",
+                            checks=[dict(spec, workspace="shared") for spec in (build, read)])
+            reply = self.work(tid, folder, data)
+            if tid == "T2":
+                # A later integration agent can omit the now explicit default.
+                # Keep the inherited chain instead of rebuilding over its output.
+                reply["checks"][0:0] = [build, read]
+            if tid == "T1":
+                (folder / "pack.py").write_text(
+                    "from value import value\nwith open('out.txt', 'x') as out: out.write(str(value()))\n"
+                )
+                (folder / "check.py").write_text("print(open('out.txt').read())\n")
+                reply["checks"].extend([build, read])
+            return reply
+
+        f.cli.fail = work
+        job = f.wait(f.begin(), "completed")
+        for tid in ("T1", "T2", "T3"):
+            rows = f.store.board.journal(job["run_id"], tid)
+            relevant = [r["body"] for r in rows if r["kind"] == "check"
+                        and r["body"]["command"] in (build["argv"], read["argv"])]
+            self.assertEqual([r["command"] for r in relevant],
+                             [build["argv"], read["argv"]] * (2 if tid == "T1" else 1))
+            self.assertTrue(all(r["status"] == "passed" for r in relevant))
+            self.assertTrue(all(r["spec"].get("workspace") == "shared" for r in relevant[-2:]))
 
     def test_sibling_keeps_the_build_for_node_close_and_final_acceptance(self):
         f = self.fixture

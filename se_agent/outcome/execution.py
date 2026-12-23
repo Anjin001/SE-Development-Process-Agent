@@ -46,6 +46,7 @@ from .regression import (
     linked,
     plan_summary,
     proof,
+    rationale as check_rationale,
     recheck_tail,
     schedule,
     selection,
@@ -153,6 +154,7 @@ def normalize_checks(answer, proofs=()):
                 "expect",
                 "path",
                 "file",
+                "package",
                 "produces",
                 "cwd",
                 "timeout_seconds",
@@ -174,6 +176,8 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("命令请按 argv 数组提供")
         if any(k in spec and not isinstance(spec[k], list) for k in ("steps", "produces")):
             raise ValueError("steps 和 produces 需要数组")
+        if "package" in spec and (not isinstance(spec["package"], str) or not spec["package"].strip()):
+            raise ValueError("package 需要项目内的 ZIP 相对路径。")
         if "workspace" in spec and spec["workspace"] not in ("isolated", "shared", "clean") and not linked(spec):
             raise ValueError("workspace 可省略，或选择 isolated（当前文件副本）、shared（共享文件）、clean（仅当前提交）。")
         if not spec["argv"] and spec["kind"] != "browser":
@@ -410,7 +414,8 @@ def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=F
     # shared prefix through the last omitted producer before that consumer.
     # Use command identity for ordering only, never for evidence or deduping.
     def location(spec):
-        return digest(spec["kind"], spec.get("argv"), spec.get("cwd", "."), spec.get("file"), spec.get("path"))
+        return digest(spec["kind"], spec.get("argv"), spec.get("cwd", "."), spec.get("file"), spec.get("path"),
+                      spec.get("package"))
 
     # A deadline variant of a requested producer is still a distinct check,
     # but it isn't a missing prerequisite. Pulling it to the front can run a
@@ -1390,7 +1395,8 @@ class Attempt:
                 manifest = acceptance_batch.checks
                 requested, focus, pending = acceptance_batch.requested, acceptance_batch.failed, acceptance_batch.pending
             all_checks = selection(
-                manifest, [*requested, *pending], focus, allow_defer=can_defer and not exploring, changed=changed,
+                manifest, [*requested, *pending], focus, allow_defer=can_defer and not exploring and not replay_all,
+                changed=changed,
                 intermediate=intermediate,
             )
             plan = plan_summary(
@@ -1449,7 +1455,11 @@ class Attempt:
                 self.batch += 1
                 for signature in self.requested:
                     self.check_sources[signature] = f"本次尝试的第 {self.batch} 批"
-            self.plan_seq = self.log("check_plan", dict(plan, commit=sha, batch=self.batch))
+            schedule_notes = check_rationale(
+                manifest, all_checks, requested, focus, pending, plan, intermediate=intermediate,
+            )
+            self.plan_seq = self.log("check_plan", dict(plan, commit=sha, batch=self.batch, items=schedule_notes,
+                                                        subtask_ids=self.scope or []))
             self.record(check_plan=plan)
             queued = responsive and has_pending
             # A reservation interrupted by an explicit pause is not a failed repair.

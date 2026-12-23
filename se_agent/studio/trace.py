@@ -144,6 +144,8 @@ def _event(db, run, row, approved):
         unlinked=kind in {"check", "reply", "consultation"} and not source,
         check=data.get("check_id"), batch=data.get("batch"), deferred=data.get("deferred"),
         plan=data.get("planned"), action=data.get("action"), reason=_text(data.get("order_reason")),
+        items=data.get("items") if kind == "check_plan" else None,
+        launch=data.get("launch") if kind == "check" else None,
     )
 
 

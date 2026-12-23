@@ -54,6 +54,8 @@ def _files(spec):
 
 
 def _uses(spec, files):
+    if spec.get("package"):
+        return PurePosixPath(spec["package"].replace("\\", "/")) in files
     cwd = PurePosixPath(str(spec.get("cwd", ".")).replace("\\", "/"))
     return any(cwd / s.replace("\\", "/") in files for s in [spec.get("file"), *spec.get("argv", ())]
                if isinstance(s, str) and s)
@@ -119,6 +121,14 @@ def plan_batch(manifest, requested, failed, pending, *, repairing, preserve=Fals
     focus = {i for i, spec in enumerate(full) if _id(spec) in targets}
     if not focus or len(focus) == len(full):
         return initial
+    # A clean probe is exported directly from the candidate. It reads none of
+    # the state produced by setup, browser fixtures or an earlier build. It can
+    # fail fast without cloning or running any of them first. Keep the whole
+    # remainder in its exact order for the same candidate on success.
+    if all(full[i].get("workspace") == "clean" and not full[i].get("produces") for i in focus):
+        probes = [s for i, s in enumerate(full) if i in focus]
+        tail = [s for i, s in enumerate(full) if i not in focus]
+        return Batch(probes + tail, current, failed, pending, len(probes), merged)
 
     # Keep dependencies before their consumers in their original order.
     earlier = {i for i, spec in enumerate(full) if spec["kind"] == "setup"}

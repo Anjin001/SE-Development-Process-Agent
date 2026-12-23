@@ -4,6 +4,7 @@ import json
 from pathlib import PurePosixPath
 
 from ..contracts import InvalidState
+from . import launch_evidence
 from .protocol import file_sha256, project_path
 from .regression import matches, proof
 
@@ -105,6 +106,9 @@ def missing_proof(task, settings, records, sha):
             return "本次验收尚未运行真实入口"
         if settings.get("browser") and "browser" not in kinds:
             return "尚未完成所选浏览器场景"
+        _, mismatch = launch_evidence.index(records, sha)
+        if mismatch:
+            return mismatch
     return ""
 
 
@@ -175,6 +179,7 @@ def delivery_proof(store, run, plan, tip):
                             exit_code=c["exit_code"],
                             files=c.get("files"),
                             **({"browser": c["browser"]} if c.get("browser") else {}),
+                            **({"launch": c["launch"]} if c.get("launch") else {}),
                         )
                         for c in checks
                     ],

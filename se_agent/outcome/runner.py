@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 from uuid import uuid4
 
-from . import review_files
+from . import launch_evidence, review_files
 from .branches import is_git_command, read_git
 from .protocol import Blocked, file_sha256, project_path, redact
 from .resources import active_window
@@ -509,7 +509,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
         spec = {**spec, "kind": "inspect"}
         kind = "inspect"
     subdir = spec.get("cwd") or "."
-    cwd = root if subdir == "." else project_path(root, subdir)
+    cwd = root if subdir == "." or "package" in spec else project_path(root, subdir)
     if not cwd.is_dir():
         raise ValueError("指定的项目子目录不存在。")
     requested = spec.get("timeout_seconds", timeout)
@@ -545,7 +545,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
     log = folder / "output.log"
     phase = "browser" if kind == "browser" else "command"
     try:
-        with log.open("wb") as output:
+        with log.open("wb") as output, launch_evidence.observe(root, spec, cwd, result, command) as cwd:
             remaining_window()
             desktop = "desktop" in spec
             if desktop and (spec["desktop"] != "isolated" or kind == "browser" or is_git_command(argv)):

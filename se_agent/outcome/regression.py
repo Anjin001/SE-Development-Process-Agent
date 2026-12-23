@@ -64,6 +64,8 @@ def selection(manifest, requested, failed, *, allow_defer, changed=(), intermedi
     }
 
     def consumes(spec):
+        if spec.get("package"):
+            return PurePosixPath(spec["package"].replace("\\", "/")) in outputs
         cwd = PurePosixPath(str(spec.get("cwd") or ".").replace("\\", "/"))
         return any(
             cwd / name.replace("\\", "/") in outputs
@@ -76,10 +78,13 @@ def selection(manifest, requested, failed, *, allow_defer, changed=(), intermedi
     # If a command has been rewritten or a previous check failed, use the
     # normal dependency-preserving retry path.
     focused = intermediate and requested and not failed and all(c in manifest for c in requested)
-    if focused and all(c.get("workspace") == "clean" for c in requested):
+    targets = [*requested, *failed]
+    clean_retry = (requested and failed and not changed and all(c in manifest for c in targets)
+                   and not any(linked(c) or c.get("workspace") == "shared" for c in manifest))
+    if (focused or clean_retry) and all(c.get("workspace") == "clean" and not c.get("produces") for c in targets):
         # These commands each receive a fresh export of the commit, never
         # the files created by setup or by an earlier build in this batch.
-        return [c for c in manifest if c in requested]
+        return [c for c in manifest if c in targets]
     defer_builds = focused and all(
         c["kind"] == "test" and not c.get("produces") and not consumes(c) for c in requested
     )
@@ -117,6 +122,46 @@ def plan_summary(checks, manifest, failed, final, *, intermediate=False):
         note += (f"，另有 {deferred} 项保留到节点收尾或最终验收" if intermediate
                  else f"，另有 {deferred} 项留到最终验收")
     return dict(summary=note, planned=len(checks), deferred=deferred, failed_first=target is not None)
+
+
+def rationale(manifest, checks, requested, failed, pending, plan, *, intermediate=False):
+    """Journal only. The executable spec and proof stay independent of display text."""
+    from ..studio.activity import command_name
+    from .protocol import redact
+
+    chosen = {digest(c): i for i, c in enumerate(checks)}
+    groups = [{digest(c) for c in group} for group in (failed, pending, requested)]
+    rows = []
+    for n, c in enumerate(manifest, 1):
+        key = digest(c)
+        position = chosen.get(key)
+        if position is None:
+            when = "deferred"
+            reason = "本次局部复测不依赖它，保留到" + ("节点收尾或最终验收" if intermediate else "最终验收")
+        elif plan.get("shared"):
+            when, reason = "shared", "已在本次尝试的相同提交和输入上实测"
+        else:
+            when = "remaining" if plan.get("focused") and position >= plan["focused"] else "planned"
+            if key in groups[0]:
+                reason = "复现上次失败的检查"
+            elif key in groups[1]:
+                reason = "上次中止前尚未执行"
+            elif key in groups[2]:
+                reason = "执行者本次提出"
+            elif c["kind"] in ("setup", "inspect") or c.get("produces"):
+                reason = "保留准备步骤和本批产物"
+            elif linked(c) or c.get("workspace") == "shared":
+                reason = "保留数据依赖和共享状态"
+            else:
+                reason = "保留已有验收范围或前置操作"
+            if c.get("workspace") == "clean":
+                reason += "，从本次提交单独验证"
+        label = (c.get("file") or (command_name(c.get("argv")) if c.get("argv") else c.get("path") or "网页场景"))
+        if c.get("package"):
+            label = str(c["package"]) + " · " + str(label)
+        rows.append(dict(position=n, key=key[:16], kind=c["kind"], label=str(redact(label))[:160],
+                         when=when, reason=reason))
+    return rows
 
 
 def _snapshot(tree, stack, available):

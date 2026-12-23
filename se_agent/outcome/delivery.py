@@ -11,6 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from ..contracts import InvalidState
 from .branches import git, names
 from .evidence import delivery_proof
+from . import launch_evidence
 from .protocol import digest, dump, file_sha256, project_path, redact
 
 SCHEMA = """
@@ -140,7 +141,16 @@ def _evidence_files(store, proof, parent):
     if workspace.parent.parent != Path(parent) / ".se_agent_worktrees" or workspace.resolve() != workspace:
         raise InvalidState("验证工作区与仓库不匹配")
     result, labels, meta = {}, {}, {}
+    observations, problem = launch_evidence.index(checkpoint["verified_checks"], proof.get("commit"))
+    if problem:
+        raise InvalidState(problem)
+    sealed = {row["id"]: row for row in proof.get("checks", [])}
     for index, c in enumerate(checkpoint["verified_checks"], 1):
+        if sealed:
+            original = sealed.get(c.get("check_id"))
+            if (not original or c.get("files") != original.get("files")
+                    or c.get("launch") != original.get("launch")):
+                raise InvalidState("实际归档文件或入口与本次验收凭据不符。")
         for item in c["files"]:
             name = item["name"]
             if name == "output.log":
@@ -157,6 +167,9 @@ def _evidence_files(store, proof, parent):
             result[target] = source
             labels[target] = name
             meta[target] = _result_meta(c, item, index)
+            launches = observations.get(name.replace("\\", "/"))
+            if meta[target]["kind"] == "product" and launches:
+                meta[target]["launches"] = launches
     return result, labels, meta
 
 

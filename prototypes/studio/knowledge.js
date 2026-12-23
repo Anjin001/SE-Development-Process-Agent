@@ -16,7 +16,7 @@ const sections={guide:'角色与操作说明',repository_index:'项目索引',wo
   subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',review_feedback:'上次独立复核意见',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
   incident:'失败现场',assignment:'原任务简报',last_summary:'前次进展',goal:'当前目标',changed:'修改文件',change_locations:'修改行段',resolutions:'补充决定',
   priority_checks:'优先复测',evidence:'实测依据',summary:'完成摘要',handoff:'交接',history:'历史处理',initial_agreements:'初始约定',failed_assertion:'失败断言',
-  peer_work:'其他分支的实测',prior_returns:'此前复核退回',run_budget:'项目剩余预算',earlier_attempts:'此前做法',available_sources:'可查资料',decision_index:'决定索引'};
+  peer_work:'其他分支的实测',steward_context:'主理人转述的意见',prior_returns:'此前复核退回',run_budget:'项目剩余预算',earlier_attempts:'此前做法',available_sources:'可查资料',decision_index:'决定索引'};
 const stamp=t=>date(t,'full'),short=x=>String(x||'').slice(0,9);
 const pill=(v,cls='')=>`<span class="k-pill ${cls}">${e(v)}</span>`;
 const wrap=(t,inner,extra='')=>`<section class="k-section"><div class="k-line"><h3>${e(t)}</h3>${extra}</div>${inner}</section>`;

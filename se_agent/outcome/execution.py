@@ -686,6 +686,10 @@ class Attempt:
         ).bind(self.board, self.run, self.tid, pinned=docs)
         reading.assignment = brief
         if label == "review" and not write:
+            _, exchange = assignment.directions(entries, self.tid, self.current)
+            if exchange:
+                common["steward_context"] = repair.excerpt(exchange["payload"]["text"], 480)
+                guide += "\nsteward_context 是此前对话中主理人转述的意见。请独立核对当前源码、要求与实测，切勿将意见当作通过依据。"
             # The reviewer can use the signed plan's scope. Never supply the
             # writer's suggested solution as the basis for a verdict.
             reading.review_scope = assignment.saved_for(self.policy, self.task).get("reading")

@@ -41,13 +41,18 @@ class KnowledgeUI(unittest.TestCase):
         team.run = run
         peer = dict(step="T2.1", title="显示 <输出>", files=["shared.py"], checks=2,
                     checked_commit="0123456789ab", candidate="2"*12)
-        with patch("se_agent.studio.triage.peer_work", return_value=[peer]):
+        prior = dict(payload={"text":"请核对同一份 <候选> 安装包"}, request_id="earlier")
+        with patch("se_agent.studio.triage.peer_work", return_value=[peer]), \
+                patch("se_agent.studio.assignment.directions", return_value=(None, prior)):
             key = self.fixture.begin()
             self.fixture.wait(key, "completed")
         count = len(team.calls)
         self.visit("w/" + key + "/knowledge")
         p.locator('[data-action=kTab][data-tab=calls]').click()
         p.locator("#k-tools select").select_option("T1")
+        p.locator("#k-list .k-row").filter(has_text="独立复核").first.click()
+        p.locator("#k-detail .prompt-read summary").click()
+        p.locator("#k-detail .prompt-read dl").get_by_text("请核对同一份 <候选> 安装包", exact=True).wait_for()
         p.locator("#k-list .k-row").filter(has_text="修复问题").first.click()
         target = p.locator("#k-detail")
         target.get_by_text("这次为什么要修", exact=True).first.wait_for()

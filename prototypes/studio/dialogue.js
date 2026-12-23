@@ -62,6 +62,7 @@ function promptNotes(info,id){
   const lines=(items,fn)=>items.map(fn).filter(Boolean).join('\n');
   add('工作目标',one([p.goal,p.task?.completion_condition,info.task,info.title]));
   add('当前进展',one([p.summary,p.last_summary,p.handoff?.summary]));
+  add('主理人转述的意见，供独立复核',one([p.steward_context]));
   add('其他分支的实测',lines(array(p.peer_work),r=>{
     if(!r?.step||!r.checked_commit)return '';
     const where=array(r.files).filter(f=>typeof f==='string').join('、');

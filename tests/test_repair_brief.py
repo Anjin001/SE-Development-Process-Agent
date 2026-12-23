@@ -196,6 +196,37 @@ class RecoveryDirection(unittest.TestCase):
         self.assertEqual("补查第二个入口。", second["text"])
         self.assertEqual(2, self.worker.cli.run.call_count)
 
+    def test_automatic_repair_keeps_the_last_relevant_dialogue_once(self):
+        def entry(name, text, **kw):
+            return dict(task="T1", owner="steward", state="attempted", intent="repair", request_id=name,
+                        payload=dict(text=text), **kw)
+
+        prior = entry("q1", "已替换旧意见", from_dialogue=True)
+        advice = entry("q2", "请核对同一份成品", from_dialogue=True)
+        other = dict(advice, payload=dict(text="仅在另一子任务", subtask="T1.5"))
+        auto = entry("auto", "先纠正工具调用参数")
+        history = [prior, advice, other, auto]
+        self.worker.board.entries.return_value = history
+        changed = self.ask()
+        self.assertIn("请核对同一份成品", self.worker.cli.run.call_args.args[0])
+        def handoff(items):
+            return assignment.prepare(self.worker.policy, self.task, entries=items, step=self.step)
+        brief = handoff(history)
+        for lookup in (False, True):
+            message = repair.dispatch(brief, changed, lookup=lookup)["message"]
+            self.assertEqual(1, message.count("请核对同一份成品"))
+            self.assertEqual(1, message.count("先纠正工具调用参数"))
+            self.assertNotIn("已替换旧意见", message)
+            self.assertNotIn("仅在另一子任务", message)
+        self.assertEqual(1, handoff([prior, advice])["message"].count("请核对同一份成品"))
+        for end in [dict(auto, state="verified"), dict(advice, state="withdrawn"),
+                    dict(advice, state="queued", payload=dict(text="请核对新材料"))]:
+            note = handoff(history+[end])
+            self.assertNotIn("请核对同一份成品", note["message"])
+            self.assertNotIn("已替换旧意见", note["message"])
+            self.assertIsNone(assignment.directions(history + [end], "T1", self.step)[1])
+        self.assertIsNone(assignment.directions([dict(auto, from_dialogue=False)], "T1", self.step)[1])
+
     def test_same_excerpt_different_middle_or_new_direction_renews_the_brief(self):
         last = self.details["recent"][-1]
         last["problem"] = "重开失败"

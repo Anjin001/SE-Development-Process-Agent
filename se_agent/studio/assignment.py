@@ -5,6 +5,7 @@ excludes attempt numbers and chat history. A retry alone is not new scope.
 """
 
 from ..outcome.protocol import digest, redact
+from .repair import excerpt
 
 
 def _scope(task):
@@ -101,6 +102,33 @@ def examples(policy, tasks, focus=None, *, changed=()):
     return result
 
 
+def _updates(entries, task_id, current):
+    for item in reversed(entries):
+        if (item.get("owner") == "steward" and item.get("task", task_id) == task_id
+                and item.get("intent") in ("repair", "amend", "note")
+                and item["payload"].get("text")
+                and item["payload"].get("subtask") in (None, "", current)):
+            if item.get("state") == "verified":
+                break
+            yield item
+
+
+def directions(entries, task_id, step):
+    """Return the current tactic and the last in-scope conversation handoff.
+
+    A later automated fix may address a different problem. It does not resolve
+    the user's concern. Conversely a closed or replaced handoff is not revived.
+    """
+    latest = None
+    for item in _updates(entries, task_id, step and step.get("id")):
+        state = item.get("state")
+        if latest is None and state in ("queued", "applied", "attempted"):
+            latest = item
+        if item.get("from_dialogue"):
+            return latest, item if state in ("applied", "attempted") else None
+    return latest, None
+
+
 def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions=()):
     """Only applied, task-scoped direction can revise the next operational handoff."""
     task_id = task["id"]
@@ -111,14 +139,12 @@ def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions
     notes = []
     if base:
         notes.append(dict(origin="planner", text=base))
-    updated = next((
-        item for item in reversed(entries)
-        if item.get("owner") == "steward" and item.get("task", task_id) == task_id
-        and item.get("state") in ("queued", "applied", "attempted")
-        and item.get("intent") in ("repair", "amend", "note")
-        and item["payload"].get("text")
-        and item["payload"].get("subtask") in (None, "", current)
-    ), None)
+    updated, prior = directions(entries, task_id, step)
+    if prior and updated and prior["payload"]["text"] != updated["payload"]["text"]:
+        text = prior["payload"]["text"]
+        if text not in instructions:
+            notes.append(dict(origin="steward", request=prior["request_id"], from_dialogue=True,
+                              text="此前对话中待核对的意见，结合新证据判断是否仍适用。" + excerpt(text, 480)))
     if updated:
         notes.append(dict(origin="steward", text=updated["payload"]["text"], request=updated["request_id"]))
     if not notes:

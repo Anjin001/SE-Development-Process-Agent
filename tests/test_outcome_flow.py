@@ -696,6 +696,9 @@ class RealFlow(unittest.TestCase):
             result = self.pipeline.chat(key, "你直接把预约页面和服务的接口冲突处理好")
             self.assertIn("回执", result["messages"][-1]["text"])
             self.assertEqual(2, len(self.store.board.entries(rid, "T3")))
+            routed = self.store.board.entries(rid, "T3")
+            self.assertTrue(routed[-1].get("from_dialogue"))
+            self.assertNotIn("from_dialogue", routed[0])
             self.assertEqual("in_progress=1", (self.cli.roots["T3"] / "current.py").read_text())
             self.assertEqual(before + 5, self.store.board.info(rid)["calls"])
         finally:
@@ -704,6 +707,11 @@ class RealFlow(unittest.TestCase):
         self.assertTrue(
             any("核对接口并修复冲突" in x.get("instructions", []) and x["role"] == "steward" for x in seen)
         )
+        reviews = [json.loads(json.loads(r[0])["text"].splitlines()[-1]) for r in self.store.db.execute(
+            "select body from outcome_journal where run=? and task='T3' and kind='prompt'", (rid,)
+        ) if json.loads(r[0]).get("action") == "review"]
+        self.assertIn("核对接口并修复冲突", [p.get("steward_context") for p in reviews])
+        self.assertNotIn("你直接把预约页面", str(reviews))
         self.assertTrue(all(e["state"] == "verified" for e in self.store.board.entries(rid, "T3")))
 
     def test_safe_takeover_edit_handback_and_replay(self):

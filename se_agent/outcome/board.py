@@ -309,10 +309,20 @@ class Board:
     def entries(self, run, task=None):
         with self.store._lock:
             rows = self.db.execute(
-                "SELECT * FROM outcome_actions WHERE run=? AND (? IS NULL OR task=?) ORDER BY rowid",
+                "SELECT a.*, i.request AS via_operator FROM outcome_actions a "
+                "LEFT JOIN outcome_interventions i ON i.run=a.run AND i.origin='dispatch' "
+                "AND i.request=a.request_id AND i.task=a.task AND i.kind=a.intent "
+                "WHERE a.run=? AND (? IS NULL OR a.task=?) ORDER BY a.rowid",
                 (run, task, task),
             )
-            return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
+            result = []
+            for row in rows:
+                entry = dict(row)
+                if entry.pop("via_operator") and entry["owner"] == "steward":
+                    entry["from_dialogue"] = True
+                entry["payload"] = json.loads(entry["payload"])
+                result.append(entry)
+            return result
 
     def hold(self, run, task):
         with self.store._lock:

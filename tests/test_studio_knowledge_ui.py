@@ -79,6 +79,7 @@ class KnowledgeUI(unittest.TestCase):
         p.locator(".tile[data-taskid=T1] .nodetitle").click()
         p.locator("#nodeTabs [data-tab=trace]").click()
         expect(p.locator(".ev-summary")).to_contain_text("有已通过的版本")
+        expect(p.locator(".ev-summary")).to_contain_text("对应实测")
         p.locator('[data-trace-filter="tests"]').click()
         p.locator(".ev-checks summary").first.click()
         self.shot("node-trace")

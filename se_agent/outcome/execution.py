@@ -1038,8 +1038,10 @@ class Attempt:
     def fail(self, problem, *, sha=None, strategy="", records=None, review=False, verify_next=""):
         reason = redact(str(problem))
         fault = stable_problem(reason)
+        failed = next((c.get("check_id") for c in records or () if c.get("status") != "passed"), None)
         seq = self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy,
-                                         has_checks=bool(records), review=review, verify_next=verify_next))
+                                         failed_check=failed, has_checks=bool(records),
+                                         review=review, verify_next=verify_next))
         state = dict(failure=reason, strategy=strategy, pending_diagnosis=seq)
         if review:
             self.review_feedback = state["review_feedback"] = dict(commit=sha, problem=reason)

@@ -202,6 +202,33 @@ def _event(db, run, row, approved):
     )
 
 
+def _finding(db, run, task, attempt, seq, data):
+    from .history import explain
+
+    result = dict(seq=seq, note=_headline(data.get("problem"), 2))
+    key = data.get("failed_check")
+    if not isinstance(key, str) or not key or not attempt or not data.get("commit"):
+        return result
+    matches = db.execute(
+        "SELECT seq,body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='check' AND seq<? "
+        "AND json_extract(body,'$.check_id')=? LIMIT 2", (run, task, attempt, seq, key)
+    ).fetchall()
+    if len(matches) != 1:
+        return result
+    target, raw = matches[0]
+    check = _object(raw)
+    if (check.get("tool") != "workbench" or check.get("commit_sha") != data["commit"]
+            or check.get("subtask_ids", []) != data.get("subtask_ids", [])
+            or check.get("status") not in ("failed", "blocked")):
+        return result
+    info = explain(check, check.get("detail"))
+    result.update(check=target, command=_text(command_name(check.get("command")), 80),
+                  note=_text(info.get("title")) or result["note"],
+                  impact=_text(info.get("impact"), 132), advice=_text(info.get("advice"), 148),
+                  expected=_text(info.get("expected"), 96), actual=_text(info.get("actual"), 96))
+    return result
+
+
 def _cursor(value):
     if not value:
         return 0
@@ -254,7 +281,7 @@ def listing(store, job, query):
                 seq = latest["diagnosis"]
                 raw, attempt = db.execute("SELECT body,attempt FROM outcome_journal WHERE run=? AND seq=?",
                                           (run, seq)).fetchone()
-                summary["finding"] = dict(seq=seq, note=_headline(_object(raw).get("problem"), 2))
+                summary["finding"] = _finding(db, run, node, attempt, seq, _object(raw))
                 summary["after"] = _subsequent(db, where, args, seq, attempt)
             if latest.get("consultation", 0) > latest.get("verified", 0):
                 seq = latest["consultation"]

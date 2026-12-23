@@ -22,12 +22,15 @@ function summary(data,ctx){
     s.saved&&data.budget?.stop?'已保存交接，等待继续':f?'最近一次诊断':'本节点处理经过';
   const plain=t=>t?.replace(/\*\*|\x60/g,'').replace(/\b[0-9a-f]{40}\b/gi,v=>v.slice(0,9));
   const note=plain(f?.note)?.replace(/^独立复核反馈[：:]\s*/,'');
+  const diff=f?.expected&&f?.actual?`预期「${f.expected}」，实际「${f.actual}」`:f?.impact;
   const a=s.after||{},plan=a.plan;
   const later=a.last?`${e(a.passed)} 条通过${a.failed?'，'+e(a.failed)+' 条失败':''} ${ref(a.last,'最近回执')}`:'';
   const delayed=plan?.deferred>0?ref(plan.seq,'最近计划当时暂缓 '+plan.deferred+' 项'):'';
   return `<div class="ev-summary"><div class="ev-title"><div><small>${e(ctx.id)} · ${e(ctx.step||ctx.attempt&&attemptName(ctx.attempt)||'全部尝试')}</small>
     <h3>${e(title)}</h3></div>${ctx.live?b('lead','chat','找主理人','small',`data-task="${e(ctx.id)}" data-step="${e(ctx.step||'')}"`):''}</div>
-    ${note?`<p><b>${s.approved?'历史诊断':'上次诊断'}</b>　${e(note)} ${ref(f.seq,'当时记录')}</p>`:''}
+    ${note?`<p><b>${s.approved?'历史诊断':'上次诊断'}</b>　${f.command?e(f.command)+' · ':''}${e(note)} ${ref(f.seq,'当时记录')}</p>`:''}
+    ${f?.check?`<p><b>当时的结果</b>　${e(diff||'请查看实际记录')} ${ref(f.check,'对应实测')}</p>`:''}
+    ${f?.advice&&!s.approved&&!s.advice&&!s.after?.passed?`<p><b>建议核对</b>　${e(f.advice)}</p>`:''}
     ${later||delayed?`<p><b>这次尝试的后续记录</b>　${[later,delayed].filter(Boolean).join(' · ')}</p>`:''}
     ${s.advice?`<p><b>协调建议</b>　${e(plain(s.advice))} ${ref(s.awaiting,'查看建议')}</p>`:''}
     ${budget(data.budget)}</div>`;

@@ -91,6 +91,19 @@ def explain(check, detail):
     status = check.get("exit_code")
     spec = check.get("spec") or {}
     kind = check.get("failure_stage")
+    pair = check.get("concurrent")
+    if isinstance(pair, dict) and isinstance(pair.get("peer"), dict):
+        peer = pair["peer"]
+        if check.get("execution") == "not_started" or peer.get("execution") == "not_started":
+            return dict(title="两条命令没有一起启动", impact="有一项没能启动，并发行为还没测到。",
+                        advice="先查看两份日志，核对命令和运行环境。")
+        if not pair.get("observed_at"):
+            return dict(title="没能确认两个程序同时运行",
+                        impact="分开运行的结果不能说明它们同时使用时会发生什么。",
+                        advice="核对两边的启动时机和退出原因，可让双方互相确认就绪后再检查。")
+        return dict(title="两个进程曾同时运行，至少一项检查未通过",
+                    impact="进程时间有交集，业务交互仍未确认。",
+                    advice="逐项查看两份日志和预期结果，排查最先失败的操作。")
     actual = re.search(r"^Actual value:", detail, re.M)
     expected = re.search(r"^Locator expected to (?:contain|have) text (.+)$", detail, re.M)
     if advice := locator_hint(check.get("browser")):

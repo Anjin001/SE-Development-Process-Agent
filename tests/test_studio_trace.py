@@ -103,6 +103,22 @@ class JournalTrace(unittest.TestCase):
         self.assertEqual([e["state"] for e in rows], ["info","approved","unrun","info","info"])
         self.assertEqual(rows[3]["source"],1)
 
+    def test_show_actual_and_expected_only_when_failure_ref_matches_scope_and_revision(self):
+        data = dict(failure_stage="expectation", command=["python", "show.py"], check_id="k",
+                    status="failed", tool="workbench", exit_code=0, detail="4\n输出未包含预期内容 5",
+                    commit_sha="x", subtask_ids=["a.1"], spec=dict(expect="5"))
+        self.save(1, "r", "a", "aa", "check", data)
+        diag = dict(problem="缺少证据", commit="x", failed_check="k", subtask_ids=["a.1"])
+        self.save(2, "r", "a", "aa", "diagnosis", diag)
+        note = self.view(node="a")["summary"]["finding"]
+        self.assertEqual([note["check"],note["actual"],note["expected"]], [1,"4","5"])
+        for n, patch in enumerate([dict(commit="y"),dict(subtask_ids=["a.2"]),dict(failed_check=None)], 3):
+            self.save(n, "r", "a", "aa", "diagnosis", {**diag, **patch})
+            self.assertNotIn("check", self.view(node="a")["summary"]["finding"])
+        self.save(6, "r", "a", "aa", "check", data)
+        self.save(7, "r", "a", "aa", "diagnosis", diag)
+        self.assertNotIn("check", self.view(node="a")["summary"]["finding"])
+
     def test_after_a_diagnosis_count_only_same_attempt_receipts_not_plans_or_unrun(self):
         self.save(1, "r", "a", "aa", "diagnosis", dict(problem="观察缺失"))
         self.save(2, "r", "a", "aa", "check_plan", dict(planned=8, deferred=2))

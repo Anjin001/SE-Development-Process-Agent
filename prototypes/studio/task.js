@@ -419,14 +419,24 @@ function checkTime(c){
   const span=v=>v<1?'不足 1 秒':duration(v);
   return `<p class="smallmeta">准备环境 ${span(t.prepare_seconds)} · 命令执行 ${span(t.command_seconds)} · 命令时限 ${span(t.limit_seconds)}</p>`;
 }
+function checkPictures(r){
+  const c=r.body, paths=new Set(c.screenshots||[]), missing=c.skipped_screenshots||[];
+  const images=(c.files||[]).filter(f=>paths.has(f.name));
+  if(!images.length&&!missing.length)return '';
+  return `<div class="browserfacts">
+    ${images.length?`<div class="row"><b>应用截图</b>${images.map(f=>b('nodeFile','monitor','查看 '+f.name.split('/').pop(),'small',`data-seq="${r.seq}" data-attempt="${e(r.attempt)}" data-path="${e(f.name)}"`)).join('')}</div><small>由测试程序提供，结合本次操作和日志核对画面。</small>`:''}
+    ${missing.length?`<small>未能留存 ${num(missing.length)} 张图。请检查本次命令是否生成了新的项目内截图，并核对路径、格式和大小。</small>`:''}
+  </div>`;
+}
 function checkCard(r){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard" data-check-seq="${r.seq}">
     ${c.network?.isolation==='windows-appcontainer'&&c.network.capabilities===0?'<p class="smallmeta">进程离线 · 工作台已核对 Windows 容器身份，未授予网络能力。主机网络保持原状。</p>':''}
     ${c.execution==='windows-isolated-desktop'?'<p class="smallmeta">独立后台桌面 · 可验证窗口和控件行为。实体键鼠与前台焦点需要另行实测。</p>':''}
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
-    ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'沿用'+e(c.carried_from):'本批提出'}</p>`:''}
+    ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'检查来自'+e(c.carried_from)+(c.exit_code!=null?'，本批已重新执行':''):'本批提出'}</p>`:''}
     ${checkTime(c)}
+    ${checkPictures(r)}
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
     ${c.shared_predecessors?`<div class="warningbox"><b>请核对开始时应有哪些数据</b><p>本场景单独运行，启动前复制了本批工作区。此前 ${num(c.shared_predecessors)} 项共享检查留下的文件也会带入。若要验证首次启动，可以由执行者按当前提交原样复测。</p></div>`:''}
     ${c.workspace_note?`<div class="warningbox"><b>请核对前后两次是否使用同一份数据</b><p>${e(c.workspace_note)}</p></div>`:
@@ -436,7 +446,7 @@ function checkCard(r){
       c.workspace_mode==='shared'&&c.kind==='browser'?'<p class="smallmeta">沿用本批工作区的文件。浏览器会话重新打开。</p>':''}
     ${browserFacts(r)}${cmd?`<pre>${e(cmd)}</pre>`:''}<p class="smallmeta">${c.exit_code!=null?'退出码 '+e(c.exit_code):''}${c.commit_sha?' · 提交 '+short(c.commit_sha):''}</p>
     ${c.detail?`<pre class="output">${e(c.detail)}</pre>`:''}
-    ${(c.files||[]).map(f=>fileButton(f.name,r.seq,r.attempt,f.size)).join('')}
+    ${(c.files||[]).filter(f=>!c.screenshots?.includes(f.name)).map(f=>fileButton(f.name,r.seq,r.attempt,f.size)).join('')}
     ${block('查看实测记录原文',c,'check'+r.seq)}</article>`;
 }
 function fileButton(path,seq='',attempt='',size=null){
@@ -604,13 +614,17 @@ async function renderTab(t,reset,force=false,older=false){
       ${b('nodeTools','terminal','工具调用','small')}</div>
       ${receipts(actions,t.detail)}`:link;
     const problems=rows.filter(r=>['blocked','failed','diagnosis','problem','error'].includes(r.kind)||['failed','blocked'].includes(r.body?.status));
-    const showProblems=t.filter?.[tab]===true;
+    const screens=tab==='tests'?rows.filter(r=>r.body.files?.some(f=>f.name===r.body.browser?.screenshot||r.body.screenshots?.includes(f.name))):[];
+    const showScreens=screens.length>0&&t.filter?.[tab]==='screens';
+    const showProblems=t.filter?.[tab]==='issues';
     const categories=chat?'':`<div class="recordtypes">
-      <button data-action="filterRows" data-kind="all" aria-pressed="${!showProblems}">全部记录</button>
+      <button data-action="filterRows" data-kind="all" aria-pressed="${!showProblems&&!showScreens}">全部记录</button>
       <button data-action="filterRows" data-kind="issues" aria-pressed="${showProblems}">${tab==='tests'?'未通过':'问题与诊断'} · ${problems.length}</button>
+      ${screens.length?`<button data-action="filterRows" data-kind="screens" aria-pressed="${showScreens}">有截图 · ${screens.length}</button>`:''}
       <small>最新在前${t.older?' · 还有更早记录':''}</small>
       ${b('allProblems','alert','查全部问题','small quiet')}</div>`;
     if(showProblems)rows=problems;
+    if(showScreens)rows=screens;
     const history=t.older?b('olderNode','down','加载更早记录','small historypage'):'';
     body.innerHTML=lead+categories+`<div class="journalitems">${(chat?S.dialogue(t.logs,'journal',true,expanded):rows.reverse().map(logRow).join(''))||(link&&!showProblems?'':empty(chat?'chat':tab==='tests'?'shield':'history',showProblems?'当前页未发现异常':chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。'))}</div>`+
       history+(t.detail.more?b('reloadNode','down','加载更多','small'):'');
@@ -626,13 +640,13 @@ async function renderTab(t,reset,force=false,older=false){
 }
 A.filterRows=el=>{
   const t=s.inspector;
-  t.filter={...t.filter,[t.tab]:el.dataset.kind==='issues'};
+  t.filter={...t.filter,[t.tab]:el.dataset.kind};
   return renderTab(t,true);
 };
 A.allProblems=()=>prompts({scope:'task',node:s.inspector.id,stream:'issues'});
 A.jumpCheck=async el=>{
   const t=s.inspector;
-  t.filter={...t.filter,tests:false};
+  t.filter={...t.filter,tests:'all'};
   await A.taskTab({dataset:{tab:'tests'}});
   const card=$('#nodebody [data-check-seq="'+el.dataset.seq+'"]');
   if(card){card.scrollIntoView({block:'start'});card.tabIndex=-1;card.focus({preventScroll:true});}

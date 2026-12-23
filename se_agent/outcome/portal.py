@@ -383,6 +383,8 @@ def read_file(pipeline, pid, rid, task, attempt, seq, name, handler=None):
             raw = fp.read(4 * 1024 * 1024 + 1)
     else:
         raw = b""
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP" and size <= 4 * 1024 * 1024:
+        return {**response, "image": "data:image/webp;base64," + b64encode(raw).decode("ascii")}
     for magic, mime in [
         (b"\x89PNG\r\n\x1a\n", "image/png"),
         (b"\xff\xd8\xff", "image/jpeg"),

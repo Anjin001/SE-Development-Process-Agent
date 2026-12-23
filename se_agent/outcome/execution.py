@@ -13,7 +13,7 @@ from ..agent_client import inspection_snapshot
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, RepeatedToolDenial, cli_node
 from ..studio.briefing import Reading
 from ..studio import assignment, decisions, lessons, repair, source_map, transfer
-from . import acceptance, assertions, continuation, instructions, rebrief, runtime_notes, subtasks
+from . import acceptance, assertions, continuation, instructions, rebrief, review_files, runtime_notes, subtasks
 from .branches import Branch, git, is_git_command, names
 from .consultation import confer
 from .diagnostics import coordination_key, recent_failures
@@ -58,7 +58,7 @@ REVIEW = """你独立审查本次提交。只读当前副本，按本阶段承�
 若测试变化，对照差异、修改依据、历史失败和复测，确认仍能发现原错误。区分 runtime_inputs 中的正常数据与临时改写断言。不能降低原要求。
 通过只需回复 OK。需说明时将结论独立成行放在开头或末尾。一次列全有依据的阻塞，按原因合并，分清缺陷和实测缺口，给出修复建议。可选改进、格式偏好不拦交付。不向开发索要下游联调、向验收索要未来归档。不要修改文件。"""
 
-FINAL_REVIEW = """从实际交付入口逐段核对本轮全部用户流程，包含跨阶段衔接。已明确豁免的条件不拦交付。"""
+FINAL_REVIEW = """从交付入口核对全部用户流程及衔接。沿实际结果反查生成路径，留意测试直接填入待验证的值。涉及界面时区分操作成功与画面可用。标明未核实项，明确豁免的条件不拦交付。"""
 
 REVISION_REVIEW = """对照改动前后实际覆盖的行为。逐项查漏测、等量替换和未执行也会通过的反例，核对其他实测能否补足。重复已有断言或只看总数不能证明补足。"""
 
@@ -161,6 +161,9 @@ def normalize_checks(answer, proofs=()):
             )
             if k in check
         }
+        screenshots = review_files.names(check)
+        if screenshots:
+            spec["screenshots"] = screenshots
         spec.update(
             kind=check.get("kind", "browser" if spec.get("steps") else "test"),
             argv=check.get("argv") or check.get("command") or [],
@@ -276,6 +279,7 @@ def complete_build_outputs(requested, inherited):
     def signature(spec):
         key = assertions.normalized(executable_check(spec))
         key.pop("produces", None)
+        key.pop("screenshots", None)
         return digest(key)
 
     # Only fill an omission. A different assertion, deadline, working directory
@@ -296,6 +300,33 @@ def complete_build_outputs(requested, inherited):
             spec = dict(spec, produces=list(next(iter(outputs))))
         resolved.append(spec)
     return resolved
+
+
+def combine_observations(requested, inherited):
+    """Asking for pictures of an existing operation need not run it twice."""
+    if not any(s.get("screenshots") for s in (*requested, *inherited)):
+        return requested, inherited
+
+    def key(spec):
+        item = assertions.normalized(executable_check(spec))
+        item.pop("screenshots", None)
+        # Let declare_shared handle the ordering, without losing either view.
+        if item.get("workspace") == "shared" and item["kind"] in ("test", "entry"):
+            item.pop("workspace")
+        return digest(item)
+
+    counts = [Counter(map(key, items)) for items in (requested, inherited)]
+    images = {}
+    for spec in (*requested, *inherited):
+        k = key(spec)
+        # An author may intentionally repeat a command at different points.
+        if all(c[k] == 1 for c in counts):
+            images.setdefault(k, {}).update(dict.fromkeys(review_files.names(spec)))
+
+    def attach(items):
+        return [dict(s, screenshots=list(paths)) if (paths := images.get(key(s))) else s for s in items]
+
+    return attach(requested), attach(inherited)
 
 
 def declare_shared(items, other):
@@ -1312,6 +1343,7 @@ class Attempt:
             # is a different operation from running build before launch.
             replay_all = response.get("check_order") == "replay_all"
             if not (exploring or replay_all):
+                specs, required = combine_observations(specs, required)
                 required, specs = declare_shared(required, specs), declare_shared(specs, required)
             preserve = final_batch and (
                 replay_all
@@ -1599,9 +1631,11 @@ class Attempt:
             with inspection_snapshot(branch.path, sha) as review_tree:
                 if not review_tree:
                     raise ValueError("无法检出供评审阅读的候选")
+                materials = review_files.stage(branch.home, review_tree, sha, records)
                 verdict = self.ask(
                     REVIEW + ("\n" + FINAL_REVIEW if self.task["phase"] == "verification" else "")
-                    + ("\n" + REVISION_REVIEW if revisions else ""),
+                    + ("\n" + REVISION_REVIEW if revisions else "")
+                    + ("\n" + materials if materials else ""),
                     dict(
                         paths=paths,
                         checks=records,

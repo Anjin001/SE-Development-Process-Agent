@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 from uuid import uuid4
 
+from . import review_files
 from .branches import is_git_command, read_git
 from .protocol import Blocked, file_sha256, project_path, redact
 from .resources import active_window
@@ -514,6 +515,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
     requested = spec.get("timeout_seconds", timeout)
     if isinstance(requested, (int, float)) and 0 < requested <= 3600:
         timeout = requested
+    images_before = review_files.before(root, spec)
     outputs = {name: project_path(root, name) for name in spec.get("produces", [])}
     original = {
         name: (file.stat().st_mtime_ns, file.stat().st_size)
@@ -678,7 +680,10 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
         if hint:
             result["hint"] = hint
     log.write_text(output, "utf-8")
+    review_files.collect(root, folder, spec, images_before, result)
     result.update(detail=output[-6000:] or "命令正常退出，无控制台输出", finished=time.time())
+    if len(output) > len(result["detail"]):
+        result["output_truncated"] = True
     for file in folder.rglob("*"):
         if file.is_file():
             result["files"].append(

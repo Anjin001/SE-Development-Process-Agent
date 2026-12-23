@@ -355,6 +355,38 @@ class Design(unittest.TestCase):
         self.assertTrue((self.cli.roots["T5"] / "suggestion").exists())
         self.assertFalse((self.cli.roots["T4"] / "suggestion").exists())
 
+    def test_misplaced_output_gets_new_path_without_stopping_other_workers(self):
+        requested = []
+
+        def exporter(tid, folder, instruction):
+            if tid != "T1":
+                return
+            if not requested:
+                self.cli.barrier.wait()
+                (folder / "page.py").write_text("path='/reserve'\n")
+                (folder / "export.py").write_text(
+                    "from pathlib import Path\nimport sys, page\n"
+                    "assert page.path.startswith('/')\n"
+                    "Path(sys.argv[1]).write_text(page.path)\nprint('verified export')\n"
+                )
+                target = ".se-local/product.txt"
+            else:
+                self.assertTrue((folder / "export.py").is_file())
+                target = "product.txt"
+            requested.append(target)
+            return dict(checks=[dict(argv=["python", "export.py", target],
+                                     produces=[target], expect="verified export")])
+
+        self.cli.fail = exporter
+        result = self.wait(self.begin(), "completed")
+        self.assertEqual(requested, [".se-local/product.txt", "product.txt"])
+        journal = self.store.board.journal(result["run_id"], "T1")
+        self.assertFalse(any(r["kind"] == "blocked" for r in journal))
+        self.assertTrue(any("临时缓存" in str(r["body"]) for r in journal if r["kind"] == "diagnosis"))
+        rows = [r["body"] for r in journal if r["kind"] == "check"]
+        self.assertEqual([(r["status"], r["spec"]["produces"]) for r in rows],
+                         [("passed", ["product.txt"])])
+
     def test_fix_bad_output_declaration_without_changing_the_source_or_the_assertion(self):
         original = self.cli.run
 

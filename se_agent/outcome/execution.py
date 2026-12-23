@@ -56,7 +56,7 @@ from .regression import (
     selection,
 )
 from .replay import displayed, old_displays, recover, restore_displays, unpack
-from .runner import CHECK_KINDS, executable_check, observed_steps, run_check
+from .runner import CHECK_KINDS, executable_check, observed_steps, run_check, validate_artifacts
 
 REVIEW = """你独立审查本次提交。只读当前副本，按本阶段承诺核对源码、实测和交付物。从输入到结果检查边界和失败保护。发现反例后，查清同一原因还影响哪些路径，查完本阶段再答。
 核对实际断言，含 evidence_from 指向的共用实测。命令成功、标题或文件存在不能单独证明内容正确。连续操作或重启需追踪同一份新数据，排除预置样例。
@@ -184,6 +184,7 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("steps 和 produces 需要数组")
         if "package" in spec and (not isinstance(spec["package"], str) or not spec["package"].strip()):
             raise ValueError("package 需要项目内的 ZIP 相对路径。")
+        validate_artifacts(spec)
         if "workspace" in spec and spec["workspace"] not in ("isolated", "shared", "clean") and not linked(spec):
             raise ValueError("workspace 可省略，或选择 isolated（当前文件副本）、shared（共享文件）、clean（仅当前提交）。")
         if not spec["argv"] and spec["kind"] != "browser":

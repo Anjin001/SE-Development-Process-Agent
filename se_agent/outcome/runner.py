@@ -20,7 +20,7 @@ from uuid import uuid4
 
 from . import launch_evidence, review_files
 from .branches import is_git_command, read_git
-from .protocol import Blocked, file_sha256, project_path, redact
+from .protocol import Blocked, cached, file_sha256, project_name, project_path, redact
 from .resources import active_window
 from .runtime_notes import failure_hint, locator_hint
 
@@ -31,6 +31,28 @@ CHECK_KINDS = ("setup", "inspect", "test", "entry", "browser")
 
 class CommandDeclarationError(ValueError):
     """The command was rejected before launch. Ask for a portable declaration."""
+
+
+def validate_artifacts(spec):
+    """Check declared destinations, never infer outputs from command arguments."""
+    outputs = spec.get("produces", [])
+    if not isinstance(outputs, list):
+        raise CommandDeclarationError("produces 应为项目相对文件路径的数组。")
+    fields = [("produces", name) for name in outputs]
+    if "package" in spec:
+        fields.append(("package", spec["package"]))
+    for field, name in fields:
+        if not isinstance(name, str) or not name.strip():
+            raise CommandDeclarationError(f"{field} 需要非空的项目相对文件路径。")
+        if cached(name):
+            # Only an otherwise valid cache name is a declaration mistake.
+            # Traversal and private paths still use the regular isolation guard.
+            project_name(name, allow_cache=True)
+            raise CommandDeclarationError(
+                f"{field} 指向临时缓存 {name}。缓存可作命令输入或临时文件，不能作为交付物。"
+                "请让构建将待交付文件写入项目内的普通目录，同步调整命令、produces 和后续读取路径。"
+                "保留原来的交付要求和验收断言。"
+            )
 
 
 def browser_dimensions(spec):
@@ -572,12 +594,6 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
     if isinstance(requested, (int, float)) and 0 < requested <= 3600:
         timeout = requested
     images_before = review_files.before(root, spec)
-    outputs = {name: project_path(root, name) for name in spec.get("produces", [])}
-    original = {
-        name: (file.stat().st_mtime_ns, file.stat().st_size)
-        for name, file in outputs.items()
-        if file.is_file()
-    }
     result = dict(
         check_id=uuid4().hex,
         kind=kind,
@@ -601,6 +617,15 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
     log = folder / "output.log"
     phase = "browser" if kind == "browser" else "command"
     try:
+        # Recovered batches and direct tools may predate plan validation.
+        log.touch()
+        validate_artifacts(spec)
+        outputs = {name: project_path(root, name) for name in spec.get("produces", [])}
+        original = {
+            name: (file.stat().st_mtime_ns, file.stat().st_size)
+            for name, file in outputs.items()
+            if file.is_file()
+        }
         with log.open("wb") as output, launch_evidence.observe(root, spec, cwd, result, command) as cwd:
             remaining_window()
             desktop = "desktop" in spec

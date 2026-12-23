@@ -1,7 +1,7 @@
 /* The desktop and its read-only monitor use the same event view. */
 'use strict';
 ((S)=>{
-const {esc:e,button:b,icon:i,date,attemptName}=S;
+const {esc:e,button:b,icon:i,date,attemptName,label}=S;
 const actions={check:'检查',check_plan:'计划',consultation:'协调',reply:'回复'};
 const when={planned:'本批安排',remaining:'修好后验收',shared:'同批实测',deferred:'暂缓'};
 const tone=s=>['approved','passed'].includes(s)?'positive':['attention','failed','blocked','unrun'].includes(s)?'attention':'';
@@ -22,9 +22,13 @@ function summary(data,ctx){
     s.saved&&data.budget?.stop?'已保存交接，等待继续':f?'最近一次诊断':'本节点处理经过';
   const plain=t=>t?.replace(/\*\*|\x60/g,'').replace(/\b[0-9a-f]{40}\b/gi,v=>v.slice(0,9));
   const note=plain(f?.note)?.replace(/^独立复核反馈[：:]\s*/,'');
+  const a=s.after||{},plan=a.plan;
+  const later=a.last?`${e(a.passed)} 条通过${a.failed?'，'+e(a.failed)+' 条失败':''} ${ref(a.last,'最近回执')}`:'';
+  const delayed=plan?.deferred>0?ref(plan.seq,'最近计划当时暂缓 '+plan.deferred+' 项'):'';
   return `<div class="ev-summary"><div class="ev-title"><div><small>${e(ctx.id)} · ${e(ctx.step||ctx.attempt&&attemptName(ctx.attempt)||'全部尝试')}</small>
     <h3>${e(title)}</h3></div>${ctx.live?b('lead','chat','找主理人','small',`data-task="${e(ctx.id)}" data-step="${e(ctx.step||'')}"`):''}</div>
     ${note?`<p><b>${s.approved?'历史诊断':'上次诊断'}</b>　${e(note)} ${ref(f.seq,'当时记录')}</p>`:''}
+    ${later||delayed?`<p><b>这次尝试的后续记录</b>　${[later,delayed].filter(Boolean).join(' · ')}</p>`:''}
     ${s.advice?`<p><b>协调建议</b>　${e(plain(s.advice))} ${ref(s.awaiting,'查看建议')}</p>`:''}
     ${budget(data.budget)}</div>`;
 }
@@ -37,7 +41,9 @@ function details(r,entries){
   const launch=r.launch;
   const run=launch?`<div class="ev-package">${i('box',15)} ${e(launch.product)} · ${e(launch.entry)}
     <code>${e(launch.sha256?.slice(0,12))}</code> ${r.state==='passed'?'该次指纹已记录':'未通过，不能作为交付依据'}</div>`:'';
-  return run+(lines?`<details class="ev-checks" data-fold="plan-${r.seq}"><summary>逐项查看检查范围和安排原因 · ${r.items.length} 项</summary>
+  const pair=r.concurrent;
+  const overlap=pair?`<div class="ev-package">${pair.observed?'已观察到两个进程同时运行':'未确认两个进程同时运行'} · 第二条命令 ${e(pair.command)} · ${e(label(pair.status))}</div>`:'';
+  return run+overlap+(lines?`<details class="ev-checks" data-fold="plan-${r.seq}"><summary>逐项查看检查范围和安排原因 · ${r.items.length} 项</summary>
     <ul>${lines}</ul><small>计划与实测分开记录。已载入且能核实的回执可直接定位。</small></details>`:'');
 }
 function row(r,ctx,entries){

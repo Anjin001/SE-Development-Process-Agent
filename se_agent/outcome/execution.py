@@ -155,6 +155,7 @@ def normalize_checks(answer, proofs=()):
                 "path",
                 "file",
                 "package",
+                "alongside",
                 "produces",
                 "cwd",
                 "timeout_seconds",
@@ -187,6 +188,10 @@ def normalize_checks(answer, proofs=()):
             raise ValueError("无法识别检查类型。请保留命令、产物和全部断言，命令实测可用 test，浏览器用 browser。")
         if is_git_command(spec["argv"]) and spec["kind"] != "browser":
             spec["kind"] = "inspect"
+        if "alongside" in spec:
+            from .concurrent_check import companion
+
+            spec["alongside"] = companion(spec)
         if spec.get("workspace") == "clean" and (
             spec["kind"] not in ("test", "entry", "browser") or spec.get("produces")
         ):
@@ -932,6 +937,7 @@ class Attempt:
                         self.progress,
                         git_repo=self.branch.path,
                         baseline=self.branch.checkout,
+                        **({"accounting": (self.board, self.run)} if "alongside" in spec else {}),
                     )
                     if spec.get("workspace") == "clean":
                         item["workspace_mode"] = "clean"

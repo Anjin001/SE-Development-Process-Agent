@@ -211,22 +211,23 @@ def stop_child(proc):
 
 
 @contextmanager
-def process(root, argv, env, output, *, desktop=False, offline=False):
+def process(root, argv, env, output, *, desktop=False, offline=False, observation=None):
     if (desktop or offline) and os.name != "nt":
         raise CommandDeclarationError("此环境不支持请求的 Windows 隔离方式，未运行该命令。")
     args = command(root, argv)
     if offline:
         from .windows_offline import prepare
         with prepare(Path(env["HOME"]).parent, args) as (sid, launch):
-            with _process(root, launch, env, output, desktop, sid) as proc:
+            with _process(root, launch, env, output, desktop, sid, observation) as proc:
                 yield proc
         return
-    with _process(root, args, env, output, desktop) as proc:
+    with _process(root, args, env, output, desktop, observation=observation) as proc:
         yield proc
 
 
 @contextmanager
-def _process(root, args, env, output, desktop, sid=None):
+def _process(root, args, env, output, desktop, sid=None, observation=None):
+    receipt = None
     if os.name == "nt":
         package = Path(__file__).resolve().with_name("windows_child.py")
         base = Path(env["HOME"]).parent
@@ -242,7 +243,13 @@ def _process(root, args, env, output, desktop, sid=None):
         flags = ["--isolated-desktop"] if desktop else []
         if sid:
             flags.extend(["--offline", sid])
+        if observation:
+            receipt = observation.directory / (uuid4().hex + ".span")
+            flags.extend(["--measure", str(receipt)])
         args = [sys.executable, "-I", "-S", "-B", str(package), *flags, str(base), *args]
+    if observation:
+        observation.prepared(remaining_window())
+        remaining_window()
     proc = subprocess.Popen(
         args,
         cwd=root,
@@ -255,6 +262,8 @@ def _process(root, args, env, output, desktop, sid=None):
         start_new_session=os.name != "nt",
     )
     try:
+        if observation:
+            observation.started(proc, receipt)
         yield proc
     finally:
         stop_child(proc)
@@ -492,8 +501,13 @@ def _command_clock(result, preparing, timeout):
         result["timing"] = timing
 
 
-def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHECK_TIMEOUT, *, git_repo=None, baseline=None):
+def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHECK_TIMEOUT, *,
+              git_repo=None, baseline=None, observation=None, accounting=None):
     """Run only a supplied action. Keep full redacted output outside the source tree."""
+    if isinstance(spec, dict) and "alongside" in spec:
+        from .concurrent_check import run
+
+        return run(root, spec, folder, progress, timeout, run_check, accounting=accounting)
     root = Path(root).resolve()
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=False)
@@ -565,6 +579,8 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                 result.update(exit_code=0, downloads=names)
             else:
                 options = {"offline": True} if offline else {}
+                if observation:
+                    options["observation"] = observation
                 if offline or (desktop and os.name == "nt"):
                     phase = "environment"
                     result["execution"] = "not_started"
@@ -588,6 +604,8 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                         progress("离线验证器已启动，等待命令结果 · " + command_name(argv))
                     with log.open("rb") as stream:
                         while proc.poll() is None:
+                            if observation and observation.failed.is_set():
+                                raise ValueError("同组另一命令未通过，已停止等待并发检查。")
                             remaining = min(deadline - time.monotonic(), remaining_window())
                             if remaining <= 0:
                                 raise subprocess.TimeoutExpired(argv, timeout)

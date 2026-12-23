@@ -11,9 +11,10 @@ from .regression import matches, proof
 
 def test_inputs(root, spec):
     """Bind directly executed test files to their content, irrespective of names or frameworks."""
+    other = spec.get("alongside")
+    sources = test_inputs(root, other) if isinstance(other, dict) else {}
     if spec.get("kind") != "test":
-        return {}
-    sources = {}
+        return sources
     folder = spec.get("cwd") or "."
     for arg in spec.get("argv", []):
         if not arg or arg.startswith("-") or len(arg) > 1024:
@@ -34,6 +35,8 @@ def entry_arguments(specs):
     """Potential inputs for a reviewer. Entry commands can also launch the product."""
     result = set()
     for spec in specs:
+        if isinstance(spec.get("alongside"), dict):
+            result.update(entry_arguments([spec["alongside"]]))
         if spec.get("kind") != "entry":
             continue
         folder = spec.get("cwd") or "."
@@ -98,6 +101,23 @@ def verified_kinds(records, sha):
 def missing_proof(task, settings, records, sha):
     if not records or any(c.get("status") != "passed" or c.get("commit_sha") != sha for c in records):
         return "本次候选还有未通过或未绑定的检查"
+    for record in records:
+        side = (record.get("spec") or {}).get("alongside")
+        if side is None:
+            continue
+        pair = record.get("concurrent") or {}
+        peer = pair.get("peer") or {}
+        observed = pair.get("observed_at")
+        if (not verified_kinds([record], sha) or not isinstance(observed, (int, float))
+                or not all(x.get("started", float("inf")) <= observed <= x.get("finished", 0)
+                           for x in (record, peer))
+                or pair.get("primary_status") != "passed"
+                or peer.get("status") != "passed" or peer.get("exit_code") != 0
+                or not peer.get("check_id") or peer["check_id"] == record["check_id"]
+                or peer.get("spec") != side
+                or pair.get("log") != "alongside-" + peer["check_id"] + ".log"
+                or not any(f["name"] == pair["log"] and f.get("sha256") for f in record.get("files", []))):
+            return "缺少同一批次的并发实测记录，分别运行成功不能替代。"
     kinds = verified_kinds(records, sha)
     if not kinds.intersection({"test", "entry", "browser"}):
         return "需要至少一条实际执行的功能检查"
@@ -178,6 +198,7 @@ def delivery_proof(store, run, plan, tip):
                             command=c["command"],
                             exit_code=c["exit_code"],
                             files=c.get("files"),
+                            **({"concurrent": c["concurrent"]} if c.get("concurrent") else {}),
                             **({"browser": c["browser"]} if c.get("browser") else {}),
                             **({"launch": c["launch"]} if c.get("launch") else {}),
                         )

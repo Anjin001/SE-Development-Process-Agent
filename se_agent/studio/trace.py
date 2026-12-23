@@ -116,6 +116,34 @@ def _source(db, run, row, data):
     return ref
 
 
+def _check_state(data):
+    if data.get("execution") == "not_started" or data.get("failure_stage") == "declaration":
+        return "unrun"
+    if (data.get("tool") != "workbench" or not data.get("check_id") or not data.get("commit_sha")
+            or data.get("status") == "passed" and data.get("exit_code") != 0):
+        return "unknown"
+    return data.get("status")
+
+
+def _subsequent(db, where, args, seq, attempt):
+    """Report observations in time order, independently of whether a plan link can be proven."""
+    if not attempt:
+        return {}
+    data = dict(passed=0, failed=0)
+    events = db.execute(
+        "SELECT seq,kind,body FROM outcome_journal WHERE " + where +
+        " AND attempt=? AND seq>? AND kind IN ('check_plan','check') ORDER BY seq", (*args, attempt, seq)
+    )
+    for key, kind, raw in events:
+        body = _object(raw)
+        if kind == "check_plan":
+            data["plan"] = dict(seq=key, deferred=body.get("deferred"))
+        elif (state := _check_state(body)) in ("passed", "failed"):
+            data[state] += 1
+            data["last"] = key
+    return data
+
+
 def _event(db, run, row, approved):
     seq, task, attempt, kind, stamp, body = row
     data = _object(body)
@@ -123,20 +151,20 @@ def _event(db, run, row, approved):
     source = _source(db, run, row, data)
     label = LABELS.get(kind, kind)
     state = "info"
+    concurrent = None
     note = data.get("summary") or data.get("reason") or data.get("problem") or data.get("strategy")
     if kind == "strategy" and data.get("proposal"):
         note = "。".join(filter(None, [note, data["proposal"]]))
     if kind == "check":
-        state = data.get("status")
-        if data.get("execution") == "not_started" or data.get("failure_stage") == "declaration":
-            state = "unrun"
-        elif not (data.get("tool") == "workbench" and data.get("check_id") and commit):
-            state = "unknown"
-        elif state == "passed" and data.get("exit_code") != 0:
-            state = "unknown"
+        state = _check_state(data)
         label = {"passed": "该项实测通过", "failed": "实测失败", "blocked": "实测受阻",
                  "unrun": "未实际执行"}.get(state, "回执不完整")
         note = command_name(data.get("command"))
+        pair = data.get("concurrent")
+        if isinstance(pair, dict) and isinstance(pair.get("peer"), dict):
+            peer = pair["peer"]
+            concurrent = dict(observed=bool(pair.get("observed_at")), status=peer.get("status"),
+                              command=_text(command_name(peer.get("command")), 100))
         if state != "passed" and data.get("detail"):
             note += "　" + _text(data["detail"])[-220:]
     elif kind == "verified":
@@ -169,6 +197,7 @@ def _event(db, run, row, approved):
         plan=data.get("planned"), action=data.get("action"), reason=_text(data.get("order_reason")),
         items=data.get("items") if kind == "check_plan" else None,
         launch=data.get("launch") if kind == "check" else None,
+        concurrent=concurrent,
         plan_item=data.get("plan_item") if kind == "check" else None,
     )
 
@@ -223,9 +252,10 @@ def listing(store, job, query):
             )}
             if latest.get("diagnosis"):
                 seq = latest["diagnosis"]
-                body = _object(db.execute("SELECT body FROM outcome_journal WHERE run=? AND seq=?",
-                                          (run, seq)).fetchone()[0])
-                summary["finding"] = dict(seq=seq, note=_headline(body.get("problem"), 2))
+                raw, attempt = db.execute("SELECT body,attempt FROM outcome_journal WHERE run=? AND seq=?",
+                                          (run, seq)).fetchone()
+                summary["finding"] = dict(seq=seq, note=_headline(_object(raw).get("problem"), 2))
+                summary["after"] = _subsequent(db, where, args, seq, attempt)
             if latest.get("consultation", 0) > latest.get("verified", 0):
                 seq = latest["consultation"]
                 # A plan or an unstarted check is not evidence of action on the advice.

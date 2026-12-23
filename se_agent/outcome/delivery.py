@@ -149,7 +149,8 @@ def _evidence_files(store, proof, parent):
         if sealed:
             original = sealed.get(c.get("check_id"))
             if (not original or c.get("files") != original.get("files")
-                    or c.get("launch") != original.get("launch")):
+                    or c.get("launch") != original.get("launch")
+                    or c.get("concurrent") != original.get("concurrent")):
                 raise InvalidState("实际归档文件或入口与本次验收凭据不符。")
         for item in c["files"]:
             name = item["name"]

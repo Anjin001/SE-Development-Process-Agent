@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 
 from .assertions import normalized
 from .protocol import digest
-from .regression import linked
+from .regression import linked, uses_outputs
 from .runner import DEFAULT_CHECK_TIMEOUT
 
 
@@ -51,14 +51,6 @@ def _deadlines(manifest, requested):
 
 def _files(spec):
     return {PurePosixPath(s.replace("\\", "/")) for s in spec.get("produces", ()) if isinstance(s, str) and s}
-
-
-def _uses(spec, files):
-    if spec.get("package"):
-        return PurePosixPath(spec["package"].replace("\\", "/")) in files
-    cwd = PurePosixPath(str(spec.get("cwd", ".")).replace("\\", "/"))
-    return any(cwd / s.replace("\\", "/") in files for s in [spec.get("file"), *spec.get("argv", ())]
-               if isinstance(s, str) and s)
 
 
 @dataclass
@@ -146,7 +138,7 @@ def plan_batch(manifest, requested, failed, pending, *, repairing, preserve=Fals
     earlier.update(focus)
     for i in reversed(range(len(full))):
         if i in earlier and full[i].get("workspace") != "clean":
-            earlier.update(j for j, files in producers.items() if j < i and _uses(full[i], files))
+            earlier.update(j for j, files in producers.items() if j < i and uses_outputs(full[i], files))
     if len(earlier) == len(full):
         return initial
     # Isolated scenarios see a snapshot of all preceding shared writes. A

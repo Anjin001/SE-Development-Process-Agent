@@ -428,6 +428,11 @@ function browserFacts(r){
     ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
 }
 function checkNote(c){
+  if(c.concurrent && c.status!=='passed'){
+    if(c.execution==='not_started'||c.concurrent.peer?.execution==='not_started')return '有命令未启动。请先核对两条命令、路径和运行环境。';
+    if(!c.concurrent.observed_at)return '未确认两个进程同时运行。可让两边先交换就绪信号，再检查相互影响。';
+    return '进程曾同时运行。请分别查看两边的退出码、断言和日志，确认哪一步没有达到预期。';
+  }
   if(c.spec?.network==='offline'&&c.execution==='not_started')return '离线检查未启动。请核对命令与 Windows 容器环境，当前没有断网实测结论。';
   if(c.spec?.desktop==='isolated'&&c.execution==='not_started')return '独立桌面未启动。请查看命令声明和当前 Windows 会话，确认隔离环境可用后再测。';
   if(c.hint)return c.hint;
@@ -442,6 +447,15 @@ function checkTime(c){
   if(!t||c.execution==='not_started'||![t.prepare_seconds,t.command_seconds,t.limit_seconds].every(Number.isFinite))return '';
   const span=v=>v<1?'不足 1 秒':duration(v);
   return `<p class="smallmeta">准备环境 ${span(t.prepare_seconds)} · 命令执行 ${span(t.command_seconds)} · 命令时限 ${span(t.limit_seconds)}</p>`;
+}
+function pairedResult(c){
+  const pair=c.concurrent,peer=pair?.peer;
+  if(!peer)return '';
+  return `<div class="browserfacts">
+    <b>${pair.observed_at?'已观察到两个进程同时运行':'未确认两个进程同时运行'}</b>
+    <p>第一条命令 · ${e(label(pair.primary_status))}　第二条命令 · ${e(label(peer.status))}${peer.exit_code!=null?' · 退出码 '+e(peer.exit_code):''}</p>
+    <pre>${e((peer.command||[]).join(' '))}</pre>
+    <small>进程时间只反映运行是否重叠。请结合断言和下方两份日志确认实际交互结果。</small></div>`;
 }
 function checkPictures(r){
   const c=r.body, paths=new Set(c.screenshots||[]), missing=c.skipped_screenshots||[];
@@ -460,6 +474,7 @@ function checkCard(r){
     <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
     ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'检查来自'+e(c.carried_from)+(c.exit_code!=null?'，本批已重新执行':''):'本批提出'}</p>`:''}
     ${checkTime(c)}
+    ${pairedResult(c)}
     ${checkPictures(r)}
     ${checkNote(c)?`<div class="warningbox">${e(checkNote(c))}</div>`:''}
     ${c.shared_predecessors?`<div class="warningbox"><b>请核对开始时应有哪些数据</b><p>本场景单独运行，启动前复制了本批工作区。此前 ${num(c.shared_predecessors)} 项共享检查留下的文件也会带入。若要验证首次启动，可以由执行者按当前提交原样复测。</p></div>`:''}

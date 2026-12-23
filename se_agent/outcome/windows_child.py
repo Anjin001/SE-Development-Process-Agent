@@ -275,7 +275,22 @@ def guard_desktop(job):
         raise OSError("无法确认独立桌面的作业限制。")
 
 
-def run(base, command, private_runtime=None, *, desktop=False, container=None):
+def _resume_stamp():
+    stamp = C.c_uint64()
+    K.GetSystemTimePreciseAsFileTime(C.byref(stamp))
+    return stamp.value
+
+
+def _record_span(path, process, resumed):
+    # Only the trusted launcher writes this private receipt. Command output is
+    # never interpreted as timing evidence. Exclude setup and wrapper shutdown.
+    stamps = [C.c_uint64() for _ in range(4)]
+    need(K.GetProcessTimes(P(process), *(C.byref(t) for t in stamps)))
+    with Path(path).open("x", encoding="ascii") as receipt:
+        receipt.write(f"{resumed} {stamps[1].value}")
+
+
+def run(base, command, private_runtime=None, *, desktop=False, container=None, measure=None):
     root = Path(base).resolve(strict=True)
     cwd = Path.cwd().resolve(strict=True)
     if root == Path(root.anchor) or not cwd.is_relative_to(root) or not (root / ".se-local").is_dir():
@@ -336,6 +351,8 @@ def run(base, command, private_runtime=None, *, desktop=False, container=None):
             if container:
                 offline.attest(K, A, handles.process, package_sid, need)
             need(K.ResumeThread(handles.thread) != -1)
+            if measure:
+                resumed = _resume_stamp()
         except BaseException:
             K.TerminateProcess(handles.process, 1)
             raise
@@ -343,6 +360,8 @@ def run(base, command, private_runtime=None, *, desktop=False, container=None):
             raise C.WinError(C.get_last_error())
         status = W.DWORD()
         need(K.GetExitCodeProcess(handles.process, C.byref(status)))
+        if measure:
+            _record_span(measure, handles.process, resumed)
         if status.value >= 0x80000000:
             print(f"Windows process ended with status 0x{status.value:08X}", file=sys.stderr)
         return C.c_int32(status.value).value
@@ -375,9 +394,13 @@ if __name__ == "__main__":
     container = None
     if options[0] == "--offline":
         _, container, *options = options
+    measure = None
+    if options[0] == "--measure":
+        _, measure, *options = options
     root, *command = options
     try:
-        raise SystemExit(run(root, command, packaged_runtime(), desktop=desktop, container=container))
+        raise SystemExit(run(root, command, packaged_runtime(), desktop=desktop, container=container,
+                             measure=measure))
     except (ValueError, OSError) as error:
         reason = "无法启动独立测试桌面。" if desktop else "无法启动隔离的项目命令。"
         if container:

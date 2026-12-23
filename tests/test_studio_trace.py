@@ -103,6 +103,19 @@ class JournalTrace(unittest.TestCase):
         self.assertEqual([e["state"] for e in rows], ["info","approved","unrun","info","info"])
         self.assertEqual(rows[3]["source"],1)
 
+    def test_after_a_diagnosis_count_only_same_attempt_receipts_not_plans_or_unrun(self):
+        self.save(1, "r", "a", "aa", "diagnosis", dict(problem="观察缺失"))
+        self.save(2, "r", "a", "aa", "check_plan", dict(planned=8, deferred=2))
+        check = dict(tool="workbench", check_id="c", status="passed", commit_sha="x", exit_code=0)
+        self.save(3, "r", "a", "aa", "check", check)
+        self.save(4, "r", "a", "aa", "check", dict(check, execution="not_started"))
+        self.save(5, "r", "a", "other", "check", check)
+        self.save(6, "r", "b", "aa", "check", check)
+        self.save(7, "r", "a", "aa", "check", dict(check, status="failed", exit_code=1))
+        summary = self.view(node="a")["summary"]
+        self.assertEqual(summary["after"], dict(passed=1, failed=1, last=7, plan=dict(seq=2,deferred=2)))
+        self.assertFalse(summary["approved"])
+
     def test_an_unstarted_check_cannot_close_a_consultation(self):
         self.save(1, "r", "a", "aa", "consultation", dict(answer="只补测本次问题。\n其余细节"))
         self.save(2, "r", "a", "aa", "check", dict(tool="workbench", started=1, check_id="t",

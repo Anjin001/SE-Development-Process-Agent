@@ -28,6 +28,7 @@ TOOL_DETAILS = """## 命令与工作区
 指定协作节点可回复 {"consult":{"target":"节点编号","question":"问题"}}。
 argv 是程序和参数组成的非空数组。cwd 为项目内目录，timeout_seconds 表示本条命令的超时。构建用 test 并用 produces 声明交付文件，再核验产物。
 要从已生成的 ZIP 实测，可给 entry 或 browser 加 package（项目相对路径，须与构建的 produces 对应）。工作台会单独展开，cwd 相对包内根目录，argv 如 ["./工具.exe","--self-test"] 或 ["python","程序.py"]，本地网页用 file。托管服务和其他封装可沿用项目自己的验证脚本。
+确需两个命令同时运行时，可在 test 或 entry 里附 alongside，如 {"argv":["python","other.py"],"expect":"ready"}。两者共享同一项目副本，产物写在主检查。主检查的隔离同样适用于另一命令，也可单独给后者指定 network 或 desktop。进程同时存活只说明时间重叠，实际交互需由项目断言或可复查的输出证明。
 Windows 可直接传项目内脚本，如 argv=["scripts/build.ps1","Debug"]，不加外层 Shell。脚本按本机执行策略运行。
 Windows 命令可加 "desktop":"isolated" 在独立后台桌面验证真实界面。普通复测的窗口可能不可见。用应用或控件事件操作，单独说明未实测的实体输入、前台焦点和剪贴板。
 命令可附 "screenshots":["项目内的截图相对路径"]，提供这次实操生成的 PNG、JPEG 或 WebP，只含该应用的测试画面。作为实测附件，不替代断言。浏览器场景已有末帧截图。

@@ -52,6 +52,18 @@ def priority(specs, failed):
     return None
 
 
+def uses_outputs(spec, files):
+    """Either side of a paired check may require an earlier build."""
+    other = spec.get("alongside")
+    if isinstance(other, dict) and uses_outputs(other, files):
+        return True
+    if spec.get("package"):
+        return PurePosixPath(spec["package"].replace("\\", "/")) in files
+    cwd = PurePosixPath(str(spec.get("cwd") or ".").replace("\\", "/"))
+    return any(cwd / s.replace("\\", "/") in files for s in [spec.get("file"), *spec.get("argv", ())]
+               if isinstance(s, str) and s)
+
+
 def selection(manifest, requested, failed, *, allow_defer, changed=(), intermediate=False):
     """Run the agent's impact selection, failed checks, builds and their shared prerequisites."""
     if not allow_defer:
@@ -64,14 +76,7 @@ def selection(manifest, requested, failed, *, allow_defer, changed=(), intermedi
     }
 
     def consumes(spec):
-        if spec.get("package"):
-            return PurePosixPath(spec["package"].replace("\\", "/")) in outputs
-        cwd = PurePosixPath(str(spec.get("cwd") or ".").replace("\\", "/"))
-        return any(
-            cwd / name.replace("\\", "/") in outputs
-            for name in [spec.get("file"), *spec.get("argv", [])]
-            if isinstance(name, str) and name
-        )
+        return uses_outputs(spec, outputs)
 
     # A subtask receipt cannot finish a node while a sibling is still open.
     # Keep the complete manifest for the closing batch and final acceptance.
@@ -159,6 +164,8 @@ def rationale(manifest, checks, requested, failed, pending, plan, *, intermediat
         label = (c.get("file") or (command_name(c.get("argv")) if c.get("argv") else c.get("path") or "网页场景"))
         if c.get("package"):
             label = str(c["package"]) + " · " + str(label)
+        if isinstance(c.get("alongside"), dict):
+            label += " · 同时执行 " + command_name(c["alongside"].get("argv"))
         rows.append(dict(position=n, key=key[:16], kind=c["kind"], label=str(redact(label))[:160],
                          when=when, reason=reason))
     return rows

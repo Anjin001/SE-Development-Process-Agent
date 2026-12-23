@@ -1,8 +1,8 @@
 """Run one golden case against the current workbench and record a baseline report.
 
 This is intentionally stdlib-only so it can run in the existing Python environment.
-It does not modify the workbench database; it creates a fresh project with an
-isolated target directory and reads the resulting release.
+It starts a real job in the selected workbench with an isolated target directory.
+Use a test workbench. The run is recorded and may consume model quota.
 """
 from __future__ import annotations
 
@@ -152,8 +152,13 @@ def run_checks(case_dir: Path, workspace: Path) -> list[dict[str, Any]]:
         env = dict(os.environ)
         env["CASE_WORKSPACE"] = str(workspace)
         started = time.time()
-        proc = subprocess.run(command, cwd=str(case_dir), env=env, capture_output=True,
-                              text=True, timeout=300)
+        try:
+            proc = subprocess.run(command, cwd=str(case_dir), env=env, capture_output=True,
+                                  encoding="utf-8", errors="replace", timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            results.append(dict(name=check.name, status="unobserved", exit_code=None,
+                                seconds=round(time.time() - started, 2), error=type(exc).__name__))
+            continue
         results.append({
             "name": check.name,
             "status": "passed" if proc.returncode == 0 else "failed",
@@ -163,6 +168,27 @@ def run_checks(case_dir: Path, workspace: Path) -> list[dict[str, Any]]:
             "stderr": proc.stderr[-4000:],
         })
     return results
+
+
+def release_path(final: dict, output: Path) -> Path | None:
+    """Never inspect the evaluator's working directory or another case's release."""
+    delivery = final.get("delivery") or {}
+    raw = delivery.get("release_directory") or delivery.get("directory")
+    if final.get("status") != "completed" or not isinstance(raw, str) or not raw.strip():
+        return None
+    selected = Path(raw).resolve()
+    if selected.is_dir() and selected.is_relative_to(output.resolve()) and any(selected.iterdir()):
+        return selected
+    return None
+
+
+def observed_metrics(final: dict) -> dict:
+    used = final.get("resource_usage") or {}
+    spent = any(isinstance(used.get(field), (float, int)) and used.get("max_" + field)
+                and used[field] >= used["max_" + field] for field in ("calls", "seconds"))
+    return dict(calls=used.get("calls"), execution_seconds=used.get("seconds"), credits=used.get("credits"),
+                budget_exhausted=bool(spent and final.get("status") != "completed"),
+                timed_out=bool(final.get("_timeout")), human_edits=None, human_approvals=None)
 
 
 def main() -> int:
@@ -234,19 +260,16 @@ def main() -> int:
             "release": False,
             "hidden_tests_passed": False,
             "scope_violation": None,
-            "human_edits": 0,
-            "human_approvals": 1 if final.get("gate") else 0,
+            **observed_metrics(final),
             "attempts": None,
             "cost_usd": None,
         },
     }
 
-    release_dir = None
+    release_dir = release_path(final, delivery)
     if final.get("delivery"):
-        delivery_info = final["delivery"]
-        release_dir = Path(delivery_info.get("release_directory") or delivery_info.get("directory", ""))
-        report["delivery"] = delivery_info
-        report["metrics"]["release"] = bool(release_dir and release_dir.exists())
+        report["delivery"] = final["delivery"]
+        report["metrics"]["release"] = release_dir is not None
 
     if report["metrics"]["release"]:
         artifact = extract_source(release_dir, run_root / "artifact")
@@ -270,11 +293,12 @@ def main() -> int:
     print(f"report={report_path}", flush=True)
     print(json.dumps(report["metrics"], ensure_ascii=False), flush=True)
 
-    if args.keep:
+    if args.keep or final.get("status") not in ("completed", "failed", "cancelled"):
         print(f"kept={run_root}", flush=True)
     else:
         shutil.rmtree(run_root, ignore_errors=True)
-    return 0 if report["metrics"]["release"] and report["metrics"]["hidden_tests_passed"] else 1
+    metrics = report["metrics"]
+    return 0 if (metrics["release"] and metrics["hidden_tests_passed"] and not metrics["scope_violation"]) else 1
 
 
 if __name__ == "__main__":

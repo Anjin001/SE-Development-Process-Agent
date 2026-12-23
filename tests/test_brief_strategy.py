@@ -1,8 +1,10 @@
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from eval import paired
+from eval import paired, runner
 from se_agent.contracts import InvalidReference, InvalidState
 from se_agent.outcome.rebrief import guidance
 from se_agent.store import Store
@@ -54,6 +56,29 @@ class PinnedPolicy(unittest.TestCase):
 
 
 class Pairs(unittest.TestCase):
+    def test_metrics_do_not_turn_a_pause_or_missing_release_into_a_delivery(self):
+        stopped = dict(status="paused", resource_usage=dict(calls=9, max_calls=9, seconds=83))
+        metrics = runner.observed_metrics(stopped)
+        self.assertEqual((metrics["calls"], metrics["execution_seconds"]), (9, 83))
+        self.assertTrue(metrics["budget_exhausted"])
+        self.assertIsNone(metrics["credits"])
+        self.assertIsNone(metrics["human_approvals"])
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            delivery = root / "delivery"
+            folder = delivery / "rev"
+            folder.mkdir(parents=True)
+            (folder / "app.py").touch()
+            done = dict(status="completed", delivery=dict(release_directory=str(folder)))
+            self.assertEqual(runner.release_path(done, delivery), folder.resolve())
+            self.assertIsNone(runner.release_path(dict(stopped,delivery=done["delivery"]), delivery))
+            for invalid in ("", str(root), str(root / "missing")):
+                self.assertIsNone(runner.release_path(dict(done, delivery=dict(directory=invalid)), delivery))
+            (root / "hidden_tests").mkdir()
+            (root / "hidden_tests/t.py").touch()
+            with patch("eval.runner.subprocess.run", side_effect=FileNotFoundError()):
+                self.assertEqual(runner.run_checks(root, folder)[0]["status"], "unobserved")
+
     def test_paired_packets_order_and_results_are_independent(self):
         received = []
         def read(prompt):

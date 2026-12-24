@@ -18,7 +18,7 @@ const tag=t=>`<span class="ds-chip">${e(t)}</span>`;
 const options=o=>Object.entries(o).map(([k,t])=>`<option value="${e(k)}">${e(t)}</option>`).join('');
 const num=n=>String(n).padStart(2,'0');
 function skill(v,on=false){
-  const remote=v.origin==='github';
+  const remote=v.origin!=='bundled';
   const suggested=remote?['design']:v.id==='release'?['review','plan']:['design','develop','review'];
   return `<article class="ds-skill" data-skill="${e(v.id)}">
     <label class="ds-headline"><input type="checkbox" class="ds-tick" ${on?'checked':''}><strong>${e(v.title)}</strong>
@@ -44,6 +44,10 @@ function pick(x){
     <div id="ds-results">${a.results.length?results(a.results):''}</div>
     <div class="ds-row"><input id="ds-repo" aria-label="GitHub 仓库" placeholder="所有者/仓库名">${b('dsTree','folder','按仓库查找','small')}</div>
     <div id="ds-files"></div></details>
+    <details class="ds-public"><summary>从本地导入 SKILL.md</summary>
+      <p>选择一份 UTF-8 文本，预览时仅保存到本项目。不会上传给 GitHub。确认启用后，所选模型会读到说明内容，请先移除私人信息。</p>
+      <div class="ds-row"><input id="ds-local" type="file" accept=".md" aria-label="本地技能说明">
+      ${b('dsLocal','document','预览本地说明','small')}</div></details>
     <div class="ds-options">
     ${only?'':`<label>同场景的候选数量<select id="ds-count">${[2,3,4,5,6,1].map(q=>`<option value="${q}">${q} 份</option>`).join('')}</select></label>
      <label>主观美术判断<select id="ds-pref">${options(prefs)}</select></label>
@@ -57,6 +61,15 @@ A.dsTree=async el=>{
   const repo=el.dataset.repo||$('#ds-repo').value.trim();$('#ds-repo').value=repo;
   const {files}=await send('tree',{repo});
   $('#ds-files').innerHTML=files.map(f=>`<div class="ds-remote"><b>${e(f.path)}</b>${b('dsExternal','document','预览说明','small',`data-blob="${e(f.blob)}" data-path="${e(f.path)}" data-repo="${e(repo)}"`)}</div>`).join('')||'<p>未找到可导入的 SKILL.md。可继续使用内置能力。</p>';
+};
+A.dsLocal=async()=>{
+  const file=$('#ds-local').files[0];
+  if(!file||!file.name.toLowerCase().endsWith('.md')||file.size>96000)throw Error('请选择 96 KB 以内的 Markdown 文件。');
+  let content;
+  const x=active;
+  try{content=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
+  catch{throw Error('无法读取文件，请确认说明为 UTF-8 文本。');}
+  if(valid(x))revealSkill(await send('local',{content}));
 };
 A.dsExternal=async el=>{
   const item=await send('preview',{repo:el.dataset.repo,path:el.dataset.path,blob:el.dataset.blob});

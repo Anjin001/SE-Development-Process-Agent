@@ -173,6 +173,10 @@ class Studio(unittest.TestCase):
             self.assertIsNone(review())
 
     def test_offline_catalog_fallback_and_skip(self):
+        with self.assertRaises(InvalidReference):
+            design_skills.local("hello\0")
+        with self.assertRaises(InvalidReference):
+            design_skills.local("a" * 96001)
         with patch.object(design_skills, "search", side_effect=InvalidReference("离线")):
             _, self.key = begin(self, mode="skills", skill_network=True)
             self.wait(self.key, "gate")

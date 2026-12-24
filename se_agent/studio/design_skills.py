@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,6 +47,13 @@ def fetch(url, *, payload=None, limit=1_500_000):
         if len(raw) <= limit:
             return json.loads(raw)
     except urllib.error.HTTPError as exc:
+        if not payload and exc.headers.get("X-RateLimit-Remaining") == "0":
+            try:
+                reset = time.strftime("%H:%M", time.localtime(int(exc.headers["X-RateLimit-Reset"])))
+                retry = f"请在 {reset} 后重试"
+            except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                retry = "请稍后重试"
+            raise InvalidReference(f"GitHub 公开查询额度已用完。{retry}，或导入本地 SKILL.md。") from None
         raise InvalidReference(f"服务返回 HTTP {exc.code}。保留已有成果，可手动选择或跳过。") from None
     except (OSError, ValueError, RecursionError):
         pass
@@ -91,14 +99,30 @@ def preview(repo, path, blob):
     raw = base64.b64decode(data["content"])
     if len(raw) > 96000 or hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest() != blob:
         raise InvalidReference("原文与预览版本不符。")
-    content = redact(raw.decode("utf-8-sig").strip())
+    return _description(raw, repo, path, blob, "github")
+
+
+def local(value):
+    if not isinstance(value, str):
+        raise InvalidReference("请选择一份文本技能说明。")
+    raw = value.encode("utf8")
+    if len(raw) > 96000:
+        raise InvalidReference("技能说明超过 96 KB，请选择精简的 SKILL.md。")
+    return _description(raw, "本地文件", "SKILL.md", sha(raw), "local")
+
+
+def _description(raw, repo, path, blob, origin):
+    try:
+        content = redact(raw.decode("utf-8-sig").strip())
+    except UnicodeError:
+        raise InvalidReference("请提供 UTF-8 编码的技能说明。") from None
     if not content or "\x00" in content:
         raise InvalidReference("无法读取技能说明。")
     title = re.search(r"(?mi)^name:\s*(.+)$", content)
     name = (title[1] if title else path)[:96]
     summary = re.search(r"(?mi)^description:\s*(.+)$", content)
     return dict(id=sha((repo+path+blob).encode()), title=name, source=repo, path=path, blob=blob,
-                content=content, origin="github", sha=sha(content.encode()),
+                content=content, origin=origin, sha=sha(content.encode()),
                 summary=(summary[1] if summary else content)[:260])
 
 

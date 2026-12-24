@@ -165,7 +165,7 @@ def prepare(pipeline, row, cli, spec, bound, material):
             with store.tx() as db:
                 if prior.get("skills") and pipeline._read(previous["job"])["project_id"] == pid:
                     for item in prior["skills"]:
-                        if item["origin"] != "github":
+                        if item["origin"] not in ("github", "local"):
                             continue
                         try:
                             _put(db, key, _bytes(db, previous["job"], item["sha"]))
@@ -176,8 +176,10 @@ def prepare(pipeline, row, cli, spec, bound, material):
                 and art["query"] and all(c.isalpha() or c in " +#-" for c in art["query"])):
             try:
                 art["results"] = skills.search(art["query"])
-            except (InvalidReference, ValueError, TypeError, AttributeError):
+            except (InvalidReference, ValueError, TypeError, AttributeError) as exc:
                 art["notice"] = "公开目录暂时不可用，内置技能可继续使用。"
+                if isinstance(exc, InvalidReference):
+                    art["notice"] += _clean(str(exc), 180)
         art["step"] = "choose"
     while art["step"] == "drawing" and art["pending"]:
         if pipeline._current_status(key) != "running":
@@ -388,8 +390,9 @@ def command(pipeline, key, body):
         return dict(results=skills.search(_clean(body.get("query"), 72)))
     if op == "tree":
         return dict(files=skills.inspect(body.get("repo")))
-    if op == "preview":
-        item = skills.preview(body.get("repo"), body.get("path"), body.get("blob"))
+    if op in ("preview", "local"):
+        item = (skills.local(body.get("content")) if op == "local"
+                else skills.preview(body.get("repo"), body.get("path"), body.get("blob")))
         with pipeline.review_lock, pipeline.db.tx() as db:
             row, art, _ = _current(pipeline, key, body)
             _put(db, key, item.pop("content"))

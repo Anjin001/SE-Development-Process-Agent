@@ -215,6 +215,7 @@ def overview(pipeline, pid, rid, owner, after=0):
             goal=(policy or {}).get("goal"),
             events=store.events(rid, after, 150),
             environment=(policy or {}).get("environment"),
+            evidence_inputs=(policy or {}).get("evidence_inputs", []),
             fallback=(policy or {}).get("fallback"),
             repair_preview=preview(store, rid) if active and job["status"] == "paused" else None,
             fallback_ready=rid in pipeline.workspace.dispatch.spares,
@@ -485,6 +486,12 @@ def handle(handler):
                 if handler.headers.get("X-Window-Id") != body.get("owner"):
                     raise InvalidState("请在原接管窗口停止本次调用。")
                 result = interrupt(steward, pid, rid, task, body)
+            elif intent == "evidence" and task:
+                from .supplements import submit
+
+                if not body.get("owner") or handler.headers.get("X-Window-Id") != body["owner"]:
+                    raise InvalidState("请在核对资料的窗口中提交。")
+                result = submit(steward, pid, rid, task, body)
             elif intent == "fallback":
                 from .executors import authorize
 

@@ -154,16 +154,24 @@ def route(handler):
         if handler.headers.get_content_type() != "application/octet-stream" or handler.headers.get("Transfer-Encoding"):
             raise InvalidState("请选择本地 Git 历史包。")
         query = parse_qs(urlsplit(handler.path).query)
-        pid, rid, uid = (query[k][0] for k in ("project", "run", "release"))
-        delivery = pipeline.workspace.delivery
-        with pipeline.db._lock:
-            match = next((r for r in delivery.releases(pid) if r["run_id"] == rid and r["release_id"] == uid), None)
-        if not match or not match.get("git_commit"):
-            raise InvalidState("请先选择工作台中的正式交付。")
+        pid, rid = (query[k][0] for k in ("project", "run"))
+        if query.get("kind") == ["evidence"]:
+            from ..outcome.supplements import binding
+
+            scope = binding(pipeline, pid, rid, query["task"][0])
+            material = True
+        else:
+            uid = query["release"][0]
+            delivery = pipeline.workspace.delivery
+            with pipeline.db._lock:
+                match = next((r for r in delivery.releases(pid) if r["run_id"] == rid and r["release_id"] == uid), None)
+            if not match or not match.get("git_commit"):
+                raise InvalidState("请先选择工作台中的正式交付。")
+            scope = pid, rid, uid, match["git_commit"]
+            material = query.get("kind") == ["material"]
         owner = handler.headers.get("X-Window-Id")
-        result = pipeline.incoming.preview(owner, (pid, rid, uid, match["git_commit"]), handler.rfile,
-                                           int(handler.headers.get("Content-Length", 0)),
-                                           material=query.get("kind") == ["material"])
+        result = pipeline.incoming.preview(owner, scope, handler.rfile,
+                                           int(handler.headers.get("Content-Length", 0)), material=material)
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, InvalidState) as exc:
         return handler.respond(400, {"message": str(exc) if isinstance(exc, InvalidState) else "请检查历史包和项目版本。"})
     return handler.respond(200, result)

@@ -133,6 +133,9 @@ def _compare(worker, info, branch, sha, specs, side):
                     from .materials import place
 
                     place(branch.repo, tree, worker.policy["build_material"], spec)
+                from .supplements import stage_check
+
+                stage_check(worker.board, worker.run, branch.repo, tree, spec)
                 result = run_check(tree, spec, dest, worker.progress, git_repo=branch.path,
                                    baseline=branch.checkout, accounting=(worker.board, worker.run))
             finally:

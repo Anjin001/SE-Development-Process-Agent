@@ -132,7 +132,7 @@ function operatorSummary(job){
   if(!data.complete)return '<p class="meterhint">缺少完整的介入记录，本轮自动执行程度未知。</p>';
   const names={takeover:'接管',write:'写入',delete:'删除',command:'终端操作',return:'交还',note:'补充指令',
     amend:'调整编排',repair:'定向修复',decision:'产品决定',requirements:'需求修改',confirm:'追加确认',
-    budget:'预算调整',pause:'暂停',resume:'继续',interrupt:'停止调用',provider:'执行器授权',revoke:'撤销授权',
+    budget:'预算调整',evidence:'补充核验资料',pause:'暂停',resume:'继续',interrupt:'停止调用',provider:'执行器授权',revoke:'撤销授权',
     withdraw_repair:'撤回改派',gates:'确认点调整',location:'位置调整'};
   const lines=Object.entries(data.kinds).map(([key,count])=>`<div class="metricpair"><span>${e(names[key]||key)}</span><span>${count} 次</span></div>`).join('');
   return `<details class="op-ledger" data-fold="operator"><summary>企划确认后 · ${data.total?'人工介入 '+data.total+' 次':'暂无人工介入记录'}</summary>
@@ -386,6 +386,7 @@ A.confirm=async()=>{
   toast('已确认，主理人开始编排。可以留在这里阅读或切换到画布。');
 };
 A.jobMenu=el=>S.popup(el,(['completed','cancelled'].includes(s.job.status)?'':b('budget','sliders','调整资源预算','menuitem'))+b('timeline','history','工作记录','menuitem')+
+  (s.library?.desktop&&s.run?.active?b('evidenceFiles','shield','补充核验资料','menuitem'):'')+
   b('prompts','terminal','完整提示词与回复','menuitem')+b('classic','panels','原版工作台','menuitem'));
 A.undoRepair=()=>{
   const x=s.run?.repair_preview;

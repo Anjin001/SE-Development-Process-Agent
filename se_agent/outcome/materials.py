@@ -42,16 +42,16 @@ def retain(repo, source, info):
         _copy(source, archive, info)
 
 
-def place(repo, root, info, spec=None):
+def place(repo, root, info, spec=None, *, relative=INPUT):
     """Branches receive a copy. Clean test trees opt in by naming the input in argv."""
     if not info:
         return
     if spec is not None and not any(
-        isinstance(arg, str) and INPUT in arg.replace("\\", "/") for arg in spec.get("argv") or ()
+        isinstance(arg, str) and relative in arg.replace("\\", "/") for arg in spec.get("argv") or ()
     ):
         return
     source = _location(repo, info)
-    dest = project_path(root, INPUT, allow_cache=True)
+    dest = project_path(root, relative, allow_cache=True)
     if dest.exists() and dest.is_file() and file_sha256(dest) == info["sha256"]:
         return
     if not source.is_file():

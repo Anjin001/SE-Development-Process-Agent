@@ -669,6 +669,9 @@ class Attempt:
         )
         resolutions = decisions.effective(self.board.store, self.run, self.tid)
         workdir = folder or self.branch.path
+        from . import supplements
+
+        guide += supplements.guide(self.board, self.run, self.tid, self.branch.repo, workdir)
         location, hint = instructions.terminal_context(self.cli, workdir, write=write and not observation)
         common.update(location)
         guide += hint
@@ -1048,6 +1051,9 @@ class Attempt:
                         from .materials import place
 
                         place(self.branch.repo, workspace, self.policy["build_material"], spec)
+                    from .supplements import stage_check
+
+                    stage_check(self.board, self.run, self.branch.repo, workspace, spec)
                     observed = test_inputs(workspace, spec)
                     item = run_check(
                         workspace,

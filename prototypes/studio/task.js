@@ -805,6 +805,7 @@ async function openFile(t,path,seq='',attempt=''){
   let preview=f.image?`<div class="picture"><img src="${e(f.image)}" alt="${e(path)}"></div>`:f.content!=null?S.readText(path,f.content,'filecontent'):empty('box','二进制文件','可从对应的实测记录或交付归档下载。');
   if(!f.exists)preview=empty('document','文件已移除','可以通过改动记录查看原有内容。');
   pane.innerHTML=`<div class="filehead"><div class="between"><h4>${e(path)}</h4><div class="row">
+    ${seq&&s.run?.active&&f.exists&&/\.zip$/i.test(path)?b('evidenceFiles','shield','交给节点核验','small',`data-seq="${e(seq)}" data-path="${e(path)}" data-target="${e(dest.task)}"`):''}
     ${download}${f.content!=null&&f.exists?ib('copy','copy','复制所示文本','data-for="filecontent"'):''}
     <button id="fileChanged" data-action="readAgain" class="btn small" hidden>文件有变化，重新读取</button>
     ${ib('readAgain','repeat','重新读取')}

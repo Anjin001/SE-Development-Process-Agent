@@ -230,6 +230,47 @@ const historyInput=()=>s.library?.desktop?`<details class="iterationHistory">
   ${incomingFile('history','后续 Git 历史包','.bundle','仅接收同一项目的后续提交。只预检，提交需求时接入。在后续分支导出 <code>git bundle create update.bundle HEAD</code>')}
   ${incomingFile('material','本轮构建资料','.zip','选择可信的依赖或资源 ZIP，工作台会给本轮执行器提供副本。请勿放入密钥和个人资料。')}
 </details>`:'';
+A.evidenceFiles=el=>{
+  const id=el.dataset.target||'',seq=Number(el.dataset.seq||0),path=el.dataset.path;
+  const r=s.run;
+  if(!r?.active||r.id!==s.job.run_id)throw new Error('请在当前开发轮查看。');
+  const nodes=r.nodes.filter(x=>x.state!=='retired');
+  const previous=(r.evidence_inputs||[]).slice().reverse();
+  const rows=previous.map(f=>`<p class="hint"><b>${e(f.task)} · ${f.seq?'实测 #'+e(f.seq):'外部观察'}</b>　${e(f.note)}<br>
+      <code title="${e(f.sha256)}">${e(f.path)}</code></p>`).join('');
+  panel('补充核验资料',`<form data-form="evidenceFiles"><div class="diabody formgrid">
+    <div class="tip">供本轮节点和独立复核查阅。只提供副本，不自动解压、运行或更改检查结果。已在运行的调用会在下次请求时收到资料。</div>
+    <label>接收节点<select name="task" required><option value="">选择需要核验资料的任务</option>${nodes.map(x=>`<option value="${e(x.id)}" ${x.id===id?'selected':''}>${e(x.id)} · ${e(x.title)}</option>`).join('')}</select></label>
+    ${seq?`<div>取回实测 #${seq} 的存档<br><b>${e(path)}</b></div>`:`<label>选择本机 ZIP<input type="file" accept=".zip" required></label>`}
+    <label>来源和适用范围<textarea name="text" maxlength="1200" rows="3" required placeholder="在哪个版本、什么环境验证了什么，还有哪些需要复核？"></textarea></label>
+    <small class="hint">本轮下游实测也可按引用取用。请先移除账号、密钥与个人资料。单包限 256 MB。</small>
+    <small role="status" aria-live="polite"></small>
+    ${rows?`<details><summary>本轮已提交 ${previous.length} 份</summary>${rows}</details>`:''}
+    </div>${foot('交给节点核验','','shield')}</form>`,{symbol:'shield',kind:'editing'});
+  const form=$('#panel form[data-form=evidenceFiles]');
+  form.evidenceScope={project:s.job.project_id,run:r.id,seq,path};
+};
+F.evidenceFiles=async(data,form)=>{
+  const {project,run,seq,path}=form.evidenceScope,task=data.task,scope=s.scope;
+  const current=()=>form.isConnected&&s.job?.project_id===project&&s.job?.run_id===run&&scope===s.scope;
+  if(!current())throw new Error('当前项目已变化，请重新选择。');
+  const body={project,run,task,text:data.text};
+  if(seq)Object.assign(body,{seq,path});
+  else{
+    const source=$('input[type=file]',form).files[0];
+    if(!source||source.size>256*1024*1024)throw new Error('请选择 256 MB 以内的 ZIP。');
+    const q=new URLSearchParams({project,run,task,kind:'evidence'});
+    $('[role=status]',form).textContent='正在核对资料…';
+    const info=await request('/workspace/iteration-source?'+q,source,undefined,scope);
+    if(!current())return;
+    if(!info.ticket)throw new Error('未能核实资料，请重新选择。');
+    body.ticket=info.ticket;
+  }
+  const result=await operate('evidence',body);
+  if(!current())return;
+  close();await refresh();
+  toast(task+(result.duplicate?' 此前已收到同一份资料。':' 将在下次核验时收到资料。'));
+};
 function unfinished(form){
   return [...form.querySelectorAll('input[type=file]')].some(el=>el.files.length&&!form.dataset[el.dataset.kind]);
 }

@@ -91,6 +91,42 @@ class StudioUI(unittest.TestCase):
         self.assertTrue(p.locator('[data-action="confirm"]').is_visible())
         self.assertNotIn("请核实演示版", p.locator(".docbody").inner_text())
 
+    def test_active_run_takes_an_observation_without_resuming_or_marking_passed(self):
+        from se_agent.desktop import DesktopHandler
+        from se_agent.studio.incoming import Incoming
+        from test_evidence_inputs import observations
+        from test_outcome_continuation import ResumeCandidate
+
+        self.f = w = self.fixture
+        self.entered, self.handoff, self.payloads = threading.Event(), threading.Event(), []
+        self.addCleanup(self.handoff.set)
+        self.pipeline.incoming = Incoming()
+        self.addCleanup(self.pipeline.incoming.close)
+        w.server.desktop = True
+        w.server.desktop_key = "a" * 64
+        w.server.RequestHandlerClass = DesktopHandler
+        p = self.page
+        p.set_extra_http_headers({"X-SE-Desktop": w.server.desktop_key})
+        ResumeCandidate.pause(self)
+        self.visit("w/" + self.key + "/home")
+        self.tap("jobMenu")
+        self.tap("evidenceFiles")
+        panel = p.locator("#panel form[data-form=evidenceFiles]")
+        panel.locator("[name=task]").select_option("T3")
+        panel.locator("textarea").fill("取回本轮验收记录")
+        panel.locator("input[type=file]").set_input_files(
+            {"name": "同版观察.zip", "mimeType": "application/zip", "buffer": observations()})
+        with p.expect_response(lambda r: r.url.endswith("/workspace/outcome")
+                               and r.request.method == "POST") as resp:
+            panel.locator("button[type=submit]").click()
+        self.assertTrue(resp.value.ok, resp.value.text())
+        panel.wait_for(state="hidden")
+        self.assertEqual("paused", self.pipeline.public(self.key)["status"])
+        self.tap("jobMenu")
+        self.tap("evidenceFiles")
+        self.assertIn("取回本轮验收记录", panel.text_content())
+        self.assertFalse(self.errors, self.errors)
+
     def test_history_file_is_inspected_before_start_and_delivers_from_that_commit(self):
         from pathlib import Path
         from se_agent.desktop import DesktopHandler

@@ -207,6 +207,11 @@ def _diagnose(pipeline, cli, run, task, error):
             return latest and latest[0] == aid
 
     candidate = board.get(aid) or {}
+    art = candidate.get("decision_request")
+    if isinstance(art, dict) and art.get("kind") == "visual" and art.get("question"):
+        if still_current():
+            decisions.propose(pipeline, rid, tid, art, attempt=aid)
+        return None
     reading = Reading(cli, topic=tid + " " + str(error), compact=True).bind(board, rid, tid)
     reading.repository(candidate.get("workspace"), candidate.get("candidate"))
     policy = board.info(rid)

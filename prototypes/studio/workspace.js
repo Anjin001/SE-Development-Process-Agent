@@ -44,6 +44,7 @@ async function updateWorkspace(signal,force){
   if(s.page==='home'){if(changed)renderChat(false);updateMeter();await loadLive(signal);}
   const liveChange=d0?.drafting?.kind!==s.docs?.drafting?.kind||d0?.drafting?.content?.length!==s.docs?.drafting?.content?.length;
   if(s.page==='proposal'&&(changed||liveChange||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
+  if(s.page==='atelier' && (force||j0.status!==s.job.status||j0.gate!==s.job.gate||j0.decisions_waiting?.length!==s.job.decisions_waiting?.length))await V.atelier(signal);
   if(s.page==='graph')S.refreshGraph?.(changed);
   if(s.page==='knowledge')await S.updateKnowledge?.(signal,changed,force);
   if(s.page==='usage'&&(changed||s.job.status==='running'))await S.renderUsage(signal,true);
@@ -90,7 +91,7 @@ function renderJobHeader(){
   const rail=$('#railstatus');
   const markup=`<div class="railprogress">
     <div class="between"><span>第 ${e(j.phase)} 轮</span>${i(j.status==='running'?'pulse':'branch',15)}</div>
-    <strong>${j.status==='completed'?'已交付':e(label(j.gate||j.stage))}</strong>
+    <strong>${j.status==='completed'?'已交付':j.gate==='design'?'设计选择':e(label(j.gate||j.stage))}</strong>
     ${usage?`<progress max="${usage.max_calls}" value="${usage.calls}"></progress><small>${num(usage.calls)} / ${num(usage.max_calls)} 次调用</small>`:''}
     ${railCost()}</div>`;
   if(rail&&rail.dataset.snapshot!==markup){rail.innerHTML=markup;rail.dataset.snapshot=markup;}
@@ -105,6 +106,7 @@ function leadText(){
   if(j.status==='completed')return '已交付第 '+j.phase+' 轮成果';
   if(j.decisions_waiting?.length)return j.decision_wait?'有产品取舍需要你决定':'独立分支继续执行，有一项取舍待讨论';
   if(j.gate==='boundary')return j.boundary?.topics?.length?'小组整理了几项需要你决定的产品行为':'小组发现一项需要你决定的产品行为';
+  if(j.gate==='design')return '在同一需求下选择专业技能与视觉方向';
   if(isSpec(j)&&s.docs?.documents?.interface)return '企划、技术规划和界面稿已就绪，请试用后一起确认';
   if(isSpec(j))return s.docs?.documents?.product?'两份文档已整理好，请确认产品方案':'产品方案已整理好，请核对后继续';
   if(j.status==='paused')return '进度已保存，可以继续执行';
@@ -176,6 +178,7 @@ function choiceCard(){
       <div class="row wrap">${q.recommendation?b('pick','','按建议填写','small','data-n="recommend"'):''}${b('pick','clock','留到实施时验证','small','data-n="later"')}<small>可直接输入自己的决定。</small></div>
     </section>`;
   }
+  if(j.gate==='design')return '<div class="decision"><h3>选择专业技能与设计方向</h3><p>先比较实际效果，选好后主理人再生成企划。也可以跳过。</p>'+jobLink('atelier','查看视觉与技能','panels','btn primary')+'</div>';
   if(j.clarification||j.spec_return?.question){
     const q=j.spec_return?.question||j.clarification?.pending?.[0]?.question||'请在下方继续回答。';
     return `<div class="decision"><b>补充产品信息</b><p>${e(q)}</p></div>`;
@@ -237,6 +240,8 @@ function renderChat(initial){
   $('#chatbox').classList.toggle('coordinating',coordinating||consulting);
   $('#chatbox .keys').textContent=consulting?'Enter 提交答复　Shift + Enter 换行':'Enter 发送　Shift + Enter 换行';
   $('#submitText').textContent=coordinating?'交给主理人':j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
+  if(j.gate==='design'){input.placeholder='在「视觉与技能」中查看方案、提出修改或跳过';}
+  input.disabled=j.gate==='design';$('#submitText').disabled=j.gate==='design';
   const tracking=$('#statuspanel .op-ledger')?.open;
   $('#statuspanel').innerHTML=statusPanel();
   if(tracking&&$('#statuspanel .op-ledger'))$('#statuspanel .op-ledger').open=true;
@@ -617,7 +622,7 @@ function renderDocuments(keepScroll=false){
   if(!keepScroll)rememberReading(root);
   const saved=bookmarks.get(bookmark);
   root.innerHTML=`<div class="page docs" data-bookmark="${e(bookmark)}"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
-    <div class="row">${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
+    <div class="row">${j.gate==='design'?jobLink('atelier','查看视觉与技能','panels','btn primary'):''}${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
     ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':docs.interface?'将一并确认企划、技术规划和界面稿修订 '+docs.interface.revision+'。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
       ${jobLink('home','提修改意见','chat')}${!s.docOpen?b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
     <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${text&&left?b('docTop','','↑ 0%','small readmeter','title="阅读进度 · 点击回到顶部" aria-label="回到文档顶部"'):''}${tools}</div></div>

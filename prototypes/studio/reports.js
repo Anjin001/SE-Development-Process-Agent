@@ -330,7 +330,7 @@ async function startIteration(text,release=currentRelease(),quota_fallback=null,
 S.startIteration=startIteration;
 F.iterate=(data,form)=>{
   if(unfinished(form))throw new Error('请先核对所选文件，或将它清除。');
-  const tickets={ui_preview:data.ui_preview||'auto'};
+  const tickets={ui_preview:data.ui_preview||'auto',skill_network:data.skill_network==='yes'};
   if(form.dataset.history)tickets.history_ticket=form.dataset.history;
   if(form.dataset.material)tickets.material_ticket=form.dataset.material;
   return startIteration(data.text,s.iteration,S.fallbackPolicy(data),tickets);

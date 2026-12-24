@@ -1,0 +1,42 @@
+.ds{max-width:1390px;margin:auto;display:grid;gap:20px;grid-template-columns:minmax(0,1fr);padding-bottom:54px}
+.ds h1,.ds h2{letter-spacing:-.025em;margin:5px 0}.ds h1{font-size:clamp(22px,2vw,30px)}.ds h2{font-size:18px}
+.ds p,.ds li,.ds small,.ds summary,.ds-permit,.ds-decision small{line-height:1.65;overflow-wrap:anywhere;color:#526987}
+.ds p{margin:6px 0 12px;white-space:pre-line}.ds small{font-size:13px}.ds details summary{color:#2059b4;cursor:pointer}
+.ds input,.ds select,.ds textarea,.ds-decision select{max-width:100%;min-width:0}
+.ds .ds-row input:not([type=checkbox]),.ds .ds-row select{flex:1 1 160px}
+.ds-bar,.ds-remote,.ds-headline,.ds-row,.ds-scope,.ds-permit,.ds-scope label{display:flex!important;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.ds-bar,.ds-remote{justify-content:space-between}.ds-headline,.ds-permit,.ds-scope label{flex-direction:row!important;cursor:pointer}
+.ds input[type=checkbox],.ds-permit input[type=checkbox]{width:16px;height:16px;min-height:0;padding:0;accent-color:#165ce7;flex-shrink:0}
+.ds-permit{font-weight:400!important;font-size:13px!important;line-height:1.6;flex-wrap:nowrap}
+.ds-headline strong{font-size:17px;color:#122d52}.ds-id{font-weight:600;letter-spacing:.04em;color:#245ec7;font-size:13px}
+.ds-chip{font-size:12px;color:#1658c1;background:#eaf2ff;border-radius:6px;padding:3px 8px;display:inline-block}
+.ds-steps{display:flex;border-bottom:1px solid #d0dfef;font-size:14px;font-weight:500;color:#6c819e}
+.ds-skill:not(:has(.ds-tick:checked)) .ds-scope{display:none}
+.ds-skill .ds-headline{cursor:pointer}
+.ds-judge .ds-grid>*{overflow-wrap:anywhere}
+.ds-judge .ds-grid select{max-width:100%}
+.ds-decision .ds-grid details{max-width:100%}
+.ds-steps span{flex:1;padding:12px 2px}.ds-steps .current{color:#165ee2;border-bottom:3px solid #2569ec}.ds-steps .past{color:#168275}
+.ds-grid,.ds-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.ds-grid>*{min-width:0}.ds-wide{grid-column:1/-1}
+.ds-skill,.ds-public,.ds-options,.ds-note,.ds-card,.ds-judge{background:white;border:1px solid #d5e2f2;border-radius:16px;min-width:0;padding:20px 22px;box-shadow:0 4px 14px #24477705;overflow-wrap:anywhere}
+.ds-note{background:linear-gradient(110deg,#edf5ff,#fff);color:#123d86}
+.ds-note p:last-child,.ds-note ol{margin-bottom:0}.ds-skill:has(.ds-tick:checked),.ds-win{border-color:#679afa;box-shadow:0 0 0 2px #1f67ff12}
+.ds-skill details,.ds-scope,.ds-judge>.ds-row,.ds-judge>details,.ds-judge>.ds-note{margin-top:15px}
+.ds-scope label{gap:6px;color:#536784;font-weight:400}.ds-scope{gap:9px 20px}
+.ds-skill pre{white-space:pre-wrap;max-height:260px;overflow:auto;background:#f3f7fd;padding:12px;font-size:13px;line-height:1.7}
+.ds-remote{border-top:1px solid #e2ecf8;padding:12px 0}.ds-remote>div{flex:1 1 210px}
+.ds-public .ds-row{margin:12px 0}.ds-card{padding:0;overflow:hidden;display:flex;flex-direction:column}
+.ds-pad{padding:18px 20px;display:flex;flex-direction:column;flex:1}.ds-pad .ds-row{margin-top:auto;padding-top:10px}
+.ds-stage{aspect-ratio:1.82;position:relative;overflow:hidden;background:#f0f6fd;border-bottom:1px solid #e0eafa}
+.ds-stage>p{padding:24px}.ds-mini{position:absolute;inset:0 auto auto 0;width:1100px;height:610px;transform-origin:top left;pointer-events:none}
+.ds-mini .uid-shell{border:0;border-radius:0}.ds-mini .uid-strap,.ds-mini .uid-warnings,.ds-mini .uid-controls,.ds-mini .uid-strip,.ds-mini .uid-notes{display:none!important}
+.ds-mini .uid-content,.ds-mini .uid-stage{padding:0;border:none;margin:0}.ds-mini .uid-stage iframe{width:1100px!important;height:610px!important;max-height:none}
+.ds-image{display:block;max-width:100%;max-height:65vh;object-fit:contain;margin:0 auto 12px}
+.ds-stage>.ds-image{width:100%;height:100%;max-height:100%;position:absolute;inset:0;background:#eef4fc}
+#panel.ds-large{width:min(1440px,96vw);max-width:96vw}#ds-trial{min-height:35vh}
+.ds-judge .ds-grid .ds-bar{margin-bottom:12px}.ds-judge select,.ds-decision select{margin-bottom:12px;width:100%}
+.ds-decision{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);margin:12px 0;padding:14px;background:#f2f7ff;border-radius:12px}
+.ds-decision .ds-grid{margin-top:14px}.ds-decision .uid-stage iframe,.ds-judge .uid-stage iframe{max-height:420px}
+@media(max-width:1080px){.ds-grid,.ds-options{grid-template-columns:minmax(0,1fr)}.ds-steps{font-size:12px}.ds-steps span{padding-right:6px}}
+@media(max-width:600px){.ds-skill,.ds-public,.ds-options,.ds-note,.ds-judge,.ds-pad{padding:14px}.ds-steps span{font-size:11px;word-spacing:20px}}

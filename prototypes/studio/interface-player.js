@@ -118,6 +118,11 @@ const SEInterface=(()=>{
       doc.addEventListener('input',retain);
       doc.addEventListener('change',retain);
       doc.addEventListener('keydown',ev=>{
+        if(ev.key==='Escape'&&frame.closest('dialog[open]')){
+          ev.preventDefault();
+          frame.closest('dialog').querySelector('[data-action="close"]')?.click();
+          return;
+        }
         if(['Enter',' '].includes(ev.key)&&ev.target.matches('[data-go]:not(button,input,select,textarea)')){
           ev.preventDefault();ev.target.click();
         }

@@ -5,7 +5,7 @@ const owner=sessionStorage.seOwner||(sessionStorage.seOwner=key());
 const $panel=$('#panel'), $pop=$('#popover');
 let timer=0, controller, tickBusy=false, toastTimer=0;
 Object.assign(s,{owner,projects:[],filters:{scope:'all',keyword:'',view:localStorage.cardView||'grid'},generation:0});
-const statusLabel=j=>j.decision_wait?'等待产品决定':j.status==='gate'?({boundary:'等你回答',spec:'等你确认',plan:'待确认编排'}[j.gate]||'等你确认'):label(j.status);
+const statusLabel=j=>j.decision_wait?'等待产品决定':j.status==='gate'?({design:'等你选稿',boundary:'等你回答',spec:'等你确认',plan:'待确认编排'}[j.gate]||'等你确认'):label(j.status);
 const toast=(t,error=false)=>{
   const bar=$('#notice');if($panel.open)$panel.append(bar);else document.body.append(bar);
   bar.className=error?'show error':'show';
@@ -113,7 +113,7 @@ function branding(){
   return `<a class="brand" href="#projects" title="项目列表"><img src="/desktop/mark.svg" alt="" width="35" height="35"><div>SE-Agent<small>研发工作台</small></div></a>`;
 }
 const topNav=[['projects','项目列表','grid'],['activity','最近动态','history'],['cost','用量与费用','chart']];
-const subNav=[['home','项目概览','home'],['proposal','企划与规划','document'],['graph','执行画布','graph'],['artifacts','产物与测试','folder'],['versions','版本与迭代','branch'],['knowledge','资料与经验','panels'],['usage','项目用量','chart']];
+const subNav=[['home','项目概览','home'],['atelier','视觉与技能','panels'],['proposal','企划与规划','document'],['graph','执行画布','graph'],['artifacts','产物与测试','folder'],['versions','版本与迭代','branch'],['knowledge','资料与经验','panels'],['usage','项目用量','chart']];
 function shell(){
   const sub=!!s.jobId, entries=sub?subNav:s.unified?[topNav[0],['progress','进度总览','pulse'],...topNav.slice(1)]:topNav;
   const recent=s.projects.filter(c=>c.id&&!c.archived).slice(0,5);
@@ -150,6 +150,7 @@ function nextAction(c){
   let target='home',title='进入工作空间',symbol='next';
   if(c.choices?.length)return link(cardRoute(c),'参与讨论','people','nextproject choice-link','data-action="cardDecision" data-job="'+e(c.id)+'" data-library="'+e(c.library||'')+'"');
   if(c.status==='completed'){target='versions';title='查看交付';symbol='box';}
+  else if(c.gate==='design'){target='atelier';title='查看提案';symbol='panels';}
   else if(c.gate==='spec'){target='proposal';title='阅读方案';symbol='document';}
   else if(c.gate==='boundary'){title='回答反问';symbol='chat';}
   else if(['paused','failed','gate'].includes(c.status)){title='查看原因';symbol='pulse';}
@@ -326,9 +327,13 @@ function searchAll(){
   const update=()=>{$('#matches').innerHTML=s.projects.filter(c=>c.id&&(c.title+' '+c.description).toLowerCase().includes($('#searchbox').value.toLowerCase())).map(c=>`<a class="feedrow" href="#${cardRoute(c)}" data-action="follow"><span class="symbol">${i('folder')}</span><div><b>${e(c.title)}</b><p>${e(c.description)}</p></div>${badge(c.status,statusLabel(c))}</a>`).join('')+libraryMatches($('#searchbox').value.toLowerCase())||empty('search','没有匹配项目');};
   $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a,#matches .libopen')?.click();};update();
 }
-S.interfaceChoice=()=>`<label>方案中的界面试用<select name="ui_preview">
-  <option value="auto">由主理人判断是否需要</option><option value="on">生成可点击的关键页面</option><option value="off">只写企划与技术规划</option>
-  </select><small>与方案一起确认。可切换正常、空白与出错状态，试填内容不会进入产品。</small></label>`;
+S.interfaceChoice=()=>`<label>设计与专业技能<select name="ui_preview">
+  <option value="auto">由主理人判断是否需要界面试用</option>
+  <option value="concept">先比较软件界面 · 推荐技能与可点击候选</option>
+  <option value="art">先比较美术方向 · 游戏画面与参考图</option>
+  <option value="skills">只推荐技能 · 跳过视觉提案</option><option value="on">生成可点击的关键页面</option><option value="off">只写企划与技术规划</option>
+  </select><small>选择比较模式后先挑选专业技能和视觉稿，再由主理人反推企划。选稿本身不会启动开发。</small></label>
+  <label class="ds-permit"><input type="checkbox" name="skill_network" value="yes"> 允许推荐技能时用主理人拟定的技术关键词搜索 GitHub。也可稍后手动搜索。</label>`;
 function newProject(){
   const provider=(s.homeLibrary||s.library)?.provider;
   panel('新建项目',`<form data-form="new" class="dialogform">
@@ -376,7 +381,7 @@ function budgetFields(limits){
 F.new=async(data,form)=>{
   if(!data.goal.trim())throw new Error('请描述你想完成的项目。');
   if(data.intent==='existing'&&!data.directory.trim())throw new Error('请指定已有 Git 仓库的绝对路径。');
-  const settings={studio:true,mode:'real',engine:'outcome',gates:['spec'],discussion_mode:'poker',ui_preview:data.ui_preview||'auto',
+  const settings={studio:true,mode:'real',engine:'outcome',gates:['spec'],discussion_mode:'poker',ui_preview:data.ui_preview||'auto',skill_network:data.skill_network==='yes',
     max_calls:Number(data.max_calls),max_seconds:Number(data.minutes)*60,parallel:Number(data.parallel),
     quota_fallback:fallbackPolicy(data),group_count:Number(data.groups),guidance:data.guidance.trim(),directory:data.directory.trim(),
     repository_intent:data.intent,delivery_directory:data.delivery.trim()};

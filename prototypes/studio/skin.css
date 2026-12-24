@@ -259,6 +259,9 @@ pre.code,.codebox{background:#f3f6fa;color:#354b66;padding:14px;border-radius:10
 @media(max-height:640px){
  .navbody:has(#railstatus) .navlabel{display:none}
  .navbody:has(#railstatus) .backlink{margin-bottom:9px}
+ .navbody:has(#railstatus) .navitem{padding-block:4px}
+ .navbody:has(#railstatus) .navstack{gap:1px}
+ #railstatus .railprogress{margin-top:6px}
 }
 @media(max-height:580px){.navlabel:not(.split){display:none}.profile{margin-top:4px;padding-top:6px}.backlink{margin-bottom:9px}}
 

@@ -291,12 +291,41 @@ def publish(service, project, settings, *, rebuild=False):
                      "interface": "interface-design.md"}
             for kind, text in read_pinned(store, settings).items():
                 files[document_names[kind]] = text
+        visual = settings.get("visual")
+        image = None
+        baselines = {}
+        if visual:
+            from ..studio import art_review, design
+            chosen = visual.get("card")
+            decisions = art_review.history(store, rid)
+            with store._lock:
+                for anchor in art_review.anchors(decisions).values():
+                    name = "approved-" + anchor["sha"] + art_review.suffix(anchor)
+                    baselines[name] = design._bytes(store.db, settings["job"], anchor["sha"])
+            for decision in decisions:
+                adopted = decision["visual"].get("adopted")
+                if adopted:
+                    with store._lock:
+                        job = json.loads(store.db.execute("SELECT payload FROM steward_jobs WHERE id=?",
+                                                         (settings["job"],)).fetchone()[0])
+                        chosen = design._card(job["design"], adopted)
+            if chosen and chosen.get("image"):
+                with store._lock:
+                    image = design._bytes(store.db, settings["job"], chosen["image"]["sha"])
+            audit = dict(selected=chosen, skills=[dict(title=s["title"], sha=s["sha"], scope=s["scope"],
+                         source=s["source"]) for s in visual.get("skills", [])],
+                         review=[dict(task=d["task"], detail=d["visual"], decision=d["resolution"]) for d in decisions])
+            files["design-record.json"] = json.dumps(audit, ensure_ascii=False, indent=2)
         releases.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".stage-", dir=releases) as tmp:
             staging = Path(tmp) / "archive"
             staging.mkdir()
             for name, text in files.items():
                 (staging / name).write_text(redact(text), "utf8")
+            if image:
+                (staging / "concept-reference.png").write_bytes(image)
+            for name, data in baselines.items():
+                (staging / name).write_bytes(data)
             if "interface-design.md" in files:
                 from ..studio.ui_design import standalone
 

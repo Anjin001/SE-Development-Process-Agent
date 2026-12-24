@@ -24,6 +24,83 @@ class StudioUI(unittest.TestCase):
     def tap(self, name):
         self.page.locator('[data-action="' + name + '"]:visible').first.click()
 
+    def test_choose_visual_and_redraw_before_confirming(self):
+        import test_design_studio as visual
+
+        f, p = self.fixture, self.page
+        errors = []
+        p.on("pageerror", lambda ex: errors.append(str(ex)))
+        _, key = visual.begin(f)
+        self.assertEqual(f.wait(key, "gate")["gate"], "design")
+        self.visit("w/" + key + "/home")
+        p.locator('#thread [href$="/atelier"]').first.click()
+        p.locator("#ds-count").wait_for()
+        self.assertEqual(p.locator(".ds-tick:checked").count(), 1)
+        self.assertEqual(p.locator("#ds-count").input_value(), "2")
+        self.tap("dsGenerate")
+        p.locator('.ds-card [data-action="dsAdopt"]').nth(1).wait_for(timeout=22000)
+        p.locator(".ds-stage iframe").first.wait_for()
+        self.assertEqual(p.locator(".ds-card").count(), 2)
+        self.tap("dsTry")
+        view = p.frame_locator("#ds-trial iframe")
+        view.get_by_label("用途").fill("测试用例")
+        view.get_by_text("提交预约").click()
+        view.get_by_text("测试用例").wait_for()
+        p.keyboard.press("Escape")
+        p.locator("#panel").wait_for(state="hidden")
+        self.tap("dsChange")
+        p.locator('#panel textarea[name=locked]').fill("保留状态")
+        p.locator('#panel textarea[name=note]').fill("改成冷色")
+        p.locator('#panel button[type=submit]').click()
+        p.locator('.ds-card [data-action="dsAdopt"]').nth(2).wait_for(timeout=22000)
+        p.locator(".ds-card").first.get_by_text("暮色", exact=True).wait_for()
+        p.set_viewport_size(dict(width=930, height=780))
+        self.assertTrue(p.locator("#content").evaluate("el=>el.scrollWidth<=el.clientWidth+2"))
+        self.tap("dsAdopt")
+        p.locator('#studio-design [href$="/proposal"]').filter(has_text="阅读并确认").wait_for(timeout=20000)
+        self.assertEqual(f.pipeline.public(key)["gate"], "spec")
+        self.tap("dsReselect")
+        p.locator('[data-action="dsSkip"]').wait_for()
+        self.tap("dsSkip")
+        p.locator('[data-action="dsReselect"]').wait_for()
+        self.assertFalse(errors)
+
+    def test_review_compares_verified_image_and_pins_local_baseline(self):
+        import base64
+        from pathlib import Path
+        import test_design_studio as visual
+
+        f, p = self.fixture, self.page
+        _, key = visual.begin(f)
+        visual.with_picture(f)
+        f.wait(key, "gate")
+        self.visit("w/" + key + "/atelier")
+        p.select_option("#ds-pref", "strict")
+        p.select_option("#ds-count", "1")
+        self.tap("dsGenerate")
+        self.tap("dsAdopt")
+        p.locator('[data-action="dsReselect"]').wait_for(timeout=20000)
+        f.pipeline.chat(key, "确认", "continue", confirmation=f.pipeline.public(key)["confirmation"])
+        job = f.wait(key, "paused", "completed", seconds=155)
+        self.assertTrue(job.get("decision_wait"))
+        p.reload()
+        p.locator("#ds-result img").wait_for()
+        p.locator('.ds-judge [data-action="decisions"]').first.click()
+        p.locator("#ds-after img").wait_for()
+        p.select_option("#ds-outcome", "baseline")
+        p.fill("#d-confirm textarea", "沿用已核对的布局")
+        p.locator('[form="d-confirm"]').click()
+        p.locator("#panel").wait_for(state="hidden")
+        done = f.wait(key, "completed", "paused", seconds=160)
+        self.assertEqual(done["status"], "completed", done.get("decisions_waiting"))
+        release = Path(done["delivery"]["release_directory"])
+        image, = release.glob("approved-*.png")
+        self.assertEqual(image.read_bytes(), base64.b64decode(visual.PNG))
+        p.reload()
+        p.locator("#ds-source summary").filter(has_text="已认可的局部基准").first.click()
+        p.locator("#ds-source details img.ds-image").wait_for()
+        self.assertFalse(self.errors)
+
     def test_interface_preview_offline_equivalence_and_interaction(self):
         from test_interface_design import wire_ui, SKETCH
         from se_agent.studio.ui_design import standalone

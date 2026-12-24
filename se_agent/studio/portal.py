@@ -372,6 +372,9 @@ def read(server, q):
     key = q.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if view == "design":
+        from .design import listing
+        return listing(pipeline, row, q)
     if view == "decisions" and row.get("run_id"):
         from .decisions import listing
 
@@ -480,6 +483,9 @@ def write(server, body):
     key = body.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if action == "design":
+        from .design import command
+        return command(pipeline, key, body)
     if action == "brief_strategy" and row.get("project_id"):
         from . import brief_strategy
 
@@ -507,7 +513,10 @@ def write(server, body):
         if action == "decision_open":
             with store._lock:
                 identify(pipeline, pid, run, task)
-            return decisions.propose(pipeline, run, task, body.get("text"), manual=True)
+            raw = body.get("text")
+            if body.get("kind") == "visual":
+                raw = dict(kind="visual", question=raw, scene=body.get("scene"))
+            return decisions.propose(pipeline, run, task, raw, manual=True)
         return decisions.submit(pipeline, pid, run, body)
     if action == "preview":
         with store._lock:

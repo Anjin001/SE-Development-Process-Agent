@@ -5,7 +5,7 @@ const {$,esc:e,icon:i,button:b,empty,state:s,actions:A,forms:F,date,get,post,clo
 const node=id=>s.run?.nodes.find(n=>n.id===id);
 const btn=(x,text='讨论并决定')=>b('decisions','people',text,'primary small',`data-uid="${e(x.uid)}"`);
 const choiceRequests=j=>j.decisions_waiting.map(x=>`<section class="decision d-case">
-  <div class="between"><b>${i('people',16)} ${e(x.task)} · 产品取舍</b><small>${j.decision_wait?'已保留执行现场':'其他独立工作可以继续'}</small></div>
+  <div class="between"><b>${i('people',16)} ${e(x.task)} · ${x.visual?'美术评审':'产品取舍'}</b><small>${j.decision_wait?'已保留执行现场':'其他独立工作可以继续'}</small></div>
   <h3>${e(x.question)}</h3>${x.recommendation?`<p>主理人建议　${e(x.recommendation)}</p>`:''}
   <div class="k-tags">${btn(x)}${b('node','graph','查看受影响节点','small',`data-task="${e(x.task)}" data-tab="detail"`)}</div>
 </section>`).join('');
@@ -62,11 +62,12 @@ function render(item,prefill=''){
       ${blocked?'':`<form data-form="dDiscuss" id="d-ask"><input aria-label="讨论问题" name="question" value="${e(prefill)}" placeholder="先问清影响、代价或其他选择…" required autocomplete="off">
         <button class="btn" type="submit">${i('chat',16)} 只讨论</button></form><small>每次讨论会使用一次主理人调用。</small>`}</section>
     ${x.state==='withdrawn'?'<p>讨论已撤回，沿用原方案。</p>':blocked?`<h3>确认的决定</h3><p>${lines(x.resolution)}</p>`:
-      `<form data-form="dConfirm" id="d-confirm"><label>最终决定<textarea name="text" rows="3" required placeholder="写清采用的做法和保留的行为，避免只写“选第二种”。">${e(text)}</textarea></label>
+      `<form data-form="dConfirm" id="d-confirm">${x.visual?S.visualControls():''}<label>最终决定<textarea name="text" rows="3" required placeholder="写清采用的做法和保留的行为，避免只写“选第二种”。">${e(text)}</textarea></label>
         <small>相关任务只收到最终决定，讨论记录留在这里。企划和规划将更新并保留旧版，独立成果继续沿用，系统权限保持不变。</small></form>`}
     </div><div class="diafoot">${b('close','',blocked?'关闭':'稍后再看','quiet')}${!blocked&&x.manual?b('dWithdraw','history','撤回讨论','small'):''}${blocked?'':b('dReload','repeat','刷新范围','small')}
     ${blocked?'':`<button class="btn primary" type="submit" form="d-confirm">${i('check',17)} 确认决定并复验</button>`}</div>`;
-  panel('产品讨论',content,{kind:'editing d-modal',symbol:'people'});
+  panel(x.visual?'美术评审':'产品讨论',content,{kind:'editing d-modal'+(x.visual?' ds-large':''),symbol:'people'});
+  if(x.visual&&!blocked)S.visualEvidence(x);
   x.choices=options;
   if(!blocked)$('#d-confirm textarea').oninput=ev=>sessionStorage.setItem(draftKey(x),ev.target.value);
   if(prefill)$('#d-ask input')?.focus();
@@ -129,11 +130,13 @@ A.dWithdraw=async()=>{
     if(valid(x)){close();await refresh();toast('讨论已撤回，沿用原方案，记录仍可回看。');}
   }finally{x.inFlight=false;}
 };
-F.dConfirm=async({text})=>{
+F.dConfirm=async({text,visual_action,shot,card})=>{
   const x=opened;if(!valid(x)||x.inFlight)return;
   x.inFlight=true;
   try{
-    await post('decision_confirm',{run:x.run,task:x.task,uid:x.uid,token:x.token,text,request_id:S.key()});
+    const evidence=shot&&x.shots?.[shot]||undefined;
+    await post('decision_confirm',{run:x.run,task:x.task,uid:x.uid,token:x.token,text,visual_action,evidence,
+      card:visual_action==='history'?card:undefined,request_id:S.key()});
     sessionStorage.removeItem(draftKey(x));
     if(valid(x)){close();await refresh();toast('已保存最终决定，保留未受影响的成果。');}
   }finally{x.inFlight=false;}

@@ -232,7 +232,7 @@ def _clarification_requested(markdown):
 def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
                   engine="auto", max_calls=160, max_seconds=14400, studio=False, quota_fallback=None,
-                  guidance="", directory="", delivery_directory="", repository_intent=None, ui_preview="auto",
+                  guidance="", directory="", delivery_directory="", repository_intent=None, ui_preview="auto", skill_network=False,
                   mode="auto", discussion_mode="classic",
                   discussion_rounds=3, discussion_pause=False, delivery_strategy="full", goal_only=False,
                   auto_iterations=0, feedback_seconds=90)
@@ -243,7 +243,9 @@ def options(body, previous=None):
     for field in result:
         if field in body:
             result[field] = body[field]
-    if result["ui_preview"] not in ("auto", "on", "off"):
+    if type(result["skill_network"]) is not bool:
+        raise InvalidReference("请确认是否允许检索公开技能目录。")
+    if result["ui_preview"] not in ("auto", "on", "off", "concept", "art", "skills"):
         raise InvalidReference("请选择界面试用方式。")
     if result["engine"] not in ("auto","classic","outcome"):
         raise InvalidReference("请选择可用的编排策略")
@@ -1247,7 +1249,7 @@ class StewardPipeline:
                         return
                 if row.get("execution_policy")!="outcome-v1":
                     require_ready_decisions(spec)
-                if self._gate(row, "spec"):
+                if self._gate(row, "spec", required=bool(row.get("design"))):
                     return
                 event("规格已整理，主理人发布确认版")
                 if review["specification"]["status"] != "confirmed":
@@ -4243,6 +4245,8 @@ class StewardPipeline:
             return self._answer_spec_return(key, message, settings, confirmation)
         with self.db._lock:
             row = self._read(key)
+            if row.get("gate") == "design" and command not in ("status", "cancel"):
+                raise InvalidState("请在「视觉与技能」中选择或跳过。本次选择不会直接开始开发。")
             if row.get("boundary") and row.get("gate")=="boundary" and command not in ("status","cancel"):
                 raise InvalidState("请直接在小组反问中答复，这一步不会确认产品方案。")
             observed_gate = (row["status"], row["stage"], row["gate"])
@@ -4745,7 +4749,7 @@ class StewardPipeline:
 
                 interventions.operator(self.db.db, row, "gates", origin="authorization")
             row["settings"] = settings
-            resume = (row["status"] == "gate" and row["gate"] not in ("discussion","boundary")
+            resume = (row["status"] == "gate" and row["gate"] not in ("discussion","boundary","design")
                       and row["gate"] not in settings["gates"] and not row.get("clarification_hold"))
             if resume:
                 row.update(status="running", gate=None)

@@ -316,9 +316,15 @@ def plan_job(pipeline, row, cli):
         reading.repository(target["repo"], parent)
         if reading.code.get("files"):
             inputs["repository"]["index"] = reading.code
-    pinned = {}
+    from ..studio import design
+    pinned = read_pinned(store, {"documents": documents, "job": key}) if documents else {}
+    visual = design.snapshot(store, row, pinned)
+    if visual:
+        inputs["design"] = dict(target=visual.get("summary", "")[:1800],
+                                capabilities=[s["title"] for s in visual["skills"] if "plan" in s["scope"]])
+        with store._lock:
+            inputs["planning_skills"] = design._instructions(store.db, key, row["design"], "plan")
     if documents:
-        pinned = read_pinned(store, {"documents": documents, "job": key})
         inputs["planning_note"] = (
             "将产品企划和用户答复落实到各任务验收。将技术规划作为协作起点，发现冲突可复议。"
             "非阻塞问题保留验证时机，不能自动变成前置审批。避免为了分工把小功能切成许多互相等待的节点。"
@@ -428,6 +434,8 @@ def plan_job(pipeline, row, cli):
             settings.update(fallback="codex", deferred_fallback=cfg["quota_fallback"])
         if current.get("switched_executor"):
             settings["switched_executor"] = current["switched_executor"]
+        if visual:
+            settings["visual"] = visual
         if documents:
             settings["documents"] = documents
         db.execute("INSERT INTO outcome_plans VALUES(?,?,?,?)", (pid, plan["id"], 1, dump(redact(settings))))

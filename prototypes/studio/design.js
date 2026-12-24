@@ -1,0 +1,311 @@
+'use strict';
+((S)=>{
+const {$,$$,esc:e,button:b,icon:i,state:s,actions:A,views:V,forms:F,get,post,panel,close,toast,jobLink}=S;
+const scopes={design:'提案',plan:'规划',develop:'开发',review:'评审'};
+const prefs={balanced:'平衡 · 遇到分歧时询问',auto:'自主 · 自行判断普通审美',strict:'严格 · 成品视觉需要确认',manual:'人工指导 · 每个视觉节点都询问'};
+let active;
+const valid=x=>active===x&&x.job===s.jobId&&s.page==='atelier'&&$('#studio-design');
+async function send(op,data={}){
+  const x=active;
+  if(!valid(x))throw Error('项目已切换');
+  const reply=await post('design',{op,token:x.token,...data});
+  if(!valid(x))throw Error('项目已切换，返回原项目查看结果。');
+  if(reply.token)x.token=reply.token;
+  return reply;
+}
+async function act(op,data){await send(op,data);close();await S.routeNow();}
+const tag=t=>`<span class="ds-chip">${e(t)}</span>`;
+const options=o=>Object.entries(o).map(([k,t])=>`<option value="${e(k)}">${e(t)}</option>`).join('');
+const num=n=>String(n).padStart(2,'0');
+function skill(v,on=false){
+  const remote=v.origin==='github';
+  const suggested=remote?['design']:v.id==='release'?['review','plan']:['design','develop','review'];
+  return `<article class="ds-skill" data-skill="${e(v.id)}">
+    <label class="ds-headline"><input type="checkbox" class="ds-tick" ${on?'checked':''}><strong>${e(v.title)}</strong>
+    ${tag(remote?'外部说明':on?'推荐':'内置')}</label>
+    <p>${e(v.summary)} ${active.notes[v.sha]?tag('项目反馈 · '+active.notes[v.sha].feedback):''}</p><div class="ds-scope">${Object.entries(scopes).map(([id,label])=>`<label><input type="checkbox" value="${id}" ${suggested.includes(id)?'checked':''}>${label}</label>`).join('')}</div>
+    <details ${remote?'open':''}><summary>查看来源和使用说明</summary>
+    <small>${e(v.source)} ${e(v.path||'')} · ${e(v.sha.slice(0,12))}</small><pre>${e(v.content)}</pre>
+    ${remote?`<label class="ds-permit"><input class="ds-consent" type="checkbox">允许在本轮所选阶段导入这份说明。不会安装脚本或依赖。</label>`:''}</details></article>`;
+}
+const results=list=>list.map(r=>`<div class="ds-remote"><div><b>${e(r.repo)}</b> ${tag(r.license)}<p>${e(r.summary)}</p></div>
+   ${b('dsTree','folder','查看技能','small',`data-repo="${e(r.repo)}"`)}</div>`).join('')||'<p>未找到匹配项。可输入其他关键词或指定已知仓库。</p>';
+function pick(x){
+  const a=x.design,only=a.mode==='skills';
+  return `<div class="ds-note"><strong>主理人的建议</strong><p>${e(a.reason)}</p>
+    ${a.directions.length?`<ol>${a.directions.map(d=>`<li>${e(d)}</li>`).join('')}</ol>`:''}</div>
+    <div class="ds-bar"><h2>本轮启用的专业方法</h2>${b('dsClear','','清空勾选','small')}</div>
+    <section class="ds-grid" id="ds-skills">${x.skills.map(v=>skill(v,a.recommended.includes(v.id))).join('')}</section>
+    ${a.remote.length?`<div class="ds-row">已保存的外部说明，需重新勾选授权 ${a.remote.map(v=>b('dsSaved','document',v.title,'small',`data-id="${e(v.id)}"`)).join('')}</div>`:''}
+    <details class="ds-public" ${a.results.length?'open':''}><summary>查找外部 Skill ${a.results.length?' · '+a.results.length+' 个仓库':''}</summary>
+    <p>搜索仅向 GitHub 发送输入的关键词。请核对来源、许可和原文，外部说明可能含不可信指令。只导入 SKILL.md，不运行安装脚本。</p>
+    <div class="ds-row"><input id="ds-query" aria-label="公开技术关键词" maxlength="72" value="${e(a.query)}" placeholder="例如 UI design">
+    ${b('dsSearch','search','搜索 GitHub','small')}</div>
+    <div id="ds-results">${a.results.length?results(a.results):''}</div>
+    <div class="ds-row"><input id="ds-repo" aria-label="GitHub 仓库" placeholder="所有者/仓库名">${b('dsTree','folder','按仓库查找','small')}</div>
+    <div id="ds-files"></div></details>
+    <div class="ds-options">
+    ${only?'':`<label>同场景的候选数量<select id="ds-count">${[2,3,4,5,6,1].map(q=>`<option value="${q}">${q} 份</option>`).join('')}</select></label>
+     <label>主观美术判断<select id="ds-pref">${options(prefs)}</select></label>
+     <label class="ds-wide">重点比较什么 <small>可选</small><textarea rows="2" id="ds-note" placeholder="例如用同一组数据，比较紧凑布局和留白布局。保留所有业务入口。"></textarea></label>`}
+    <div class="ds-row ds-wide">${b('dsGenerate','play',only?'采用所选技能':'生成候选','primary')}
+    ${b('dsSkip','','全部跳过','quiet')}<small>${only?'仅当前项目，原有权限不变':'每份候选占用一次 CLI 调用。绘图服务另行确认。'}</small></div></div>`;
+}
+A.dsClear=()=>$$('.ds-tick').forEach(el=>el.checked=false);
+A.dsSearch=async()=>{const r=await send('search',{query:$('#ds-query').value});$('#ds-results').innerHTML=results(r.results);};
+A.dsTree=async el=>{
+  const repo=el.dataset.repo||$('#ds-repo').value.trim();$('#ds-repo').value=repo;
+  const {files}=await send('tree',{repo});
+  $('#ds-files').innerHTML=files.map(f=>`<div class="ds-remote"><b>${e(f.path)}</b>${b('dsExternal','document','预览说明','small',`data-blob="${e(f.blob)}" data-path="${e(f.path)}" data-repo="${e(repo)}"`)}</div>`).join('')||'<p>未找到可导入的 SKILL.md。可继续使用内置能力。</p>';
+};
+A.dsExternal=async el=>{
+  const item=await send('preview',{repo:el.dataset.repo,path:el.dataset.path,blob:el.dataset.blob});
+  revealSkill(item);
+};
+A.dsSaved=async el=>{
+  const x=active, item=await get('design',{remote:el.dataset.id});
+  if(valid(x))revealSkill(item);
+};
+function revealSkill(item){
+  const find=()=>$('#ds-skills [data-skill="'+item.id+'"]');
+  if(!find())$('#ds-skills').insertAdjacentHTML('beforeend',skill(item));
+  find().scrollIntoView({block:'center'});
+};
+A.dsGenerate=async()=>{
+  const skills={},reviewed=[];
+  for(const node of $$('#ds-skills [data-skill]')){
+    if(!$('.ds-tick',node).checked)continue;
+    const id=node.dataset.skill;
+    if($('.ds-consent',node)&&!$('.ds-consent',node).checked)throw Error('请阅读所选外部技能的说明，再确认是否导入。');
+    skills[id]=$$('.ds-scope input:checked',node).map(el=>el.value);
+    if(!skills[id].length)throw Error('请选择该技能的使用阶段，或取消勾选。');
+    if($('.ds-consent',node))reviewed.push(id);
+  }
+  await act('generate',{skills,reviewed,count:Number($('#ds-count')?.value||1),note:$('#ds-note')?.value||'',preference:$('#ds-pref')?.value||'balanced'});
+};
+A.dsSkip=()=>act('skip');
+function tile(c,a){
+  const parent=a.cards.find(t=>t.id===c.parent),winner=c.id===a.winner;
+  const button=(id,icon,label,cls='small')=>b(id,icon,label,cls,`data-card="${e(c.id)}"`);
+  return `<article class="ds-card ${winner?'ds-win':''}">
+    <div class="ds-stage" data-preview="${e(c.id)}">正在加载设计…</div>
+    <div class="ds-pad"><div class="ds-bar"><span class="ds-id">方案 ${num(c.number)}${parent?'　← '+num(parent.number):''}</span>
+      ${tag(winner?'已采用':c.image?'美术参考':c.pages?c.pages+' 个场景':'设计说明')}</div>
+      <h2>${e(c.title)}</h2><p>${e(c.summary)}</p>
+      ${c.locked?`<small>保留　${e(c.locked)}</small>`:''}
+      ${c.image?`<p>${e(c.image.description)}</p><small>${e(c.image.model)}${c.image.usage?.total_tokens?' · '+e(c.image.usage.total_tokens)+' Token':''}</small>`:''}
+      <div class="ds-row">${button('dsTry','monitor','查看与试用')}
+       ${active.gate==='design'?button('dsChange','edit','改一版')+button('dsPicture','panels','参考图')+button('dsAdopt','check','采用','small primary'):''}</div>
+    </div></article>`;
+}
+function gallery(a){
+  return `<div class="ds-grid">${[...a.cards].reverse().map(c=>tile(c,a)).join('')}</div>
+    ${active.gate==='design'&&a.step==='compare'?`<div class="ds-options">
+      <label class="ds-wide">还想尝试一个新方向？<input id="ds-more" placeholder="写下新的视觉想法，保持原有功能"></label>
+       <div class="ds-wide ds-row">${b('dsMore','add','增加一份候选')}${b('dsSkip','',a.reselect?'保留原方案，返回确认':'不选稿，继续企划','quiet')}</div></div>`:''}`;
+}
+function info(a){
+  if(!a.preference)return '';
+  return `<details class="ds-public"><summary>${a.chosen.length} 项专业方法 · ${e(prefs[a.preference]||'')}</summary>
+    ${a.chosen.map(v=>`<div class="ds-remote"><div><b>${e(v.title)}</b><p>${e(v.source)} · ${e(v.sha.slice(0,12))}</p>
+      <span>${v.scope.map(k=>tag(scopes[k])).join(' ')}</span></div>
+      ${a.step==='selected'?`<div class="ds-row"><small>${e(active.notes[v.sha]?.feedback||'本项目反馈')}</small>${['有帮助','干扰较多','清除'].map(label=>b('dsRate','',label,'small',`data-skill="${e(v.id)}" data-label="${label}"`)).join('')}</div>`:''}</div>`).join('')}</details>`;
+}
+A.dsRate=async el=>{
+  const rating=el.dataset.label;
+  await send('rate',{skill:el.dataset.skill,rating});
+  $('small',el.parentNode).textContent=rating==='清除'?'本项目反馈':rating;
+  toast('下次为本项目推荐技能时会参考反馈。');
+};
+function renderPreview(node,model,mini=false){
+  if(!node?.isConnected)return;
+  node.replaceChildren();
+  if(model.image){
+    const img=document.createElement('img');img.src=model.image;img.alt='美术参考图';img.className='ds-image';node.append(img);
+    if(mini)return;
+  }
+  if(!model.pages.length){if(!mini||!model.image){const p=document.createElement('p');p.innerText=model.notes||'本版只有设计说明';node.append(p);}return;}
+  const shell=document.createElement('div');node.append(shell);
+  SEInterface.mount(shell,model);
+  if(mini){
+    shell.className='ds-mini';shell.inert=true;
+    const resize=()=>{shell.style.transform='scale('+node.clientWidth/1100+')';};
+    resize();const ro=new ResizeObserver(resize);ro.observe(node);active.watchers.push(ro);
+  }
+}
+A.dsTry=async el=>{
+  const x=active,c=el.dataset.card;
+  const view=await get('design',{card:c});if(!valid(x))return;
+  panel('试用方案 '+num(x.design.cards.find(t=>t.id===c).number),'<div id="ds-trial" class="diabody"></div>',{kind:'ds-large',symbol:'monitor'});
+  renderPreview($('#ds-trial'),view);
+};
+A.dsChange=el=>{
+  panel('从此稿生成变体',`<form data-form="dsChange"><div class="diabody stack">
+    <input type="hidden" name="parent" value="${e(el.dataset.card)}"><label>保留的部分<textarea rows="2" name="locked" placeholder="例如保留信息顺序、色板和角色轮廓"></textarea></label>
+    <label>本次修改<textarea rows="4" required name="note" placeholder="描述一个具体变化和期待效果"></textarea></label>
+    <p>根据原型和文字方向生成独立版本。原稿与附件继续保留，图片像素不会自动重绘。</p></div>${S.foot('生成变体')}</form>`,{kind:'editing',symbol:'branch'});
+};
+F.dsChange=data=>act('generate',data);
+A.dsMore=()=>act('generate',{count:1,note:$('#ds-more').value});
+A.dsReselect=()=>act('reselect',{confirmation:s.job.confirmation});
+A.dsAdopt=async el=>{await act('adopt',{card:el.dataset.card});toast('已选稿，企划和规划完成后还可一起确认。');};
+A.dsPicture=el=>{
+  const x=active,c=x.design.cards.find(t=>t.id===el.dataset.card);
+  panel('为方案增加参考图',`<form data-form="dsPicture"><div class="diabody stack">
+    <input type="hidden" name="parent" value="${e(c.id)}">
+    <label>视觉要求或绘图提示词<textarea name="note" maxlength="3600" required rows="5">${e(c.title+'\n'+c.summary)}</textarea></label>
+    <label>本地图片<input type="file" name="picture" accept="image/png,image/jpeg,image/webp"></label>
+    <small>自动适配为 PNG 预览。保存为新候选，原稿和操作路径保持不变。</small>
+    ${x.image_model?`<label class="ds-permit"><input type="checkbox" name="render">不选本地图片，用 ${e(x.image_model)} 向 OpenAI 发送以上文字生成一张图，可能产生额外费用。</label>`:
+    '<small>可选绘图服务未配置。要按提示词生图，请配置 SE_AGENT_IMAGE_API_KEY 和对应的 SE_AGENT_IMAGE_MODEL 后重启。</small>'}
+    </div>${S.foot('创建带图候选')}</form>`,{kind:'editing',symbol:'panels'});
+};
+async function thumbnail(file){
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>20000000)throw Error('请选择 20 MB 以内的 PNG、JPEG 或 WebP。');
+  const image=await createImageBitmap(file);
+  try{
+    const canvas=document.createElement('canvas');let scale=Math.min(1,1600/Math.max(image.width,image.height));
+    while(scale>0){
+      canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+      const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      const value=canvas.toDataURL('image/png').split(',')[1];
+      if(value&&value.length<900000)return value;
+      if(Math.max(canvas.width,canvas.height)<300)throw Error('无法生成预览图。');
+      scale*=.78;
+    }
+  }finally{image.close();}
+}
+F.dsPicture=async({parent,picture,note,render})=>{
+  if(render&&picture.size)throw Error('请选择导入图片或在线生图中的一种。');
+  if(!render&&!picture.size)throw Error('请先选择图片。');
+  if(render)await act('render',{parent,note,consent:true});
+  else await act('upload',{parent,note,data:await thumbnail(picture)});
+};
+function reviewPanel(x){
+  if(!s.job.run_id)return '';
+  const choices=(s.job.decisions_waiting||[]).filter(v=>v.visual);
+  const nodes=(s.run?.nodes||[]).filter(n=>['done','failed'].includes(n.state));
+  return `<section class="ds-judge">
+    <div class="ds-bar"><h2>成品对照</h2>${b('dsRefresh','repeat','刷新实测','small')}</div>
+    <p>视觉稿和实测来自不同阶段。只认可具体观感，不会改变检查结果。</p>
+    <div class="ds-grid">
+    <div><div class="ds-bar"><b>设计依据</b>${tag(x.design.winner?'选中稿':'企划附件')}</div><div id="ds-source"></div></div>
+    <div><div class="ds-bar"><b>实际画面</b>${tag(x.shots.length+' 份截图')}</div>
+      ${x.shots.length?`<select id="ds-shot" aria-label="实测截图">${x.shots.map((m,j)=>`<option value="${j}">${e(m.task)} · #${m.seq} · ${e(m.name)} · ${m.status==='passed'?'通过':'查看检查'}</option>`).join('')}</select>`:''}
+      <div id="ds-result">${x.shots.length?'':'暂无已归档的运行截图。保留未实测状态。'}</div></div>
+    </div>
+    ${choices.map(c=>`<div class="ds-note"><b>${e(c.task)} · ${e(c.question)}</b>${b('decisions','people','决定或放行','small primary',`data-uid="${e(c.uid)}"`)}</div>`).join('')}
+    ${nodes.length&&s.run?.active?`<div class="ds-row"><select id="ds-task" aria-label="选择需要评审的任务">${nodes.map(n=>`<option value="${e(n.id)}">${e(n.id+' '+n.title)}</option>`).join('')}</select>${b('dsAsk','people','发起美术评审','small')}</div>`:''}
+    ${x.history.map(h=>`<details><summary>${e(h.task)} · ${e(h.visual.scene)} · ${e(h.visual.evidence?'实测 #'+h.visual.evidence.seq:'文字决定')}</summary><p>${e(h.resolution)}</p></details>`).join('')}
+    </section>`;
+}
+A.dsRefresh=()=>S.routeNow();
+A.dsAsk=()=>{
+  const task=$('#ds-task').value;
+  const opened=(s.job.decisions_waiting||[]).find(v=>v.task===task);
+  if(opened)return S.openDiscussion(opened.uid);
+  panel('发起美术评审',`<form data-form="dsAsk"><div class="diabody stack">
+    <input type="hidden" name="task" value="${e(task)}">
+    <label>画面或区域<input required name="scene" placeholder="首页 / 右侧工具区"></label>
+    <label>需要评判的风格差异<textarea required rows="3" name="text"></textarea></label>
+    <p>只讨论主观美术取舍，其他独立任务可以继续。</p></div>${S.foot('打开讨论')}</form>`,{kind:'editing',symbol:'people'});
+};
+F.dsAsk=async data=>{
+  const item=await post('decision_open',{...data,kind:'visual',run:s.job.run_id});
+  close();await S.refresh();await S.openDiscussion(item.uid);
+};
+async function showShot(node,m){
+  if(!node||!m)return;
+  const mark=node.dataset.request=String(m.seq)+m.name;
+  node.innerText='正在核对记录…';
+  try{
+    const data=await get('design',{seq:m.seq,task:m.task,name:m.name});
+    if(!node.isConnected||node.dataset.request!==mark)return;
+    const img=document.createElement('img');img.src=data.image;img.className='ds-image';img.alt='实测 #'+m.seq;
+    const caption=document.createElement('small');caption.innerText=`${m.attempt} · ${m.commit?.slice(0,9)||'未标提交'} · SHA256 ${m.sha.slice(0,12)}`;
+    node.replaceChildren(img,caption);
+  }catch(err){if(node.dataset.request===mark)node.innerText=err.message;}
+}
+async function baseline(node,x){
+  if(!node)return;
+  let model=x.preview;
+  if(x.design.winner){
+    const original=await get('design',{card:x.design.winner});
+    model=model?{...model,image:original.image}:original;
+  }
+  if(model)renderPreview(node,model);else node.innerText='没有选定的参考稿，可在讨论中说明依据。';
+  const current=new Map();
+  for(const {visual:v} of x.history){
+    if(v.outcome==='history')current.clear();
+    if(v.outcome==='baseline')current.set(v.scene,v.anchor);
+  }
+  for(const [scene,ref] of current){
+    if(!ref||!node.isConnected)continue;
+    const box=document.createElement('details'),title=document.createElement('summary');
+    title.textContent='已认可的局部基准 · '+scene;
+    box.append(title);node.append(box);
+    box.ontoggle=async()=>{
+      if(!box.open||box.children.length>1||!node.isConnected)return;
+      try{
+        const data=await get('design',{anchor:scene});
+        if(!box.isConnected||box.children.length>1)return;
+        const img=document.createElement('img');img.className='ds-image';img.alt=scene;img.src=data.image;box.append(img);
+      }catch(err){title.textContent=err.message;}
+    };
+  }
+}
+S.visualControls=()=>`<div class="ds-decision"><label>主观美术处理方式<select required name="visual_action" id="ds-outcome">
+  <option value="">请选择</option><option value="accept">仅允许本次偏差</option><option value="baseline">以当前效果更新该处基准</option>
+  <option value="revise">给出修改意见</option><option value="history">采用历史稿</option><option value="defer">本轮放行，留到后续优化</option></select></label>
+  <div id="ds-links">正在加载对照资料…</div>
+  <small>仅针对所述视觉差异。不会跳过功能、可操作性或数据验证。</small></div>`;
+S.visualEvidence=async x=>{
+  const host=$('#ds-links');
+  try{
+    const data=await get('design');
+    if(!host?.isConnected)return;
+    const shots=data.shots.filter(m=>m.task===x.task&&(!x.visual.commit||x.visual.commit===m.commit));
+    x.shots=shots;
+    const cards=data.design.cards||[];
+    host.innerHTML=`<label id="ds-old" hidden>选择历史稿<select name="card">${cards.map(c=>`<option value="${e(c.id)}">${num(c.number)} · ${e(c.title)}</option>`).join('')}</select></label>
+    <details ${shots.length?'open':''}><summary>视觉依据与实测 · ${shots.length} 份</summary>
+    <div class="ds-grid"><div id="ds-before"></div><div>
+    <select aria-label="关联实测" name="shot">${shots.map((m,i)=>`<option value="${i}">#${m.seq} · ${e(m.name)}</option>`).join('')}<option value="">仅文字说明</option></select>
+    <div id="ds-after"></div></div></div></details>`;
+    const outcome=$('#ds-outcome');
+    $('option[value=history]',outcome).disabled=!cards.length;
+    outcome.onchange=()=>{$('#ds-old').hidden=outcome.value!=='history';};
+    outcome.onchange();
+    const pick=$('select[name=shot]',host);
+    pick.onchange=()=>{const n=$('#ds-after');if(!pick.value){n.dataset.request='';n.replaceChildren();}else showShot(n,shots[pick.value]);};
+    pick.onchange();await baseline($('#ds-before'),data);
+  }catch(err){host.innerText=err.message;}
+};
+V.atelier=async signal=>{
+  const job=s.jobId,gen=s.generation;
+  const data=await get('design',{},signal);
+  if(signal?.aborted||gen!==s.generation||s.page!=='atelier'||s.jobId!==job)return;
+  active?.watchers.forEach(ro=>ro.disconnect());
+  const x=active={...data,job,watchers:[]},a=x.design;
+  const choose=a.step==='choose'&&x.gate==='design',drawing=a.step==='drawing',waiting=x.gate==='design';
+  const step=choose?0:drawing||waiting?1:s.job.run_id?3:2;
+  const title=choose?'选择专业方法':drawing?'正在绘制候选':waiting?'比较同一场景的不同表达':s.job.run_id?'设计与实测':'确认视觉方向';
+  $('#content').innerHTML=`<div class="page ds" id="studio-design">
+    <div class="ds-bar"><div><div class="ds-id">第 ${e(s.job.phase)} 轮　/　视觉与技能</div><h1>${title}</h1></div>
+    ${waiting?'':jobLink('proposal',s.job.gate==='spec'?'阅读并确认方案':'查看企划','document','btn '+(s.job.gate==='spec'?'primary':''))}</div>
+    <div class="ds-steps">${['专业技能','比较候选','企划定稿','实测评审'].map((t,j)=>`<span class="${j===step?'current':j<step?'past':''}">${num(j+1)}　${t}</span>`).join('')}</div>
+    ${a.notice?`<p class="ds-note">${e(a.notice)}</p>`:''}
+    ${x.gate==='spec'&&a.cards?.length?`<div class="ds-bar"><p>开发尚未开始。重新选稿会同步修订企划和规划，旧版本保留。</p>${b('dsReselect','branch','重新选稿','small')}</div>`:''}
+    ${drawing?`<p class="ds-note">${s.job.status==='running'?'主理人正在处理':'当前进度已保存'} · 已有 ${a.cards.length} 份，剩余 ${a.pending.length} 份。${b('dsRefresh','repeat','更新','small')}</p>`:''}
+    ${choose?pick(x):info(a)+reviewPanel(x)+(a.cards?gallery(a):`<div class="ds-note"><b>${x.preview?'已有企划界面稿':'本轮还没有视觉提案'}</b><p>新建或迭代时，在「设计与专业技能」中选择软件界面、美术方向或技能推荐。主理人将在需求讨论后准备提案。</p>${jobLink('home','查看主理人进度','chat','btn')}</div>`)}
+    </div>`;
+  const shot=$('#ds-shot');
+  if(shot){shot.onchange=()=>showShot($('#ds-result'),x.shots[shot.value]);shot.onchange();}
+  await baseline($('#ds-source'),x);
+  for(const node of $$('#studio-design [data-preview]')){
+    if(!valid(x))return;
+    try{const m=await get('design',{card:node.dataset.preview},signal);if(valid(x))renderPreview(node,m,true);}
+    catch(err){node.textContent=err.message;}
+  }
+};
+})(Studio);

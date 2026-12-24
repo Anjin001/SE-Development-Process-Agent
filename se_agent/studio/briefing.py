@@ -704,7 +704,7 @@ class Reading:
         prompt = prefix + dump(sent)
         if not self.sources and not self.board:
             return prompt, {}
-        if before <= len(prompt) and not self.board and not self.assignment and "interface" not in self.sources:
+        if before <= len(prompt) and not self.board and not self.assignment and "interface" not in self.sources and not any(k.startswith("skill_") for k in self.sources):
             self.sources.clear()
             return plain, {}
         # Baseline: equivalent information with companion documents inline.

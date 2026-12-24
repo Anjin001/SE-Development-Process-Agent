@@ -1,6 +1,11 @@
 """Desktop workflows. Compatible with existing projects and released versions."""
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS studio_art(
+ job TEXT NOT NULL, digest TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(job,digest));
+CREATE TABLE IF NOT EXISTS studio_skill_notes(
+ project TEXT NOT NULL, skill TEXT NOT NULL, job TEXT NOT NULL, label TEXT NOT NULL,
+ result TEXT NOT NULL, PRIMARY KEY(project,skill));
 CREATE TABLE IF NOT EXISTS studio_documents(
  job TEXT NOT NULL, revision INTEGER NOT NULL, binding TEXT NOT NULL, spec INTEGER NOT NULL,
  phase INTEGER NOT NULL, kind TEXT NOT NULL, content TEXT NOT NULL, author TEXT NOT NULL,

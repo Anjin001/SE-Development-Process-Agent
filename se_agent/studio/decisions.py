@@ -32,7 +32,7 @@ def summary(store, run):
             return []
         _, tasks = store._task_map(store.db, run)
         return [
-            dict({k: it[k] for k in ("uid", "task", "question", "recommendation")},
+            dict({k: it[k] for k in ("uid", "task", "question", "recommendation")}, visual=it.get("visual"),
                  affected=impact(store, run, it["task"])["affected"])
             for it in items if it["task"] in tasks
         ]
@@ -46,7 +46,7 @@ def effective(store, run, task=None):
             "SELECT body FROM studio_decisions WHERE run=? AND state='decided' ORDER BY rowid", (run,)
         ):
             case = json.loads(row[0])
-            if not task or task in case["affected"]:
+            if not task or task in case["affected"] or case.get("visual", {}).get("outcome") == "baseline":
                 result.append({k: case[k] for k in ("uid", "task", "resolution", "decided")})
         return sorted(result, key=lambda r: r["decided"])
 
@@ -110,6 +110,10 @@ def propose(pipeline, run, task, raw, *, attempt=None, manual=False, from_stewar
             recommendation=_text(raw.get("recommendation")), background=_text(raw.get("background")),
             created=time.time(), messages=[], plan=state["plan_ref"], documents=policy.get("documents")
         ))
+        if raw.get("kind") == "visual":
+            item["visual"] = redact(dict(scene=_text(raw.get("scene"))[:160] or task,
+                                         signature=_text(raw.get("signature"))[:80],
+                                         commit=_text(raw.get("commit"))[:64]))
         _save(db, item)
         store._emit(db, run, "decision.requested", task, payload=dict(uid=uid, question=item["question"]))
         store._bump(db, run)
@@ -189,6 +193,8 @@ def submit(pipeline, project, run, body):
     store = pipeline.db
     identify(pipeline, project, run, body.get("task"))
     fingerprint = digest(project, run, action, body.get("uid"), body.get("token"), _text(body.get("text")))
+    if body.get("visual_action"):
+        fingerprint = digest(fingerprint, body.get("visual_action"), body.get("evidence"), body.get("card"))
     scope = ("discussion", run, fingerprint)
     with claim(store.board, run, request, action, fingerprint) as accepted:
         with store._lock:
@@ -347,19 +353,25 @@ def decide(pipeline, project, run, body):
             raise InvalidState("受影响分支仍在执行或已接管，停稳并交还后可应用。")
         item.update(state="decided", applied=body.get("_ref"), resolution=redact(text.strip()), decided=time.time(),
                     affected=view["affected"], retained=view["retained"], applied_plan=state["plan_ref"])
+        if item.get("visual"):
+            from .art_review import resolve
+            resolve(pipeline, job, item, body)
         item["revisions"] = _revise(pipeline, job, policy, item)
         _save(db, item)
         from ..outcome.interventions import record
 
         record(db, run, "product", item["uid"], task, "decision")
-        store.board.operate(project, run, task, dict(
-            intent="repair", owner="user-decision", request_id="decision-"+item["uid"],
-            text="用户已确认本次取舍，按 confirmed.resolutions 中的最终决定继续，复验受影响行为。"
-        ))
+        retained = (item.get("visual", {}).get("outcome") in ("accept", "baseline", "defer")
+                    and state["tasks"][task]["state"] == "done")
+        if not retained:
+            store.board.operate(project, run, task, dict(
+                intent="repair", owner="user-decision", request_id="decision-"+item["uid"],
+                text="用户已确认本次取舍，按 confirmed.resolutions 中的最终决定继续，复验受影响行为。"
+            ))
         store._emit(db, run, "decision.confirmed", task,
                     payload=dict(uid=item["uid"], text=item["resolution"], affected=item["affected"]))
         pipeline._event(job["id"], task + " 已确认产品决定，沿用未受影响的成果", item["resolution"][:350])
-        start = _continue(pipeline, state, policy, job, repair=True)
+        start = _continue(pipeline, state, policy, job, repair=not retained)
     if start:
         pipeline._spawn(job["id"])
     return item

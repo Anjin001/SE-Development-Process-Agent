@@ -65,6 +65,7 @@ def begin(pipeline, pid, rid, body):
                 engine="outcome",
                 studio=body.get("studio", parent_settings.get("studio", False)),
                 ui_preview=body.get("ui_preview", parent_settings.get("ui_preview", "auto")),
+                skill_network=body.get("skill_network", False),
                 quota_fallback=body.get("quota_fallback"),
                 parallel=parent_settings.get("parallel", 0),
                 max_calls=parent_settings.get("max_calls", 160),

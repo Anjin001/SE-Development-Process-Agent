@@ -733,6 +733,12 @@ class Attempt:
                     review_repo=self.branch.repo if reviewing else None,
                 ):
                     guide += "\n可按需查阅 steward_followup 的转述全文与所引历史实测。区分消息和工作台记录，核对版本与文件摘要，不得替代本次检查。"
+        if self.policy.get("visual"):
+            from ..studio import art_review
+            note, art = art_review.task_context(self.board, self.run, self.tid, workdir, reviewing, reading,
+                                                self.policy, docs.get("interface"))
+            guide += note
+            common["design_context"] = art
         if reviewing:
             # The reviewer can use the signed plan's scope. Never supply the
             # writer's suggested solution as the basis for a verdict.
@@ -1842,7 +1848,16 @@ class Attempt:
                 verdict = confirm_unclear_review(
                     self.ask, verdict, sha=sha, checks=records, paths=paths, folder=review_tree
                 )
-            if not accepted(verdict):
+            approved = accepted(verdict)
+            if self.policy.get("visual"):
+                from ..studio import art_review
+                visual = art_review.question(self.board, self.run, self.tid, verdict, sha,
+                                             self.task["phase"] == "verification", self.policy,
+                                             tree=tree_id, approved=approved)
+                if visual:
+                    self.record(decision_request=visual, last_results=records, review=str(verdict))
+                    raise Blocked("coordination", "美术效果待用户评判，实测与当前候选已保留。")
+            if not approved:
                 self.fail("独立复核反馈：" + str(verdict), sha=sha, strategy=strategy, records=records,
                           review=True, verify_next=triage.evidence_request(verdict))
                 continue

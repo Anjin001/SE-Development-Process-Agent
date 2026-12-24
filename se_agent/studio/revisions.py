@@ -148,6 +148,10 @@ def revise(pipeline, row, cli, review):
             source_update=update, index=reading.code,
             note="交付后还有外部提交。当前代码可能已实现部分目标，按实际差异修订方案，不沿用这部分的旧验收结论。",
         )
+    if prior.get("interface"):
+        from .ui_design import summary
+
+        context["approved_interface"] = reading.document("previous_interface_summary", summary(prior["interface"]), 2500)
     context["approved_product"] = reading.document("previous_product", context["approved_product"], 6500)
     opinion = feedback.get("assessment")
     if not opinion:

@@ -41,6 +41,29 @@ def _distribution(units, shared, decisions):
             for i, selected in by_task.items() if any(k not in common and k not in selected for k in keys)}
 
 
+def _shared_cases(agreements, units, tasks, decisions):
+    """Resolve only explicit planning IDs. Preserve prose agreements as general background."""
+    if not isinstance(agreements, list):
+        return
+    names = {}
+    for unit, task in zip(units, tasks):
+        alias = str((unit.get("id") if isinstance(unit, dict) else None) or task["id"])
+        names[alias] = task["id"] if alias not in names else None
+    for entry in agreements:
+        if not isinstance(entry, dict) or not isinstance(entry.get("tasks"), list):
+            continue
+        named = entry["tasks"]
+        if not all(isinstance(x, (str, int)) and names.get(str(x)) for x in named):
+            continue
+        members = list(dict.fromkeys(names[str(x)] for x in named))
+        examples = {k: redact(entry[k].strip()) for k in ("example", "counterexample")
+                    if isinstance(entry.get(k), str) and entry[k].strip()}
+        if len(members) > 1 and examples:
+            scope = entry.get("scope")
+            yield dict(members=members, topic=redact(scope.strip()) if isinstance(scope, str) else "",
+                       revision=digest(redact(decisions or [])), **examples)
+
+
 def capture(proposal, tasks, decisions=None):
     """Use normalized IDs, even when the planner chose symbolic task names."""
     briefs = {}
@@ -71,6 +94,13 @@ def capture(proposal, tasks, decisions=None):
                 saved["examples"] = dict(**examples, decisions=explicit, revision=digest(redact(decisions or [])))
         if len(saved) > 1:
             briefs[task["id"]] = saved
+    for case in _shared_cases(proposal.get("agreements"), units, tasks, decisions):
+        for task in tasks:
+            if task["id"] in case["members"]:
+                briefs.setdefault(task["id"], dict(scope=_scope(task)))
+        cases = briefs[case["members"][0]].setdefault("shared_cases", [])
+        if case not in cases:
+            cases.append(case)
     return briefs
 
 
@@ -93,7 +123,21 @@ def examples(policy, tasks, focus=None, *, changed=()):
         shared = set(own.get("example_links", ()))
     result = []
     for task in tasks:
-        hint = saved_for(policy, task).get("examples")
+        brief = saved_for(policy, task)
+        for case in brief.get("shared_cases", ()):
+            members = case["members"]
+            if case["revision"] != revision or (selected and selected.isdisjoint(members)):
+                continue
+            current = {t["id"] for t in tasks if t["id"] in members and t["id"] not in changed
+                       and saved_for(policy, t)}
+            if len(current) != len(members):
+                continue
+            # When a reader has a producing predecessor, link the scenario to that
+            # predecessor's handoff. Siblings may share a case without a dependency.
+            upstream = next((k for k in (here or {}).get("depends_on", ()) if k in members), None)
+            result.append(dict(task=upstream or members[0], decisions=[],
+                               **{k: v for k, v in case.items() if k != "revision"}))
+        hint = brief.get("examples")
         if not hint or task["id"] in changed or hint.get("revision") != revision:
             continue
         if selected and task["id"] not in selected and not shared.intersection(hint["decisions"]):

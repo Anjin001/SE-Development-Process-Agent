@@ -105,6 +105,7 @@ function leadText(){
   if(j.status==='completed')return '已交付第 '+j.phase+' 轮成果';
   if(j.decisions_waiting?.length)return j.decision_wait?'有产品取舍需要你决定':'独立分支继续执行，有一项取舍待讨论';
   if(j.gate==='boundary')return j.boundary?.topics?.length?'小组整理了几项需要你决定的产品行为':'小组发现一项需要你决定的产品行为';
+  if(isSpec(j)&&s.docs?.documents?.interface)return '企划、技术规划和界面稿已就绪，请试用后一起确认';
   if(isSpec(j))return s.docs?.documents?.product?'两份文档已整理好，请确认产品方案':'产品方案已整理好，请核对后继续';
   if(j.status==='paused')return '进度已保存，可以继续执行';
   if(j.status==='failed')return j.failure?.title||'执行遇到问题，已保留现场';
@@ -501,9 +502,64 @@ function scheduleReading(){
 $('#content').addEventListener('scroll',scheduleReading,{passive:true});
 window.addEventListener('resize',scheduleReading);
 A.docTop=()=>{$('#content').scrollTop=0;$('#content').focus({preventScroll:true});};
+function uiPage(doc,docs,history){
+  const old=s.docOpen,late=Math.max(docs.product?.revision||0,docs.technology?.revision||0)>doc.revision;
+  return `<div class="uid-wrap"><div class="uid-meta">
+    <strong>${old?'历史界面稿':'当前界面稿'}</strong>
+    <span>修订 ${e(doc.revision)} · ${e(doc.author)} · ${e(date(doc.created))}</span>
+    ${history.length>1?`<select aria-label="界面稿历史修订" id="uidRevision">${history.map(h=>`<option value="${h.revision}" ${doc.revision===h.revision?'selected':''}>修订 ${h.revision} · ${e(h.reason?.slice(0,32)||h.author)}</option>`).join('')}</select>`:''}
+    ${b('uiZoom','monitor','展开试用','small uid-zoom')}
+    </div>
+    ${late&&!old?'<p class="tip">企划或技术规划在这份界面稿之后有新修订。请核对受影响的页面，按最新确认的决定执行。</p>':''}
+    <div id="uiPlayer"><div class="boot"><span class="spin"></span> 正在准备界面…</div></div></div>`;
+}
+async function loadUI(doc){
+  const root=$('#uiPlayer'),select=$('#uidRevision');
+  if(!root)return;
+  if(select)select.onchange=()=>A.revision({dataset:{v:select.value}}).catch(err=>toast(err.message,true));
+  try{
+    const model=await get('interface',{revision:doc.revision});
+    if(root.isConnected)SEInterface.mount(root,model);
+  }catch(err){
+    if(root.isConnected)root.innerHTML=empty('monitor','这份界面稿暂时无法显示',err.message,b('uiReload','repeat','重新加载'));
+  }
+}
+A.uiReload=()=>loadUI(s.docOpen||s.docs.documents.interface);
+A.uiZoom=el=>{
+  const full=el.closest('.uid-wrap').classList.toggle('uid-full');
+  el.textContent=full?'收起试用':'展开试用';
+  el.setAttribute('aria-expanded',String(full));
+};
+window.addEventListener('keydown',ev=>{
+  if(ev.key==='Escape'&&s.page==='proposal'&&!$('#panel').open)$('.uid-full .uid-zoom')?.click();
+});
+A.uiDraft=()=>{
+  const redraw=s.docs?.documents?.interface;
+  if(!isSpec(s.job)||s.docOpen)throw new Error('请回到当前待确认方案。');
+  s.uiRequest={confirmation:s.job.confirmation,job:s.jobId};
+  panel(redraw?'调整界面稿':'补充界面试用',`<form data-form="uiDraft"><div class="diabody formgrid">
+    <div class="tip">主理人将按当前企划和技术规划生成可点击的页面，保留已有修订。生成后仍在此等你确认。</div>
+    <label>希望试哪些操作或调整哪些细节<textarea name="feedback" maxlength="8000" rows="5" placeholder="例如，先看列表为空时怎么新建。提交失败时保留填写内容，给出可点击的重试。"></textarea></label>
+    <small>涉及范围和权限变化，请在主理人对话中修改产品方案。</small>
+    </div>${foot('生成界面稿','','monitor')}</form>`,{kind:'editing',symbol:'monitor',focus:'textarea'});
+};
+F.uiDraft=async d=>{
+  if(s.uiRequest?.job!==s.jobId)throw new Error('已切换项目，请返回原方案。');
+  await post('interface',{feedback:d.feedback,confirmation:s.uiRequest.confirmation});
+  close();s.docOpen=null;s.docKind='interface';await refresh();
+  toast('正在准备可点击的界面，完成后可和企划一起确认。');
+};
+A.exportInterface=async()=>{
+  const doc=s.docOpen||s.docs?.documents.interface;
+  if(!doc||doc.kind!=='interface')throw new Error('请先选择界面修订。');
+  const title=s.title;
+  const result=await get('interface',{revision:doc.revision,export:'1'});
+  S.download(title+'-界面试用-v'+doc.revision+'.html',result.html,'text/html;charset=utf-8');
+};
 function renderDocuments(keepScroll=false){
   const j=s.job,data=s.docs||{},docs=data.documents||{};
-  const types={product:'产品企划书',technology:'技术规划',decisions:'反问与决定',groups:'小组讨论'};
+  const preparing=j.stage==='confirm'&&j.status==='running'&&docs.product&&docs.technology;
+  const types={product:'产品企划书',...(docs.interface||preparing?{interface:'界面试用'}:{}),technology:'技术规划',decisions:'反问与决定',groups:'小组讨论'};
   if(!s.docKind||!Object.hasOwn(types,s.docKind))s.docKind=docs.product||data.specification?'product':'groups';
   const kind=s.docKind;
   const present=docs[kind];
@@ -515,7 +571,17 @@ function renderDocuments(keepScroll=false){
   const nav=Object.entries(types).map(([k,n])=>b('readDoc','',n,'tab '+(k===kind?'active':''),`data-kind="${k}"`)).join('');
   const canEdit=!!present&&isSpec(j)&&!s.docOpen;
   let inside,tools='',left='';
-  if(kind==='groups')inside=groupsView();
+  const isUI=kind==='interface';
+  const uiKey=JSON.stringify([bookmark,j.status,j.gate,j.confirmation,docs.product?.revision,docs.technology?.revision,!!s.docOpen]);
+  if(keepScroll&&isUI&&doc&&$('#uiPlayer')?.dataset.key===uiKey)return;
+  if(isUI&&preparing&&!s.docOpen)inside=empty('monitor','正在准备界面试用','可以先看企划和技术规划。界面稿完成后将自动显示。',b('draftPrompts','terminal','本次提示词'));
+  else if(isUI&&doc){
+    inside=uiPage(doc,docs,history);
+    tools=`${s.docOpen?b('latestDoc','repeat','回到当前版本','small'):''}
+      ${canEdit?b('uiDraft','chat','让主理人调整','small')+b('editDoc','edit','编辑原稿','small'):''}
+      ${b('exportInterface','download','导出离线试用','small')}${b('exportDoc','document','原稿','small')}`;
+  }
+  else if(kind==='groups')inside=groupsView();
   else if(kind==='decisions')inside=decisionsView();
   else if(draft&&!text)inside=empty('pulse','正在编写'+types[kind],'执行器还没有返回正文。收到后这里会自动显示，可先查看已完成的部分。',b('draftPrompts','terminal','查看本次提示词'));
   else if(!text)inside=empty(kind==='product'?'document':'graph',
@@ -530,6 +596,7 @@ function renderDocuments(keepScroll=false){
       ${draft?'':`<footer class="docend row wrap">
         ${!isSpec(j)?b('docTop','','返回顶部','small flat'):''}
         <span class="grow"></span>
+        ${kind==='product'&&docs.interface?b('readDoc','monitor','试用关键页面','small','data-kind="interface"'):''}
         ${kind==='product'&&docs.technology?b('nextPlan','graph','阅读技术规划','small'):''}
         ${isSpec(j)?b('docTop','','返回方案确认区','small primary'):''}</footer>`}`;
     left=`<aside class="card outline"><h4>文档目录</h4>${parsed.toc.filter(t=>t.depth<5).map(t=>
@@ -539,6 +606,8 @@ function renderDocuments(keepScroll=false){
       ${kind==='technology'&&s.run?.active?b('rethink','people','发起技术复议','small'):''}
       ${draft?b('draftPrompts','terminal','本次提示词','small'):b('exportDoc','download','导出','small')}`;
   }
+  if(isSpec(j)&&!s.docOpen&&!docs.interface&&docs.technology&&kind==='product')
+    tools=b('uiDraft','monitor','补充界面试用','small')+tools;
   const root=$('#content'),old=root.scrollTop,focused=$('.askgroup input[name=text]')?.value;
   const oldOutline=$('.outline',root)?.scrollTop||0,sel=window.getSelection();
   if(keepScroll&&draft&&sel&&!sel.isCollapsed&&root.contains(sel.anchorNode))return;
@@ -549,11 +618,15 @@ function renderDocuments(keepScroll=false){
   const saved=bookmarks.get(bookmark);
   root.innerHTML=`<div class="page docs" data-bookmark="${e(bookmark)}"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
     <div class="row">${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
-    ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
+    ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':docs.interface?'将一并确认企划、技术规划和界面稿修订 '+docs.interface.revision+'。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
       ${jobLink('home','提修改意见','chat')}${!s.docOpen?b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
     <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${text&&left?b('docTop','','↑ 0%','small readmeter','title="阅读进度 · 点击回到顶部" aria-label="回到文档顶部"'):''}${tools}</div></div>
-    <div class="doclayout ${left?'hasoutline':''}">${left}<div class="card sheet">${inside}</div></div>
+    <div class="doclayout ${left?'hasoutline':isUI?'ui-layout':''}">${left}<div class="card sheet">${inside}</div></div>
     </div>`;
+  if(isUI&&doc&&$('#uiPlayer',root)){
+    $('#uiPlayer',root).dataset.key=uiKey;
+    loadUI(doc);
+  }
   const newBody=$('.docbody',root)?.getBoundingClientRect().top;
   const shift=old>0&&oldBody<oldToolbar&&newBody!=null?newBody+root.scrollTop-oldBody-old:0;
   root.scrollTop=keepScroll?old+shift:saved?.[0]||0;

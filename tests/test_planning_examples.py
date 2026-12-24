@@ -29,6 +29,28 @@ class Examples(unittest.TestCase):
         self.policy["decisions"][0]["choice"]="扩大范围"
         self.assertEqual([], cases("T5"))
 
+    def test_shared_examples_follow_original_ids_and_expire_together(self):
+        self.tasks[1]["depends_on"] = ["T1"]
+        both = dict(scope="订单归属", tasks=["read", "write"], example="切换站点看不到原站点订单",
+                    counterexample="两条记录同号，凭编号误判成功")
+        proposal = dict(tasks=[dict(id="write"), dict(id="read"), dict(id="other")],
+                        agreements=[both, both, dict(both, tasks=["read", "miss"]), "延期处理"])
+        policy = dict(decisions=self.policy["decisions"])
+        policy["task_briefs"] = assignment.capture(proposal, self.tasks, policy["decisions"])
+        cases = lambda key, **kw: assignment.examples(policy, self.tasks, key, **kw)
+        self.assertEqual(cases("T1")[0]["members"], ["T2", "T1"])
+        self.assertEqual(cases("T2")[0]["task"], "T1")
+        self.assertEqual(cases("T2")[0]["counterexample"], both["counterexample"])
+        self.assertEqual(len(cases("T4")), 1)
+        self.assertFalse(cases("T3"))
+        self.assertFalse(cases("T1", changed={"T2"}))
+        self.tasks[1]["title"] = "调整业务"
+        self.assertFalse(cases("T1"))
+        self.assertFalse(cases("T5"))
+        self.tasks[1]["title"] = "T2"
+        policy["decisions"][0]["choice"] = "已变更"
+        self.assertFalse(cases("T2"))
+
     def test_optional_and_not_a_source_of_authority(self):
         self.assertFalse(assignment.capture({"tasks":[{},dict(example=123),"自由拆分"]},self.tasks))
         for lookup in (True,False):

@@ -24,6 +24,97 @@ class StudioUI(unittest.TestCase):
     def tap(self, name):
         self.page.locator('[data-action="' + name + '"]:visible').first.click()
 
+    def test_interface_preview_offline_equivalence_and_interaction(self):
+        from test_interface_design import wire_ui, SKETCH
+        from se_agent.studio.ui_design import standalone
+
+        f, p = self.fixture, self.page
+        wire_ui(f)
+        job = docs.StudioFlow.start(f)
+        initial = f.wait(job, "gate")["confirmation"]
+        self.visit("w/" + job + "/proposal")
+        p.locator('[data-action="readDoc"][data-kind="interface"]').first.click()
+        ui = p.frame_locator("#uiPlayer iframe")
+        ui.get_by_label("用途").fill("检修 042")
+        ui.get_by_text("提交预约").click()
+        ui.get_by_text("时段已占用").wait_for()
+        ui.get_by_text("检修 042").wait_for()
+        p.evaluate("() => Studio.renderDocuments(true)")
+        ui.get_by_text("重新选择").click()
+        self.assertEqual(ui.get_by_label("用途").input_value(), "检修 042")
+        p.locator('[data-action="uiZoom"]').click()
+        p.locator(".uid-full").wait_for()
+        p.keyboard.press("Escape")
+        self.assertFalse(p.locator(".uid-full").count())
+        p.locator('.uid-states button').filter(has_text="空白").click()
+        ui.get_by_text("没有可用时段").wait_for()
+        ui.get_by_text("更换日期").click()
+        with p.expect_download() as capture:
+            self.tap("exportInterface")
+        output = f.home / "离线界面.html"
+        capture.value.save_as(output)
+        self.assertEqual(standalone(SKETCH), output.read_text("utf8"))
+        same = p.locator(".uid-fp").inner_text()
+        for width in (1330, 390):
+            with self.browser.new_context(viewport=dict(width=width, height=873), offline=True) as ctx:
+                q = ctx.new_page()
+                q.set_default_timeout(7000)
+                q.on("pageerror", lambda err: self.errors.append(str(err)))
+                q.goto(output.as_uri())
+                sample = q.frame_locator("iframe")
+                sample.get_by_label("用途").fill("明天")
+                sample.get_by_text("提交预约").click()
+                sample.get_by_text("换到次日").click()
+                sample.get_by_text("编号 E-42").wait_for()
+                sample.get_by_text("明天").wait_for()
+                self.assertEqual(same, q.locator(".uid-fp").inner_text())
+                sample.get_by_text("新预约").click()
+                self.assertEqual(sample.get_by_label("用途").input_value(), "")
+                self.assertTrue(q.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                q.get_by_label("试用窗口宽度").select_option("390")
+                sample.locator(".layout").wait_for()
+                self.assertEqual(1, sample.locator(".layout").evaluate(
+                    "(el)=>getComputedStyle(el).gridTemplateColumns.split(' ').length"))
+        self.tap("uiDraft")
+        p.fill("#panel textarea", "编号要换颜色")
+        p.locator("#panel button[type=submit]").click()
+        p.locator("#uidRevision").wait_for(timeout=25000)
+        ui.get_by_text("提交预约").click()
+        ui.get_by_text("换到次日").click()
+        ui.locator("strong").filter(has_text="编号 E-42").wait_for()
+        p.locator("#uidRevision").select_option(str(initial["documents"]["interface"]))
+        p.locator(".uid-meta").filter(has_text="历史界面稿").wait_for()
+        self.assertFalse(p.locator('[data-action="confirm"]:visible').count())
+        self.assertEqual("gate", self.pipeline.public(job)["status"])
+        self.assertFalse(self.errors, self.errors)
+
+    def test_offline_interface_blocks_active_markup_and_network(self):
+        from se_agent.studio.ui_design import standalone
+
+        raw = """<section id="attack" data-page="输入" onclick="alert('bad')">
+        <style>@import url(https://invalid/style);.img{background:url('https://invalid/image')}</style>
+        <script>parent.document.body.innerHTML='oops'</script><img src="https://invalid/bad">
+        <form action="https://invalid/data"><input type="file" name="memo">
+        <button data-go="done">下一步</button></form></section>
+        <section id="done" data-page="结果"><div data-show="memo"></div></section>"""
+        out = self.fixture.home / "prototype.html"
+        out.write_text(standalone(raw), encoding="utf8")
+        calls = []
+        q = self.browser.new_page()
+        q.set_default_timeout(8000)
+        q.on("pageerror", lambda err: self.errors.append(str(err)))
+        q.route("https://**/*", lambda r: (calls.append(r.request.url), r.abort()))
+        q.goto(out.as_uri())
+        ui = q.frame_locator("iframe")
+        self.assertEqual(ui.locator('input').get_attribute("type"), "text")
+        ui.locator('input').fill("<script>no</script>")
+        ui.get_by_text("下一步").click()
+        ui.get_by_text("<script>no</script>").wait_for()
+        self.assertEqual(ui.locator("script,iframe,form,img").count(), 0)
+        self.assertEqual(q.locator("iframe").get_attribute("sandbox"), "allow-same-origin")
+        self.assertFalse(calls)
+        self.assertFalse(self.errors, self.errors)
+
     def test_local_check_from_settings_shows_runtime_results(self):
         self.visit("settings")
         self.tap("localCheck")

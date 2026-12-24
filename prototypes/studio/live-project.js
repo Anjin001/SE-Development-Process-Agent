@@ -88,7 +88,7 @@
     $('.overview').hidden=true;
     root.className='live-view';
     root.innerHTML=`<div class="live-banner">
-      <strong>${i('pulse',16)} 实时只读</strong><span>${occupied?'当前项目库由其他进程使用。原进程退出后，重新启动工作台即可编辑。':'后台仍由原进程管理。原进程退出后，点上方「重新连接」即可编辑。'}</span>
+      <strong>${i('pulse',16)} 实时只读</strong><span>${occupied?'当前项目库由其他进程使用。原进程退出后，重新启动工作台即可编辑。':'当前项目正在另一个工作台中运行。打开原窗口即可操作，原进程退出后可点「重新连接」。'}</span>
       ${occupied?'<button class="btn small" data-return>全部项目</button>':''}</div>
       <div class="live-header"><div><div class="live-label">正在读取本轮进度…</div><h1></h1></div>
       <span class="live-stamp"></span><button class="btn small" data-sync>${i('repeat',15)} 刷新</button></div>

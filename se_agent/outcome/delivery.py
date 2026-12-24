@@ -287,14 +287,21 @@ def publish(service, project, settings, *, rebuild=False):
         if settings.get("documents"):
             from ..studio.documents import read_pinned
 
+            document_names = {"product": "product-brief.md", "technology": "implementation-plan.md",
+                     "interface": "interface-design.md"}
             for kind, text in read_pinned(store, settings).items():
-                files[{"product": "product-brief.md", "technology": "implementation-plan.md"}[kind]] = text
+                files[document_names[kind]] = text
         releases.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".stage-", dir=releases) as tmp:
             staging = Path(tmp) / "archive"
             staging.mkdir()
             for name, text in files.items():
                 (staging / name).write_text(redact(text), "utf8")
+            if "interface-design.md" in files:
+                from ..studio.ui_design import standalone
+
+                view = standalone(redact(files["interface-design.md"]))
+                (staging / "interface-preview.html").write_bytes(view.encode("utf8"))
             for name, source in products.items():
                 copyfile(source, staging / name)
                 if file_sha256(staging / name) != meta[name]["sha256"]:

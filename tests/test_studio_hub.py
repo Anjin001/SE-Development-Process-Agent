@@ -341,6 +341,15 @@ class UnifiedHome(unittest.TestCase):
             )
             page = browser.new_page(locale="zh-CN", viewport={"width": 1100, "height": 730},
                                     extra_http_headers={"X-SE-Desktop": self.token})
+            # Simulate only the native notification transport. The browser still
+            # talks to a real, locked library throughout the switch request.
+            page.add_init_script("""if (top === self) {
+              window.chrome ??= {};
+              window.nativeCalls = [];
+              const webview = window.chrome.webview = new EventTarget();
+              webview.postMessage = req => window.nativeCalls.push(req);
+              window.fromHost = init => webview.dispatchEvent(new MessageEvent("message", init));
+            }""")
             posts, errors = [], []
             page.on("pageerror", lambda err: errors.append(str(err)))
             page.on("request", lambda req: posts.append(req.url) if req.method != "GET" else None)
@@ -349,6 +358,14 @@ class UnifiedHome(unittest.TestCase):
                 frame = page.frame_locator("#progress-frame")
                 expect(frame.locator(".live-view h1")).to_have_text("原项目", timeout=10000)
                 expect(frame.locator(".live-label")).to_contain_text("第 1 轮")
+                owner = page.get_by_role("button", name="回到完整工作台")
+                owner.click()
+                self.assertEqual([{"action": "wakeOwner", "id": uid}], page.evaluate("nativeCalls.filter(m => m.action === 'wakeOwner')"))
+                page.evaluate("id => fromHost({data:{action:'ownerStatus',id,ok:false}})", uid)
+                expect(page.locator("#notice")).to_contain_text("没有找到运行中的编辑窗口")
+                owner.click()
+                page.evaluate("id => fromHost({data:{action:'ownerStatus',id,ok:true}})", uid)
+                expect(page.locator("#notice")).to_contain_text("已通知原工作台")
                 frame.locator("button[data-log=full]").click()
                 expect(frame.locator("#watchtitle")).to_have_text("原项目")
                 frame.locator("[data-act=close]").click()
@@ -357,6 +374,7 @@ class UnifiedHome(unittest.TestCase):
                 self.assertEqual([self.url+"/native/hub/activate/"+uid], posts)
             page.get_by_role("button", name="重新连接").click()
             expect(page.locator("#progress-frame")).to_have_count(0)
+            expect(owner).to_have_count(0)
             expect(page.locator("#rail")).to_contain_text("执行画布")
             page.wait_for_selector("#content:not(:has(.boot))", timeout=10000)
             self.assertIn(uid, root.hub.active)

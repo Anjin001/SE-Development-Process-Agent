@@ -34,7 +34,7 @@ def checkpoint(pipeline, row, progress):
 def short_sources(materials):
     """Retain explicit requirements and decisions. Shorten only long companion documents."""
     result = dict(materials)
-    for name in ("prior_product", "prior_technical_plan", "product"):
+    for name in ("prior_product", "prior_technical_plan", "prior_interface", "product", "technology"):
         text = result.get(name)
         if isinstance(text, str) and len(text) > 5000:
             headings = "\n".join(x for x in text.splitlines() if x.lstrip().startswith("#"))
@@ -85,7 +85,7 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
                 reading = Reading(
                     cli, topic=dump([title, materials.get("iteration"), materials.get("decisions")])
                 )
-                contents = reading.chapters(materials)
+                contents = reading.chapters(materials, drawing=kind == "interface")
                 with (
                     references.attached(reading.sources),
                     cli_node("workflow", key, "confirm:" + kind, project_id=pid),
@@ -105,7 +105,8 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
     reading = Reading(
         cli, topic=dump([title, materials.get("iteration"), materials.get("decisions")]), compact=True
     )
-    context = redact(reading.chapters(materials) if reading.enabled else short_sources(materials))
+    contents = reading.chapters(materials, drawing=kind == "interface")
+    context = redact(contents if reading.enabled else short_sources(contents))
     if not progress["topics"]:
         if pipeline._current_status(key) != "running":
             return None

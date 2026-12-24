@@ -396,18 +396,40 @@ class Reading:
         # always have an addressable original, even when the proposal is large.
         for name, value in sorted(documents.items(), key=lambda kv: len(kv[1])):
             share = remaining // (len(documents) - len(parts))
-            part = self.document(name, value, min(6400, max(1200, share)))
+            if name == "interface":
+                from .ui_design import summary
+
+                if self.enabled:
+                    self.sources[name] = value
+                part = summary(value)
+                if self.enabled and len(part) > max(1200, share):
+                    part = dict(reference=name, pages=part[:max(1200, min(share, 3600))])
+            else:
+                part = self.document(name, value, min(6400, max(1200, share)))
             remaining -= len(dump(redact({name: part})))
             parts[name] = part
         confirmed = dict(confirmed, documents=parts)
         view = dict(context, confirmed=confirmed) if review else confirmed
         return self.guide(guide) + "\n" + dump(redact(view))
 
-    def chapters(self, material):
+    def chapters(self, material, *, drawing=False):
+        # Carry the previous screen map into business and engineering discussions.
+        # Only the designer needs the actual markup in the primary prompt.
+        if not drawing and isinstance(material.get("prior_interface"), str):
+            from .ui_design import summary
+
+            raw = material["prior_interface"]
+            brief = summary(raw)
+            if self.enabled:
+                self.sources["previous_interface"] = redact(raw)
+                brief = dict(reference="previous_interface", overview=extract(brief, self.topic, 2400))
+            material = dict(material, prior_interface=brief)
         refs = {
             "product": "product",
             "prior_product": "previous_product",
             "prior_technical_plan": "previous_technology",
+            "prior_interface": "previous_interface",
+            "technology": "technology",
         }
         return {
             key: self.document(refs[key], v, 6400 if key == "product" else 3200) if key in refs else v
@@ -506,6 +528,16 @@ class Reading:
         return result
 
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
+        if self.catalog.get("interface"):
+            from .ui_design import summary
+
+            screens = summary(self.catalog["interface"])
+            if self.enabled:
+                self.sources["interface"] = self.catalog["interface"]
+                screens = dict(reference="interface", overview=extract(screens, self.topic, 980))
+            common = dict(common, interface_preview=screens)
+            guide += ("\n界面相关工作按同版界面稿核对布局、文字、状态与去向。用实际交付入口复现操作和错误恢复，"
+                      "试用稿只表达设计，不是交付程序或通过证据。有更新决定时以新决定为准。")
         examples = self.catalog.get("scenarios")
         if examples and common.get("action") in ("implement", "merge", "review"):
             guide += "\nscenarios 是规划时的举例。以确认原文为准，独立换一组输入核对结果，勿把示例当作新增承诺。"
@@ -672,7 +704,7 @@ class Reading:
         prompt = prefix + dump(sent)
         if not self.sources and not self.board:
             return prompt, {}
-        if before <= len(prompt) and not self.board and not self.assignment:
+        if before <= len(prompt) and not self.board and not self.assignment and "interface" not in self.sources:
             self.sources.clear()
             return plain, {}
         # Baseline: equivalent information with companion documents inline.

@@ -309,7 +309,7 @@ V.projects=()=>{
     <div><small>SE-AGENT  /  WORKSPACE</small><h2>从这里开始第一个项目</h2><p>把目标告诉主理人。小组会讨论方案、提出关键问题，等你确认后自动开发、联调和验收。</p>
     <div class="row">${b('new','add','创建项目','primary large')}${b('environment','terminal','检查执行器','large')}</div></div>
     <img src="/desktop/diagram.svg" alt=""></div>
-    <div class="intro">${[['chat','讨论产品','在项目对话中提出目标，回答影响范围与体验的问题。'],['document','确认两份文档','先看产品企划与技术规划，可暂时保留开放问题。'],['graph','跟进与迭代','沿画布查看分支、运行结果和交付版本，随时介入。']].map(([ic,title,detail])=>`<article class="card"><span class="symbol">${i(ic,21)}</span><h3>${title}</h3><p>${detail}</p></article>`).join('')}</div>`:''}
+    <div class="intro">${[['chat','讨论产品','在项目对话中提出目标，回答影响范围与体验的问题。'],['document','核对方案','阅读企划与技术规划，有界面时可试用关键页面。'],['graph','跟进与迭代','沿画布查看分支、运行结果和交付版本，随时介入。']].map(([ic,title,detail])=>`<article class="card"><span class="symbol">${i(ic,21)}</span><h3>${title}</h3><p>${detail}</p></article>`).join('')}</div>`:''}
     ${has?`<div class="toolbar"><div class="tabs" id="filters">${filters.map(([k,n])=>b('filter','',n,'tab',`data-scope="${k}"`)).join('')}</div>
       <div class="row"><label class="inputsearch">${i('search',16)}<input id="localfilter" value="${e(s.filters.keyword)}" placeholder="筛选项目" aria-label="筛选项目"></label>
       <div class="seg">${ib('view','grid','卡片视图','data-view="grid"')}${ib('view','list','列表视图','data-view="list"')}</div></div></div><div id="cards"></div>`:''}
@@ -326,6 +326,9 @@ function searchAll(){
   const update=()=>{$('#matches').innerHTML=s.projects.filter(c=>c.id&&(c.title+' '+c.description).toLowerCase().includes($('#searchbox').value.toLowerCase())).map(c=>`<a class="feedrow" href="#${cardRoute(c)}" data-action="follow"><span class="symbol">${i('folder')}</span><div><b>${e(c.title)}</b><p>${e(c.description)}</p></div>${badge(c.status,statusLabel(c))}</a>`).join('')+libraryMatches($('#searchbox').value.toLowerCase())||empty('search','没有匹配项目');};
   $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a,#matches .libopen')?.click();};update();
 }
+S.interfaceChoice=()=>`<label>方案中的界面试用<select name="ui_preview">
+  <option value="auto">由主理人判断是否需要</option><option value="on">生成可点击的关键页面</option><option value="off">只写企划与技术规划</option>
+  </select><small>与方案一起确认。可切换正常、空白与出错状态，试填内容不会进入产品。</small></label>`;
 function newProject(){
   const provider=(s.homeLibrary||s.library)?.provider;
   panel('新建项目',`<form data-form="new" class="dialogform">
@@ -333,6 +336,7 @@ function newProject(){
     <label>项目名称 <small>可选</small><input name="title" maxlength="180" placeholder="例如，实验室设备预约系统"></label>
     <label>你想做什么<textarea name="goal" required rows="6" placeholder="描述要解决的问题、使用者和你期望看到的结果。可以暂时保留不确定的问题。"></textarea></label>
     <div class="row gap12 tip">${i('graph',19)}<span>小组讨论并反问，生成企划书和技术规划。你确认产品方案后，团队自动开发和验收。</span></div>
+    ${S.interfaceChoice()}
     <details><summary>协作、预算与项目位置</summary><div class="formgrid detailsbody">
     <div class="two"><label>讨论小组<select name="groups"><option value="0">由主理人决定</option>${[2,3,4,5].map(n=>`<option value="${n}">${n} 组</option>`).join('')}</select></label>
     <label>同时开发的任务<select name="parallel"><option value="0">自动</option>${[1,2,3,4,5,6].map(n=>`<option value="${n}">${n} 项</option>`).join('')}</select></label></div>
@@ -372,7 +376,7 @@ function budgetFields(limits){
 F.new=async(data,form)=>{
   if(!data.goal.trim())throw new Error('请描述你想完成的项目。');
   if(data.intent==='existing'&&!data.directory.trim())throw new Error('请指定已有 Git 仓库的绝对路径。');
-  const settings={studio:true,mode:'real',engine:'outcome',gates:['spec'],discussion_mode:'poker',
+  const settings={studio:true,mode:'real',engine:'outcome',gates:['spec'],discussion_mode:'poker',ui_preview:data.ui_preview||'auto',
     max_calls:Number(data.max_calls),max_seconds:Number(data.minutes)*60,parallel:Number(data.parallel),
     quota_fallback:fallbackPolicy(data),group_count:Number(data.groups),guidance:data.guidance.trim(),directory:data.directory.trim(),
     repository_intent:data.intent,delivery_directory:data.delivery.trim()};
@@ -417,7 +421,8 @@ function showError(error){
         '<div class="navlabel">只读查看</div><div class="navstack">'+link('progress','进度总览','pulse','navitem')+
         link('cost','项目用量','chart','navitem')+'</div></div>';
       $('#top .crumb span:last-child').textContent='实时进度 · 只读';
-      $('#topactions').innerHTML=b('retryOpen','repeat','重新连接','small');
+      $('#topactions').innerHTML=(window.chrome?.webview?b('wakeOwner','external','回到完整工作台','small primary'):'')+
+        b('retryOpen','repeat','重新连接','small');
       document.title=s.title+' · 实时进度 · SE-Agent';
       const content=$('#content');
       content.className='view-progress';
@@ -549,6 +554,7 @@ Object.assign(A,{
     <p class="muted">如果你要继续开发已有代码，请在新建项目时选择已有 Git 仓库。</p>
     </div><div class="diafoot">${b('chooseLibrary','folder','选择主数据库','primary')}</div>`,{symbol:'history'}),
   monitor:()=>s.unified?go('progress'):window.chrome?.webview?.postMessage({action:'monitor'}),
+  wakeOwner:()=>{if(s.scope&&s.unified)window.chrome?.webview?.postMessage({action:'wakeOwner',id:s.scope});},
   currentFolder:()=>window.chrome?.webview?.postMessage({action:'currentFolder'}),
   defaultLibrary:()=>window.chrome?.webview?.postMessage({action:'defaultLibrary'}),
   copyLibrary:async el=>{
@@ -579,6 +585,10 @@ Object.assign(A,{
   copy:async el=>{const node=document.getElementById(el.dataset.for);await navigator.clipboard.writeText(node.value??node.textContent);toast('已复制');},
 });
 window.chrome?.webview?.addEventListener('message',({data})=>{
+  if(data?.action==='ownerStatus'){
+    if(data.id===s.scope&&$('#progress-frame'))toast(data.ok?'已通知原工作台显示窗口':'没有找到运行中的编辑窗口。可继续查看进度，后台退出后点「重新连接」。');
+    return;
+  }
   if(data?.action==='openTarget'){openTarget(data.target);return;}
   if(data?.action==='openLibrary'){
     if($panel.open||$$('textarea').some(el=>el.value.trim())){

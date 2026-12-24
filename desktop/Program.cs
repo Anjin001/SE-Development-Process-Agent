@@ -38,6 +38,18 @@ namespace SeAgent
             using(var hash=SHA256.Create())
                 return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-","").ToLowerInvariant();
         }
+        internal static string InstanceId(string key) {
+            return Hash(key.ToUpperInvariant()).Substring(0,24).ToUpperInvariant();
+        }
+        // Signal the existing editor only. Never start a second writer or
+        // forward file paths supplied by the page.
+        internal static bool WakeEditor(string database) {
+            string id=InstanceId(Path.GetFullPath(database));
+            EventWaitHandle wake;
+            if(!EventWaitHandle.TryOpenExisting(@"Local\SE-Agent-Wake-"+id,
+                System.Security.AccessControl.EventWaitHandleRights.Modify,out wake))return false;
+            using(wake)return wake.Set();
+        }
         public static bool Verify,Protect,Watch;
         public static int ExitCode = 0;
         public static string Root { get { return AppDomain.CurrentDomain.BaseDirectory; } }
@@ -87,10 +99,7 @@ namespace SeAgent
                     Profile=LibraryHome;
                     Protect=false; SelectedDatabase=null;
                 }
-                byte[] digest;
-                using (var alg = SHA256.Create())
-                    digest=alg.ComputeHash(Encoding.UTF8.GetBytes((Watch ? "progress:"+LibraryHome : SelectedDatabase ?? Path.Combine(Profile,"workbench.sqlite3")).ToUpperInvariant()));
-                string suffix=BitConverter.ToString(digest,0,12).Replace("-","");
+                string suffix=InstanceId(Watch ? "progress:"+LibraryHome : SelectedDatabase ?? Path.Combine(Profile,"workbench.sqlite3"));
                 Directory.CreateDirectory(Profile);
                 bool isFirst;
                 using (var mutex=new Mutex(true,@"Local\SE-Agent-"+suffix,out isFirst))
@@ -341,6 +350,18 @@ namespace SeAgent
                 } else if (msg["action"]=="defaultLibrary"&&!Program.Verify) {
                     if(!String.Equals(CurrentDatabase,HomeDatabase,StringComparison.OrdinalIgnoreCase))
                         Launch("--profile "+Quote(Program.LibraryHome));
+                } else if (msg["action"]=="wakeOwner"&&!Program.Verify&&!Program.Watch) {
+                    string uid;
+                    if(!msg.TryGetValue("id",out uid)||uid==null||!System.Text.RegularExpressions.Regex.IsMatch(uid,@"\A[a-f0-9]{24}\z"))return;
+                    bool ok=false;
+                    try {
+                        var registered=await ReadService("/native/library/"+uid);
+                        ok=Program.WakeEditor((string)registered["database"]);
+                    } catch (WebException) {
+                        // The shortcut may have been removed while this view was open.
+                    } catch (UnauthorizedAccessException) {}
+                    if(!stopping&&!IsDisposed)
+                        view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {action="ownerStatus",id=uid,ok=ok}));
                 } else if (msg["action"]=="recentLibrary"&&!Program.Verify) {
                     string uid=msg["id"];
                     if(!System.Text.RegularExpressions.Regex.IsMatch(uid,"^[a-f0-9]{24}$"))return;

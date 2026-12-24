@@ -134,7 +134,7 @@ A.exportUsage=()=>{
   download('SE-Agent-用量明细.csv','\ufeff'+rows.map(v=>v.map(quote).join(',')).join('\r\n'),'text/csv;charset=utf-8');
 };
 
-const descriptions={'product-brief.md':'产品企划书','implementation-plan.md':'技术与实施规划','requirement.md':'原始需求','specification.md':'已确认的规格','workflow.json':'工作流快照','task.md':'开发任务与实测记录','source.zip':'完整源码'};
+const descriptions={'product-brief.md':'产品企划书','implementation-plan.md':'技术与实施规划','interface-design.md':'界面设计稿','interface-preview.html':'离线试用界面','requirement.md':'原始需求','specification.md':'已确认的规格','workflow.json':'工作流快照','task.md':'开发任务与实测记录','source.zip':'完整源码'};
 const releaseURL=(r,f)=>S.scoped('/workspace/projects/')+encodeURIComponent(r.project_id)+'/releases/'+encodeURIComponent(r.release_id)+'/files/'+encodeURIComponent(f);
 const canIterate=()=>s.job?.status==='completed'&&!s.card?.versions?.some(v=>!['completed','cancelled'].includes(v.status));
 const currentRelease=()=>s.releases?.find(r=>r.run_id===s.job.run_id)||s.run?.releases?.find(r=>r.run_id===s.job.run_id);
@@ -316,6 +316,7 @@ A.iterate=el=>{
   panel('发起新一轮',`<form data-form="iterate"><div class="diabody formgrid">
    <div class="tip">继承 ${e(release.run_id)} · ${e(release.git_commit?.slice(0,10))} 的代码和确认过的需求。新方案确认后再开发。</div>
    <label>下一版准备改什么<textarea name="text" rows="6" required placeholder="说明希望新增、调整或移除的功能，哪些行为需要保持…"></textarea></label>
+   ${S.interfaceChoice()}
    ${historyInput()}
    ${S.fallbackFields()}</div>${foot('生成迭代方案','','arrow')}</form>`,
    {symbol:'branch',focus:'textarea',kind:'editing'});
@@ -329,7 +330,7 @@ async function startIteration(text,release=currentRelease(),quota_fallback=null,
 S.startIteration=startIteration;
 F.iterate=(data,form)=>{
   if(unfinished(form))throw new Error('请先核对所选文件，或将它清除。');
-  const tickets={};
+  const tickets={ui_preview:data.ui_preview||'auto'};
   if(form.dataset.history)tickets.history_ticket=form.dataset.history;
   if(form.dataset.material)tickets.material_ticket=form.dataset.material;
   return startIteration(data.text,s.iteration,S.fallbackPolicy(data),tickets);

@@ -232,7 +232,7 @@ def _clarification_requested(markdown):
 def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
                   engine="auto", max_calls=160, max_seconds=14400, studio=False, quota_fallback=None,
-                  guidance="", directory="", delivery_directory="", repository_intent=None,
+                  guidance="", directory="", delivery_directory="", repository_intent=None, ui_preview="auto",
                   mode="auto", discussion_mode="classic",
                   discussion_rounds=3, discussion_pause=False, delivery_strategy="full", goal_only=False,
                   auto_iterations=0, feedback_seconds=90)
@@ -243,6 +243,8 @@ def options(body, previous=None):
     for field in result:
         if field in body:
             result[field] = body[field]
+    if result["ui_preview"] not in ("auto", "on", "off"):
+        raise InvalidReference("请选择界面试用方式。")
     if result["engine"] not in ("auto","classic","outcome"):
         raise InvalidReference("请选择可用的编排策略")
     for k in ("max_calls","max_seconds"):
@@ -1236,7 +1238,7 @@ class StewardPipeline:
             with self.review_lock, self.db._lock:
                 review = self.workspace.reviews.snapshot(self.workspace.reviews.get(pid))
                 disc = row.get("discussion") or {}
-                if documents.enabled(row) and len(documents.pin(self.db,row,review["specification"]).get("revisions",{})) != len(documents.TITLES):
+                if documents.enabled(row) and not documents.TITLES.keys() <= documents.pin(self.db,row,review["specification"]).get("revisions",{}).keys():
                     return
                 spec = review["specification"]
                 if (row.get("execution_policy")!="outcome-v1" or cfg["discussion_pause"]) and cfg["mode"]!="mock" and disc.get("mode") == "model":

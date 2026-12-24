@@ -406,6 +406,16 @@ def read(server, q):
             before = int(q["before"]) if q.get("before") else None
             return knowledge.history(store, run, q.get("task") or None, before)
         return knowledge.view(store, run, row["project_id"], q)
+    if view == "interface":
+        from . import ui_design
+
+        doc = documents.listing(pipeline, key, int(q.get("revision") or 0))
+        if doc["kind"] != "interface":
+            raise InvalidReference("请选择有效的界面稿。")
+        text = redact(doc["content"])
+        if q.get("export") == "1":
+            return {"html": ui_design.standalone(text)}
+        return ui_design.parse(text)
     if view == "documents":
         data = redact(documents.listing(pipeline, key, int(q["revision"]) if q.get("revision") else None))
         if not q.get("revision"):
@@ -480,6 +490,8 @@ def write(server, body):
         return lessons.manage(store, row["project_id"], body)
     if action == "project":
         return configure(pipeline, key, body)
+    if action == "interface":
+        return documents.request_preview(pipeline, key, body)
     if action == "edit":
         return documents.edit(pipeline, key, body)
     if action == "debit":

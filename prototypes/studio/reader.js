@@ -35,7 +35,7 @@ A.wrapSource=el=>{
   el.setAttribute('aria-pressed',String(wrapped));
 };
 A.readHeading=el=>document.getElementById(el.dataset.heading)?.scrollIntoView({block:'start'});
-const releaseName={'product-brief.md':'产品企划书','implementation-plan.md':'技术与实施规划','requirement.md':'原始需求','specification.md':'已确认规格','task.md':'任务和实测','workflow.json':'工作流快照'};
+const releaseName={'product-brief.md':'产品企划书','implementation-plan.md':'技术与实施规划','interface-design.md':'界面设计稿','interface-preview.html':'离线试用界面','requirement.md':'原始需求','specification.md':'已确认规格','task.md':'任务和实测','workflow.json':'工作流快照'};
 const fileIcon=name=>i(kind(name)==='markdown'?'document':'code',15);
 A.inspectRelease=async el=>{
   const release=el.dataset.release,r=s.releases?.find(v=>v.release_id===release);

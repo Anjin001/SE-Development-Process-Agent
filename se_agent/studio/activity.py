@@ -74,6 +74,7 @@ def describe(item):
             {
                 "product": "产品企划",
                 "technology": "技术规划",
+                "interface": "界面试用稿",
                 "previous_product": "上轮企划",
                 "previous_technology": "上轮规划",
                 "checks": "实测原文",

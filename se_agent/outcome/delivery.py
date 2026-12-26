@@ -321,6 +321,8 @@ def publish(service, project, settings, *, rebuild=False):
                          source=s["source"]) for s in visual.get("skills", [])],
                          review=[dict(task=d["task"], detail=d["visual"], decision=d["resolution"]) for d in decisions])
             original = chosen and chosen["id"] == (visual.get("card") or {}).get("id")
+            if original and visual.get("view_set"):
+                audit["view_set"] = visual["view_set"]
             if original and visual.get("primary_use"):
                 audit["primary_use"] = visual["primary_use"]
             if original and visual.get("companions"):
@@ -357,6 +359,12 @@ def publish(service, project, settings, *, rebuild=False):
             if entries:
                 _zip_products(staging, entries)
             git(repo, "archive", "--format=zip", "-o", str(staging / "source.zip"), tip)
+            if settings.get("job") and (not receipt or "resources.json" in receipt.get("hashes", {})):
+                from . import sourcing
+
+                inventory = sourcing.release(store, settings["job"], staging / "source.zip", tip)
+                if inventory:
+                    (staging / "resources.json").write_text(json.dumps(inventory, ensure_ascii=False, indent=2), "utf8")
             hashes = {f.name: file_sha256(f) for f in staging.iterdir()}
             receipt = dict(
                 project_id=pid,

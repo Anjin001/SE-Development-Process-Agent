@@ -71,3 +71,11 @@ button.ds-file:hover,button.ds-file:focus-visible{cursor:pointer;box-shadow:0 0 
 .ds-rest .ds-grid{margin-top:16px}
 .ds-rest .ds-stage{background:#f4f7fc}
 @media(max-width:900px){.ds-current.ds-only .ds-win{display:flex;align-items:stretch}}
+.ds-recovery{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px}
+.ds-recovery p{margin:4px 0 0;color:var(--muted)}
+[data-form=recoverGallery] .dialogfoot{display:flex;justify-content:flex-end;gap:10px;padding:14px 20px}
+[data-form=recoverGallery] p{line-height:1.7;margin:0}
+.va-baseline{padding:9px 12px;background:#f1f6ff;border-left:3px solid #2864cd;color:#304973;overflow-wrap:anywhere;line-height:1.6;border-radius:4px;margin:6px 0}
+.va-baseline b{color:#174da0;margin-right:6px}.va-baseline small{display:block}
+.va-chat>.va-baseline{margin:4px 12px;font-size:12px;max-height:92px;overflow:auto}
+#ds-count-custom:not([hidden]){margin-top:6px}

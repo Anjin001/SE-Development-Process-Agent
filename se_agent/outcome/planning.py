@@ -18,13 +18,13 @@ from .protocol import (
     Blocked,
     digest,
     dump,
-    final_ok,
+    review_approved,
     object_reply,
     redact,
     unclear_review,
 )
 from .subtasks import definitions
-from . import toolchain
+from . import sourcing, task_models, toolchain
 
 PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库，按可独立验证的用户行为拆开发任务。
 只把真正需要先拿到的成果写进依赖，能同时做的并行做。覆盖所有必需结果，不得擅自删减。
@@ -103,21 +103,32 @@ def normalize(proposal, requirement, spec):
         if not isinstance(item, dict):
             raise ValueError("每个任务需说明要完成的功能")
         title = _text(item.get("title") or item.get("name") or item.get("goal"))
-        raw = str(item.get("id") or f"T{i}")
-        if not title or raw in ids:
+        raw = str(item.get("id") or f"T{i}").strip()
+        if not title or not raw or raw in ids:
             raise ValueError("需要可区分的任务名称和编号")
         ids[raw] = f"T{i}"
         units.append((title, item))
+    # Titles are useful shorthand only when unambiguous. Declared ids retain priority.
+    names = {}
+    for index, (name, _) in enumerate(units, 1):
+        names[name] = f"T{index}" if name not in names else None
     tasks = []
     for i, (title, unit) in enumerate(units, 1):
-        deps = _list(unit.get("depends_on") or unit.get("dependencies"))
-        if any(str(d) not in ids for d in deps):
-            raise ValueError(f"{title} 的依赖不存在，请核对任务编号。")
+        deps = []
+        for ref in _list(unit.get("depends_on") or unit.get("dependencies")):
+            if isinstance(ref, dict):
+                ref = ref.get("id") or ref.get("title") or ref.get("name")
+            key = str(ref or "").strip()
+            target = ids.get(key) or names.get(key)
+            if not target:
+                raise ValueError(f"{title} 的依赖「{key}」不存在或重名，请注明所依赖的任务编号。")
+            if target not in deps:
+                deps.append(target)
         tasks.append(
             task_def(
                 i,
                 title,
-                list(dict.fromkeys(ids[str(d)] for d in deps)),
+                deps,
                 requirement,
                 spec,
                 role="integrate" if unit.get("role") == "integrate" or unit.get("phase") == "integration" else None,
@@ -302,6 +313,9 @@ def plan_job(pipeline, row, cli):
         iteration=row.get("spec_return"),
         feedback=row.get("plan_checkpoint"),
     )
+    profiles = cfg.get("task_models") if cli.execution_backend == "codex" and not row.get("switched_executor") else None
+    if profiles and profiles.get("focus"):
+        inputs["deep_focus"] = profiles["focus"]
     reading = Reading(cli, topic=dump([inputs["requirement"], inputs["decisions"], inputs["iteration"]]))
     update = row.get("source_update")
     material = row.get("build_material")
@@ -357,10 +371,12 @@ def plan_job(pipeline, row, cli):
 
                 progress(name)
                 prompt = reading.planning_prompt(guide, context, documents, review=review)
-                with references.attached(reading.sources), toolchain.research(not review):
+                with (references.attached(reading.sources), toolchain.research(not review),
+                      sourcing.session(store, key if not review else None, "plan")):
                     return invoke(cli, prompt, workdir=source, mode="ask")
 
-            reply = ask(PLAN_GUIDE + toolchain.PLAN, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作", documents=pinned)
+            guide = PLAN_GUIDE + toolchain.PLAN + (task_models.GUIDE if profiles else "")
+            reply = ask(guide, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作", documents=pinned)
             try:
                 proposal = object_reply(reply)
                 tasks = normalize(proposal, requirement, spec)
@@ -370,20 +386,20 @@ def plan_job(pipeline, row, cli):
                     "独立复核可行性和遗漏的用户行为",
                     review=True, documents=pinned,
                 )
-                if str(answer).strip() not in ("通过", "可行") and unclear_review(answer):
+                if not review_approved(answer, planning=True) and unclear_review(answer):
                     answer = ask(
                         "上次评审同时写了结论词和说明。请只提取原意见，不重新设计。若明确允许按当前方案开工，"
                         "只答 OK。若仍有必须修改的事项，复述具体阻塞。引用、示例和有条件同意不等于通过。",
                         dict(previous_review=answer),
                         "沿用当前编排，核实上次评审结论",
+                        review=True, documents=pinned,
                     )
-                if not final_ok(answer) and str(answer).strip() not in ("通过", "可行"):
+                if not review_approved(answer, planning=True):
                     try:
                         verdict = object_reply(answer)
                     except ValueError:
                         verdict = {}
-                    if verdict.get("ok") is not True and verdict.get("approved") is not True:
-                        raise ValueError(str(verdict.get("reason") or answer))
+                    raise ValueError(str(verdict.get("reason") or verdict.get("question") or answer))
                 break
             except Blocked:
                 raise
@@ -449,6 +465,8 @@ def plan_job(pipeline, row, cli):
             settings["switched_executor"] = current["switched_executor"]
         if visual:
             settings["visual"] = visual
+        if profiles and current["settings"].get("task_models") == profiles:
+            settings["model_assignments"] = task_models.capture(proposal, tasks, profiles)
         workshop = toolchain.plan(survey, proposal, tasks)
         if workshop:
             settings["workshop"] = workshop

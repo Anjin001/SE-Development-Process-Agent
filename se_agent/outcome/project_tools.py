@@ -23,7 +23,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 4 and sys.argv[4]:
         sys.path.append(sys.argv[4])
 
-from se_agent.outcome import references, toolchain
+from se_agent.outcome import references, source_tools, sourcing, toolchain
 from se_agent.outcome.diagnostics import diagnostic_excerpt
 from se_agent.outcome.protocol import redact
 from se_agent.outcome.replay import operation, remember
@@ -146,7 +146,7 @@ def collect_results():
 
 
 @contextmanager
-def session(root, folder, deadline=None, *, read_only=False, catalog=False):
+def session(root, folder, deadline=None, *, read_only=False, catalog=False, access=None):
     root = Path(root).resolve(strict=True)
     parent = Path(folder).resolve() / uuid4().hex
     parent.mkdir()
@@ -155,16 +155,27 @@ def session(root, folder, deadline=None, *, read_only=False, catalog=False):
     deps = str(Path(browser.origin).parent.parent) if browser and browser.origin else ""
     args = ["-I", "-B", "-u", str(Path(__file__).resolve()), str(root), str(parent), str(deadline or 0), deps]
     sources = references.current()
+    scope = sourcing.current()
+    access = access or {}
+    if access and scope:
+        history = sourcing.references(scope)
+        if history:
+            sources = dict(sources or {}, resource_history=history)
+        (parent / "access.json").write_text(json.dumps(access), "utf8")
     bindings = parent / "bindings.json"
     if (not read_only or catalog) and toolchain.active():
         bindings.write_text(json.dumps(toolchain.active()), encoding="utf8")
     if sources:
         (parent / "references.json").write_text(json.dumps(sources, ensure_ascii=False), encoding="utf8")
-    if read_only and not sources and not catalog:
+    if read_only and not sources and not catalog and not access:
         raise ValueError("只读资料服务缺少源材料")
-    if read_only and catalog:
+    if read_only and access.get("writer"):
+        # Codex keeps its own terminal. Only resource writes in the authorized
+        # branch are added here; never grant a shell to the planning session.
+        args.append("author")
+    elif read_only and catalog:
         args.append("catalog")
-    elif sources:
+    elif sources or read_only:
         args.append("reference" if read_only else "craft")
     server = {"command": sys.executable, "args": args}
     if os.environ.get("SE_AGENT_BROWSER"):
@@ -172,9 +183,12 @@ def session(root, folder, deadline=None, *, read_only=False, catalog=False):
     config.write_text(json.dumps({"mcpServers": {"se_project": server}}), encoding="utf-8")
     token = _config.set((config, read_only, server))
     try:
-        yield
+        yield (lambda: scope.collect(parent)) if access and scope else None
     finally:
         _config.reset(token)
+        if access and scope:
+            scope.collect(parent)
+            (parent / "access.json").unlink(missing_ok=True)
         try:
             bindings.unlink(missing_ok=True)
         except OSError:
@@ -204,9 +218,9 @@ def session(root, folder, deadline=None, *, read_only=False, catalog=False):
                     pass
 
 
-def available(sources, read_only=False, catalog=False):
+def available(sources, read_only=False, catalog=False, access=None):
     tools = ([DISCOVER] if catalog else []) if read_only else [*TOOLS, DISCOVER, OUTPUT]
-    return tools + ([references.schema(sources)] if sources else [])
+    return tools + source_tools.menu(access or {}) + ([references.schema(sources)] if sources else [])
 
 
 def codex_flags(tool_tokens=0):
@@ -237,7 +251,12 @@ def flags(mode="craft"):
         return []
     # Only these project tools receive preauthorization in print mode.
     args = ["--mcp-config", str(config), "--disallowedTools", "Bash", "--disallowedTools", "PowerShell"]
-    for tool in available(references.current(), read_only, current[2]["args"][-1] == "catalog"):
+    access_file = config.parent / "access.json"
+    access = json.loads(access_file.read_text("utf8")) if access_file.exists() else {}
+    sources = references.current()
+    if not sources and access and (config.parent / "references.json").is_file():
+        sources = {"resource_history": ""}
+    for tool in available(sources, read_only, current[2]["args"][-1] == "catalog", access):
         args.extend(["--allowedTools", "mcp__se_project__" + tool["name"]])
     return args
 
@@ -290,7 +309,8 @@ def call(root, parent, deadline, params, outputs=None):
     }
 
 
-def respond(request, root, parent, deadline, sources=None, read_only=False, outputs=None, *, page_bytes=0, catalog=False):
+def respond(request, root, parent, deadline, sources=None, read_only=False, outputs=None, *,
+            page_bytes=0, catalog=False, resources=None, author=False):
     if not isinstance(request, dict) or "id" not in request:
         return None
     response = {"jsonrpc": "2.0", "id": request["id"]}
@@ -303,7 +323,10 @@ def respond(request, root, parent, deadline, sources=None, read_only=False, outp
             "serverInfo": {"name": "se_project", "version": "1.0.0"},
         }
     elif method == "tools/list":
-        result = {"tools": available(sources, read_only, catalog)}
+        access = dict(resources.access) if resources else {}
+        if read_only and not author:
+            access.pop("writer", None)
+        result = {"tools": available(sources, read_only, catalog, access)}
     elif method == "tools/call":
         try:
             if sources and params.get("name") == "project_reference":
@@ -329,6 +352,13 @@ def respond(request, root, parent, deadline, sources=None, read_only=False, outp
                 }
             elif params.get("name") == "project_discover" and (catalog or not read_only):
                 data = toolchain.lookup((params.get("arguments") or {}).get("commands"))
+                if resources:
+                    source_tools.record(parent, dict(kind="tool", programs=data))
+                result = {"isError": False, "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}
+            elif resources and params.get("name") in resources.names:
+                if read_only and not author and params["name"] == "project_resource":
+                    raise ValueError("规划和评审不能写入或登记项目产物。")
+                data = resources.call(params["name"], params.get("arguments") or {}, root, parent, deadline)
                 result = {"isError": False, "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}
             elif read_only:
                 raise ValueError("只读会话仅提供本轮项目资料。")
@@ -360,13 +390,16 @@ def main():
     sources = json.loads(path.read_text(encoding="utf8")) if mode and path.is_file() else None
     bound = parent / "bindings.json"
     files = json.loads(bound.read_text("utf8")) if mode != "reference" and bound.is_file() else {}
+    access = parent / "access.json"
+    resources = source_tools.Tools(json.loads(access.read_text("utf8"))) if access.is_file() else None
     outputs = {}
     for raw in sys.stdin.buffer:
         try:
             with toolchain.use(files):
                 message = respond(json.loads(raw), root, parent, deadline, sources,
-                                  mode in ("reference", "catalog"), outputs,
-                                  page_bytes=page_bytes, catalog=mode == "catalog")
+                                  mode in ("reference", "catalog", "author"), outputs,
+                                  page_bytes=page_bytes, catalog=mode in ("catalog", "author"),
+                                  resources=resources, author=mode == "author")
         except (TypeError, ValueError, AttributeError):
             message = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid message"}}
         if message is not None:

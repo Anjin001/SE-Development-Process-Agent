@@ -53,7 +53,7 @@ function attachButton(){
 }
 function recommendation(v){
   if(!v.proposed?.length)return '';
-  return `<div class="va-approval"><b>待确认 · 只更新企划</b>
+  return `<div class="va-approval"><b>待确认${v.proposed_view_set?'图组 '+e(v.proposed_view_set):''} · 只更新企划</b>
     ${v.proposed.map((r,k)=>`<div>${k?'辅图':'主稿'}　${num(r.number)}　${e(r.use||r.title)}</div>`).join('')}
     ${b('vaConfirm','check','确认采用','small primary')} ${b('vaCancel','','暂不采用','small')}</div>`;
 }
@@ -69,6 +69,14 @@ function missing(){
   const ids=vm()?.incomplete||[];
   return canChat()&&ids.length?`<div class="va-recover">${ids.map(n=>b('vaResume','repeat','续画第 '+n+' 批','small',`data-id="${n}"`)).join('')}</div>`:'';
 }
+function selection(v){
+  const adopted=v.adopted?.length,refs=adopted?v.adopted:v.previous;
+  if(!refs?.length)return '';
+  const main=refs[0],role=adopted?(v.inherited_from?'沿用 v'+v.inherited_from+' 主稿':'已采用主稿'):'前版主稿';
+  return `<div class="va-baseline"><b>${e(role)} ${num(main.number)}</b> ${e(main.title)}
+    ${main.sources?.length?`<small>创作参考 ${main.sources.map(num).join(' · ')}</small>`:''}
+    ${refs.length>1?`<small>辅助稿 ${refs.slice(1).map(r=>num(r.number)).join(' · ')}</small>`:''}</div>`;
+}
 function strip(v){
   if(!v.picks.length)return '';
   return `<div class="va-chosen">${v.picks.map(m=>`<span title="${e(m.title+' '+m.use)}">${num(m.number)}
@@ -76,16 +84,28 @@ function strip(v){
     ${canChat()?b('vaEdit','edit','分配用途','quiet small'):''}
     ${canChat()&&v.picks.length>1&&!v.proposed.length?b('vaGroup','panels','选主辅稿','quiet small'):''}</div>`;
 }
+function inspect(j){
+  if(j.visual_chat?.total||j.visual_chat?.unlisted)return jobLink('atelier','查看美术稿','panels','btn');
+  return j.settings?.studio?b('vaStart','panels','发起设计讨论'):'';
+}
+function back(j){
+  const v=j?.visual_chat;
+  if(!v?.reselect||j.gate!=='design'||j.status!=='gate'||v.task)return '';
+  return b('vaBack','back','保留原方案，返回确认','primary small',`data-token="${e(v.token)}"`);
+}
 function home(j){
   const v=j.visual_chat;
   if(!v?.visual || !(canChat()||v.task))return '';
   const recent=reviewOrder(v.recent.filter(c=>c.image).reverse());
   return `<section class="decision va-home"><div class="between"><strong>${recent.length?'最新稿件 · '+v.total+' 份':'和主理人聊设计'}</strong>
-    ${jobLink('atelier',v.total?'全部稿件':'视觉与技能','panels','btn small')}</div>
-    ${recent.length?`<div class="va-mini">${recent.map(c=>`<button type="button" data-action="vaOpen" data-card="${c.id}" title="${e(c.title)}"><span data-va-thumb="${c.id}"></span><b>${num(c.number)}</b></button>`).join('')}</div>`:`<p>可以先讨论，也可以指定张数直接画。${e(hint)}</p>`}
+    <div class="row wrap">${back(j)}${jobLink('atelier',v.total?'全部稿件':'视觉与技能','panels','btn small')}</div></div>
+    ${selection(v)}
+    ${S.viewSets.notice(v)}
+    ${v.unlisted?`<p>候选列表里缺少 ${e(v.unlisted)} 张本轮存档原图。去「视觉与技能」找回，无需重新出图。</p>`:''}
+    ${recent.length?`<div class="va-mini">${recent.map(c=>`<button type="button" data-action="vaOpen" data-card="${c.id}" title="${e(c.title)}"><span data-va-thumb="${c.id}"></span><b>${num(c.number)}</b></button>`).join('')}</div>`:v.unlisted?'':`<p>可以先讨论，也可以指定张数直接画。${e(hint)}</p>`}
     ${j.interface_revision||s.docs?.documents?.interface?b('readDoc','monitor','试用已有界面','small','data-kind="interface"'):''}
     ${strip(v)}${progress()}${missing()}${recommendation(v)}
-    ${canChat()?`<div class="va-tools">${attachButton()}<small>${v.native?'Codex CLI · 按项目预算出图':'可导入图片，出图需支持绘图的执行器或服务'}</small></div>${engine()}`:''}
+    ${canChat()?`<div class="va-tools">${S.viewSets.tools(v)}${attachButton()}<small>${v.native?'Codex CLI · 按项目预算出图':'可导入图片，出图需支持绘图的执行器或服务'}</small></div>${engine()}`:''}
     </section>`;
 }
 function turn(m,k){
@@ -104,8 +124,10 @@ function chatBox(x){
     <div class="va-thread" role="log" aria-live="polite">${messages.length?messages.map(turn).join(''):`<div class="va-turn">${a.cards.length?'已有 '+a.cards.length+' 份稿件。选中想保留的几张，或者直接告诉我编号和具体想法。':e(intro)}</div>
       <div class="va-tips"><small>试着这样说</small>
       ${['先画 3 种差异明显的方向','用两张参考的不同特点，再画 2 版','看原图对比一下，先不画'].map(t=>b('vaExample','chat',t,'small',`data-text="${e(t)}"`)).join('')}</div>`}</div>
+    ${S.viewSets.notice(v)}
     ${progress()}${missing()}${recommendation(v)}
-    <div class="va-library"><div class="between"><b>当前参考 ${v.picks.length||''}</b>${canChat()?attachButton():''}</div>
+    ${selection(v)}
+    <div class="va-library">${canChat()?S.viewSets.tools(v):''}<div class="between"><b>当前参考 ${v.picks.length||''}</b>${canChat()?attachButton():''}</div>
       ${strip(v)||'<small>在卡片上点「参考」，也可以直接说方案号。</small>'}
       ${v.picks.length&&a.cards.at(-1)?.image&&!byNumber(a.cards.at(-1).number)?`<small class="va-newest">最新 ${num(a.cards.at(-1).number)} 尚未选作参考，输入“用最新一张”即可接着改。</small>`:''}
       ${a.keep?`<details class="va-keep"><summary>继续保留的特征</summary><p>${e(a.keep)}</p></details>`:''}
@@ -123,14 +145,15 @@ function tile(c,a,open){
   const attr=`data-card="${e(c.id)}" data-num="${c.number}"`;
   const source=(c.refs||(c.parent?[{id:c.parent}]:[])).map(r=>a.cards.find(t=>t.id===r.id)).filter(Boolean);
   const extra=(c===a.cards.at(-1)?'最新 · ':'')+(c.batch?'第 '+c.batch+' 批 · 第 '+c.slot+' 张':c.image?.model==='本地导入'?'本地导入':'历史稿件');
+  const origin=c.archived_number&&c.archived_number!==c.number?'原编号 '+num(c.archived_number)+' · ':'';
   return `<article data-entry="${c.id}" class="ds-card va-card ${selected?'va-selected':''} ${original?'ds-win':''}">
     <button type="button" data-action="vaOpen" ${attr} aria-label="查看方案 ${c.number} 大图" class="ds-stage" data-va-thumb="${c.id}"></button>
-    <div class="va-caption"><div class="va-meta"><span>${num(c.number)}</span><small>${e(extra)}</small>
-      ${original?'<strong>已采用</strong>':open?b('vaPick',selected?'check':'add',selected?'已参考':'参考','small '+(selected?'va-on':''),attr+` aria-pressed="${!!selected}"`):''}</div>
+    <div class="va-caption"><div class="va-meta"><span>${num(c.number)}</span><small>${e(origin+(!original&&a.previous_choice===c.id?"前版主稿 · ":"")+extra)}</small>
+      ${original?'<strong>已采用</strong>':''}${open?b('vaPick',selected?'check':'add',selected?'已参考':'参考','small '+(selected?'va-on':''),attr+` aria-pressed="${!!selected}"`):''}</div>
       <h2 title="${e(c.title)}">${e(c.title)}</h2><p title="${e(c.summary)}">${e(c.summary)}</p>
-      ${source.length?`<small class="va-based">源自 ${source.map(r=>num(r.number)).join(' · ')}</small>`:''}
+      ${source.length?`<small class="va-based">参考图 ${source.map(r=>num(r.number)).join(' · ')}</small>`:''}
       <div class="va-tools">${b('vaOpen','monitor','查看','small quiet',attr)}
-      ${open?b('vaDevelop','edit','继续改','small',attr)+b('dsAdopt','check','采用','small',attr):''}
+      ${open?b('vaDevelop','edit','继续改','small',attr)+(original&&a.reselect?'':b('dsAdopt','check','采用','small',attr)):''}
       ${c.receipt?b('vaReceipt','document','出图记录','small quiet',attr):''}</div>
     </div></article>`;
 }
@@ -265,9 +288,20 @@ A.vaDevelop=async el=>{
   const box=$('#va-prompt')||$('#compose');
   if(box){if(!box.value.trim())box.value='以方案 '+n+' 为主，继续深化，';box.dispatchEvent(new Event('input'));box.focus();}
 };
+S.visualSelection=selection;
 A.vaStop=()=>change('stop_batch',{task:vm().task});
 A.vaResume=el=>change('resume_batch',{batch:Number(el.dataset.id),...channel()});
 A.vaConfirm=()=>change('adopt_set',{refs:compact(vm().proposed)});
+A.vaBack=async el=>{
+  const loc=address(),from=s.page;
+  if(fileBusy)throw Error('正在保存参考图，请稍候。');
+  const result=await change('return_spec',{token:el.dataset.token});
+  if(!result||!still(loc)||s.page!==from)return;
+  toast('保留原企划和选稿，未重新生成。');
+  s.docOpen=null;
+  if(from==='proposal')await S.routeNow();
+  else S.jump('proposal');
+};
 A.vaStart=async()=>{
   const loc=address();
   await change('open_visual',{confirmation:s.job.confirmation});
@@ -360,7 +394,7 @@ function sourceLabels(c,list){
   const refs=ids.map(p=>({n:list.find(t=>t.id===p.id)?.number,use:p.use})).filter(v=>v.n);
   return refs.length?`<div class="va-origin"><b>参考来源</b> ${refs.map(r=>e(num(r.n)+(r.use?' '+r.use:''))).join('　')}</div>`:'';
 }
-async function openImage(list,at){
+async function openImage(list,at,source=list){
   const c=list[at];
   if(!c)return;
   const more=list.length>1;
@@ -369,10 +403,10 @@ async function openImage(list,at){
     <div class="va-tools">${more?b('vaPrev','back','上一张','small')+`<span>${at+1} / ${list.length}</span>`+b('vaNext','next','下一张','small'):''}
        <div class="va-push"></div>${assetButton(c)}<a hidden id="va-save" class="btn small">保存原图</a></div>
     <div class="va-desc"><p>${e(c.summary)}</p>${c.image?.description&&c.summary!==c.image.description?`<p>${e(c.image.description)}</p>`:''}
-    ${c.locked?`<p><b>保留</b>　${e(c.locked)}</p>`:''}${sourceLabels(c,list)}</div>
+    ${c.locked?`<p><b>保留</b>　${e(c.locked)}</p>`:''}${sourceLabels(c,source)}</div>
     <div id="va-optional"></div></div>`,{kind:'ds-large',symbol:'panels'});
   const pane=$('.va-lightbox'),host=$('.va-display',pane);
-  const flip=inc=>openImage(list,(at+inc+list.length)%list.length).catch(S.messageError);
+  const flip=inc=>openImage(list,(at+inc+list.length)%list.length,source).catch(S.messageError);
   if(more){
     A.vaPrev=()=>flip(-1);A.vaNext=()=>flip(1);
     pane.tabIndex=-1;
@@ -476,7 +510,7 @@ function lazy(root,dialog=false){
   const release=()=>{io.disconnect();watcher.abort();queue.length=0;};
   if(dialog){
     const observer=new MutationObserver(()=>{
-      if(!root.querySelector('.va-group-item')||root.hidden){
+      if(!root.querySelector('.va-group-item,.vs-editor,.vs-confirm')||root.hidden){
         observer.disconnect();release();
       }
     });
@@ -498,5 +532,5 @@ function mount(root,restore){
   bindFiles();
   lazy(root);
 }
-S.visualDesk={home,section,tile,mount,options,reviewOrder,active:canChat,busy:reading,dispose:()=>dispose?.()};
+S.visualDesk={openImage,lazy,inspect,back,home,section,tile,mount,options,reviewOrder,active:canChat,busy:reading,dispose:()=>dispose?.()};
 })(Studio);

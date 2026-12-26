@@ -12,7 +12,7 @@ S.activity=n=>{
 };
 S.activityTime=n=>latest(n)?.elapsed_seconds??null;
 const activeKey=run=>run?.nodes?.filter(n=>n.state==='running').map(n=>n.id+S.activity(n)).join('|');
-const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.decisions_waiting?.length,j.summary?.version,j.confirmation?.version,j.operator_activity?.total,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time,j.visual_chat?.token,j.executor_conflict?.token,j.bound_provider].join('-');
+const stKey=j=>[j.stage,j.phase,j.status,j.run_id,j.decisions_waiting?.length,j.summary?.version,j.confirmation?.version,j.operator_activity?.total,j.resource_usage?.calls,j.events?.length,j.activity_at,j.messages?.at(-1)?.time,j.visual_chat?.token,j.executor_conflict?.token,j.bound_provider,j.source_summary?.seq,j.source_summary?.mode,JSON.stringify(j.settings?.task_models)].join('-');
 async function loadWorkspace(signal){
   const j=await S.request('/workspace/steward/'+s.jobId,null,signal);
   if(signal.aborted)return;
@@ -39,6 +39,7 @@ async function updateWorkspace(signal,force){
   const j0=s.job, r0=s.run, d0=s.docs, f0=s.flow;
   if(!j0){await S.routeNow();return;}
   await loadWorkspace(signal);if(signal.aborted)return;
+  S.newSources?.(s.job);
   const changed=force||stKey(j0)!==stKey(s.job)||JSON.stringify(j0.confirmation)!==JSON.stringify(s.job.confirmation)||
     activeKey(r0)!==activeKey(s.run)||r0?.revision!==s.run?.revision||r0?.latest_journal!==s.run?.latest_journal||
     JSON.stringify(f0?.reviews)!==JSON.stringify(s.flow?.reviews);
@@ -111,6 +112,7 @@ function leadText(){
   if(j.decisions_waiting?.length)return j.decision_wait?'有产品取舍需要你决定':'独立分支继续执行，有一项取舍待讨论';
   if(j.gate==='boundary')return j.boundary?.topics?.length?'小组整理了几项需要你决定的产品行为':'小组发现一项需要你决定的产品行为';
   if(j.visual_chat?.task)return '主理人正在处理这次视觉讨论';
+  if(j.gate==='design'&&j.visual_chat?.reselect)return '当前企划已保留，可以继续比较或返回确认';
   if(j.gate==='design')return '在同一需求下选择专业技能与视觉方向';
   if(isSpec(j)&&s.docs?.documents?.interface)return '企划、技术规划和界面稿已就绪，请试用后一起确认';
   if(isSpec(j))return s.docs?.documents?.product?'两份文档已整理好，请确认产品方案':'产品方案已整理好，请核对后继续';
@@ -161,7 +163,7 @@ function statusPanel(){
     const title=playing||selected?jobLink('atelier',step,'','phase-open'):prototype?b('readDoc','',step,'phase-open','data-kind="interface"'):step;
     phases.splice(1,0,[title,['visual']]);
   }
-  const at=phases.findIndex(p=>p[1].includes(playing||drawing?'visual':j.stage)),complete=j.status==='completed';
+  const at=phases.findIndex(p=>p[1].includes((playing||drawing)&&!j.visual_chat?.reselect?'visual':j.stage)),complete=j.status==='completed';
   return `<div class="card pad statuspanel"><div class="between"><h3>项目进度</h3><span class="muted">第 ${e(j.phase)} 轮</span></div>
     <ol class="phases">${phases.map(([name],n)=>`<li class="${complete||n<at?'past':n===at?'now':''}"><span>${complete||n<at?i('check',13):n+1}</span>${name}${!complete&&n===at?`<small>${e(statusLabel(j))}</small>`:''}</li>`).join('')}</ol>
     ${nodes.length?`<div class="between"><b>${done} / ${nodes.length} 项完成</b>${jobLink('graph','查看画布','','btn small flat')}</div><progress max="${nodes.length}" value="${done}"></progress>
@@ -172,6 +174,7 @@ function statusPanel(){
        <div id="liveCost" class="meterhint" ${usageText()?'':'hidden'}>${e(usageText())}</div>
         ${budgetOutlook(u)}
        ${jobLink('usage','用量与费用','chart','btn small flat costlink')}${operatorSummary(j)}`:''}</div>
+    ${S.sourceCard(j)}
     <div class="card pad"><div class="between"><h3>工作记录</h3>${b('timeline','','全部','flat small')}</div>
     <ul class="updates">${(j.events||[]).slice(-5).reverse().map(x=>`<li><small title="${date(x.time,'full')}">${date(x.time,'time')}</small><span title="${e(x.title)}">${e(x.title)}</span></li>`).join('')||'<li>收到需求后显示活动记录。</li>'}</ul></div>
     <div class="card pad locations"><h3>项目位置</h3>${[['代码',j.target?.repo],['交付',j.delivery?.release_directory||j.target?.path]].map(([name,path])=>path?`<small>${name}</small><code>${e(path)}</code>`:'').join('')||'<p class="hint">开始编排后会显示代码与交付位置。</p>'}</div>`;
@@ -215,7 +218,7 @@ function choiceCard(){
   }
   if(isSpec(j)){
     return `<div class="decision"><h3>${e(leadText())}</h3><p>确认后会自动拆分任务、开发、自测、合并并从用户入口验收。实施中的技术选择仍可复议。</p>
-    <div class="docshortcuts">${docButtons()}</div><div class="row wrap">${jobLink('proposal','阅读并确认','document','btn primary')}${j.settings?.studio?b('vaStart','panels','先看美术方向'):''}${b('focusInput','edit','提出修改')}</div></div>`;
+    ${j.visual_chat?S.visualSelection(j.visual_chat):''}${S.viewSets.adopted(j.visual_chat)}<div class="docshortcuts">${docButtons()}</div><div class="row wrap">${jobLink('proposal','阅读并确认','document','btn primary')}${S.visualDesk.inspect(j)}${b('focusInput','edit','提出修改')}</div></div>`;
   }
   if(j.status==='completed')return `<div class="decision success"><h3>${i('ok')} 已完成本轮交付</h3><p>保留交付版本与实测结果，下一轮可从这个版本继续。</p><div class="row wrap">${jobLink('versions','查看交付','box','btn primary')}${b('iterate','branch','开始下一轮')}</div></div>`;
   if(j.status==='failed')return `<div class="decision fault"><h3>${e(j.failure?.title||'已暂停本轮执行')}</h3><p>${e(j.failure?.guidance||j.error)}</p>
@@ -244,7 +247,7 @@ function placeholder(j){
   if(j.decision_wait)return '可先和主理人讨论。点「确认决定」后才会继续执行…';
   if(j.gate==='boundary')return '写下你的决定。还没想好时，输入问题并点「先问主理人」…';
   if(j.clarification||j.spec_return?.question)return '请补充你的决定…';
-  if(isSpec(j))return j.settings?.studio?'输入修改意见。想看设计稿时，写下要求并点「聊设计」。':'希望方案如何调整？发送后主理人会起草修订版。';
+  if(isSpec(j))return j.settings?.studio?'直接提问不会改企划。要改需求请点「修改方案」，想看视觉稿请点「聊设计」。':'希望方案如何调整？发送后主理人会起草修订版。';
   if(j.status==='completed')return '描述下一轮要增加、调整或移除的功能…';
   if(s.run?.active)return '直接说遇到了什么问题，主理人会定位原因，协调处理并跟进复验…';
   return '向主理人提问或补充要求…';
@@ -271,9 +274,12 @@ function renderChat(initial){
   $('#chatbox').classList.toggle('coordinating',coordinating||consulting);
   $('#chatbox .keys').textContent=consulting?'Enter 提交答复　Shift + Enter 换行':'Enter 发送　Shift + Enter 换行';
   $('#submitText').textContent=coordinating?'交给主理人':j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
-  if(isSpec(j)&&j.settings?.studio){
+  const specChat=isSpec(j)&&j.settings?.studio;
+  $('#specChange').hidden=!specChat||!!j.executor_conflict;
+  if(specChat){
     ask.hidden=false;ask.textContent='聊设计';ask.title='把这条消息发给主理人，先讨论或生成视觉稿，保留现有企划';
-    $('#chatbox .keys').textContent='Enter 修改方案　Shift + Enter 换行';
+    $('#submitText').textContent='只咨询';
+    $('#chatbox .keys').textContent='Enter 只咨询　Shift + Enter 换行';
   }
   const visual=S.visualDesk.active(),pending=S.visualDesk.busy();
   if(visual||pending){
@@ -322,8 +328,9 @@ V.home=()=>{
    <div id="thread" tabindex="0" role="log" aria-label="主理人消息"></div>
    <button class="btn small" id="toLatest" data-action="latest" hidden>${i('down',13)} 查看新消息</button>
    <form class="composer" id="chatbox" data-form="chat"><textarea id="compose" name="text" rows="2" maxlength="20000" aria-label="给主理人发消息" data-send required></textarea>
-    <div class="between"><small class="keys">Enter 发送　Shift + Enter 换行</small><div class="row"><button type="submit" class="btn primary"><span id="submitText">发送</span>${i('send',16)}</button>
-      <button type="submit" id="leadQuestion" class="btn" hidden title="只分析情况，不派发或修改任务">只问情况</button></div></div>
+    <div class="between"><small class="keys">Enter 发送　Shift + Enter 换行</small><div class="row wrap"><button type="submit" class="btn primary"><span id="submitText">发送</span>${i('send',16)}</button>
+      <button type="submit" id="leadQuestion" class="btn" hidden title="只分析情况，不派发或修改任务">只问情况</button>
+      <button type="submit" id="specChange" class="btn" hidden title="把这条消息作为变更要求，生成下一版方案">修改方案</button></div></div>
     <small id="homeBusy" role="status" hidden></small>
    </form></div>
    <aside id="statuspanel" class="stack"></aside>
@@ -335,15 +342,15 @@ V.home=()=>{
     else delete sessionStorage['draft-run-'+s.jobId];
   };
   renderChat(true);loadLive();
-  const body=$('#thread');
+  const body=$('#thread'),latest=$('#toLatest');
   let bottom=body.scrollHeight-body.scrollTop-body.clientHeight<16;
   body.onscroll=()=>{
     bottom=body.scrollHeight-body.scrollTop-body.clientHeight<16;
-    if(bottom)$('#toLatest').hidden=true;
+    if(bottom)latest.hidden=true;
   };
   const observer=new ResizeObserver(()=>{if(bottom)body.scrollTop=body.scrollHeight;});
   observer.observe(body);
-  S.disposeView=()=>observer.disconnect();
+  S.disposeView=()=>{body.onscroll=null;observer.disconnect();};
 };
 A.latest=()=>{$('#thread').scrollTop=$('#thread').scrollHeight;$('#toLatest').hidden=true;};
 A.focusInput=()=>$('#compose').focus();
@@ -421,7 +428,12 @@ F.chat=async({text},form,button)=>{
   else if(j.status==='completed'){await S.startIteration(t);}
   else if(j.gate==='boundary')await chat(t,button?.id==='leadQuestion'?'ask_boundary':'answer_boundary');
   else if(j.spec_return?.question)await chat(t,'answer_spec_return',{handoff_id:j.spec_return.handoff_id,question:j.spec_return.question});
-  else if(isSpec(j))await chat(t,button?.id==='leadQuestion'&&j.settings?.studio?'visual_from_spec':'revise');
+  else if(isSpec(j)){
+    const cmd=!j.settings?.studio||button?.id==='specChange'?'revise':button?.id==='leadQuestion'?'visual_from_spec':'ask_spec';
+    const note=$('#homeBusy');
+    if(cmd==='ask_spec'){note.textContent='主理人正在核对资料，当前企划和选稿保持不变…';note.hidden=false;}
+    try{await chat(t,cmd);}finally{if(cmd==='ask_spec'&&note.isConnected)note.hidden=true;}
+  }
   else if(S.leadActive())await S.askLead(t,button?.id==='leadQuestion');
   else await chat(t,undefined);
   const field=form.elements.text;
@@ -460,6 +472,8 @@ A.confirm=async()=>{
   toast('已确认，主理人开始编排。可以留在这里阅读或切换到画布。');
 };
 A.jobMenu=el=>S.popup(el,(['completed','cancelled'].includes(s.job.status)?'':b('budget','sliders','调整资源预算','menuitem'))+b('timeline','history','工作记录','menuitem')+
+  (s.job.source_summary?b('sources','search','调研与资源','menuitem'):'')+
+  (s.job.can_route_models&&!['completed','cancelled'].includes(s.job.status)?b('modelSetup','terminal','任务模型','menuitem'):'')+
   (s.library?.desktop&&s.run?.active?b('evidenceFiles','shield','补充核验资料','menuitem'):'')+
   b('prompts','terminal','完整提示词与回复','menuitem')+b('classic','panels','原版工作台','menuitem'));
 A.undoRepair=()=>{
@@ -494,9 +508,42 @@ F.budget=async d=>{
   close();await refresh();toast('预算已更新。');
 };
 A.timeline=()=>{
-  const items=s.job.events.slice().reverse();
-  panel('工作记录',`<div class="diabody"><ol class="eventlist">${items.map(ev=>`<li><small>${date(ev.time,'full')}　${e(label(ev.stage))}</small><b>${e(ev.title)}</b>${ev.detail?`<pre>${e(pretty(ev.detail))}</pre>`:''}</li>`).join('')}</ol></div>`,
-   {kind:'wide',symbol:'history',sub:'最近 '+items.length+' 条主理人事件 · 节点完整过程保存在提示词与日志中'});
+  panel('工作记录',`<div class="diabody" id="jobTimeline">
+    <div class="between wrap"><div class="row wrap">
+      <button class="btn small" type="button" data-stream="events">主理人事件</button>
+      <button class="btn small" type="button" data-stream="messages">主理人对话</button>
+    </div><button class="btn flat small" type="button" data-archive-refresh>刷新</button></div>
+    <p role="status" class="muted"></p><ol class="eventlist"></ol>
+    <button type="button" class="btn small" data-older hidden>加载更早的记录</button></div>`,
+    {kind:'wide',symbol:'history',sub:'最新在前 · 节点执行过程请查看「提示词与日志」'});
+  const host=$('#jobTimeline'),list=$('ol',host),status=$('[role="status"]',host),older=$('[data-older]',host);
+  const job=s.jobId,scope=s.scope;
+  let kind='events',cursor,serial=0;
+  const render=(entry,pos)=>kind==='messages'
+    ?`<li><small>${date(entry.time,'full')}　${entry.role==='user'?'我':'项目主理人'}</small><div class="markdown compact">${markdown(pretty(entry.text||''),'history-'+pos).html}</div></li>`
+    :`<li><small>${date(entry.time,'full')}　${e(label(entry.stage))}</small><b>${e(entry.title)}</b>${entry.detail?`<pre>${e(pretty(entry.detail))}</pre>`:''}</li>`;
+  async function loadPage(before){
+    const id=++serial;
+    const current=()=>host.isConnected&&id===serial&&job===s.jobId&&scope===s.scope;
+    if(!before){list.replaceChildren();cursor=null;older.hidden=true;}
+    status.textContent='正在读取记录…';older.disabled=true;
+    for(const tab of $$('[data-stream]',host)){
+      tab.classList.toggle('primary',tab.dataset.stream===kind);
+      tab.setAttribute('aria-pressed',String(tab.dataset.stream===kind));
+    }
+    try{
+      const page=await get('timeline',{kind,...(before?{before}:{})});
+      if(!current())return;
+      list.insertAdjacentHTML('beforeend',page.items.map((item,i)=>render(item,page.end-i)).join(''));
+      status.textContent=page.total?`已显示 ${num(list.children.length)} 条 · 已保存 ${num(page.total)} 条`:'还没有记录';
+      cursor=page.before;older.hidden=!cursor;
+    }catch(err){if(current())status.textContent=err.message||'工作记录暂时不可用，请刷新。';}
+    finally{if(current())older.disabled=false;}
+  }
+  for(const tab of $$('[data-stream]',host))tab.onclick=()=>{kind=tab.dataset.stream;loadPage();};
+  older.onclick=()=>loadPage(cursor);
+  $('[data-archive-refresh]',host).onclick=()=>loadPage();
+  return loadPage();
 };
 
 function docButtons(){
@@ -692,11 +739,13 @@ function renderDocuments(keepScroll=false){
   if(!keepScroll)rememberReading(root);
   const saved=bookmarks.get(bookmark);
   root.innerHTML=`<div class="page docs" data-bookmark="${e(bookmark)}"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
-    <div class="row">${j.gate==='design'?jobLink('atelier','查看视觉与技能','panels','btn primary'):''}${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
+    <div class="row wrap">${S.visualDesk.back(j)}${j.gate==='design'?jobLink('atelier','查看视觉与技能','panels','btn primary'):''}${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
     ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':docs.interface?'将一并确认企划、技术规划和界面稿修订 '+docs.interface.revision+'。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
-      ${jobLink('home','提修改意见','chat')}${j.executor_conflict?jobLink('home','核对执行器','terminal','btn primary'):!s.docOpen?(j.settings?.studio?b('vaStart','panels','先看美术方向'):'')+b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
+      ${jobLink('home','提修改意见','chat')}${j.executor_conflict?jobLink('home','核对执行器','terminal','btn primary'):!s.docOpen?S.visualDesk.inspect(j)+b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
     <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${text&&left?b('docTop','','↑ 0%','small readmeter','title="阅读进度 · 点击回到顶部" aria-label="回到文档顶部"'):''}${tools}</div></div>
     ${!s.docOpen&&docs.technology?S.workshopPanel(data.workshop,kind,isSpec(j)):''}
+    ${!s.docOpen&&kind==='technology'&&j.source_summary?`<div class="ws-line ws-callout"><span>按需查阅本轮资料来源、使用条件与制作记录。</span>
+      ${b('sources','search','调研与资源','small')}${j.can_route_models&&isSpec(j)?b('modelSetup','terminal','任务模型','small'):''}</div>`:''}
     <div class="doclayout ${left?'hasoutline':isUI?'ui-layout':''}">${left}<div class="card sheet">${inside}</div></div>
     </div>`;
   if(isUI&&doc&&$('#uiPlayer',root)){

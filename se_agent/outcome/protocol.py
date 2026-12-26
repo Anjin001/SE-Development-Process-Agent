@@ -82,7 +82,7 @@ def final_ok(reply):
         return False
     if text.count("```") % 2:
         return False
-    if opening and (
+    if (
         re.search(r"[?？]\s*$", text, re.M)
         or re.search(
             r"(?im)^\s*(?:[-*#> ]+)?(?:(?:结论|最终结论|verdict)\s*[：:]\s*)?"
@@ -96,7 +96,26 @@ def final_ok(reply):
     except ValueError:
         return True
     # An explicit question or structured rejection must remain visible.
-    return not any(k in data for k in ("question", "ok", "approved", "verdict"))
+    return not any(k in data for k in ("question", "ok", "approved", "verdict", "blocked"))
+
+
+def review_approved(answer, *, planning=False):
+    """Share explicit decisions across planning and execution. Contradictions require clarification."""
+    if final_ok(answer):
+        return True
+    if isinstance(answer, str):
+        marker = answer.strip().rstrip("。.").strip().casefold()
+        if marker in {"通过", "ok", "approve", "approved", "pass", "可行" if planning else "可交付"}:
+            return True
+    try:
+        info = object_reply(answer)
+    except ValueError:
+        return False
+    verdict = str(info.get("verdict") or "").strip().casefold()
+    if (info.get("question") or info.get("blocked") or info.get("ok") is False or info.get("approved") is False
+            or verdict in {"reject", "rejected", "fail", "failed", "blocked", "不通过", "拒绝"}):
+        return False
+    return info.get("ok") is True or info.get("approved") is True or verdict in {"pass","approve","approved","通过"}
 
 
 def unclear_review(reply):

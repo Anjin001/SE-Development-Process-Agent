@@ -317,6 +317,8 @@ A.iterate=el=>{
    <div class="tip">继承 ${e(release.run_id)} · ${e(release.git_commit?.slice(0,10))} 的代码和确认过的需求。新方案确认后再开发。</div>
    <label>下一版准备改什么<textarea name="text" rows="6" required placeholder="说明希望新增、调整或移除的功能，哪些行为需要保持…"></textarea></label>
    ${S.interfaceChoice()}
+   ${S.accessFields(s.job.settings?.research_mode||'local')}
+   ${s.job.can_route_models?S.modelFields(s.job.settings?.task_models):''}
    ${historyInput()}
    ${S.fallbackFields()}</div>${foot('生成迭代方案','','arrow')}</form>`,
    {symbol:'branch',focus:'textarea',kind:'editing'});
@@ -330,7 +332,8 @@ async function startIteration(text,release=currentRelease(),quota_fallback=null,
 S.startIteration=startIteration;
 F.iterate=(data,form)=>{
   if(unfinished(form))throw new Error('请先核对所选文件，或将它清除。');
-  const tickets={ui_preview:data.ui_preview||'auto',skill_network:data.skill_network==='yes'};
+  const tickets={ui_preview:data.ui_preview||'auto',skill_network:data.skill_network==='yes',
+    research_mode:data.research_mode||'local',task_models:S.modelValues(data)};
   if(form.dataset.history)tickets.history_ticket=form.dataset.history;
   if(form.dataset.material)tickets.material_ticket=form.dataset.material;
   return startIteration(data.text,s.iteration,S.fallbackPolicy(data),tickets);
@@ -368,8 +371,8 @@ V.settings=async signal=>{
         <label>程序路径<input name="path" spellcheck="false" value="${e(r.manual)}" placeholder="${e(r.path||'留空自动检测，或填写已安装的程序完整路径')}"></label>
         <label>模型标识<input name="model" spellcheck="false" value="${e(r.model)}" placeholder="${e(r.model_hint)}" ${r.model_editable?'':'disabled'}></label>
         ${r.key==='codex'?`<label>思考强度<select name="effort">
-          ${[['','沿用启动设置'],['low','低 · low'],['medium','中 · medium'],['high','高 · high']].map(([value,label])=>`<option value="${value}" ${r.effort===value?'selected':''}>${label}</option>`).join('')}
-        </select></label><p class="hint">用于本工作台中的 Codex 调用，包括额度用完后切换到 Codex 的任务。</p>`:''}
+          <option value="">沿用启动设置</option>${S.effortOptions(r.effort)}
+        </select></label><p class="hint">用于常规 Codex 调用。Max 为最高思考深度，Ultra 还会自动分派。具体档位取决于模型与账号。</p>`:''}
         <p class="hint">${r.key==='trae'?'使用 TRAE Code CLI 2.0 的 traecli 命令。':r.key==='opencode'?'模型可填写供应商和模型标识，例如 provider/model。':''}${r.model_editable?'沿用本机客户端登录。保存路径和模型不会调用模型。':'请在客户端直接选择模型。'}</p>
         <div class="row wrap"><button type="submit" class="btn small">保存设置</button>${b('connectTest','pulse','测试连接','small',`data-key="${r.key}"`)}
         ${b('prefer','check','设为默认','primary small',`data-key="${r.key}"`)}</div>

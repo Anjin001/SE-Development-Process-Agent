@@ -23,6 +23,9 @@ _NAMES = {
     "mcp__se_project__project_command": "在项目中运行命令",
     "mcp__se_project__project_browser": "用浏览器实测页面",
     "mcp__se_project__project_reference": "查阅项目原文",
+    "mcp__se_project__project_research": "查阅公开资料",
+    "mcp__se_project__project_resource": "登记项目资源",
+    "mcp__se_project__project_discover": "查找本机工具",
 }
 
 
@@ -65,7 +68,16 @@ def describe(item):
         data = data.get("params") if isinstance(data.get("params"), dict) else {}
     if not isinstance(name, str):
         name = ""
+    if name == "mcp_tool_call" and data.get("server") == "se_project" and isinstance(data.get("tool"), str):
+        name = "mcp__se_project__" + data["tool"]
+        data = data.get("arguments") if isinstance(data.get("arguments"), dict) else {}
     title = _NAMES.get(name, ("调用工具 " + name).strip())
+    if name == "mcp__se_project__project_research":
+        return "检索公开资料" if data.get("query") else title
+    if name == "mcp__se_project__project_resource":
+        title = "获取公开资源" if data.get("url") else title
+    if name == "mcp__se_project__project_discover":
+        return title
     path = data.get("file_path") or data.get("file")
     argv = data.get("argv")
     if name == "mcp__se_project__project_reference":

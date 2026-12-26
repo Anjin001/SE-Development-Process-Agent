@@ -116,6 +116,17 @@ class Tools(unittest.TestCase):
             with self.assertRaises(ValueError):
                 toolchain.lookup(["../admin"])
 
+    def test_checking_standard_launchers_never_binds_or_launches_them(self):
+        with patch("subprocess.Popen", side_effect=AssertionError("只查找，不启动")), \
+                patch.object(toolchain, "installed", return_value=[]), \
+                patch("shutil.which", return_value=str(self.binary)):
+            found = toolchain.lookup(["python", "git.exe", "wordscan"])
+            self.assertEqual([p["source"] for p in found], ["PATH"] * 3)
+            self.assertNotIn(str(self.binary), str(found))
+            self.assertFalse(toolchain.key("git"))
+            self.assertFalse(toolchain.key("python"))
+            self.assertFalse(toolchain.active())
+
     def test_mcp_worker_receives_the_same_binding(self):
         root = self.home / "project"
         root.mkdir()

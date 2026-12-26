@@ -669,12 +669,18 @@ class CodeBuddy:
         session = None
         initial = prompt
         pending_tools = {}
+        collect_sources = None
 
         def on_event(kind, data):
             if target:
                 with self.condition:
                     state["last_activity"] = monotonic()
                 self._record(target, kind, data)
+            if collect_sources and kind == "cli" and isinstance(data, dict) and (
+                data.get("type") in ("item.completed", "result") or
+                any(isinstance(i, dict) and i.get("type") == "tool_result" for i in message_blocks(data))
+            ):
+                collect_sources()
             if progress and kind == "cli" and isinstance(data, dict):
                 for item in message_blocks(data):
                     if not isinstance(item, dict):
@@ -692,14 +698,20 @@ class CodeBuddy:
             if target and self._recovery_pending(target, project_id):
                 self._record(target, "recovery", {"status":"retrying","project_id":project_id,"text":"人工作业恢复，保留之前的记录。"})
             with _cli_scratch(on_event) as empty, ExitStack() as stack:
-                from .outcome import references, toolchain
+                from .outcome import references, source_tools, sourcing, toolchain
+                scope = sourcing.current() if self.supports_references else None
                 project_tools = mode == "craft" and workdir and self.executable.stem.lower() == "buddycn"
                 catalog = self.supports_references and (toolchain.researching() or
                                                         (mode == "craft" and bool(target) and target[0] == "task"))
-                if project_tools or catalog or (references.current() and self.supports_references):
+                access = scope.access(mode == "craft" and bool(workdir), catalog=catalog) if scope else {}
+                if project_tools or catalog or access or (references.current() and self.supports_references):
                     from .outcome.project_tools import HINT, session as tool_session
-                    stack.enter_context(tool_session(workdir or empty, empty, _call_deadline.get(),
-                                                     read_only=not project_tools, catalog=catalog))
+                    collect_sources = stack.enter_context(tool_session(
+                        workdir or empty, empty, _call_deadline.get(), read_only=not project_tools,
+                        catalog=catalog, access=access,
+                    ))
+                    if access:
+                        initial += source_tools.guidance(access)
                     if project_tools and target and target[0] == "task":
                         initial += "\n\n" + HINT
                     elif catalog:

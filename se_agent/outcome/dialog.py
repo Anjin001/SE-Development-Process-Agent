@@ -4,6 +4,7 @@ This adapter only applies inside a new project-bound workflow. It leaves the
 legacy API, imported scorecards and old CLI transcripts untouched.
 """
 
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -20,7 +21,11 @@ def stage_context(pipeline, row, *, interaction=False):
         (pipeline, row["id"], "group_question" if interaction else row["stage"]) if active else None
     )
     try:
-        yield
+        from . import sourcing
+
+        research = active and (interaction or row["stage"] in ("decisions", "intake", "groups"))
+        with sourcing.session(pipeline.db, row["id"] if research else None, row["stage"]):
+            yield
     finally:
         _current.reset(token)
 
@@ -79,7 +84,7 @@ def account_call():
 
 
 PROMPTS = {
-    "steward_groups": '按用户需求选择 2 到 5 条互补的讨论路线。指定 count 时遵守它。返回 {"groups":[{"focus":"关注点","prompt":"本组要考虑的用户行为与风险"}]}。',
+    "steward_groups": '按用户需求和剩余预算设计互补的讨论路线。保留独立对照，简单问题不要重复分组。指定 count 时遵守它。可返回 {"groups":[{"focus":"关注点","prompt":"本组考虑的用户行为与风险"}]}。',
     "idea": '以当前角色思考用户的真实使用场景和边界，给出独立建议和主要风险。可直接写一段话，或返回 {"proposal":"建议","risk":"风险"}。',
     "challenge": "阅读组内建议，直接提出最需要核实的一条质疑。关注冲突、权限边界、失败后如何恢复。",
     "draft": '形成一份简短的产品方案，聚焦操作、结果、例外和验收，不替用户做重大取舍。可用 {"title":"方案名","summary":"要点","claims":["可核实的行为"]}，也可直接用段落。',
@@ -103,6 +108,35 @@ def _refs(value, known):
     return list(dict.fromkeys(refs or known))
 
 
+def discussion_groups(value, count=None):
+    """Accept structured or plain routes. No extra model call for an omitted label or prompt."""
+    supplied = value.get("groups") if isinstance(value, dict) else value
+    if isinstance(supplied, dict) and not ("focus" in supplied or "prompt" in supplied):
+        supplied = [dict(focus=k, prompt=v) for k, v in supplied.items()]
+    groups = []
+    seen = set()
+    for item in _list(supplied):
+        route = item if isinstance(item, dict) else {"prompt": item}
+        focus = route.get("focus") or route.get("title")
+        prompt = route.get("prompt") or route.get("brief") or focus
+        if not isinstance(prompt, str) or not prompt.strip():
+            continue
+        prompt = prompt.strip()
+        focus = focus.strip() if isinstance(focus, str) else ""
+        identity = (focus, prompt)
+        if not count and identity in seen:
+            continue
+        seen.add(identity)
+        groups.append(dict(focus=focus or prompt[:60], prompt=prompt))
+    if not groups or count and len(groups) != count:
+        raise ValueError("请按指定数量提供不同的讨论路线。" if count else "请说明要从哪些角度讨论用户的目标。")
+    if len(groups) == 1 and not count:
+        # Synthesis needs an independent comparison. Give a second reviewer
+        # a different job instead of paying to regenerate the original proposal.
+        groups.append(dict(focus="独立复核", prompt="独立推演实际使用中的反例、遗漏和边界，给出可核对的替代做法。"))
+    return groups
+
+
 def normalize(stage, context, answer):
     raw = _text(answer)
     if not raw:
@@ -112,19 +146,13 @@ def normalize(stage, context, answer):
     except ValueError:
         data = {}
     if stage == "steward_groups":
-        groups = []
-        for group in _list(data.get("groups")):
-            text = group if isinstance(group, str) else group.get("prompt") or group.get("focus")
-            if text:
-                groups.append(
-                    {
-                        "focus": (group.get("focus") if isinstance(group, dict) else None) or text[:36],
-                        "prompt": text,
-                    }
-                )
-        if not 2 <= len(groups) <= 5 or (context.get("count") and len(groups) != context["count"]):
-            raise ValueError("请按指定数量提供不同的讨论路线。")
-        return dict(groups=groups)
+        supplied = data
+        if not data.get("groups") and raw.startswith("["):
+            try:
+                supplied = json.loads(raw)
+            except ValueError:
+                pass
+        return dict(groups=discussion_groups(supplied, context.get("count")))
     if stage == "idea":
         return dict(
             proposal=_text(data.get("proposal")) or raw, risk=_text(data.get("risk")) or "留给组内质疑核实。"

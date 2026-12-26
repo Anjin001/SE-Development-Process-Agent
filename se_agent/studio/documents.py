@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from ..contracts import InvalidReference, InvalidState, NotFound
 from ..outcome.protocol import digest, redact
-from ..outcome import toolchain
+from ..outcome import sourcing, toolchain
 from . import ui_design
 
 TITLES = {"product": "产品企划书", "technology": "技术与实施规划"}
@@ -20,7 +20,7 @@ OVERVIEW = """你是项目团队的主理人。依据本轮真实需求、讨论
 分清本轮实际交付条件和未来发布建议。需要额外机器、外部账号或人工操作时，标明验证条件和未测风险，不擅自增加阻塞项。
 允许保留开放问题，注明后续由谁在什么条件下验证、暂用的可逆方案和影响。可推迟的事项不挡住当前工作。
 把企划阶段的每项决定落实到对应场景与验收结果。标明被否决的解释和原因，避免后续开发重新引入。未答项不要写成用户选择。
-这是编写文档的非交互会话，只用提供的材料，不操作文件或运行命令。
+这是编写文档的非交互会话。以项目材料为准，可用本次明确提供的只读工具核实公开信息，不操作文件或运行命令。
 """
 GUIDES = {
     "interface": ui_design.GUIDE,
@@ -205,6 +205,8 @@ def create_pair(pipeline, row, cli):
             if replace and kind != "interface":
                 guide += "\n只对照新选稿修改 previous_draft 中受影响的部分，保留用户其他修订。输出更新后的全文。"
             with toolchain.research(kind == "technology"), ExitStack() as attachments:
+                if kind != "interface":
+                    attachments.enter_context(sourcing.session(store, key, kind))
                 visual_note = ""
                 if kind == "interface" and materials.get("selected_design"):
                     from . import visual_brief

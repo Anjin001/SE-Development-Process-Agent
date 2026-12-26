@@ -23,7 +23,7 @@ class Codex(CodeBuddy):
             _image_inputs.reset(token)
 
     model = "Codex CLI"
-    effort_levels = ("low", "medium", "high")
+    effort_levels = ("low", "medium", "high", "xhigh", "max", "ultra")
     reasoning_effort = ""
     execution_backend = "codex"
 
@@ -55,13 +55,17 @@ class Codex(CodeBuddy):
         args = [str(self.executable), *codex_flags(limit), *codex_windows_flags()]
         if limit > 0:
             args.extend(["-c", f"tool_output_token_limit={limit}"])
-        effort = self.reasoning_effort or os.getenv("SE_AGENT_CODEX_REASONING_EFFORT", "low")
+        from .outcome import task_models
+
+        profile = task_models.arguments() if mode == "craft" else {}
+        effort = profile.get("effort") or self.reasoning_effort or os.getenv("SE_AGENT_CODEX_REASONING_EFFORT", "low")
         if effort in self.effort_levels:
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])
         args.extend(["exec", "--json", "--skip-git-repo-check", "--sandbox",
                      "workspace-write" if mode == "craft" else "read-only"])
-        if self.model_id:
-            args.extend(["--model",self.model_id])
+        model = profile.get("model") or self.model_id
+        if model:
+            args.extend(["--model", model])
         if session and SESSION.fullmatch(session):
             args.extend(["resume", session])
         elif mode == "ask":

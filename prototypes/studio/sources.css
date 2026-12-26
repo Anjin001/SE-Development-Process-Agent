@@ -1,0 +1,63 @@
+.src-card .src-mode,.src-setup{font-size:13px;color:#405b82}
+.src-card .src-mode{display:flex;align-items:center;gap:7px;margin:12px 0}
+.src-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#f4f8ff;border-radius:10px;padding:12px 4px}
+.src-counts>div{text-align:center;display:grid;gap:2px}
+.src-counts>div+div{border-left:1px solid #dce6f4}
+.src-counts strong{font-size:18px;font-variant-numeric:tabular-nums;color:#163b77}
+.src-counts small,.src-entry small,.src-hub small,.src-task small{font-size:12px;line-height:1.65;color:#58708f}
+.src-setup{margin-top:12px}
+.src-choice small{line-height:1.5;display:block}
+.src-profiles{background:#f5f8fe;border:1px solid #dce8fa;border-radius:12px;padding:12px 15px}
+.src-options{margin-top:12px}
+.src-profiles:not(:has(input[name=auto_models]:checked)) .src-options{display:none}
+.src-assign{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:end;gap:12px}
+.src-options input,.src-options select{min-width:0;width:100%}
+.src-task .ws-line{margin-top:10px}
+.src-task select{padding:6px;border:1px solid #d7e3f6;border-radius:7px;background:#fff;color:#13335f;min-width:118px}
+#panel.source-panel{width:min(830px,96vw);height:min(850px,92vh);max-height:94vh}
+.src-hub{display:flex;min-height:0;flex-direction:column;flex:auto}
+.src-hub-top{padding:13px 25px 0;background:#fff;border-bottom:1px solid #e2ebfa}
+.src-hub-top strong{color:#183e72;font-size:14px}
+.src-policy summary{color:#145bd7;cursor:pointer;font-size:13px;margin:3px 0 7px}
+.src-policy form{padding:12px 16px;background:#f4f8ff;border-radius:10px;max-height:31vh;overflow:auto}
+.src-policy form .between{flex-wrap:wrap;gap:8px}
+.src-nav{display:flex;gap:14px;overflow:auto}
+.src-nav button{white-space:nowrap;display:flex;align-items:center;gap:6px;color:#506681;background:transparent;border:0;cursor:pointer;font-weight:550;font-size:14px;padding:11px 3px;border-bottom:3px solid transparent}
+.src-nav button[aria-pressed=true]{color:#145bd7;border-color:#145bd7}
+.src-nav span{padding:2px 6px;font-size:11px;color:#476181;background:#eef4fc;border-radius:9px}
+.src-nav button[aria-pressed=true] span{color:#1359cf;background:#e2edff}
+.src-new[hidden]{display:none}
+.src-hub .diabody{flex:1;min-height:0;overflow:auto;background:#f5f8fd}
+.src-feed{display:grid;gap:12px}
+.src-entry{background:#fff;border:1px solid #dfe8f3;border-radius:12px;padding:17px 20px;overflow-wrap:anywhere;min-width:0;line-height:1.55}
+.src-entry h4{font-size:16px;margin:9px 0 3px;color:#162f53}
+.src-entry p,.src-result b{font-size:14px;color:#405877;margin:4px 0}
+.src-meta{display:flex;align-items:center;gap:9px;color:#58708f;font-size:12px;flex-wrap:wrap}
+.src-meta time{margin-left:auto}
+.src-tag{font-size:12px;font-weight:600;background:#edf3ff;color:#145bd7;border-radius:6px;padding:3px 8px}
+.src-tag.file{background:#e0f7f0;color:#00725b}
+.src-tag.issue{background:#fff1df;color:#9c4d02}
+.src-evidence{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.src-evidence code,.src-url code{color:#4c6587;font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}
+.src-entry details{font-size:13px;margin-top:9px}
+.src-entry summary{color:#155bd0;cursor:pointer}
+.src-url{display:flex;align-items:flex-start;gap:8px;margin:5px 0}
+.src-url small,.src-url button{flex:none}
+.src-url code{flex:1;padding-top:2px}
+.src-url .btn{height:auto;padding:1px 4px}
+.src-result{padding:12px 0 6px;border-bottom:1px solid #eaf0fa}
+.src-more{text-align:center;padding-top:12px}
+.src-footnote{margin:0;padding:13px 24px;font-size:12px;color:#536b8d;line-height:1.6;border-top:1px solid #e0eafa}
+.src-empty{padding:50px 10px;text-align:center;color:#536d91;font-size:14px}
+.src-empty b{display:block;color:#203e6e;font-size:16px;margin-top:13px}
+.src-entry figure{background:#f3f7fb;margin:12px 0;border-radius:9px;padding:12px}
+.src-entry img{display:block;max-width:100%;max-height:345px;object-fit:contain;margin:auto}
+.src-entry figcaption{font-size:12px;color:#536b8d;margin-top:8px;text-align:center}
+@media(max-width:660px){
+ .src-nav{gap:8px}
+ .src-hub-top,.src-footnote{padding-left:14px;padding-right:14px}
+ .src-entry{padding:13px}
+ .src-assign{grid-template-columns:1fr}
+ .src-nav button{font-size:13px}
+ .src-meta time{margin-left:0}
+}

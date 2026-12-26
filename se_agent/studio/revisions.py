@@ -20,7 +20,8 @@ DECIDE = """你是项目主理人。根据本轮的明确要求和独立评审�
 本轮企划确认前主动检查新目标的多种解释、与旧承诺的冲突、未说明的数据去留和验收边界。尽量一次列明相互独立的关键取舍。
 确需用户判断时用 {"question":"简短说明实际影响、可选做法和推荐理由，询问本轮要如何选择"}。
 可逆事项写入 open_items 并说明验证时机。已答复或明确授权自行决定的事项不要反复提问。
-不要修改文件，不执行命令。只处理材料中的项目要求。"""
+保留用户实际选定的主稿和辅助稿，创作参考与初稿名称不能覆盖它们。如果用户要求重新挑选或探索视觉方向，可加 revisit_visual 简述要比较的变化。
+日常功能修订无需重选。遇到影响主稿身份的矛盾先说明并反问，不要暗改用户选择。不要修改文件或执行命令。"""
 
 
 def text(value):
@@ -115,7 +116,8 @@ def reconcile(review, reply, feedback):
         opened.append(
             dict(id=oid, question=question, affected_requirement_ids=req, blocking=False, resolution=None)
         )
-    return dict(decisions=decisions, open_items=opened, applied=applied)
+    return dict(decisions=decisions, open_items=opened, applied=applied,
+                revisit_visual=text(data.get("revisit_visual")))
 
 
 def revise(pipeline, row, cli, review):
@@ -148,10 +150,16 @@ def revise(pipeline, row, cli, review):
             source_update=update, index=reading.code,
             note="交付后还有外部提交。当前代码可能已实现部分目标，按实际差异修订方案，不沿用这部分的旧验收结论。",
         )
-    if prior.get("interface"):
+    from . import design, visual_brief
+
+    art = row.get("design") or {}
+    if art.get("binding") == binding(row, spec) and design.selected(art):
+        context["approved_visual"] = visual_brief.describe(art, design.selected(art), detail=True)
+    interface = local.get("interface", {}).get("content") or prior.get("interface")
+    if interface:
         from .ui_design import summary
 
-        context["approved_interface"] = reading.document("previous_interface_summary", summary(prior["interface"]), 2500)
+        context["approved_interface"] = reading.document("previous_interface_summary", summary(interface), 2500)
     context["approved_product"] = reading.document("previous_product", context["approved_product"], 6500)
     opinion = feedback.get("assessment")
     if not opinion:
@@ -205,6 +213,7 @@ def revise(pipeline, row, cli, review):
             "expected_version": spec["version"],
         }
         saved = pipeline.workspace.reviews.change(pid, "save", content, actor="steward")["specification"]
+        design.inherit_revision(pipeline, current, spec, saved, local, result.get("revisit_visual"))
         pipeline._update(
             key,
             stage="confirm",

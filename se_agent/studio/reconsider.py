@@ -156,8 +156,11 @@ def _ask(pipeline, item, role, guide, context):
         current = (state["tasks"][task]["attempts"] or [{}])[-1]
         seq = board.put(run, task, current.get("id"), "design_prompt",
                         dict(action="design", role=role, text=prompt, **reading.trace(meta)))
+        from ..outcome import sourcing
+
         with (
             reading.attached(seq),
+            sourcing.session(store, policy.get("job"), "reconsider", task=task, run=run),
             cli_node(
                 "task",
                 run,

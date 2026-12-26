@@ -13,7 +13,7 @@ from ..studio.briefing import Reading
 from . import subtasks
 from .executors import for_run
 from .operations import _active, dispatch, identify, inspect_candidate, locate
-from .protocol import category, digest, dump, redact
+from .protocol import category, digest, redact
 from .reassignment import active_attempt
 
 GUIDE = """# 项目主理人 · 运行对话
@@ -315,9 +315,11 @@ def advise(pipeline, row, message, *, question, focus=None, request_id=None, _re
             ))
             start = board.begin(rid)
             try:
-                with reader.attached(seq), cli_node(
-                    "workflow", row["id"], "develop:steward", project_id=row["project_id"]
-                ):
+                from . import sourcing
+
+                with (reader.attached(seq),
+                      sourcing.session(pipeline.db, row["id"], "steward", task=tid or "", run=rid),
+                      cli_node("workflow", row["id"], "develop:steward", project_id=row["project_id"])):
                     reply = cli.run(request, workdir=path, mode="ask")
             except AgentError as exc:
                 if category(exc) in ("quota", "login"):

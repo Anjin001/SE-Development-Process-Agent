@@ -36,7 +36,10 @@ S.workshopPanel=(ws,kind,editable)=>{
     ${steps.length?`<div class="ws-stages">${steps.map(([key,label])=>`<div><b>${label}</b><p>${e(ws[key])}</p></div>`).join('')}</div>`:''}
     ${programs.map(p=>program(p,editable)).join('')}
     ${editable?`<div class="ws-line ws-find"><input id="ws-command" aria-label="查找工具命令名" maxlength="64" placeholder="输入命令名，补充或重新查找">
-      ${b('toolFind','search','查找本机','small')}<small>只查询本机记录。选用前请核对来源。不会自动安装或修改系统路径。</small></div>`:''}</details>`;
+      ${b('toolFind','search','查找本机','small')}<small>支持系统安装记录和 PATH。选用前请核对来源。</small></div>
+      <details class="ws-manual"><summary>未找到？指定该命令的程序路径</summary>
+        <div class="ws-line ws-find"><input id="ws-path" aria-label="专业工具程序路径" autocomplete="off" placeholder="本机可执行文件的完整路径">
+        ${b('toolPath','search','核对路径','small')}</div><small>请先在上方填写命令名。核对后，还需在候选列表中选择「本轮使用」。</small></details>`:''}</details>`;
 };
 async function change(data){
   const job=s.jobId;
@@ -46,5 +49,7 @@ async function change(data){
   toast(data.find?'已更新本机查找结果':data.id?'已为本轮选择，确认方案后生效':'已取消本轮选择');
 }
 A.toolFind=()=>change({command:$('#ws-command').value.trim(),find:true});
+A.toolPath=()=>{const path=$('#ws-path').value.trim();if(!path)throw new Error('请填写专业工具的程序路径。');
+  return change({command:$('#ws-command').value.trim(),find:true,path});};
 A.toolBind=el=>change({command:el.dataset.command,id:el.dataset.id});
 })(Studio);

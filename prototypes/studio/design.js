@@ -49,7 +49,8 @@ function pick(x){
       <div class="ds-row"><input id="ds-local" type="file" accept=".md" aria-label="本地技能说明">
       ${b('dsLocal','document','预览本地说明','small')}</div></details>
     <div class="ds-options">
-    ${only?'':`<label>可点击原型数量<select id="ds-count">${[2,3,4,5,6,1].map(q=>`<option value="${q}">${q} 份</option>`).join('')}</select></label>
+    ${only?'':`<label>可点击原型数量<select id="ds-count"><option value="2">2 份</option><option value="1">1 份</option><option value="custom">自定数量</option></select>
+       <input id="ds-count-custom" type="number" value="3" min="1" step="1" aria-label="自定原型份数" hidden></label>
      <label>主观美术判断<select id="ds-pref">${options(prefs)}</select></label>
      <label class="ds-wide">重点比较什么 <small>可选</small><textarea rows="2" id="ds-note" placeholder="例如用同一组数据，比较紧凑布局和留白布局。保留所有业务入口。"></textarea></label>`}
     <div class="ds-row ds-wide">${b('dsGenerate','play',only?'采用所选技能':'生成交互原型','primary')}
@@ -97,14 +98,16 @@ S.designSkills=()=>{
   return {skills,reviewed,preference:$('#ds-pref')?.value||'balanced'};
 };
 A.dsGenerate=async()=>{
-  await act('generate',{...S.designSkills(),count:Number($('#ds-count')?.value||1),note:$('#ds-note')?.value||''});
+  const field=$('#ds-count'),count=Number(field?.value==='custom'?$('#ds-count-custom').value:field?.value||1);
+  if(!Number.isSafeInteger(count)||count<1)throw Error('请输入想看的原型份数。');
+  await act('generate',{...S.designSkills(),count,note:$('#ds-note')?.value||''});
 };
 A.dsSkip=()=>act('skip');
 const docNames={product:'产品企划书',technology:'技术规划',interface:'交互原型'};
 const adopting=(a,j=s.job)=>a.step==='selected'&&!!a.winner&&j.stage==='confirm'&&!j.run_id;
 function pickedTitle(a){
   const main=a.cards.find(c=>c.id===a.winner);
-  return main?'已采用 #'+num(main.number)+' · '+main.title:'视觉方向已选定';
+  return main?((a.inherited_from?'沿用 v'+a.inherited_from+' 主稿 #':'已采用 #')+num(main.number)+' · '+main.title):'视觉方向已选定';
 }
 function reviewProgress(a){
   const j=s.job,docs=s.docs?.documents||{},draft=s.docs?.drafting;
@@ -170,13 +173,13 @@ function tile(c,a,sideBySide=false){
   return `<article class="ds-card ${winner?'ds-win':''}" data-entry="${e(c.id)}">
     ${sideBySide?`<div class="ds-bar ds-caption"><b>${c.image&&!c.pages?'已选美术原图':c.pages?'已选原型':'已选视觉方向'} · #${num(c.number)}</b>${view}</div>`:''}
     <div class="ds-stage" data-preview="${e(c.id)}">正在加载设计…</div>
-    <div class="ds-pad"><div class="ds-bar"><span class="ds-id">方案 ${num(c.number)}${parent?'　← '+num(parent.number):''}</span>
+    <div class="ds-pad"><div class="ds-bar"><span class="ds-id">方案 ${num(c.number)}${parent?'　· 参考方案 '+num(parent.number):''}</span>
       ${tag(winner?'已采用':a.adopted_set?.some(ref=>ref.id===c.id)?'辅助参考':c.image?'美术参考':c.pages?'可点击原型 · '+c.pages+' 个场景':'设计说明')}</div>
       <h2>${e(c.title)}</h2><p>${e(c.summary)}</p>
       ${c.locked?`<small>保留　${e(c.locked)}</small>`:''}
       ${c.image?`<p>${e(c.image.description)}</p><small>${e(c.image.model)}${c.image.usage?.total_tokens?' · '+e(c.image.usage.total_tokens)+' Token':''}</small>`:''}
       ${sideBySide?'':`<div class="ds-row">${view}
-       ${active.gate==='design'?button('dsChange','edit','改一版')+button('dsPicture','panels','参考图')+button('dsAdopt','check','采用','small primary'):''}</div>`}
+       ${active.gate==='design'?(S.visualDesk.active()?button('vaToggleText','pin',s.job.visual_chat?.picks?.some(r=>r.number===c.number)?'移除参考':'作为参考'):'')+button('dsChange','edit','改一版')+button('dsPicture','panels','参考图')+button('dsAdopt','check','采用','small primary'):''}</div>`}
     </div></article>`;
 }
 function afterSelection(a,list){
@@ -187,7 +190,7 @@ function afterSelection(a,list){
   const revision=s.docs?.documents?.interface?.revision;
   const preparing=s.docs?.pending?.includes('interface');
   const interactive=!!active.preview?.pages?.length&&!preparing;
-  const companion=!winner.pages||revision!==a.revision;
+  const companion=a.separate_preview||!winner.pages||revision!==a.revision;
   const preview=interactive&&companion?`<article class="ds-card ds-current-ui">
     <div class="ds-bar ds-caption"><b>交互原型 · 修订 ${revision}</b>${b('readDoc','monitor','打开界面试用','small primary','data-kind="interface"')}</div>
     <div class="ds-stage" id="ds-current-preview">正在加载当前原型…</div>
@@ -251,7 +254,9 @@ A.dsChange=el=>{
 F.dsChange=data=>act('generate',data);
 A.dsMore=()=>act('generate',{count:1,note:$('#ds-more').value});
 A.dsReselect=()=>act('reselect',{confirmation:s.job.confirmation});
-A.dsAdopt=async el=>{await act('adopt',{card:el.dataset.card});toast('已选稿，企划和规划完成后还可一起确认。');};
+A.vaToggleText=el=>A.vaPick({dataset:{num:active.design.cards.find(c=>c.id===el.dataset.card)?.number}});
+A.dsAdopt=async el=>{await act('adopt',{card:el.dataset.card,...(active.design.step==='choose'?S.designSkills():{})});toast('已选稿，企划和规划完成后还可一起确认。');};
+A.dsRetain=async el=>{await act('retain',{card:el.dataset.card,...(active.design.step==='choose'?S.designSkills():{})});toast('已沿用前版选稿，更新后等你确认企划。');};
 A.dsPicture=el=>{
   const x=active,c=x.design.cards.find(t=>t.id===el.dataset.card);
   panel('为方案增加参考图',`<form data-form="dsPicture"><div class="diabody stack">
@@ -384,6 +389,56 @@ S.visualEvidence=async x=>{
     pick.onchange();await baseline($('#ds-before'),data);
   }catch(err){host.innerText=err.message;}
 };
+function historyBar(x){
+  const was=x.design.cards?.find(v=>v.id===x.design.previous_choice);
+  if(x.gate==='design'&&x.unlisted)return `<section class="ds-note ds-recovery" aria-label="找回历史稿件">
+   <div><b>本轮存档里还有 ${e(x.unlisted)} 张原图</b>
+   <p>原图仍在本机，当前列表少了这些稿件。用选稿索引可找回原编号、说明和参考关系。${x.design.cards.length?'现有编号会保留，新恢复的稿件排在后面。':''}</p></div>
+   ${b('dsRecover','history','找回历史稿件','primary')}</section>`;
+  if(x.gate==='design'&&(x.design.inherited||was)&&!x.design.reselect)return `<div class="ds-note ds-recovery">
+    <div><b>${was?'前版主稿 #'+num(was.number)+' · '+e(was.title):'前版候选已保留'}</b>
+    <p>共 ${e(x.design.cards.length)} 份。${was?'可沿用原来选定的主辅稿和用途，也可以换稿。':''}企划另行确认。</p></div>
+    ${was?b('dsRetain','check','沿用前版选稿','primary',`data-card="${e(was.id)}"`):''}</div>`;
+  return '';
+}
+A.dsRecover=()=>{
+  const x=active;
+  if(!valid(x)||!x.unlisted)throw Error('请重新打开当前版本。');
+  panel('找回历史稿件',`<form data-form="recoverGallery" class="dialogform">
+   <div class="diabody formgrid">
+    <p>本轮存有 ${e(x.unlisted)} 张尚未列出的原图。恢复只更新候选列表，不会调用模型、采用稿件或开始开发。</p>
+    ${x.recoverable?b('dsRestoreLocal','history','从本机选稿记录找回','primary',`data-token="${e(x.token)}"`):''}
+    <label>本轮选稿索引<input type="file" name="index" accept=".json,application/json" required></label>
+    <small>选择 SE-Agent-visual-index.json。工作台会逐项核对本项目中的原图和说明。${x.design.cards.length?'已有编号不变，找回的稿件追加到末尾。':'原编号将按索引恢复。'}</small>
+    <details><summary>没有索引时只找回图片</summary>
+      <p>图片会得到新编号，无法恢复原来的名称和参考关系。有选稿索引时，请优先使用索引。</p>
+      ${b('dsImagesOnly','history','只找回图片','small',`data-token="${e(x.token)}"`)}
+    </details><input type="hidden" name="token" value="${e(x.token)}">
+   </div><div class="dialogfoot">${b('close','','取消')}<button class="btn primary" type="submit">按索引找回</button></div>
+   </form>`,{kind:'editing',symbol:'history'});
+};
+async function recoverGallery(token,data){
+  if(!valid(active)||active.token!==token)throw Error('当前选稿已变化，请重新打开。');
+  const result=await send('restore_history',{token,...data});
+
+  close();await S.routeNow();toast('找回 '+result.images+' 张原图，等待你选稿。');
+}
+A.dsRestoreLocal=el=>recoverGallery(el.dataset.token,{checkpoint:true});
+F.recoverGallery=async({index,token})=>{
+  if(!index?.size||index.size>1000000)throw Error('请选择工作台导出的选稿索引文件。');
+  let data;
+  try{data=JSON.parse(await index.text());}catch(_){throw Error('无法读取选稿索引，请核对文件。');}
+  await recoverGallery(token,{index:data});
+};
+A.dsImagesOnly=el=>recoverGallery(el.dataset.token,{images_only:true});
+A.dsIndex=async()=>{
+  const x=active;
+  const data=await get('design',{export_index:'1'});
+  if(!valid(x))return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download='SE-Agent-visual-index.json';
+  link.click();setTimeout(()=>URL.revokeObjectURL(url),15000);
+};
 V.atelier=async signal=>{
   const job=s.jobId,gen=s.generation;
   const data=await get('design',{},signal);
@@ -396,26 +451,31 @@ V.atelier=async signal=>{
   const tracking=adopting(a);
   const title=tracking?pickedTitle(a):live?'视觉选稿':choose?'选择专业方法':drawing?'正在绘制候选':waiting?'比较同一场景的不同表达':s.job.run_id?'设计与实测':a.winner?'已采用的视觉方向':'确认视觉方向';
   const focused=document.activeElement?.id==='va-prompt'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
-  const main=choose?(a.cards.length?gallery(a):'')+pick(x):reviewPanel(x)+(a.cards?gallery(a):'');
+  const main=S.viewSets.gallery(x)+(choose?(a.cards.length?gallery(a):'')+pick(x):reviewPanel(x)+(a.cards?gallery(a):''));
   const oldInfo=choose?'':info(a);
   const desk=live?S.visualDesk.section(x,main,oldInfo):oldInfo+main;
   $('#content').innerHTML=`<div class="page ds" id="studio-design">
     <div class="ds-bar"><div><div class="ds-id">第 ${e(s.job.phase)} 轮　/　视觉与技能</div><h1>${e(title)}</h1></div>
     <div class="ds-row">
+      ${S.visualDesk.back(s.job)}
+      ${a.cards?.length?b('dsIndex','history','导出选稿索引','small'):''}
       ${live&&(s.job.interface_revision||s.docs?.documents?.interface)?b('readDoc','monitor','试用已有界面','small','data-kind="interface"'):''}
       ${!tracking&&(!waiting||a.reselect)?jobLink('proposal',s.job.gate==='spec'?'阅读并确认方案':'查看企划','document','btn '+(s.job.gate==='spec'?'primary':'small')):''}
     </div></div>
     <div class="ds-steps">${['专业技能','比较候选','企划定稿','实测评审'].map((t,j)=>`<span class="${j===step?'current':j<step?'past':''}">${num(j+1)}　${t}</span>`).join('')}</div>
+    ${historyBar(x)}
     ${tracking?'<section id="ds-progress" aria-label="选稿后的进度"></section>':''}
     ${a.notice&&!live?`<p class="ds-note">${e(a.notice)}</p>`:''}
-    ${x.gate==='spec'&&!a.cards?.length&&s.job.settings?.studio?`<div class="ds-note">想先试几种视觉方向？ ${b('vaStart','chat','和主理人聊设计','small')}</div>`:''}
-    ${x.gate==='spec'&&a.cards?.length?`<div class="ds-bar"><p>如需换稿，可以从这里重新选择。旧版本会保留。</p>${b('dsReselect','branch','重新选稿','small')}</div>`:''}
-    ${drawing&&!live?`<p class="ds-note">${s.job.status==='running'?'主理人正在处理':'当前进度已保存'} · 已有 ${a.cards.length} 份，剩余 ${a.pending.length} 份。${b('dsRefresh','repeat','更新','small')}</p>`:''}
+    ${x.gate==='spec'&&!a.cards?.length&&s.job.settings?.studio?`<div class="ds-note">想先试几种视觉方向？ ${b('vaStart','chat','发起设计讨论','small')}</div>`:''}
+    ${x.gate==='spec'&&a.cards?.length?`<div class="ds-bar"><p>查看候选不影响当前企划。想换稿时再进入选稿。</p>${b('dsReselect','branch','重新选稿','small')}</div>`:''}
+    ${drawing&&!live?`<p class="ds-note">${s.job.status==='running'?'主理人正在处理':'当前进度已保存'} · 已有 ${a.cards.length} 份，剩余 ${a.pending[0]?.remaining??a.pending.length} 份。${b('dsRefresh','repeat','更新','small')}</p>`:''}
     ${desk}
     ${!choose&&!a.cards?`<div class="ds-note"><b>${x.preview?'已有企划界面稿':'本轮还没有视觉提案'}</b><p>在项目概览与主理人讨论，企划确认前可以随时添加视觉稿。</p>${jobLink('home','查看主理人进度','chat','btn')}</div>`:''}
     </div>`;
+  const count=$('#ds-count');if(count)count.onchange=()=>{$('#ds-count-custom').hidden=count.value!=='custom';};
   if(tracking)S.updateDesignProgress();
   if(live)S.visualDesk.mount($('#studio-design'),focused);
+  else if(a.view_sets?.length)S.visualDesk.lazy($('#studio-design'));
   const shot=$('#ds-shot');
   if(shot){shot.onchange=()=>showShot($('#ds-result'),x.shots[shot.value]);shot.onchange();}
   await baseline($('#ds-source'),x);

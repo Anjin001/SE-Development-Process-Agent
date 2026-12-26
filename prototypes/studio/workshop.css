@@ -14,3 +14,7 @@
 .ws-location{color:#475f7d;font-size:13px;margin-top:7px}
 .ws-find input{width:240px;max-width:100%;min-width:0;font-size:13px;padding:7px 10px}
 .ws-find small{flex:1 1 260px}
+.ws-manual{margin-top:10px}
+.ws-manual summary{font-size:13px}
+.ws-manual .ws-find{border:none;padding:0}
+.ws-manual input{flex:1 1 260px}

@@ -4,7 +4,6 @@ from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from contextvars import copy_context
 from hashlib import sha256
-from itertools import combinations
 import json
 import logging
 import os
@@ -233,7 +232,7 @@ def options(body, previous=None):
     result = dict(gates=[], group_count=0, prompts=[], parallel=0, race_parallel=DEFAULT_RACE_PARALLEL,
                   engine="auto", max_calls=160, max_seconds=14400, studio=False, quota_fallback=None,
                   guidance="", directory="", delivery_directory="", repository_intent=None, ui_preview="auto", skill_network=False,
-                  mode="auto", discussion_mode="classic",
+                  mode="auto", discussion_mode="classic", research_mode="local", task_models=None,
                   discussion_rounds=3, discussion_pause=False, delivery_strategy="full", goal_only=False,
                   auto_iterations=0, feedback_seconds=90)
     if previous:
@@ -243,6 +242,11 @@ def options(body, previous=None):
     for field in result:
         if field in body:
             result[field] = body[field]
+    if result["task_models"] is not None:
+        from .outcome.task_models import validate
+        result["task_models"] = validate(result["task_models"])
+    if result["research_mode"] not in ("local", "read", "acquire"):
+        raise InvalidReference("请选择本轮公开资料与资源使用范围。")
     if type(result["skill_network"]) is not bool:
         raise InvalidReference("请确认是否允许检索公开技能目录。")
     if result["ui_preview"] not in ("auto", "on", "off", "concept", "art", "skills"):
@@ -257,8 +261,10 @@ def options(body, previous=None):
         raise InvalidReference("确认点无效。")
     result["gates"] = list(dict.fromkeys(gates))
     count = result["group_count"]
-    if type(count) is not int or (count != 0 and not 2 <= count <= 5):
-        raise InvalidReference("分组数应为自动，或 2 到 5 组。")
+    if type(count) is not int or count < 0 or count == 1:
+        raise InvalidReference("可留空由主理人决定。需要小组互评时请安排至少两组。")
+    if count > result["max_calls"] and (previous is None or count != previous.get("group_count")):
+        raise InvalidReference("讨论组数超过本轮调用预算，请调整组数或预算。")
     parallel = result["parallel"]
     if type(parallel) is not int or not 0 <= parallel <= 6:
         raise InvalidReference("开发并发数应为自动，或 1 到 6。")
@@ -266,11 +272,13 @@ def options(body, previous=None):
     if type(race_parallel) is not int or not 1 <= race_parallel <= 5:
         raise InvalidReference("出案并发数应为 1 到 5。")
     prompts = result["prompts"]
-    if not isinstance(prompts, list) or len(prompts) > 5 or any(not isinstance(p, str) or len(p) > 3000 for p in prompts):
-        raise InvalidReference("手动提示词最多五组，每组不超过 3000 字。")
-    if any(not isinstance(result[k], str) or len(result[k]) > limit
-           for k, limit in {"guidance": 3000, "directory": 500, "delivery_directory": 500, "mode": 20}.items()):
-        raise InvalidReference("流程偏好或产物目录格式无效。")
+    if (not isinstance(prompts, list) or any(not isinstance(p, str) for p in prompts)
+            or sum(len(p.encode("utf8")) for p in prompts) > MAX_INPUT_BYTES):
+        raise InvalidReference("请提供各组提示词，合计不超过本轮消息大小上限。")
+    if not isinstance(result["guidance"], str) or len(result["guidance"].encode("utf8")) > MAX_INPUT_BYTES:
+        raise InvalidReference("流程偏好应为文本，大小不超过本轮消息上限。")
+    if any(not isinstance(result[k], str) for k in ("directory", "delivery_directory", "mode")):
+        raise InvalidReference("请选择产物目录和执行模式。")
     if result["repository_intent"] not in (None, "new", "existing"):
         raise InvalidReference("请选择仓库绑定方式。")
     if result["mode"] not in ("auto", "mock", "real"):
@@ -307,32 +315,44 @@ def markdown_for(text):
     return text
 
 
+def _group_label(index):
+    value = ""
+    while index:
+        index, offset = divmod(index - 1, 26)
+        value = chr(65 + offset) + value
+    return value
+
+
 def group_profiles(requirement, settings, agent):
     forced = settings["group_count"]
     if agent:
+        from .outcome.dialog import discussion_groups
         value = agent("steward_groups", dict(requirement=requirement, count=forced or None,
-                                             guidance=settings["guidance"]))
-        profiles = value.get("groups") if isinstance(value, dict) else None
-        if (not isinstance(profiles, list) or not 2 <= len(profiles) <= 5
-                or forced and len(profiles) != forced
-                or any(not isinstance(r, dict) or not isinstance(r.get("focus"), str)
-                       or not r["focus"].strip() or not isinstance(r.get("prompt"), str)
-                       or not r["prompt"].strip() for r in profiles)):
-            raise AgentError("分组设计没有返回有效路线，主理人会保留需求，可在对话中重试。")
+                                             guidance=settings["guidance"], budget=settings["max_calls"]))
+        try:
+            profiles = discussion_groups(value, forced)
+        except ValueError as exc:
+            raise AgentError(str(exc)) from exc
     else:
         pool = [("最小交付", default_group_prompts()["A"]),
                 ("用户体验与异常", default_group_prompts()["B"]),
                 ("工程成本与扩展", "优先降低依赖和交付成本，说明性能、数据和可维护性取舍。"),
                 ("可测试性", "围绕边界条件和可复现的验收步骤给出独立方案。"),
                 ("运营与可访问性", "围绕运行维护、错误提示和可访问性给出独立方案。")]
-        profiles = [dict(focus=focus, prompt=prompt) for focus, prompt in pool[:forced or (3 if len(requirement["items"]) > 4 else 2)]]
+        count = forced or (3 if len(requirement["items"]) > 4 else 2)
+        profiles = [dict(focus=focus, prompt=prompt) for focus, prompt in pool[:count]]
+        size = sum(len(group["prompt"].encode("utf8")) for group in profiles)
+        for n in range(len(profiles), count):
+            item = requirement["items"][n % len(requirement["items"])]
+            prompt = f"独立核对需求 {item['id']} 的使用前提和验收。"
+            size += len(prompt.encode("utf8"))
+            if size > MAX_INPUT_BYTES:
+                raise InvalidReference("本地模拟讨论超出单次可处理的材料大小，请减少分组。")
+            profiles.append(dict(focus=f"用户场景 {n+1}", prompt=prompt))
     for idx, group in enumerate(profiles):
-        group["id"] = chr(ord("A") + idx)
-        group["focus"] = group["focus"].strip()[:120]
+        group["id"] = _group_label(idx + 1)
         override = settings["prompts"][idx].strip() if idx < len(settings["prompts"]) else ""
-        group["prompt"] = (override or group["prompt"].strip())[:3000]
-    if len({g["prompt"] for g in profiles}) < len(profiles):
-        raise InvalidReference("讨论路线的提示词需要有差异。可清除自定义提示词后重试。")
+        group["prompt"] = override or group["prompt"]
     return profiles
 
 
@@ -546,6 +566,8 @@ class StewardPipeline:
         return json.loads(row["payload"])
 
     def _save(self, record):
+        from .studio.timeline import compact
+        compact(self.db.db, record)
         self.db.db.execute("INSERT INTO steward_jobs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                            (record["id"], json.dumps(record, ensure_ascii=False)))
 
@@ -582,14 +604,14 @@ class StewardPipeline:
             changes = dict(time=now, title=title, stage=data["stage"])
             if info:
                 changes["detail"] = info
-            trail = (data["events"] + [changes])[-80:]
-            data.update(events=trail, activity=title, activity_at=now, timeout=timeout)
+            data["events"].append(changes)
+            data.update(activity=title, activity_at=now, timeout=timeout)
             self._save(data)
 
     def _message(self, key, role, text):
         with self.db.tx():
             data = self._read(key)
-            data["messages"] = (data["messages"] + [dict(role=role, text=text, time=time())])[-70:]
+            data["messages"].append(dict(role=role, text=text, time=time()))
             self._save(data)
 
     def public(self, key):
@@ -616,10 +638,16 @@ class StewardPipeline:
                 from .studio.visual_chat import overview
                 from .studio.before_run import discussion_client
                 output["visual_chat"] = overview(record, discussion_client(self, record))
+                if record.get("gate") == "design":
+                    from .studio.visual_history import missing
+                    output["visual_chat"]["unlisted"] = len(missing(self.db.db, record))
             if record.get("deliberations"):
                 output["deliberations"] = list(record["deliberations"].values())
             if output["execution_policy"]=="outcome-v1":
-                from .outcome import interventions
+                from .outcome import interventions, sourcing
+
+                output["source_summary"] = sourcing.summary(self.db, record)
+                output["can_route_models"] = record.get("outcome_provider") == "codex" and not record.get("switched_executor")
 
                 output["operator_activity"] = interventions.report(
                     self.db.db, key, record.get("run_id"),
@@ -1066,7 +1094,10 @@ class StewardPipeline:
                 current.update(status="gate", gate=name, timeout=0)
                 self._save(current)
                 version = f" 当前待确认版本为 v{ref['version']}。" if ref else ""
-                self._message(row["id"], "steward", f"已到你选的「{GATES[name]}」点。{version}可以告诉我继续，或说要改哪里。")
+                hint = ("可以直接提问。修改请点「修改方案」，确认请在企划页操作。"
+                        if name == "spec" and current["settings"].get("studio")
+                        else "可以告诉我继续，或说要改哪里。")
+                self._message(row["id"], "steward", f"已到「{GATES[name]}」。{version}{hint}")
                 return True
         return False
 
@@ -1771,7 +1802,7 @@ class StewardPipeline:
             text = "文字草案 · 已确认答复\n以下仅整理用户已保存的原话；缺失资料未补写，不是完整排程或软件交付。"
             text += "".join("\n\n" + str(n) + ". " + answers[i]["question"] +
                             "\n答复原文：" + answers[i]["answer"] for n,i in enumerate(order,1))
-            with self._clarification_tx(key) as row:
+            with self._clarification_tx(key):
                 current, spec, checked = self._text_generation_state(key, confirmation)
                 if current != before or answers != checked:
                     raise InvalidState("整理期间文字草案已变化，请用当前已保存答复重新整理。")
@@ -2361,9 +2392,12 @@ class StewardPipeline:
             next_step = "请在方案页调整后确认。" if manual else "我会按这条意见修改方案，再交回任务分解复核。"
             self._message(key, "steward", f"任务分解退回了方案 v{version}。{reason}\n{next_step}")
 
-    def _begin_project_revision(self, key, message, *, deadline=None, follow_gates=False, interface=None):
+    def _begin_project_revision(self, key, message, *, deadline=None, follow_gates=False, interface=None, expected_spec=None):
         with self.review_lock, self.db.tx():
             row = self._read(key)
+            if expected_spec is not None and (row.get("gate") != "spec" or row["status"] != "gate"
+                                              or self._confirmation_ref(row, "spec") != expected_spec):
+                raise VersionConflict("该方案已有更新，已保留新稿。请在当前版本核对要修改的内容。")
             if deadline is not None and (row["status"] != "completed" or row.get("next_iteration_at") != deadline):
                 return self.public(key)
             if row["status"] in RUNNING:
@@ -4261,6 +4295,19 @@ class StewardPipeline:
             from .studio.before_run import require_binding
             with self.db._lock:
                 require_binding(self._read(key), self.agent())
+        if command == "ask_spec":
+            from .studio.spec_questions import ask
+            return ask(self, key, message, confirmation)
+        if not command or command == "ask":
+            from .studio import documents, spec_questions
+            with self.review_lock, self.db._lock:
+                draft = self._read(key)
+                consult = (draft.get("gate") == "spec" and documents.enabled(draft)
+                           and not draft.get("clarification_hold") and not (draft.get("spec_return") or {}).get("question"))
+                if consult and confirmation is None:
+                    confirmation = self._confirmation_ref(draft, "spec")
+            if consult:
+                return spec_questions.ask(self, key, message, confirmation)
         if command in ("visual", "visual_ask", "visual_from_spec"):
             from .studio.visual_chat import start
             return start(self, key, message, settings, readonly=command == "visual_ask",
@@ -4327,10 +4374,10 @@ class StewardPipeline:
         if not intent:
             words = message.strip("。！!？? ")
             question = bool(CHAT_QUESTION.search(message)) and not CHAT_FOLLOWUP_ACTION.search(message)
-            count = None if question else re.search(r"(?:分组数改成|分成|改成|设为)([2-5二三四五])\s*组", message)
-            parallel = None if question else re.search(r"并发(?:数|上限)?(?:改成|设为|改为|用)?\s*([1-6一二三四五六])", message)
+            count = None if question else re.fullmatch(r"(?:将讨论小组|讨论小组|分组数)?(?:改成|分成|设为)\s*(\d{1,10}|[二三四五六七八九十])\s*组", words)
+            parallel = None if question else re.fullmatch(r"并发(?:数|上限)?(?:改成|设为|改为|用)?\s*([1-6一二三四五六])", words)
             if count or parallel:
-                convert = lambda x: "一二三四五六".index(x)+1 if x in "一二三四五六" else int(x)
+                convert = lambda x: "一二三四五六七八九十".index(x)+1 if x in "一二三四五六七八九十" else int(x)
                 settings = {}
                 if count:
                     settings["group_count"] = convert(count[1])
@@ -4372,7 +4419,8 @@ class StewardPipeline:
             elif (words in {"重拆任务","重新拆分任务","重新编排","按模块重新拆分"}
                   or re.search(r"(?:重做|重新|重跑|从).{0,18}(?:编排|任务分解)", words)):
                 intent = "replan_manual" if "单步" in words else "replan"
-            elif re.search(r"改用系统字体|改为系统字体|不随包.*字体", message) and row["stage"] == "plan":
+            elif (row.get("execution_policy") != "outcome-v1" and row["stage"] == "plan"
+                  and re.search(r"改用系统字体|改为系统字体|不随包.*字体", message)):
                 intent = "font_system"
             else:
                 intent, answer = self._interpret_chat(row, message)
@@ -4434,7 +4482,9 @@ class StewardPipeline:
                 self._message(key, "steward", str(error))
                 return self.public(key)
         if intent == "font_system":
-            return self._switch_to_system_fonts(key)
+            if row.get("execution_policy") != "outcome-v1":
+                return self._switch_to_system_fonts(key)
+            intent = "revise"
         if intent in ("replan","rerace") and isinstance(confirmation,dict) and "restart" in confirmation:
             if self.public(key).get("restart") != confirmation["restart"]:
                 raise VersionConflict("当前流程已变化，请重新打开确认窗口。")
@@ -4533,6 +4583,7 @@ class StewardPipeline:
                 spec = self.workspace.project(row["project_id"])["review"]["specification"]
             if spec:
                 return self._begin_project_revision(key, message,
+                    expected_spec=confirmation if command == "revise" and row.get("gate") == "spec" else None,
                     interface=settings.get("interface") if command=="revise" and isinstance(settings,dict) else None,
                     follow_gates=(
                     command == "revise" and isinstance(settings, dict) and settings.get("follow_gates") is True))

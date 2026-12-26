@@ -1,8 +1,17 @@
 """Desktop workflows. Compatible with existing projects and released versions."""
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS studio_sources(
+ seq INTEGER PRIMARY KEY, job TEXT NOT NULL, stage TEXT NOT NULL, task TEXT NOT NULL, run TEXT NOT NULL,
+ kind TEXT NOT NULL, recorded REAL NOT NULL, payload TEXT NOT NULL, preview BLOB);
+CREATE INDEX IF NOT EXISTS studio_sources_job ON studio_sources(job,seq);
 CREATE TABLE IF NOT EXISTS studio_art(
  job TEXT NOT NULL, digest TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(job,digest));
+CREATE TABLE IF NOT EXISTS studio_timeline(
+ job TEXT NOT NULL, kind TEXT NOT NULL, position INTEGER NOT NULL, payload TEXT NOT NULL,
+ PRIMARY KEY(job,kind,position));
+CREATE TABLE IF NOT EXISTS studio_visual_index(
+ job TEXT NOT NULL, project TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(job,project));
 CREATE TABLE IF NOT EXISTS studio_skill_notes(
  project TEXT NOT NULL, skill TEXT NOT NULL, job TEXT NOT NULL, label TEXT NOT NULL,
  result TEXT NOT NULL, PRIMARY KEY(project,skill));

@@ -15,6 +15,7 @@ from .protocol import digest, file_sha256, redact
 
 BRIEF = """
 结合当前需求、已有工程和可用环境自行比较专业工具。需要时说明为何选它、有什么替代路线、先验证什么。
+有关键资源时，结合已有文件、效果、授权、成本和可复现性，选择复用、公开获取或自行制作。说明如何在目标环境加载、渲染或核对真实结果，遇阻时如何换路线。
 找出可能使整条技术路线失败的假设，尽早验证实际输入、处理和目标产物。再找出最小可用的一条真实用户路径，
 写明起点、操作、反馈、验证办法与后续可复用部分。交互项目先验证关键操作与状态变化。简单任务可一并完成。
 对专业工具可在末尾附一个可选提示，供工作台查找本机安装。示意
@@ -25,6 +26,7 @@ PLAN = """
 按项目风险自主安排早期实测。可在任一已有任务使用 milestone="probe" 表示验证关键技术假设，或 "slice"
 表示最小可用版本。只让真正依赖其结果的节点 depends_on 它，小项目可合并或略过。写清要交付的可复用成果、
 观察方法、何时换路线。探测版本不证明路线可行，原型展示不证明产品能运行。尽早在交付目标上走通真实操作。
+需要资源时安排制作或获取、实际接入和验收，明确输入输出与可替换部分，按需合并任务。
 若技术路线变更，保留未受影响的成果。可用 tools 列出新发现需要的命令名，不规定工具、数量、文件名和测试框架。"""
 MARKER = re.compile(r"<!--\s*se-tools\s+(.+?)-->", re.I | re.S)
 KEY = re.compile(r"[a-zA-Z0-9][\w.+-]{0,63}", re.ASCII)
@@ -85,12 +87,47 @@ def requests(items):
     return result
 
 
-def installed():
+def _applications(winreg, hive, aliases):
+    """Read installer metadata only. Probe exact names, not an entire installation tree."""
+    if not aliases:
+        return
+    for base in (r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                 r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
+        try:
+            with winreg.OpenKey(hive, base) as root:
+                for index in range(winreg.QueryInfoKey(root)[0]):
+                    try:
+                        with winreg.OpenKey(root, winreg.EnumKey(root, index)) as item:
+                            info = {}
+                            for key_name in ("DisplayIcon", "DisplayName", "InstallLocation"):
+                                try:
+                                    info[key_name] = str(winreg.QueryValueEx(item, key_name)[0])
+                                except OSError:
+                                    continue
+                    except OSError:
+                        continue
+                    icon = re.sub(r",\s*-?\d+\s*$", "", info.get("DisplayIcon", "")).strip(' "')
+                    if icon.lower().endswith(".exe"):
+                        yield icon
+                    location = Path(info.get("InstallLocation", "").strip(' "'))
+                    if not location.is_absolute() or str(location).startswith(("\\\\", "//")):
+                        continue
+                    hints = (info.get("DisplayName", "") + " " + location.name).lower()
+                    for alias in aliases:
+                        if len(alias) >= 3 and alias in hints and key(alias):
+                            for folder in (location, location / "bin"):
+                                yield str(folder / (alias + ".exe"))
+        except OSError:
+            continue
+
+
+def installed(aliases=()):
     """Local application records, including portable Windows tools. Do not enumerate user documents."""
     if os.name != "nt":
         return
     import winreg
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        yield from _applications(winreg, hive, aliases)
         try:
             with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\App Paths") as root:
                 for n in range(winreg.QueryInfoKey(root)[0]):
@@ -147,7 +184,7 @@ def discover(text, tools=None, *, registry=None):
             wanted[alias] = ""
     words = {x.lower() for x in re.findall(r"[A-Za-z][A-Za-z0-9_.+-]{2,63}", text)}
     choices = {}
-    for value in (installed() if registry is None else registry):
+    for value in (installed(wanted.keys() | words) if registry is None else registry):
         if not isinstance(value, str):
             continue
         stem = Path(value.strip('" ')).stem.lower()
@@ -234,11 +271,22 @@ def describe(info):
 
 def lookup(names):
     """Answer an agent's explicit query without exposing paths, changing bindings or launching a tool."""
-    if not isinstance(names, list) or not names or not all(key(n) for n in names):
+    if not isinstance(names, list) or not names:
+        raise ValueError("请提供要查询的命令名。")
+    # A path-only check is safe even for tools whose executable must never be rebound.
+    targets = [n.strip().lower().removesuffix(".exe") if isinstance(n, str) else "" for n in names]
+    if not all((n and key(n) == n) or n in RESERVED for n in targets):
         raise ValueError("请按名称查询需要的工具，不能传入路径或参数。")
+    ordinary = [n for n in targets if n not in RESERVED]
+    visible = {v["command"]: v for v in discover("", ordinary)} if ordinary else {}
     results = []
-    for item in discover("", names):
-        alias = item["command"]
+    for alias in dict.fromkeys(targets):
+        if alias in RESERVED:
+            path = shutil.which(alias)
+            found = bool(path and os.path.isabs(path))
+            results.append(dict(command=alias, source="PATH" if found else "unavailable"))
+            continue
+        item = visible[alias]
         if alias in active():
             try:
                 resolve(alias)
@@ -300,6 +348,12 @@ def update(pipeline, job, body):
         info = next((p for p in survey["programs"] if p["command"] == alias), None)
     if body.get("find"):
         match, = discover("", [alias])
+        if body.get("path"):
+            path = native_file(body["path"])
+            if not path:
+                raise InvalidReference("请指定本机已安装的独立程序完整路径，不能使用目录、快捷方式或网络路径。")
+            candidate = dict(path=str(path), file=path.name, id=digest(alias, str(path)))
+            match["options"] = [candidate, *(x for x in match["options"] if x["id"] != candidate["id"])]
         if info:
             info.update(options=match["options"], direct=match["direct"])
         else:

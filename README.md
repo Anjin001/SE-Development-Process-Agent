@@ -18,6 +18,8 @@
 
 **项目需要专业工具时**，在「企划与规划 → 技术规划」查看主理人建议的工具、要先排除的风险和最小可用路径。系统命令可直接尝试，便携程序可在这里按轮选择。点流程图中的「技术验证」或「最小可用版」查看具体操作和实测记录。[工具发现、验证与交接](docs/professional-tools.md)说明了自动选择范围和失败处理。
 
+**想看主理人具体查了什么、哪份文件进了交付包**，打开「项目概览 → 调研与资源」。这里能调整公开资料范围、查看工具查询、文件来源和预览。使用 Codex 时，还可以让主理人按任务难度选模型，在节点上单独调整。详见[资料、资源和任务模型](docs/professional-tools.md#调研与资源)。
+
 **从 GitHub 下载了源码**　仓库里的 [desktop](desktop/) 包含宿主与构建脚本。可按[桌面版构建步骤](desktop/README.md#从源码构建)生成 EXE，也可以先在仓库根目录用 Python 3.11 预览界面。
 
 ```powershell
@@ -54,6 +56,10 @@ Windows「进度总览」只读查看已保存的记录。如果项目上次还�
 > 只比较第一张和最新一张，哪种更适合查看今天的空闲时间？
 
 「视觉与技能」支持添加多张原图、并排比较、指定每张图的用途、检查绘图提示词和从中断处续画。每张新图都保留来源。原图和可点击原型可以共存。采用主稿和辅助参考后，主理人据此更新企划和技术规划，联合确认后才开工。
+
+**一套方案可以有多张图。** 点「主理人建议视图」查看建议的张数、用途与统一特征，在「调整视图计划」里增删、排序或指定原图。保存草案不会出图。点「确认绘制」只画需要的视图，已有图片可以直接组稿。可以对其中一张点「单张重画」，原组仍然保留。点「采用整组」核对所有视图，再确认写入企划。
+
+**已经有企划时**，点「查看美术稿」可以直接查图，确认进度不变。需要调整视觉方向时点「重新选稿」。在这期间从概览、视觉页或企划页点「保留原方案，返回确认」，可以直接回到原文档。主对话在企划确认时按 Enter 只咨询，需要修改请点「修改方案」。点击「工作记录 → 全部」分开翻看事件和主理人对话。
 
 <details>
 <summary>查看设备预约示例的选稿与对照截图</summary>
@@ -186,6 +192,8 @@ Windows「进度总览」只读查看已保存的记录。如果项目上次还�
 | 讨论、反问与双文档 | [主理人流程](se_agent/steward_pipeline.py) · [文档修订](se_agent/studio/documents.py) · [产品决定](se_agent/studio/decisions.py) |
 | 任务依赖、分支开发与联调 | [任务拆分](se_agent/outcome/planning.py) · [执行](se_agent/outcome/execution.py) · [交接](se_agent/studio/transfer.py) |
 | 命令、浏览器与异常恢复 | [实测执行](se_agent/outcome/runner.py) · [复验顺序](se_agent/outcome/regression.py) · [诊断与恢复](se_agent/outcome/recovery.py) |
+| 查看、换稿与历史找回 | [视觉决策](se_agent/studio/design.py) · [稿件索引](se_agent/studio/visual_history.py) · [对话历史](se_agent/studio/timeline.py) |
+| 公开资料、资源和模型分工 | [检索](se_agent/outcome/public_web.py) · [文件登记](se_agent/outcome/resource_files.py) · [交付核对](se_agent/outcome/sourcing.py) · [任务模型](se_agent/outcome/task_models.py) |
 | 上下文与经验 | [调用资料](se_agent/studio/knowledge.py) · [检索](se_agent/studio/retrieval.py) · [经验管理](se_agent/studio/lessons.py) |
 | 交付、版本与下一轮 | [发布回执](se_agent/outcome/delivery.py) · [继承选定版本](se_agent/outcome/iterations.py) |
 | 实测依据与版本预览 | [处理经过](se_agent/studio/trace.py) · [入口核对](se_agent/outcome/launch_evidence.py) · [版本选择](se_agent/studio/project_preview.py) |

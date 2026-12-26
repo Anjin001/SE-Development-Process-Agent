@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState, NotFound
-from . import subtasks, toolchain
+from . import subtasks, task_models, toolchain
 from .branches import changed, git
 from .changes import impact, temporary_tasks
 from .evidence import verified_kinds
@@ -128,6 +128,7 @@ def overview(pipeline, pid, rid, owner, after=0):
             policy, tasks, changed=decisions.revised_tasks(store.db, rid)
         ) if policy.get("task_briefs") else []
         nodes = []
+        latest_models = task_models.last_calls(store, rid) if task_models.supported(policy, job) else {}
         temporary = temporary_tasks(store, rid)
         for spec in tasks:
             tid = spec["id"]
@@ -156,6 +157,8 @@ def overview(pipeline, pid, rid, owner, after=0):
                     attempt=last.get("id"),
                     steps=subtasks.progress(policy, tid, data, task["state"]),
                     milestone=toolchain.stage(policy, spec),
+                    model_choice=task_models.select(policy, job, spec),
+                    model_call=latest_models.get(tid),
                     check_plan=data.get("check_plan"),
                     count=len(task["attempts"]),
                     adopted=last.get("number") if last and last is not task["attempts"][-1] else None,

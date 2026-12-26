@@ -156,9 +156,13 @@ def _draft(worker, details, issue, direction, docs):
     worker.progress("主理人正在根据这次失败调整修复简报")
     started = board.begin(run)
     try:
+        from . import sourcing
+
         info = board.info(run)
-        with reading.attached(seq), cli_node("task", run, worker.tid, project_id=worker.project,
-                                             remaining=info["max_seconds"] - info["seconds"]):
+        with (reading.attached(seq),
+              sourcing.session(board.store, worker.policy.get("job"), "repair", task=worker.tid, run=run),
+              cli_node("task", run, worker.tid, project_id=worker.project,
+                       remaining=info["max_seconds"] - info["seconds"])):
             answer = worker.cli.run(prompt, mode="ask", progress=worker.progress)
     except (Blocked, CodeBuddyRecoveryRequired):
         raise

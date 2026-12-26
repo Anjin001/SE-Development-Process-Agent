@@ -423,6 +423,14 @@ def read(server, q):
     key = q.get("job")
     with store._lock:
         row = pipeline._read(key)
+        if view == "timeline":
+            from .timeline import page
+            return page(store.db, row, q)
+    if view in ("sources", "source_preview"):
+        from ..outcome import sourcing
+        if view == "source_preview":
+            return sourcing.preview(store, key, q.get("seq"))
+        return sourcing.listing(store, row, q)
     if view == "design":
         from .design import listing
         return listing(pipeline, row, q)
@@ -545,6 +553,12 @@ def write(server, body):
     key = body.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if action == "task_models":
+        from ..outcome import task_models
+        return task_models.configure(pipeline, key, body)
+    if action == "source_mode":
+        from ..outcome import sourcing
+        return sourcing.set_mode(pipeline, key, body)
     if action == "binding":
         from .before_run import bind
         return bind(pipeline, key, body)

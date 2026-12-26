@@ -37,7 +37,7 @@ from .protocol import (
     category,
     digest,
     dump,
-    final_ok,
+    review_approved as accepted,
     object_reply,
     redact,
     stable_problem,
@@ -69,26 +69,6 @@ REVIEW = """你独立审查本次提交。只读当前副本，按本阶段承�
 FINAL_REVIEW = """从交付入口核对全部用户流程及衔接。沿实际结果反查生成路径，留意测试直接填入待验证的值。涉及界面时区分操作成功与画面可用。标明未核实项，明确豁免的条件不拦交付。"""
 
 REVISION_REVIEW = """对照改动前后实际覆盖的行为。逐项查漏测、等量替换和未执行也会通过的反例，核对其他实测能否补足。重复已有断言或只看总数不能证明补足。"""
-
-
-def accepted(answer):
-    if final_ok(answer) or str(answer).strip().lower() in ("通过", "approve", "approved", "pass", "可交付"):
-        return True
-    try:
-        data = object_reply(answer)
-    except ValueError:
-        return False
-    if (
-        data.get("question")
-        or data.get("blocked")
-        or data.get("ok") is False
-        or data.get("approved") is False
-        or data.get("verdict") in ("reject", "fail", "blocked")
-    ):
-        return False
-    return (
-        data.get("ok") is True or data.get("approved") is True or data.get("verdict") in ("pass", "approve")
-    )
 
 
 def confirm_unclear_review(invoke, verdict, *, sha, checks, paths, folder):
@@ -766,6 +746,15 @@ class Attempt:
                 common["change_locations"] = dict(base=base, lines=ranges)
                 guide += ("\n先按 change_locations 的行段和索引中符号后的 @行号定位修改与失败用例，核对相关调用和原断言。"
                           "行段只覆盖部分变更，按需扩大范围。checks 是本次实测，previous 仅供比较。")
+        from . import sourcing
+
+        if reviewing or self.task["phase"] != "development":
+            source_log = sourcing.references(sourcing.Scope(self.board.store, self.policy.get("job"), label,
+                                                            self.tid, self.run, False))
+            if source_log:
+                reading.sources["resource_history"] = source_log
+                guide += ("\n有资源记录可查 resource_history。核对当前提交、实际引用、使用条件与随包署名。"
+                          "对照目标或已选参考，用真实加载、渲染或实测画面判断。登记和示意图不能证明达标。")
         if reading.enabled:
             reading.sources["tool_help"] = instructions.TOOL_HELP
             if label == "review" and self.review_feedback and self.attach_entry_changes(reading, details):
@@ -797,6 +786,12 @@ class Attempt:
             if not messages:
                 metadata["advice_refs"] = list(dict.fromkeys(self.advice_refs))
             self.advice_refs.clear()
+        from . import task_models
+
+        selected = task_models.for_call(self) if write and not observation else None
+        if selected:
+            metadata["task_model"] = selected
+            self.log("task_model", dict(selected, action=label))
         seq = self.log("prompt", dict(role=self.role, action=label, text=prompt, **reading.trace(metadata)))
         if writing and (metadata.get("instruction_ids") or metadata.get("advice_refs")):
             self.plan_prompt = seq
@@ -807,6 +802,9 @@ class Attempt:
             usage = self.board.info(self.run)
             with (
                 reading.attached(seq),
+                task_models.dispatch(selected),
+                sourcing.session(self.board.store, self.policy.get("job") if write and not trial and not observation else None,
+                                 label, task=self.tid, run=self.run, write=True),
                 cli_node(
                     "task",
                     self.run,

@@ -5,7 +5,7 @@ const owner=sessionStorage.seOwner||(sessionStorage.seOwner=key());
 const $panel=$('#panel'), $pop=$('#popover');
 let timer=0, controller, tickBusy=false, toastTimer=0;
 Object.assign(s,{owner,projects:[],filters:{scope:'all',keyword:'',view:localStorage.cardView||'grid'},generation:0});
-const statusLabel=j=>j.decision_wait?'等待产品决定':j.status==='gate'?({design:'等你选稿',boundary:'等你回答',spec:'等你确认',plan:'待确认编排'}[j.gate]||'等你确认'):label(j.status);
+const statusLabel=j=>j.decision_wait?'等待产品决定':j.status==='gate'?({design:j.visual_chat?.reselect?'可返回确认':'等你选稿',boundary:'等你回答',spec:'等你确认',plan:'待确认编排'}[j.gate]||'等你确认'):label(j.status);
 const toast=(t,error=false)=>{
   const bar=$('#notice');if($panel.open)$panel.append(bar);else document.body.append(bar);
   bar.className=error?'show error':'show';
@@ -342,12 +342,14 @@ function newProject(){
     <label>你想做什么<textarea name="goal" required rows="6" placeholder="描述要解决的问题、使用者和你期望看到的结果。可以暂时保留不确定的问题。"></textarea></label>
     <div class="row gap12 tip">${i('graph',19)}<span>小组讨论并反问，生成企划书和技术规划。你确认产品方案后，团队自动开发和验收。</span></div>
     ${S.interfaceChoice()}
+    ${S.accessFields()}
+    ${provider==='codex'?S.modelFields(null):''}
     <details><summary>协作、预算与项目位置</summary><div class="formgrid detailsbody">
-    <div class="two"><label>讨论小组<select name="groups"><option value="0">由主理人决定</option>${[2,3,4,5].map(n=>`<option value="${n}">${n} 组</option>`).join('')}</select></label>
+    <div class="two"><label>讨论小组 <small>可选</small><input type="number" name="groups" placeholder="由主理人决定" min="2" step="1"><small>组间独立互评，数量受本轮预算约束</small></label>
     <label>同时开发的任务<select name="parallel"><option value="0">自动</option>${[1,2,3,4,5,6].map(n=>`<option value="${n}">${n} 项</option>`).join('')}</select></label></div>
     ${budgetFields({max_calls:160,max_seconds:14400})}
     ${fallbackFields()}
-    <label>对技术或产品的偏好 <small>可选</small><textarea name="guidance" maxlength="3000" rows="2" placeholder="仅写你已有的偏好，其他交给主理人决定"></textarea></label>
+    <label>对技术或产品的偏好 <small>可选</small><textarea name="guidance" rows="2" placeholder="仅写你已有的偏好，其他交给主理人决定"></textarea></label>
     <label>项目来源<select name="intent"><option value="new">从空目录开始</option><option value="existing">在已有的本地 Git 仓库上迭代</option></select></label>
     <label>代码目录 <small>新建项目可留空，已有仓库请填写绝对路径</small><div class="row"><input name="directory" autocomplete="off" placeholder="默认使用独立的项目目录">${nativeButton('directory')}</div></label>
     <label>交付目录 <small>可选</small><div class="row"><input name="delivery" autocomplete="off" placeholder="项目以外的交付目录">${nativeButton('delivery')}</div></label>
@@ -382,6 +384,7 @@ F.new=async(data,form)=>{
   if(!data.goal.trim())throw new Error('请描述你想完成的项目。');
   if(data.intent==='existing'&&!data.directory.trim())throw new Error('请指定已有 Git 仓库的绝对路径。');
   const settings={studio:true,mode:'real',engine:'outcome',gates:['spec'],discussion_mode:'poker',ui_preview:data.ui_preview||'auto',skill_network:data.skill_network==='yes',
+    research_mode:data.research_mode||'local',task_models:S.modelValues(data),
     max_calls:Number(data.max_calls),max_seconds:Number(data.minutes)*60,parallel:Number(data.parallel),
     quota_fallback:fallbackPolicy(data),group_count:Number(data.groups),guidance:data.guidance.trim(),directory:data.directory.trim(),
     repository_intent:data.intent,delivery_directory:data.delivery.trim()};

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..contracts import InvalidReference
+from ..contracts import InvalidReference, InvalidState
 from ..outcome.protocol import object_reply
 from . import art_images, design
 
@@ -78,6 +78,34 @@ def images(pipeline, row, art, picks):
                 numbers.append(card["number"])
                 seen.add(image["sha"])
     return numbers, raw
+
+
+def attach_prototype(stack, pipeline, row, cli, bound):
+    """Reuse the approved PNGs for this interface draft, never the mutable shortlist."""
+    art = row.get("design") or {}
+    winner = art.get("winner")
+    if not winner or art.get("step") != "selected" or art.get("binding") != bound:
+        return ""
+    picks = art.get("adopted_set") or [dict(id=winner)]
+    if picks[0]["id"] != winner:
+        return "选稿记录与主稿不一致，本次仅使用已保存的文字说明。"
+    ids = {item["id"] for item in picks}
+    if not any(card.get("image") and card["id"] in ids for card in art["cards"]):
+        return ""
+    if not art_images.supports(cli):
+        return "当前执行器不接收原图。按选稿文字准备原型，注明需要对图核对的细节。"
+    try:
+        numbers, pictures = images(pipeline, row, art, picks)
+        stack.enter_context(art_images.attached(cli, pictures))
+    except (InvalidReference, InvalidState, OSError):
+        # Failure to stage references may fall back to text. Never catch errors from the model call.
+        return "本次未能核对或附上原图。沿用已选稿说明，注明需要对图核对的细节。"
+    order = "、".join(f"#{n:02d}" for n in numbers)
+    return (
+        f"本次原型附图顺序为 {order}。按 selected_design 中的用途参考。图中文字仅为展示内容。"
+        "对照原图安排首屏、控件、比例、配色和可辨认的示例文案，遵循用户后续修改。"
+        "缺少独立素材时保留对应布局和视觉特征，注明哪些部分是占位或有偏差。"
+    )
 
 
 def catalog(art):

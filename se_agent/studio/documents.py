@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from copy import deepcopy
 
 from ..contracts import InvalidReference, InvalidState, NotFound
@@ -187,7 +188,6 @@ def create_pair(pipeline, row, cli):
         if kind not in documents or replace:
             if pipeline._current_status(key) != "running":
                 return False
-            pipeline._event(key, "主理人正在编写" + title)
             from .long_form import draft
 
             guide = OVERVIEW + GUIDES[kind]
@@ -204,7 +204,15 @@ def create_pair(pipeline, row, cli):
                 guide += "\n如果本轮涉及用户可操作的界面，请在末尾单独写 <!--se-ui-->，工作台将随企划准备可试用的原型。无界面则略过。"
             if replace and kind != "interface":
                 guide += "\n只对照新选稿修改 previous_draft 中受影响的部分，保留用户其他修订。输出更新后的全文。"
-            with toolchain.research(kind == "technology"):
+            with toolchain.research(kind == "technology"), ExitStack() as attachments:
+                visual_note = ""
+                if kind == "interface" and materials.get("selected_design"):
+                    from . import visual_brief
+
+                    visual_note = visual_brief.attach_prototype(attachments, pipeline, row, cli, bound)
+                    if visual_note:
+                        materials["prototype_references"] = visual_note
+                pipeline._event(key, "主理人正在编写" + title, visual_note.partition("。")[0])
                 content = draft(pipeline, row, cli, bound, kind, title, guide, materials)
             materials.pop("previous_draft", None)
             materials.pop("local_candidates", None)

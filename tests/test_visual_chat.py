@@ -251,6 +251,86 @@ class StudioConversation(unittest.TestCase):
         self.submit("再来一版", dict(action="draw", refs=[1]))
         self.assertIn("取第 1 份的布局", self.fake.draws[-1][0])
 
+    def observe_document_calls(self):
+        calls = []
+        original = self.fake.original
+
+        def observe(workdir, prompt, on_event, **options):
+            if prompt.startswith(documents.OVERVIEW):
+                files = list(map(Path, _image_inputs.get()))
+                calls.append((prompt, files, [p.read_bytes() for p in files]))
+                if prompt.startswith(documents.OVERVIEW + documents.GUIDES["interface"]):
+                    on_event("cli", dict(type="result", result=old.interfaces.SKETCH))
+                    return old.interfaces.SKETCH, None
+            return original(workdir, prompt, on_event, **options)
+
+        self.fake.original = observe
+        return calls
+
+    def test_interface_receives_only_approved_images_in_order_and_only_while_drafting(self):
+        self.prepare(mode="concept")
+        for n in (1, 2, 3):
+            self.add(n)
+        chosen = [ref(3), ref(1)]
+        self.submit("以第三张为主，第一张只参考布局", dict(action="adopt", refs=chosen))
+        calls = self.observe_document_calls()
+        self.action("adopt_set", refs=chosen)
+        ready = self.wait(self.key, "gate")
+        self.assertEqual(ready["gate"], "spec")
+        self.assertIsNone(ready["run_id"])
+        self.assertEqual([pictures for _, _, pictures in calls], [[], [], [fixture_png(3), fixture_png(1)]])
+        prompt, paths, _ = calls[-1]
+        self.assertTrue(prompt.startswith(documents.OVERVIEW + documents.GUIDES["interface"]))
+        self.assertIn("#03、#01", prompt)
+        self.assertIn("取第 1 份的布局", prompt)
+        self.assertNotIn("取第 2 份的布局", prompt)
+        self.assertNotIn("iVBOR", prompt)
+        self.assertNotIn("se-reference-", prompt)
+        self.assertFalse(any(p.exists() for p in paths))
+        self.assertEqual(len(self.view()["preview"]["pages"]), 4)
+        self.assertFalse(self.fake.draws)
+
+    def test_single_adoption_attaches_original_not_other_shortlisted_images(self):
+        self.prepare(mode="concept")
+        self.add(1)
+        self.add(2)
+        calls = self.observe_document_calls()
+        self.action("adopt", card=self.view()["design"]["cards"][1]["id"])
+        self.assertEqual(self.wait(self.key, "gate")["gate"], "spec")
+        self.assertEqual([c[2] for c in calls], [[], [], [fixture_png(2)]])
+        self.assertIn("#02", calls[-1][0])
+
+    def test_prototype_without_vision_preserves_the_selection_and_says_it_only_used_text(self):
+        self.prepare(mode="concept")
+        self.add(1)
+        self.fake.wire.image_inputs = None
+        calls = self.observe_document_calls()
+        winner = self.view()["design"]["cards"][0]["id"]
+        self.action("adopt", card=winner)
+        ready = self.wait(self.key, "gate")
+        self.assertEqual(ready["gate"], "spec")
+        self.assertIsNone(ready["run_id"])
+        self.assertEqual(self.view()["design"]["winner"], winner)
+        self.assertEqual([c[2] for c in calls], [[], [], []])
+        self.assertIn("当前执行器不接收原图", calls[-1][0])
+        self.assertNotIn("本次原型附图顺序", calls[-1][0])
+        self.assertFalse(self.fake.draws)
+
+    def test_prototype_attachment_failure_uses_text_once_without_changing_the_choice(self):
+        self.prepare(mode="concept")
+        self.add(1)
+        calls = self.observe_document_calls()
+        card = self.view()["design"]["cards"][0]
+        with patch.object(art_images, "attached", side_effect=OSError("staging unavailable")):
+            self.action("adopt", card=card["id"])
+            ready = self.wait(self.key, "gate")
+        self.assertEqual(ready["gate"], "spec")
+        self.assertEqual(self.view()["design"]["winner"], card["id"])
+        self.assertEqual([c[2] for c in calls], [[], [], []])
+        self.assertIn("本次未能核对或附上原图", calls[-1][0])
+        self.assertNotIn("staging unavailable", calls[-1][0])
+        self.assertFalse(self.fake.draws)
+
     def test_approved_set_follows_only_the_selected_references_to_release(self):
         self.prepare()
         for n in (1, 2, 3):

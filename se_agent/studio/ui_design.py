@@ -150,10 +150,10 @@ def parse(text):
     index = {}
     for page in player.pages:
         index.setdefault(page["page"], []).append(page["state"])
-    for page, states in index.items():
-        absent = [k for k in _DEFAULTS if k not in states]
-        if absent:
-            player.warnings.append(page + " 尚未展示 " + "、".join(absent) + "。")
+    # Names are authored by the designer. Avoid treating a vocabulary mismatch as missing behavior.
+    custom = [page for page, states in index.items() if not all(k in states for k in _DEFAULTS)]
+    if custom:
+        player.warnings.append("部分页面使用自定义状态名，可在试用时核对正常、空白和出错的表现。涉及 " + "、".join(custom) + "。")
     return dict(pages=player.pages, styles="\n".join(player.styles), warnings=list(dict.fromkeys(player.warnings)),
                 notes=notes, index=index, fingerprint=sha256(text.encode("utf8")).hexdigest())
 

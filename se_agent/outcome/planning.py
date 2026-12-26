@@ -323,6 +323,12 @@ def plan_job(pipeline, row, cli):
     if visual:
         inputs["design"] = dict(target=visual.get("summary", "")[:1800],
                                 capabilities=[s["title"] for s in visual["skills"] if "plan" in s["scope"]])
+        if visual.get("primary_use"):
+            inputs["design"]["primary_use"] = visual["primary_use"]
+        if visual.get("companions"):
+            inputs["design"]["supporting_views"] = [
+                dict(title=item["card"]["title"], use=item["use"] or item["card"]["summary"])
+                for item in visual["companions"]]
         with store._lock:
             inputs["planning_skills"] = design._instructions(store.db, key, row["design"], "plan")
     if documents:

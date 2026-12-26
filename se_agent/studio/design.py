@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import struct
 from copy import deepcopy
 
@@ -132,6 +133,10 @@ def snapshot(store, row, pinned=None):
         latest = (pinned or {}).get("interface")
         summary = _basis(candidate, latest) if latest else art["basis"]
         result.update(card=candidate, summary=summary)
+        if art.get("adopted_set"):
+            result["primary_use"] = art["adopted_set"][0]["use"]
+            result["companions"] = [dict(card=_card(art, ref["id"]), use=ref["use"])
+                                    for ref in art["adopted_set"][1:]]
     return result
 
 
@@ -139,6 +144,9 @@ def prepare(pipeline, row, cli, spec, bound, material):
     """Run within the existing planning budget and pause checkpoints."""
     key, pid = row["id"], row["project_id"]
     mode = row["settings"].get("ui_preview")
+    manual = row.get("design") or {}
+    if manual.get("manual") and manual.get("binding")==bound:
+        mode = manual["mode"]
     if mode not in MODES:
         return True
     store = pipeline.db
@@ -146,9 +154,23 @@ def prepare(pipeline, row, cli, spec, bound, material):
         art = deepcopy(pipeline._read(key).get("design") or {})
     if art.get("binding") != bound:
         art = dict(binding=bound, serial=0, cards=[], chosen=[], step="discover", mode=mode)
+    if art.get("task"):
+        from . import visual_chat
+        # Remain inside the same planning stage even on long batches.
+        while art.get("task") and pipeline._current_status(key) == "running":
+            before = art["serial"]
+            visual_chat.advance(pipeline, row, cli, art, material)
+            with store._lock:
+                row = pipeline._read(key)
+                art = row.get("design") or {}
+            if art.get("binding") != bound or art.get("serial") == before:
+                break
+        return False
     if art["step"] == "selected":
         if art.get("winner"):
             material["selected_design"] = art["basis"]
+            if art.get("prior_visual"):
+                material["prior_design_brief"] = art["prior_visual"]
         with store._lock:
             directions = _instructions(store.db, key, art, "plan")
         if directions:
@@ -259,6 +281,11 @@ def listing(pipeline, row, query):
             if card.get("image"):
                 result["image"] = _url(_bytes(store.db, key, card["image"]["sha"]))
             return result
+        if query.get("receipt"):
+            card = _card(art,query["receipt"])
+            if not card.get("receipt"):
+                raise InvalidReference("这份历史稿没有逐张绘图记录。")
+            return json.loads(_bytes(store.db,key,card["receipt"]))
         if query.get("remote"):
             item = next((v for v in art.get("remote", []) if v["id"] == query["remote"]), None)
             if not item:
@@ -272,7 +299,7 @@ def listing(pipeline, row, query):
         return dict(shots=art_review.shots(store, row.get("run_id")), notes=_notes(store.db, row.get("project_id")),
                     history=art_review.history(store, row.get("run_id")), design=art, token=_token(key, art), gate=row.get("gate"),
                     skills=[skills.builtin(n) for n in skills.CATALOG], preview=preview,
-                    image_model=skills.image_model())
+                    image_model=skills.image_model(), serial=art.get("serial"), status=row["status"])
 
 
 def _url(data):
@@ -334,9 +361,11 @@ def _basis(card, text):
     return detail
 
 
-def _finish(pipeline, row, spec, art, winner):
+def _finish(pipeline, row, spec, art, winner, selection=None):
     from .documents import insert, revision_map, select
 
+    art.pop("proposed", None)
+    art.pop("task", None)
     if art.pop("reselect", False):
         if not winner:
             art.update(step="selected", pending=[])
@@ -344,17 +373,35 @@ def _finish(pipeline, row, spec, art, winner):
             return
         previous = revision_map(select(pipeline.db, row["id"], art["binding"]))
         art["replan"] = {k: previous[k] for k in ("product", "technology") if k in previous}
-    art.update(step="selected", winner=winner, pending=[])
+    art.update(step="selected", winner=winner, pending=[], notice="", adopted_set=selection or [])
+    request = {}
     if winner:
         card = _card(art, winner)
         text = _asset(pipeline.db.db, row["id"], card)
+        if selection:
+            lines = []
+            for pos, ref in enumerate(selection):
+                source = _card(art, ref["id"])
+                why = ref["use"] or (source.get("image") or {}).get("description") or source["summary"]
+                lines.append(f"- {'主稿' if not pos else '辅助参考'} #{source['number']} {source['title']} · {why[:500]}")
+            text += "\n\n## 已确认的视觉依据\n" + "\n".join(lines)
         art["basis"] = _basis(card, text)
         art["revision"] = insert(pipeline.db, row, spec, "interface", text, "用户选稿", card["title"])
-    _write(pipeline, row, art, status="running", gate=None, document_progress=None, interface_request={}, timeout=0)
+        if art["mode"]=="concept" and card.get("image") and not card.get("pages"):
+            request = dict(binding=art["binding"], replace=art["revision"], wanted=True,
+                           feedback="延续已选视觉方向，补上可操作的界面状态与交互。")
+    _write(pipeline, row, art, status="running", gate=None, document_progress=None,
+           interface_request=request, visual_stop=None, timeout=0)
 
 
 def command(pipeline, key, body):
     op = body.get("op")
+    if op in ("open_visual", "reference", "picks", "propose_set", "stop_batch", "resume_batch", "adopt_set"):
+        from . import visual_chat
+        return visual_chat.command(pipeline, key, body)
+    if op == "return_visual":
+        from .before_run import reopen
+        return reopen(pipeline, key, body)
     if op == "rate":
         with pipeline.db.tx() as db:
             row = pipeline._read(key)
@@ -424,6 +471,9 @@ def command(pipeline, key, body):
             return dict(updated=True)
     with pipeline.review_lock, pipeline.db.tx() as db:
         row, art, spec = _current(pipeline, key, body)
+        if op in ("generate", "adopt") or (op=="skip" and not art.get("reselect")):
+            from .before_run import require_binding
+            require_binding(row, pipeline.agent())
         if op == "generate":
             if art["step"] == "choose":
                 _choose(db, key, art, body)

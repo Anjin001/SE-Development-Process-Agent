@@ -601,6 +601,21 @@ class StewardPipeline:
             output["execution_backend"] = getattr(self.agent(), "execution_backend", "api")
             output["execution_policy"] = record.get("execution_policy","classic")
             output["bound_provider"] = record.get("outcome_provider")
+            if record["settings"].get("studio") and not record.get("run_id"):
+                from .studio import before_run
+                conflict = before_run.mismatch(record, self.agent())
+                if conflict:
+                    output["executor_conflict"] = conflict
+                previous = before_run.can_reopen(self, record)
+                if previous:
+                    output["return_visual"] = previous
+            refs = (record.get("confirmed_versions") or {}).get("spec") or record.get("prior_visual_confirmation") or {}
+            if (refs.get("documents") or {}).get("interface"):
+                output["interface_revision"] = refs["documents"]["interface"]
+            if record.get("design") and record["stage"]=="confirm":
+                from .studio.visual_chat import overview
+                from .studio.before_run import discussion_client
+                output["visual_chat"] = overview(record, discussion_client(self, record))
             if record.get("deliberations"):
                 output["deliberations"] = list(record["deliberations"].values())
             if output["execution_policy"]=="outcome-v1":
@@ -1112,6 +1127,9 @@ class StewardPipeline:
         if row.get("switched_executor") and not row.get("run_id"):
             from .outcome.executors import for_job
             agent = for_job(self, row)
+        if row["settings"].get("studio") and not row.get("run_id"):
+            from .studio.before_run import require_binding
+            require_binding(row, agent)
         budget = MODEL_TIMEOUT_SECONDS if agent else 0
         event = lambda title, sec=0: self._event(key, title, timeout=sec)
         forward = lambda following, **fields: self._update(key, stage=following, **fields)
@@ -4239,6 +4257,22 @@ class StewardPipeline:
         if not isinstance(message, str) or not message.strip() or len(message.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InvalidReference("请输入给主理人的消息（最多 1 MB（UTF-8））。")
         message = message.strip()
+        if command in ("continue", "visual", "visual_ask", "visual_from_spec", "answer_boundary", "ask_boundary"):
+            from .studio.before_run import require_binding
+            with self.db._lock:
+                require_binding(self._read(key), self.agent())
+        if command in ("visual", "visual_ask", "visual_from_spec"):
+            from .studio.visual_chat import start
+            return start(self, key, message, settings, readonly=command == "visual_ask",
+                         from_spec=command == "visual_from_spec", confirmation=confirmation)
+        if not command:
+            with self.db._lock:
+                visual_row = self._read(key)
+            if visual_row.get("gate")=="design" and (visual_row.get("design") or {}).get("mode") in ("concept","art"):
+                from .studio import design, visual_chat
+                inputs = dict(settings) if isinstance(settings,dict) else {}
+                inputs.setdefault("token",design._token(key, visual_row["design"]))
+                return visual_chat.start(self,key,message,inputs)
         if command == "ask_boundary":
             from .outcome.questions import consult
             return consult(self, key, message, confirmation)

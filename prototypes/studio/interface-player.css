@@ -17,6 +17,8 @@
 .uid-shell button:disabled{cursor:default;color:#8c9fbd;background:#f7f8fa}
 .uid-select select{min-width:155px;max-width:min(50vw,340px);font-weight:550}
 .uid-states{display:flex;gap:3px;background:#eef3fa;padding:3px;border-radius:10px;max-width:100%}
+.uid-states label{display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-width:100%;padding-left:9px;color:#425981}
+.uid-states select{max-width:min(100%,26em);min-width:0;border-radius:7px;color:var(--active);background:white;border:1px solid #cad9ec;font-weight:600;padding:4px 10px;font-size:inherit}
 .uid-states button{border-color:transparent;background:transparent;color:#536884;padding:4px 11px;min-height:30px}
 .uid-states [aria-pressed=true]{background:white;box-shadow:0 1px 4px #183a7421;color:var(--active);font-weight:650}
 .uid-ops{margin-left:auto;gap:6px}

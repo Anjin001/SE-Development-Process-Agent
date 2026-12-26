@@ -187,6 +187,16 @@ def task_context(board, run, task, workdir, reviewing, reading, policy, interfac
                 data = design._bytes(board.db, policy["job"], image["sha"])
                 result["art_direction"] = image["description"][:1200]
                 result["visual_anchor"] = place_image(workdir, image["sha"], data)
+            if card["id"] == target["card"]["id"]:
+                if target.get("primary_use"):
+                    result["primary_use"] = target["primary_use"]
+                for item in target.get("companions", []):
+                    ref = item["card"]
+                    extra = dict(title=ref["title"], use=item["use"] or ref["summary"])
+                    if ref.get("image"):
+                        uid = ref["image"]["sha"]
+                        extra["image"] = place_image(workdir, uid, design._bytes(board.db, policy["job"], uid))
+                    result.setdefault("supporting_views", []).append(extra)
             if reviewing:
                 guide += REVIEW
     return guide, result

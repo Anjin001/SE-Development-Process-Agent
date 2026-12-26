@@ -49,11 +49,11 @@ function pick(x){
       <div class="ds-row"><input id="ds-local" type="file" accept=".md" aria-label="本地技能说明">
       ${b('dsLocal','document','预览本地说明','small')}</div></details>
     <div class="ds-options">
-    ${only?'':`<label>同场景的候选数量<select id="ds-count">${[2,3,4,5,6,1].map(q=>`<option value="${q}">${q} 份</option>`).join('')}</select></label>
+    ${only?'':`<label>可点击原型数量<select id="ds-count">${[2,3,4,5,6,1].map(q=>`<option value="${q}">${q} 份</option>`).join('')}</select></label>
      <label>主观美术判断<select id="ds-pref">${options(prefs)}</select></label>
      <label class="ds-wide">重点比较什么 <small>可选</small><textarea rows="2" id="ds-note" placeholder="例如用同一组数据，比较紧凑布局和留白布局。保留所有业务入口。"></textarea></label>`}
-    <div class="ds-row ds-wide">${b('dsGenerate','play',only?'采用所选技能':'生成候选','primary')}
-    ${b('dsSkip','','全部跳过','quiet')}<small>${only?'仅当前项目，原有权限不变':'每份候选占用一次 CLI 调用。绘图服务另行确认。'}</small></div></div>`;
+    <div class="ds-row ds-wide">${b('dsGenerate','play',only?'采用所选技能':'生成交互原型','primary')}
+    ${b('dsSkip','','全部跳过','quiet')}<small>${only?'仅当前项目，原有权限不变':'每份原型占用一次 CLI 调用。想要静态原图，在对话里告诉主理人想看几张。'}</small></div></div>`;
 }
 A.dsClear=()=>$$('.ds-tick').forEach(el=>el.checked=false);
 A.dsSearch=async()=>{const r=await send('search',{query:$('#ds-query').value});$('#ds-results').innerHTML=results(r.results);};
@@ -84,7 +84,7 @@ function revealSkill(item){
   if(!find())$('#ds-skills').insertAdjacentHTML('beforeend',skill(item));
   find().scrollIntoView({block:'center'});
 };
-A.dsGenerate=async()=>{
+S.designSkills=()=>{
   const skills={},reviewed=[];
   for(const node of $$('#ds-skills [data-skill]')){
     if(!$('.ds-tick',node).checked)continue;
@@ -94,13 +94,17 @@ A.dsGenerate=async()=>{
     if(!skills[id].length)throw Error('请选择该技能的使用阶段，或取消勾选。');
     if($('.ds-consent',node))reviewed.push(id);
   }
-  await act('generate',{skills,reviewed,count:Number($('#ds-count')?.value||1),note:$('#ds-note')?.value||'',preference:$('#ds-pref')?.value||'balanced'});
+  return {skills,reviewed,preference:$('#ds-pref')?.value||'balanced'};
+};
+A.dsGenerate=async()=>{
+  await act('generate',{...S.designSkills(),count:Number($('#ds-count')?.value||1),note:$('#ds-note')?.value||''});
 };
 A.dsSkip=()=>act('skip');
 function tile(c,a){
+  if(c.image&&(S.visualDesk.active()||S.visualDesk.busy()))return S.visualDesk.tile(c,a,S.visualDesk.active());
   const parent=a.cards.find(t=>t.id===c.parent),winner=c.id===a.winner;
   const button=(id,icon,label,cls='small')=>b(id,icon,label,cls,`data-card="${e(c.id)}"`);
-  return `<article class="ds-card ${winner?'ds-win':''}">
+  return `<article class="ds-card ${winner?'ds-win':''}" data-entry="${e(c.id)}">
     <div class="ds-stage" data-preview="${e(c.id)}">正在加载设计…</div>
     <div class="ds-pad"><div class="ds-bar"><span class="ds-id">方案 ${num(c.number)}${parent?'　← '+num(parent.number):''}</span>
       ${tag(winner?'已采用':c.image?'美术参考':c.pages?c.pages+' 个场景':'设计说明')}</div>
@@ -112,13 +116,13 @@ function tile(c,a){
     </div></article>`;
 }
 function gallery(a){
-  return `<div class="ds-grid">${[...a.cards].reverse().map(c=>tile(c,a)).join('')}</div>
+  return `<div class="ds-grid">${S.visualDesk.reviewOrder(a.cards).map(c=>tile(c,a)).join('')}</div>
     ${active.gate==='design'&&a.step==='compare'?`<div class="ds-options">
-      <label class="ds-wide">还想尝试一个新方向？<input id="ds-more" placeholder="写下新的视觉想法，保持原有功能"></label>
-       <div class="ds-wide ds-row">${b('dsMore','add','增加一份候选')}${b('dsSkip','',a.reselect?'保留原方案，返回确认':'不选稿，继续企划','quiet')}</div></div>`:''}`;
+      <label class="ds-wide">需要补充可点击的交互原型？<input id="ds-more" placeholder="写下新的视觉想法，保持原有功能"></label>
+       <div class="ds-wide ds-row">${b('dsMore','add','增加一个原型')}${b('dsSkip','',a.reselect?'保留原方案，返回确认':'不选稿，继续企划','quiet')}</div></div>`:''}`;
 }
 function info(a){
-  if(!a.preference)return '';
+  if(!a.preference||!a.chosen?.length)return '';
   return `<details class="ds-public"><summary>${a.chosen.length} 项专业方法 · ${e(prefs[a.preference]||'')}</summary>
     ${a.chosen.map(v=>`<div class="ds-remote"><div><b>${e(v.title)}</b><p>${e(v.source)} · ${e(v.sha.slice(0,12))}</p>
       <span>${v.scope.map(k=>tag(scopes[k])).join(' ')}</span></div>
@@ -302,16 +306,27 @@ V.atelier=async signal=>{
   const x=active={...data,job,watchers:[]},a=x.design;
   const choose=a.step==='choose'&&x.gate==='design',drawing=a.step==='drawing',waiting=x.gate==='design';
   const step=choose?0:drawing||waiting?1:s.job.run_id?3:2;
-  const title=choose?'选择专业方法':drawing?'正在绘制候选':waiting?'比较同一场景的不同表达':s.job.run_id?'设计与实测':'确认视觉方向';
+  const live=S.visualDesk.active()||S.visualDesk.busy();
+  const title=live?'视觉选稿':choose?'选择专业方法':drawing?'正在绘制候选':waiting?'比较同一场景的不同表达':s.job.run_id?'设计与实测':'确认视觉方向';
+  const focused=document.activeElement?.id==='va-prompt'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
+  const main=choose?(a.cards.length?gallery(a):'')+pick(x):reviewPanel(x)+(a.cards?gallery(a):'');
+  const oldInfo=choose?'':info(a);
+  const desk=live?S.visualDesk.section(x,main,oldInfo):oldInfo+main;
   $('#content').innerHTML=`<div class="page ds" id="studio-design">
     <div class="ds-bar"><div><div class="ds-id">第 ${e(s.job.phase)} 轮　/　视觉与技能</div><h1>${title}</h1></div>
-    ${waiting?'':jobLink('proposal',s.job.gate==='spec'?'阅读并确认方案':'查看企划','document','btn '+(s.job.gate==='spec'?'primary':''))}</div>
+    <div class="ds-row">
+      ${live&&(s.job.interface_revision||s.docs?.documents?.interface)?b('readDoc','monitor','试用已有界面','small','data-kind="interface"'):''}
+      ${!waiting||a.reselect?jobLink('proposal',s.job.gate==='spec'?'阅读并确认方案':'查看企划','document','btn '+(s.job.gate==='spec'?'primary':'small')):''}
+    </div></div>
     <div class="ds-steps">${['专业技能','比较候选','企划定稿','实测评审'].map((t,j)=>`<span class="${j===step?'current':j<step?'past':''}">${num(j+1)}　${t}</span>`).join('')}</div>
-    ${a.notice?`<p class="ds-note">${e(a.notice)}</p>`:''}
+    ${a.notice&&!live?`<p class="ds-note">${e(a.notice)}</p>`:''}
+    ${x.gate==='spec'&&!a.cards?.length&&s.job.settings?.studio?`<div class="ds-note">想先试几种视觉方向？ ${b('vaStart','chat','和主理人聊设计','small')}</div>`:''}
     ${x.gate==='spec'&&a.cards?.length?`<div class="ds-bar"><p>开发尚未开始。重新选稿会同步修订企划和规划，旧版本保留。</p>${b('dsReselect','branch','重新选稿','small')}</div>`:''}
-    ${drawing?`<p class="ds-note">${s.job.status==='running'?'主理人正在处理':'当前进度已保存'} · 已有 ${a.cards.length} 份，剩余 ${a.pending.length} 份。${b('dsRefresh','repeat','更新','small')}</p>`:''}
-    ${choose?pick(x):info(a)+reviewPanel(x)+(a.cards?gallery(a):`<div class="ds-note"><b>${x.preview?'已有企划界面稿':'本轮还没有视觉提案'}</b><p>新建或迭代时，在「设计与专业技能」中选择软件界面、美术方向或技能推荐。主理人将在需求讨论后准备提案。</p>${jobLink('home','查看主理人进度','chat','btn')}</div>`)}
+    ${drawing&&!live?`<p class="ds-note">${s.job.status==='running'?'主理人正在处理':'当前进度已保存'} · 已有 ${a.cards.length} 份，剩余 ${a.pending.length} 份。${b('dsRefresh','repeat','更新','small')}</p>`:''}
+    ${desk}
+    ${!choose&&!a.cards?`<div class="ds-note"><b>${x.preview?'已有企划界面稿':'本轮还没有视觉提案'}</b><p>在项目概览与主理人讨论，企划确认前可以随时添加视觉稿。</p>${jobLink('home','查看主理人进度','chat','btn')}</div>`:''}
     </div>`;
+  if(live)S.visualDesk.mount($('#studio-design'),focused);
   const shot=$('#ds-shot');
   if(shot){shot.onchange=()=>showShot($('#ds-result'),x.shots[shot.value]);shot.onchange();}
   await baseline($('#ds-source'),x);

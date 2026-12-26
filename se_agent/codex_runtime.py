@@ -1,5 +1,7 @@
 """Codex exec transport for the main workflow, including interactive node controls."""
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 from pathlib import Path
 from threading import Lock
@@ -7,7 +9,19 @@ from .codebuddy_runtime import CodeBuddy, AgentConfigurationError, SESSION
 from .cli_workbench import codex_cli, codex_environment, codex_error_text, codex_windows_flags
 
 
+_image_inputs = ContextVar("codex_image_inputs", default=())
+
+
 class Codex(CodeBuddy):
+    @contextmanager
+    def image_inputs(self, paths):
+        """Attach trusted, staged PNGs to this call only, never to parallel nodes."""
+        token = _image_inputs.set(tuple(str(p) for p in paths))
+        try:
+            yield
+        finally:
+            _image_inputs.reset(token)
+
     model = "Codex CLI"
     effort_levels = ("low", "medium", "high")
     reasoning_effort = ""
@@ -50,6 +64,9 @@ class Codex(CodeBuddy):
             args.extend(["--model",self.model_id])
         if session and SESSION.fullmatch(session):
             args.extend(["resume", session])
+        elif mode == "ask":
+            for path in _image_inputs.get():
+                args.extend(["--image", path])
         return [*args, "-"], str(self.executable)
 
     def _send_prompt(self, stream, prompt):

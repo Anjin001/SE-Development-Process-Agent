@@ -483,6 +483,9 @@ def write(server, body):
     key = body.get("job")
     with store._lock:
         row = pipeline._read(key)
+    if action == "binding":
+        from .before_run import bind
+        return bind(pipeline, key, body)
     if action == "design":
         from .design import command
         return command(pipeline, key, body)
@@ -551,10 +554,22 @@ def handle(handler):
             q = {k: v[0] for k, v in parse_qs(urlsplit(handler.path).query).items()}
             data = read(handler.server, q)
         elif handler.command == "POST":
-            body = handler.body()
             handler.require_local_json()
             if not handler._local_release_access():
                 raise PermissionError("请在本地工作台中操作。")
+            if urlsplit(handler.path).query == "design-reference":
+                # Only one PNG per request. Other JSON endpoints retain their original limits.
+                size = int(handler.headers.get("Content-Length", 0))
+                if not 0 < size <= 16_100_000:
+                    handler.close_connection = True
+                    raise InvalidReference("请单张上传 12 MB 以内的 PNG。")
+                payload = json.loads(handler.rfile.read(size))
+                if not isinstance(payload, dict) or not isinstance(payload.get("data"), str):
+                    raise InvalidReference("请上传有效的参考图。")
+                body = dict(action="design", op="reference", job=payload.get("job"), token=payload.get("token"),
+                            data=payload["data"], title=payload.get("title"), note=payload.get("note"))
+            else:
+                body = handler.body()
             data = write(handler.server, body)
         else:
             raise PermissionError("仅支持本地工作台。")

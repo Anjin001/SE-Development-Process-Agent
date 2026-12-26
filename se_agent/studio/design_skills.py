@@ -36,7 +36,7 @@ def fetch(url, *, payload=None, limit=1_500_000):
     """All callers construct endpoints from constants and quoted path components."""
     headers = {"User-Agent": "SE-Agent-design", "Accept": "application/json"}
     if payload is not None:
-        if url != "https://api.openai.com/v1/images/generations" or not os.getenv("SE_AGENT_IMAGE_API_KEY"):
+        if url not in ("https://api.openai.com/v1/images/generations", "https://api.openai.com/v1/images/edits") or not os.getenv("SE_AGENT_IMAGE_API_KEY"):
             raise InvalidReference("未配置绘图服务。仍可使用本地图片和可点击原型。")
         headers["Content-Type"] = "application/json"
         headers["Authorization"] = "Bearer " + os.environ["SE_AGENT_IMAGE_API_KEY"]
@@ -131,12 +131,18 @@ def image_model():
         return os.getenv("SE_AGENT_IMAGE_MODEL") or None
 
 
-def image(prompt):
+def image(prompt, references=(), *, expected_model=None):
     model = image_model()
     if not model:
         raise InvalidReference("请先配置绘图模型和密钥，或导入本地参考图。")
-    data = fetch("https://api.openai.com/v1/images/generations", payload=dict(
-        model=model, prompt=prompt, n=1, size="1536x1024", output_format="png"), limit=16_000_000)
+    if expected_model and model != expected_model:
+        raise InvalidReference("绘图服务有变化，请核对模型后重新选择。")
+    payload = dict(model=model, prompt=prompt, n=1, size="auto", output_format="png")
+    if references:
+        payload["images"] = [{"image_url": "data:image/png;base64," + base64.b64encode(b).decode()}
+                             for b in references]
+    route = "edits" if references else "generations"
+    data = fetch("https://api.openai.com/v1/images/" + route, payload=payload, limit=16_500_000)
     try:
         return base64.b64decode(data["data"][0]["b64_json"], validate=True), model, data.get("usage")
     except (KeyError, IndexError, TypeError, ValueError):

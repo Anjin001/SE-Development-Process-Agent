@@ -320,6 +320,20 @@ def publish(service, project, settings, *, rebuild=False):
             audit = dict(selected=chosen, skills=[dict(title=s["title"], sha=s["sha"], scope=s["scope"],
                          source=s["source"]) for s in visual.get("skills", [])],
                          review=[dict(task=d["task"], detail=d["visual"], decision=d["resolution"]) for d in decisions])
+            original = chosen and chosen["id"] == (visual.get("card") or {}).get("id")
+            if original and visual.get("primary_use"):
+                audit["primary_use"] = visual["primary_use"]
+            if original and visual.get("companions"):
+                audit["companions"] = []
+                with store._lock:
+                    for item in visual["companions"]:
+                        support = dict(item)
+                        ref = item["card"]
+                        if ref.get("image"):
+                            name = "concept-reference-" + str(ref["number"]) + ".png"
+                            baselines[name] = design._bytes(store.db, settings["job"], ref["image"]["sha"])
+                            support["file"] = name
+                        audit["companions"].append(support)
             files["design-record.json"] = json.dumps(audit, ensure_ascii=False, indent=2)
         releases.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".stage-", dir=releases) as tmp:

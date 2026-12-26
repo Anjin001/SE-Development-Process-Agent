@@ -328,11 +328,11 @@ function searchAll(){
   $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a,#matches .libopen')?.click();};update();
 }
 S.interfaceChoice=()=>`<label>设计与专业技能<select name="ui_preview">
-  <option value="auto">由主理人判断是否需要界面试用</option>
+  <option value="auto">自动 · 主理人按需做界面试用，美术选稿可另选</option>
   <option value="concept">先比较软件界面 · 推荐技能与可点击候选</option>
-  <option value="art">先比较美术方向 · 游戏画面与参考图</option>
+  <option value="art">先选视觉方向 · 对话出图、多图参考与连续改稿</option>
   <option value="skills">只推荐技能 · 跳过视觉提案</option><option value="on">生成可点击的关键页面</option><option value="off">只写企划与技术规划</option>
-  </select><small>选择比较模式后先挑选专业技能和视觉稿，再由主理人反推企划。选稿本身不会启动开发。</small></label>
+  </select><small>希望先看多张美术稿，请选「先选视觉方向」。自动模式下也能在确认企划前补看美术稿。选稿本身不会启动开发。</small></label>
   <label class="ds-permit"><input type="checkbox" name="skill_network" value="yes"> 允许推荐技能时用主理人拟定的技术关键词搜索 GitHub。也可稍后手动搜索。</label>`;
 function newProject(){
   const provider=(s.homeLibrary||s.library)?.provider;
@@ -473,7 +473,7 @@ async function routeNow(){
   const old=s.jobId,oldScope=s.scope;
   const generation=++s.generation;
   clearTimeout(timer);controller?.abort();controller=new AbortController();const signal=controller.signal;
-  close();$pop.hidden=true;S.disposeView?.();S.disposeView=null;
+  close();$pop.hidden=true;S.disposeView?.();S.disposeView=null;S.visualDesk?.dispose();
   const route=locationState();
   if(s.page==='projects')projectPosition=$('#content').scrollTop;
   const decision=pendingDecision;

@@ -77,7 +77,15 @@ const SEInterface=(()=>{
       fill(doc);
       pageSelector.value=current.page;
       stateBar.replaceChildren();
-      for(const x of pages.filter(v=>v.page===current.page)){
+      const states=pages.filter(v=>v.page===current.page);
+      if(states.length>6){
+        const label=document.createElement('label'),select=document.createElement('select');
+        label.textContent='试用状态 · '+states.length+' 种';
+        for(const x of states)select.add(new Option(x.state,x.id));
+        select.value=current.id;
+        select.onchange=()=>{go(byId.get(select.value));stateBar.querySelector('select')?.focus({preventScroll:true});};
+        label.append(select);stateBar.append(label);
+      }else for(const x of states){
         const b=document.createElement('button');
         b.type='button';b.textContent=x.state;b.dataset.uid=x.id;
         b.setAttribute('aria-pressed',String(x===current));

@@ -57,12 +57,16 @@ function recommendation(v){
     ${v.proposed.map((r,k)=>`<div>${k?'辅图':'主稿'}　${num(r.number)}　${e(r.use||r.title)}</div>`).join('')}
     ${b('vaConfirm','check','确认采用','small primary')} ${b('vaCancel','','暂不采用','small')}</div>`;
 }
-const hint='可直接说“分别取上两张的布局和配色，再画 3 个版本”。';
+const hint='可以说“沿用这套，只替换第二张的背景”，或“把刚才保留的几张组成一套”。';
 function progress(){
   const v=vm();
   if(!v?.task)return '';
   const paused=s.job.status==='paused',stop=v.stop===v.task;
-  return `<div class="va-progress" role="status"><span>${paused?'已保存进度':stop?'收到暂停要求，等待当前请求结束':e(s.job.activity)}</span>
+  const d=v.drawing;
+  const record=d?`<div class="vs-drawing" role="status"><b>第 ${d.number} 批 · ${e(d.title)}</b>
+    <progress value="${d.received}" max="${d.count}"></progress>
+    <small>已收到 ${d.received} / ${d.count} 张 · ${paused?'已暂停':stop?'正在暂停':d.issued?'等待第 '+(d.received+1)+' 张返回':'正在准备下一张'}</small></div>`:'';
+  return record+`<div class="va-progress" role="status"><span>${paused?'已保存进度':stop?'收到暂停要求，等待当前请求结束':e(s.job.activity)}</span>
     ${paused?b('resume','play','继续','small'):stop||s.job.status!=='running'?'':b('vaStop','pause',v.remaining?'本张后暂停':'暂停','small')}</div>`;
 }
 function missing(){
@@ -99,11 +103,11 @@ function home(j){
   const recent=reviewOrder(v.recent.filter(c=>c.image).reverse());
   return `<section class="decision va-home"><div class="between"><strong>${recent.length?'最新稿件 · '+v.total+' 份':'和主理人聊设计'}</strong>
     <div class="row wrap">${back(j)}${jobLink('atelier',v.total?'全部稿件':'视觉与技能','panels','btn small')}</div></div>
-    ${selection(v)}
+    ${selection(v)}${S.viewSets.approach(v)}
     ${S.viewSets.notice(v)}
     ${v.unlisted?`<p>候选列表里缺少 ${e(v.unlisted)} 张本轮存档原图。去「视觉与技能」找回，无需重新出图。</p>`:''}
     ${recent.length?`<div class="va-mini">${recent.map(c=>`<button type="button" data-action="vaOpen" data-card="${c.id}" title="${e(c.title)}"><span data-va-thumb="${c.id}"></span><b>${num(c.number)}</b></button>`).join('')}</div>`:v.unlisted?'':`<p>可以先讨论，也可以指定张数直接画。${e(hint)}</p>`}
-    ${j.interface_revision||s.docs?.documents?.interface?b('readDoc','monitor','试用已有界面','small','data-kind="interface"'):''}
+    ${j.interface_revision||s.docs?.documents?.interface?b('readDoc','monitor',s.docs?.documents?.interface?.preview_pages===0?'查看视觉说明':'试用已有界面','small','data-kind="interface"'):''}
     ${strip(v)}${progress()}${missing()}${recommendation(v)}
     ${canChat()?`<div class="va-tools">${S.viewSets.tools(v)}${attachButton()}<small>${v.native?'Codex CLI · 按项目预算出图':'可导入图片，出图需支持绘图的执行器或服务'}</small></div>${engine()}`:''}
     </section>`;
@@ -116,7 +120,7 @@ function chatBox(x){
   const a=x.design,v=vm(),busy=reading();
   const messages=(a.dialog||[]).slice(-8);
   if(busy&&a.task?.message&&messages.at(-1)?.text!==a.task.message&&!a.task.batch)messages.push({role:'user',text:a.task.message});
-  const intro=v.native?'说出想看的效果和张数，或添加参考图。可以先讨论，等你选定后再写入企划。':'可以讨论方向、选择已有稿件。要自动出图，请选用支持绘图的 Codex 或启用已配置的绘图服务。';
+  const intro=v.native?'可以先聊这轮要验证什么。我能拟视图、比较原图、补画或组合已有稿件。明确要求绘制后才出图。':'可以讨论方向、选择已有稿件。要自动出图，请选用支持绘图的 Codex 或启用已配置的绘图服务。';
   return `<aside class="va-chat" aria-label="视觉对话">
     <div class="va-top"><img width="34" height="34" alt="" src="/desktop/mark.svg"><div><b>主理人</b>
     <small>${v.native?'Codex CLI':'项目执行器'} · ${busy?'正在处理':'视觉讨论'}</small></div>
@@ -124,7 +128,7 @@ function chatBox(x){
     <div class="va-thread" role="log" aria-live="polite">${messages.length?messages.map(turn).join(''):`<div class="va-turn">${a.cards.length?'已有 '+a.cards.length+' 份稿件。选中想保留的几张，或者直接告诉我编号和具体想法。':e(intro)}</div>
       <div class="va-tips"><small>试着这样说</small>
       ${['先画 3 种差异明显的方向','用两张参考的不同特点，再画 2 版','看原图对比一下，先不画'].map(t=>b('vaExample','chat',t,'small',`data-text="${e(t)}"`)).join('')}</div>`}</div>
-    ${S.viewSets.notice(v)}
+    ${a.step==='choose'&&a.mode==='art'&&a.view_plan?'':S.viewSets.notice(v)}
     ${progress()}${missing()}${recommendation(v)}
     ${selection(v)}
     <div class="va-library">${canChat()?S.viewSets.tools(v):''}<div class="between"><b>当前参考 ${v.picks.length||''}</b>${canChat()?attachButton():''}</div>

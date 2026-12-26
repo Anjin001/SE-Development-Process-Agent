@@ -8,7 +8,7 @@ from ..outcome.protocol import digest, redact
 from .repair import excerpt
 
 
-def _scope(task):
+def task_scope(task):
     return digest(*(task.get(k) for k in (
         "id", "title", "completion_condition", "phase", "role", "depends_on",
         "requirement_ids", "decision_ids", "open_item_ids"
@@ -64,7 +64,7 @@ def _shared_cases(agreements, units, tasks, decisions):
                        revision=digest(redact(decisions or [])), **examples)
 
 
-def capture(proposal, tasks, decisions=None):
+def capture(proposal, tasks, decisions=None, *, samples=()):
     """Use normalized IDs, even when the planner chose symbolic task names."""
     briefs = {}
     units = proposal.get("tasks") or proposal.get("modules") or []
@@ -74,13 +74,18 @@ def capture(proposal, tasks, decisions=None):
     use_examples = any(isinstance(item, dict) and (item.get("example") or item.get("counterexample"))
                        for item in units)
     for i, (task, text) in enumerate(zip(tasks, notes)):
-        saved = dict(scope=_scope(task))
+        saved = dict(scope=task_scope(task))
         if isinstance(text, str) and text.strip():
             saved["text"] = redact(text.strip())
         if i in scopes and task.get("role") == "develop":
             saved["reading"] = scopes[i]
         if i < len(units) and isinstance(units[i], dict):
             unit = units[i]
+            requested_samples = unit.get("sample_ids")
+            if isinstance(requested_samples, list):
+                relevant = [v for v in samples if v["id"] in requested_samples]
+                if relevant:
+                    saved["samples"] = relevant
             examples = {
                 k: redact(unit[k].strip()) for k in ("example", "counterexample")
                 if isinstance(unit.get(k), str) and unit[k].strip()
@@ -97,7 +102,7 @@ def capture(proposal, tasks, decisions=None):
     for case in _shared_cases(proposal.get("agreements"), units, tasks, decisions):
         for task in tasks:
             if task["id"] in case["members"]:
-                briefs.setdefault(task["id"], dict(scope=_scope(task)))
+                briefs.setdefault(task["id"], dict(scope=task_scope(task)))
         cases = briefs[case["members"][0]].setdefault("shared_cases", [])
         if case not in cases:
             cases.append(case)
@@ -107,7 +112,7 @@ def capture(proposal, tasks, decisions=None):
 def saved_for(policy, task):
     """Return the planner's original allocation only while the whole task still matches."""
     saved = (policy.get("task_briefs") or {}).get(task["id"]) or {}
-    return saved if saved.get("scope") == _scope(task) else {}
+    return saved if saved.get("scope") == task_scope(task) else {}
 
 
 def examples(policy, tasks, focus=None, *, changed=()):
@@ -213,7 +218,7 @@ def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions
         task=task_id, focus=current, title=heading, origin=origin, notes=notes,
         step_goal=step.get("acceptance") if step and origin != "task" else None,
         resolutions=revisions, **({"reading": reading} if reading else {}),
-        version=digest(_scope(task), notes, reading, step and {
+        version=digest(task_scope(task), notes, reading, step and {
             k: step.get(k) for k in ("id", "title", "acceptance", "tests")
         }, list(resolutions), policy.get("documents"), list(instructions))[:12],
         message=caption + "\n" + "\n".join(body)

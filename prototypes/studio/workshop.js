@@ -2,12 +2,12 @@
 ((S)=>{
 const {$,esc:e,button:b,icon:i,state:s,actions:A,post,refresh,toast}=S;
 const phases={probe:'技术验证',slice:'最小可用版'};
-S.workPhase=n=>phases[n.milestone?.kind]||'';
+S.workPhase=n=>n.milestone?.kind==='custom'?n.milestone.label||'':phases[n.milestone?.kind]||'';
 S.checkpointInfo=n=>{
   const label=S.workPhase(n);
   if(!label)return '';
   const result=s.run?.workshop?.verified?.find(v=>v.task===n.id&&v.commit===n.commit);
-  return `<section class="ev-examples"><h4>${label} · ${result?'已有实测记录':'等待实测与复核'}</h4>
+  return `<section class="ev-examples"><h4>${e(label)} · ${result?'已有实测记录':'等待实测与复核'}</h4>
     ${n.milestone.objective?`<p>${e(n.milestone.objective)}</p>`:''}
     ${result?`<p>${e(result.summary)}</p><small>${result.checks.length} 项功能检查 · 版本 ${e(result.commit.slice(0,8))} · 详见实测记录</small>`
       :'<small>仅发现工具或展示原型，还不能证明这条路径可用。</small>'}</section>`;

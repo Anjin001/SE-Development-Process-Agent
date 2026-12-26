@@ -14,7 +14,8 @@ TITLES = {"product": "产品企划书", "technology": "技术与实施规划"}
 ALL_TITLES = {**TITLES, "interface": "界面试用"}
 OVERVIEW = """你是项目团队的主理人。依据本轮真实需求、讨论与决定写一份可以直接分发给团队的中文文档。
 使用普通 Markdown 标题、短段落、清单及适合对照的表格，自主选择章节，不要用代码围栏包住全文。
-直接输出文档正文，不写开场白、写作说明或泛泛的模板。内容具体到本项目的页面、操作、数据和结果。
+直接输出文档正文，不写开场白、写作说明或泛泛的模板。内容具体到本项目的使用情境、操作、产物和可观察的结果。
+如果提供 samples，结合本轮决定取舍或修订。说明先验证什么、用什么材料、如何判断和何时改变方案。它们是建议，不能增加额外审批。
 用户原话和已经给出的决定优先。区分承诺、建议、假设和未知信息，不杜撰市场数字、已运行的测试或用户授权。
 若提供前版企划或技术规划，延续未受影响的内容，包括手工补充。对照最新决定同步修订受影响的场景和验收方法。
 分清本轮实际交付条件和未来发布建议。需要额外机器、外部账号或人工操作时，标明验证条件和未测风险，不擅自增加阻塞项。
@@ -26,16 +27,16 @@ GUIDES = {
     "interface": ui_design.GUIDE,
     "product": """以正式立项企划书的深度介绍产品。面向业务、开发、设计、验收共同阅读。开篇让读者知道要做什么、
 为什么做、谁会使用以及怎样才算成功。写清项目背景与痛点、价值、目标与衡量办法、首版范围与排除项、
-角色与权限、典型旅程和关键界面、业务流程、具体需求优先级、各场景起点、操作、状态变化、反馈和例外。
-若有用户界面，逐页说明角色如何进入，首屏信息顺序、布局与主次操作、按钮原文、点击去向。给出样例、空内容、失败原文、输入保留和恢复结果。
-让不同团队能做出相似结果。用本项目的例子写清固定视觉特征、颜色和度量参考、窗口变小时哪些地方改变、哪些操作必须保留，避免只写风格形容词。
+按实际需要说明参与者、关键流程、场景起点、行动、状态变化、反馈、例外和需求优先级。
+对离散界面交代信息层级、数据、主操作、异常与恢复。对连续体验交代输入、节奏、空间关系、响应和可重复试用的片段。
+对文件、命令或服务说明典型输入、可观察的输出、异常与恢复。可根据实际产品组合或改用其他描述。需要视觉一致性时给出具体参考。
 按实际产品分析数据生命周期、错误恢复、边界、隐私安全、可访问性、性能与兼容性。给出可执行的验收矩阵，
 围绕关键操作说明起点和实际结果，举出看似成功但会损害用户目的的反例，说明从哪里独立核对差异。覆盖正向、反向、回归和用户真实入口，
 还有上线或交付条件、风险与缓解、可继续迭代的范围。把关键分歧和取舍放在相应条目中。""",
     "technology": """写独立的技术与实施规划，让工程团队拿到后可以开工。给出适合这个项目规模的技术选型、
 选型依据、可能的替代路线和切换条件。明确模块边界、数据流与状态、模块间契约和具体输入输出实例、
 持久化与兼容、界面交互、依赖与配置、平台差异、错误处理和安全措施。不要强行引入不需要的服务。
-有界面时把关键页面落实到布局与组件、数据来源、权限、操作反馈、键盘焦点和缩放适配，说明如何在真实成品中复现同一组状态、核对不同机器上的关键差异。
+按产品的工作方式说明怎样在目标环境复现核心结果和核对不同机器上的关键差异，区分可由原型确认的部分和必须靠实际运行、数据或设备验证的部分。
 规划实施顺序、可并行工作、真实前置关系、关键里程碑和集成点、环境自检、测试分层、具体测试数据和命令示意、
 交付打包、上线验证、回滚与后续迭代。技术细节是可修订的工作假设。列出哪些实测结果会触发重新讨论，
 哪些成果可以复用、怎样局部变更并复验，哪些用户承诺不可改变。""",
@@ -94,7 +95,7 @@ def pending(row, saved):
     if art.get("binding") and request.get("binding") != art["binding"]:
         request = {}
     replan = art.get("replan") or {}
-    wants_ui = request.get("wanted") or (row.get("settings") or {}).get("ui_preview") == "on"
+    wants_ui = request.get("wanted") or art.get("interactive") or (row.get("settings") or {}).get("ui_preview") == "on"
     return [
         kind for kind in ALL_TITLES
         if (kind != "interface" or wants_ui or kind in saved)
@@ -140,7 +141,7 @@ def create_pair(pipeline, row, cli):
     iteration = row.get("revision_intake") or feedback or None
     if isinstance(iteration, dict):
         iteration = {k: v for k, v in iteration.items() if k not in (
-            "handoff_id", "created_at", "pending", "base_documents", "requested_by"
+            "handoff_id", "created_at", "pending", "base_documents", "requested_by", "discussion_context"
         )}
     materials = dict(
         goal=row["markdown"],
@@ -170,7 +171,8 @@ def create_pair(pipeline, row, cli):
     request = row.get("interface_request") or {}
     if request.get("binding") != bound:
         request = {}
-    wanted = request.get("wanted", False) or mode == "on" or (mode == "auto" and bool(prior.get("interface"))) or "interface" in documents
+    wanted = (request.get("wanted", False) or mode == "on" or materials.get("interactive", False)
+              or (mode == "auto" and bool(prior.get("interface"))) or "interface" in documents)
     if materials.get("selected_design"):
         materials.pop("prior_interface", None)
     replan = (row.get("design") or {}).get("replan") or {}
@@ -183,6 +185,8 @@ def create_pair(pipeline, row, cli):
                 continue
             if request.get("feedback"):
                 materials["interface_feedback"] = request["feedback"]
+            if request.get("discussion_context"):
+                materials["discussion_context"] = request["discussion_context"]
             if replace:
                 materials["prior_interface"] = documents[kind]["content"]
         if kind not in documents or replace:
@@ -191,6 +195,8 @@ def create_pair(pipeline, row, cli):
             from .long_form import draft
 
             guide = OVERVIEW + GUIDES[kind]
+            if kind == "interface" and materials.get("discussion_context"):
+                guide += "\n讨论摘要仅用于理解用户本次指代，不要自动采用其他建议。"
             if kind == "technology":
                 guide += toolchain.BRIEF
                 sample = row["markdown"] + "\n" + materials.get("product", "")
@@ -201,7 +207,7 @@ def create_pair(pipeline, row, cli):
             if materials.get("selected_design"):
                 guide += "\n以 selected_design 为已选视觉基准，反推布局、交互、素材交接与验证，明确哪些是主观取舍。"
             if mode == "auto" and kind == "product" and not wanted:
-                guide += "\n如果本轮涉及用户可操作的界面，请在末尾单独写 <!--se-ui-->，工作台将随企划准备可试用的原型。无界面则略过。"
+                guide += "\n仅在离线可点击页面能验证本轮操作时在末尾单独写 <!--se-ui-->。若核心体验需要实时运行或没有界面，写清真实验证方法即可。"
             if replace and kind != "interface":
                 guide += "\n只对照新选稿修改 previous_draft 中受影响的部分，保留用户其他修订。输出更新后的全文。"
             with toolchain.research(kind == "technology"), ExitStack() as attachments:
@@ -286,7 +292,7 @@ def edit(pipeline, job, body):
         return pipeline._confirmation_ref(row, "spec")
 
 
-def request_preview(pipeline, job, body):
+def request_preview(pipeline, job, body, *, conversation=False, discussion=None):
     """Return to the same confirmation after a targeted redraw. No automatic approval."""
     with pipeline.review_lock, pipeline.db.tx():
         row = pipeline._read(job)
@@ -303,8 +309,13 @@ def request_preview(pipeline, job, body):
             raise InvalidReference("请简要说明希望怎样调整界面。")
         request = dict(binding=ref["binding"], wanted=True, replace=ref["revisions"].get("interface"),
                        feedback=redact(feedback.strip()))
+        if discussion:
+            request["discussion_context"] = redact(discussion)
         pipeline._update(job, interface_request=request, document_progress=None,
                          status="running", gate=None, timeout=0)
+        if conversation:
+            pipeline._message(job, "user", request["feedback"])
+            pipeline._message(job, "steward", "已请求生成界面试用稿，完成后回到企划确认。")
         pipeline._event(job, "按当前企划更新界面试用稿", request["feedback"][:280])
     pipeline._spawn(job)
     return dict(job=job, requested=True)

@@ -491,6 +491,30 @@ class ModelAssignment(unittest.TestCase):
             self.assertIn("standard", client._arguments(mode="craft")[0])
             self.assertEqual(task_models.arguments(), {})
 
+    def test_individual_selection_without_automatic_routing_stays_on_one_task(self):
+        policy = dict(provider="codex")
+        profile = {"model": "gpt-6.3-astra", "effort": "persistent"}
+        choice = dict(task=task_models._identity(TASK), run="r1", tier="custom", **profile)
+        row = dict(run_id="r1", settings={}, task_choices={TASK["id"]: choice})
+        picked = task_models.select(policy, row, TASK)
+        self.assertEqual(picked["source"], "operator")
+        self.assertEqual(picked["effort"], "persistent")
+        for other in (dict(TASK, id="T2"), dict(TASK, title="另一项工作")):
+            self.assertIsNone(task_models.select(policy, row, other))
+        self.assertIsNone(task_models.select(policy, dict(row, run_id="r2"), TASK))
+        self.assertIsNone(task_models.select(dict(provider="codebuddy"), row, TASK))
+        self.assertEqual(task_models.capture(dict(tasks=[dict(model_tier="custom")]), [TASK], SETTINGS), {})
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Codex(Path(tmp) / "test.sqlite3", executable=Path(tmp) / "offline")
+            cli.model_id = "ordinary"
+            cli.reasoning_effort = "medium"
+            with task_models.dispatch(picked):
+                args = cli._arguments(mode="craft")[0]
+                self.assertIn(profile["model"], args)
+                self.assertIn('model_reasoning_effort="persistent"', args)
+                self.assertIn('model_reasoning_effort="medium"', cli._arguments(mode="ask")[0])
+            self.assertIn("ordinary", cli._arguments(mode="craft")[0])
+
     def test_settings_and_optional_hints_are_checked(self):
         self.assertIsNone(options({})["task_models"])
         self.assertEqual(options(dict(task_models=SETTINGS))["task_models"], SETTINGS)

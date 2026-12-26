@@ -14,10 +14,13 @@ from ..outcome.protocol import Blocked, digest, dump, object_reply, redact
 from . import design_skills as skills, ui_design
 
 DISCOVER = """你是项目主理人。业务边界已定，找出当前项目缺少的专业能力。只做分析，不运行命令或安装。
-从给定技能列出合适的编号。给出一个用于查找外部技能的通用技术关键词，不含产品名、私人信息、路径或业务数据。
-用简短中文说清为何值得用、缺了什么、跳过的影响，并提出同一业务场景下有实质差异的视觉方向。不要改变功能。
-需要视觉表达时，同时用 view_plan 给一套能判断该项目效果的视图建议，主视图在前，张数按实际需要。每个视图说明要判断什么，不生成图片。
-可回复 {"skills":["interface"],"reason":"…","query":"ui design","directions":["…"],"view_plan":{"title":"…","brief":"…","views":[{"title":"…","prompt":"…"}]}}。"""
+从给定技能列出合适的编号。可给用于查找外部技能的通用技术关键词，不含产品名、私人信息、路径或业务数据。
+先想清楚这项产品真正要让人做到什么、在哪运行、什么最可能做错。选择成本合适、能暴露这些错误的验证方式，可组合、并行或调整。
+用简短中文说明选择的依据。可用 samples 列出建议，每项用 question 表示要回答的问题，sample 表示先做什么，check 表示如何用真实结果核对。可以是任意形式，也可省略。
+涉及连续操作、空间或时间时考虑目标环境内的短小可运行片段与可重复操作。涉及信息和事务时关注关键状态、完整操作与可查证的数据。无界面的任务可直接用输入和实际产出对照。
+仅当需要用户先比较画面或明确要求视觉选稿时，用 view_plan 给出一套视图建议，主视图在前，数量和用途自行决定。明确哪些感受只能后续操作成品验证。
+若轻量的离线可点击页面确实能回答本轮交互问题，另给 interactive=true。两种准备工作可组合或都不需要。原型和图均为待制作的建议。
+返回一个对象。可提供 skills、reason、query、directions、samples、interactive、view_plan。view_plan 可用 title、brief、views（各含 title、prompt）。不要改变目标。"""
 DRAW = """你是产品美术与交互设计师。以下是同一产品的一个独立提案，不更改业务范围。不要读取或改动项目。
 先写一行 # 方向名称，再用几句中文描述主视觉、取舍、实际可见效果、复验动作。给出具体色值、字号和布局。
 结合实际使用视角展示主体、层次、尺度、关键状态和反馈，说明新素材如何延续风格。
@@ -61,12 +64,43 @@ def _notes(db, project):
         "SELECT skill,label,result FROM studio_skill_notes WHERE project=? ORDER BY rowid DESC", (project,))}
 
 
+def _samples(value):
+    """Optional, human-readable experiments, never executable commands or release gates."""
+    samples = []
+    for raw in value if isinstance(value, list) else [value]:
+        item = raw if isinstance(raw, dict) else {"sample": raw}
+        entry = {k: cleaned for k in ("question", "sample", "check") if (cleaned := _clean(item.get(k), 500))}
+        if entry:
+            samples.append(dict(id=f"S{len(samples) + 1}", **entry))
+    return samples
+
+
+def adjust_approach(art, update):
+    """Advice is editable separately from the selected files and the original requirements."""
+    if not isinstance(update, dict):
+        return
+    if isinstance(update.get("interactive"), bool):
+        art["interactive"] = update["interactive"]
+    if "samples" in update:
+        samples = _samples(update["samples"])
+        if samples or update["samples"] == []:
+            art["samples"] = samples
+
+
+def _discovery_material(art, material):
+    if art.get("samples"):
+        material["samples"] = art["samples"]
+    if art.get("interactive"):
+        material["interactive"] = True
+
+
 def _discover(cli, row, material, notes):
     key = row["id"]
     catalog = {k: v[:2] for k, v in skills.CATALOG.items()}
     try:
         raw = _prompt(cli, key, row["project_id"], "skills", DISCOVER,
                       dict(goal=material["goal"], decisions=material["decisions"], catalog=catalog,
+                           iteration=material.get("iteration"), preference=row["settings"].get("ui_preview"),
                            skill_feedback=list(notes.values())[:12]))
         reply = object_reply(raw)
     except Blocked:
@@ -79,7 +113,10 @@ def _discover(cli, row, material, notes):
     directions = [_clean(d, 450) for d in directions if _clean(d)] if isinstance(directions, list) else []
     result = dict(recommended=ids, reason=_clean(reply.get("reason")) or "可自行选择内置专业方法，也可以直接跳过。",
                   query=_clean(reply.get("query"), 70), directions=directions, results=[], remote=[])
-    if reply.get("view_plan") and row["settings"].get("ui_preview") in ("concept","art"):
+    result["samples"] = _samples(reply.get("samples"))
+    if row["settings"].get("ui_preview") == "adaptive":
+        result["interactive"] = reply.get("interactive") is True
+    if reply.get("view_plan") and row["settings"].get("ui_preview") in ("concept", "art", "adaptive"):
         from . import visual_sets
         try:
             result["view_plan"] = visual_sets.sketch({"cards":[]}, reply["view_plan"], [])
@@ -195,6 +232,10 @@ def carry(art, bound, mode, *, new_phase=False):
                  "previous_choice", "previous_set", "previous_view_set", "owner", "view_sets"):
         if name in art:
             fresh[name] = deepcopy(art[name])
+    if not new_phase:
+        for name in ("view_plan", "samples", "interactive"):
+            if name in art:
+                fresh[name] = deepcopy(art[name])
     for batch in fresh.get("batches", []):
         if batch.get("state") in ("drawing", "partial"):
             batch.update(state="archived", notice="已保留原稿。方案更新后可以用这些参考另开一批。")
@@ -212,11 +253,11 @@ def carry(art, bound, mode, *, new_phase=False):
         # Keep the work and its context. Permission to use imported methods was time-scoped.
         fresh.pop("manual", None)
         fresh["chosen"] = []
-        fresh["step"] = "choose" if mode in MODES else "compare"
+        fresh["step"] = "discover" if mode == "adaptive" else "choose" if mode in MODES else "compare"
     return fresh
 
 
-def inherit_revision(pipeline, row, source, target, documents, revisit):
+def inherit_revision(pipeline, row, source, target, documents, revisit, *, approach=None):
     """Pin the user's existing choice to a new draft, never a development approval.
 
     Called inside the transaction saving this revision. The old job, binding and pinned
@@ -231,6 +272,8 @@ def inherit_revision(pipeline, row, source, target, documents, revisit):
             or (row["settings"].get("ui_preview") == "off" and not art.get("manual"))):
         return
     fresh = carry(art, binding(row, target), art["mode"])
+    if row["settings"].get("ui_preview") == "adaptive":
+        adjust_approach(fresh, approach)
     if revisit:
         fresh["notice"] = revisit
         fresh["step"] = "compare" if fresh["cards"] else "discover"
@@ -261,7 +304,7 @@ def prepare(pipeline, row, cli, spec, bound, material):
     if (manual.get("manual") and manual.get("owner", pid) == pid and _same_phase(pipeline.db, row, manual)
             and (manual.get("binding") == bound or (mode != "off" and manual.get("cards")))):
         mode = manual["mode"]
-    if mode not in MODES:
+    if mode not in MODES and mode != "adaptive":
         return True
     store = pipeline.db
     with store._lock:
@@ -283,6 +326,7 @@ def prepare(pipeline, row, cli, spec, bound, material):
                 break
         return False
     if art["step"] == "selected":
+        _discovery_material(art, material)
         if art.get("winner"):
             material["selected_design"] = art["basis"]
             if art.get("prior_visual"):
@@ -297,6 +341,23 @@ def prepare(pipeline, row, cli, spec, bound, material):
         with store._lock:
             notes = _notes(store.db, pid)
         art.update(_discover(cli, row, material, notes))
+        if mode == "adaptive":
+            # The agent chooses any mix of media. Only an actual proposal invites selection.
+            art["mode"] = "art" if art.get("view_plan") else "skills"
+            if not art.get("view_plan") and not (row["settings"].get("skill_network") and art["query"]):
+                with pipeline.review_lock, store.tx() as db:
+                    current = pipeline._read(key)
+                    if not _valid(pipeline, current, art):
+                        return False
+                    _choose(db, key, art, dict(skills={n: ["plan"] for n in art["recommended"]}))
+                    art.update(step="selected", pending=[], notice="")
+                    _write(pipeline, current, art)
+                    _discovery_material(art, material)
+                    notes = _instructions(db, key, art, "plan")
+                    if notes:
+                        material["professional_methods"] = notes
+                    pipeline._event(key, "已整理本轮验证建议，继续准备企划", art["reason"])
+                return True
         if row.get("revision_base_run"):
             previous = store.board.info(row["revision_base_run"]) or {}
             prior = previous.get("visual") or {}
@@ -362,7 +423,10 @@ def prepare(pipeline, row, cli, spec, bound, material):
         if not _valid(pipeline, current, art):
             return False
         if art["step"] == "choose":
-            _wait(pipeline, current, art, "choose", "已在「视觉与技能」整理专业技能，选好后继续，也可以跳过。")
+            plan = art.get("view_plan")
+            message = (f"建议《{plan['title']}》先看 {len(plan['views'])} 个视图，清单可调整，尚未出图。"
+                       if plan else "已在「视觉与技能」整理专业技能，选好后继续，也可以跳过。")
+            _wait(pipeline, current, art, "choose", message)
         elif art.get("inherited"):
             _wait(pipeline, current, art, "compare",
                   f"已沿用前版的 {art['inherited']} 份候选。原图和参考关系都已保留，请核对本版选稿。")
@@ -564,7 +628,7 @@ def _finish(pipeline, row, spec, art, winner, selection=None, *, group=None):
             text += "\n\n## 已确认的视觉依据\n" + "\n".join(lines)
         art["basis"] = _basis(card, text, art)
         art["revision"] = insert(pipeline.db, row, spec, "interface", text, "用户选稿", card["title"])
-        if art["mode"]=="concept" and card.get("image") and not card.get("pages"):
+        if (art["mode"] == "concept" or art.get("interactive")) and card.get("image") and not card.get("pages"):
             request = dict(binding=art["binding"], replace=art["revision"], wanted=True,
                            feedback="延续已选视觉方向，补上可操作的界面状态与交互。")
     _write(pipeline, row, art, status="running", gate=None, document_progress=None,

@@ -233,10 +233,18 @@ def _diagnose(pipeline, cli, run, task, error):
 
     payload["remaining_work"] = triage.workload(payload["plan"], tid)
     if policy.get("workshop"):
-        from .toolchain import describe
+        from .toolchain import describe, stage
         ws = policy["workshop"]
+        milestone = None
+        if tid in ws.get("milestones", {}):
+            ref = run["plan_ref"]
+            with store._lock:
+                tasks = store.plan_tasks(run["project_id"], ref["id"], ref["version"])
+            current = next((t for t in tasks if t["id"] == tid), None)
+            if current:
+                milestone = stage(policy, current)
         payload["early_validation"] = dict(
-            milestone=ws.get("milestones", {}).get(tid),
+            milestone=milestone,
             tools=[describe(info) for info in ws.get("programs", [])],
             advice="区分未安装、不可调用、实际能力不足和实现缺陷。优先用新证据调整内部工具或方案，保留无关成果。"
                    "仅在涉及明确承诺、额外授权或费用时请用户决定。")

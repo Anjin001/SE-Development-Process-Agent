@@ -108,8 +108,29 @@ class DesktopHost(unittest.TestCase):
         with patch("se_agent.codebuddy_runtime.CodeBuddy.run", side_effect=AssertionError("Unexpected CLI")):
             state = local_check()
         self.assertTrue(state["ready"], state)
-        self.assertEqual(len(state["items"]), 5 if os.name == "nt" else 4)
-        self.assertTrue(state["items"][-1]["optional"])
+        # The Windows distribution probes additional window components.
+        # Optional probes can be extended without hiding any mandatory failures.
+        by_label = {item["label"]: item for item in state["items"]}
+        self.assertEqual(len(by_label), len(state["items"]), "duplicate diagnostics")
+        required = {"版本管理", "终端与数据读写", "本地服务与浏览器"}
+        if os.name == "nt":
+            required.add("相邻目录隔离")
+        for label in required:
+            with self.subTest(label=label):
+                self.assertFalse(by_label[label]["optional"])
+                self.assertTrue(by_label[label]["ok"], by_label[label])
+        self.assertTrue(by_label["Node.js"]["optional"])
+        if os.name == "nt":
+            from se_agent.outcome import desktop_support
+            from se_agent.outcome.windows_child import packaged_runtime
+
+            runtime = packaged_runtime()
+            if runtime and Path(desktop_support.__file__).resolve().is_relative_to(runtime.parent / "app"):
+                self.assertTrue(by_label["独立桌面与窗口组件"]["optional"])
+        for item in state["items"]:
+            self.assertTrue(item["detail"], item)
+            if not item["optional"]:
+                self.assertTrue(item["ok"], item)
 
     def test_unknown_session_does_not_initialize_profile(self):
         with tempfile.TemporaryDirectory() as temp:

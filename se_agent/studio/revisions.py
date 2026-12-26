@@ -12,6 +12,7 @@ from .documents import binding, read_pinned, revision_map, select
 
 REVIEW = """你是迭代项目的独立评审。比较本轮目标、原始需求、父版本的决定与文档。
 只指出这次变更实际涉及的行为、可能的冲突、保留范围和需要回归的用户路径。
+讨论摘要只用于理解用户的指代，未被采纳的建议不构成本轮需求。
 不修改文件，不执行命令。与目标无关的建议留到以后。用简洁中文，不需要固定模板。"""
 DECIDE = """你是项目主理人。根据本轮的明确要求和独立评审决定变更范围，之前无关的用户承诺继续有效。
 只提出本轮变化、例外和验收结果，技术选择留给规划。可直接写可确认的变更正文，
@@ -21,6 +22,8 @@ DECIDE = """你是项目主理人。根据本轮的明确要求和独立评审�
 确需用户判断时用 {"question":"简短说明实际影响、可选做法和推荐理由，询问本轮要如何选择"}。
 可逆事项写入 open_items 并说明验证时机。已答复或明确授权自行决定的事项不要反复提问。
 保留用户实际选定的主稿和辅助稿，创作参考与初稿名称不能覆盖它们。如果用户要求重新挑选或探索视觉方向，可加 revisit_visual 简述要比较的变化。
+沿用仍适用的验证建议。验证途径需要变化时，可用 approach 对象给出新的 samples（每项含 question、sample、check）或 interactive（是否需要可点击示意稿）。只改动确实受影响的部分。
+讨论摘要仅供解析本轮指代，不得将历史建议自动列为本轮承诺。
 日常功能修订无需重选。遇到影响主稿身份的矛盾先说明并反问，不要暗改用户选择。不要修改文件或执行命令。"""
 
 
@@ -117,7 +120,7 @@ def reconcile(review, reply, feedback):
             dict(id=oid, question=question, affected_requirement_ids=req, blocking=False, resolution=None)
         )
     return dict(decisions=decisions, open_items=opened, applied=applied,
-                revisit_visual=text(data.get("revisit_visual")))
+                revisit_visual=text(data.get("revisit_visual")), approach=data.get("approach"))
 
 
 def revise(pipeline, row, cli, review):
@@ -139,6 +142,8 @@ def revise(pipeline, row, cli, review):
         prior_run=row.get("revision_base_run"),
     )
     reading = Reading(cli, topic=dump([feedback["reason"], feedback.get("user_choice")]))
+    if feedback.get("discussion_context"):
+        context["discussion_context"] = reading.document("prior_discussion", feedback["discussion_context"], 1800)
     update = row.get("source_update")
     if row.get("build_material"):
         from ..outcome.materials import describe
@@ -153,6 +158,8 @@ def revise(pipeline, row, cli, review):
     from . import design, visual_brief
 
     art = row.get("design") or {}
+    if art.get("binding") == binding(row, spec) and art.get("samples"):
+        context["samples"] = art["samples"]
     if art.get("binding") == binding(row, spec) and design.selected(art):
         context["approved_visual"] = visual_brief.describe(art, design.selected(art), detail=True)
     interface = local.get("interface", {}).get("content") or prior.get("interface")
@@ -213,7 +220,10 @@ def revise(pipeline, row, cli, review):
             "expected_version": spec["version"],
         }
         saved = pipeline.workspace.reviews.change(pid, "save", content, actor="steward")["specification"]
-        design.inherit_revision(pipeline, current, spec, saved, local, result.get("revisit_visual"))
+        design.inherit_revision(
+            pipeline, current, spec, saved, local, result.get("revisit_visual"),
+            approach=result.get("approach"),
+        )
         pipeline._update(
             key,
             stage="confirm",

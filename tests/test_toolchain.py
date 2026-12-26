@@ -19,7 +19,7 @@ def portable(folder):
     return Path(shutil.copy2(exe, folder / ("wordscan_v1.5" + (".exe" if os.name == "nt" else ""))))
 
 
-def project(f, binary):
+def project(f, binary, *, milestone="probe"):
     wire = docs.StudioFlow.studio_wire(f)
     old = wire._execute
 
@@ -30,7 +30,7 @@ def project(f, binary):
             reply = "# 技术路线\n用 wordscan 读取回执。\n<!--se-tools " + json.dumps(survey, ensure_ascii=False) + " -->"
         elif prompt.startswith(planning.PLAN_GUIDE):
             reply = json.dumps(dict(tasks=[
-                dict(id="risk", title="读取真实预约地址", milestone="probe"),
+                dict(id="risk", title="读取真实预约地址", milestone=milestone),
                 dict(id="walk", title="走通预约流程", depends_on=["risk"], milestone="slice")],
                 entry="提交预约并确认回执"))
         else:
@@ -164,6 +164,20 @@ class Tools(unittest.TestCase):
             self.assertEqual([t["name"] for t in menu["tools"]], ["project_discover"])
             self.assertEqual(json.loads(query["content"][0]["text"])[0]["source"], "unavailable")
             self.assertTrue(denial["isError"])
+
+    def test_milestones_follow_the_actual_work_and_leave_unmarked_tasks_free(self):
+        tasks = [dict(id=f"T{i}", title=f"独立处理 {i}", depends_on=[], completion_condition="保存") for i in range(5)]
+        units = [dict(milestone=m) for m in (
+            "复核断点", {"label": " 监听\n与回放 ", "objective": "对照原始输入"}, {}, 123, None,
+        )]
+        policy = dict(workshop=toolchain.plan({}, dict(tasks=units), tasks))
+        self.assertEqual(list(policy["workshop"]["milestones"]), ["T0", "T1"])
+        self.assertIn("复核断点", toolchain.prompt(policy, tasks[0], False))
+        self.assertIn("监听 与回放", toolchain.prompt(policy, tasks[1], True))
+        self.assertIn("对照原始输入", toolchain.prompt(policy, tasks[1], False))
+        self.assertIsNone(toolchain.stage(policy, dict(tasks[1], completion_condition="另存")))
+        self.assertIsNone(toolchain.stage(policy, dict(tasks[1], depends_on=["T0"])))
+        self.assertIsNotNone(toolchain.stage(policy, dict(tasks[1], attempts=[{}])))
 
     def test_checks_are_not_portable_to_another_tree_or_stale_task(self):
         task = dict(id="T1", title="实际导出")

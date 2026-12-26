@@ -536,8 +536,8 @@ class Reading:
                 self.sources["interface"] = self.catalog["interface"]
                 screens = dict(reference="interface", overview=extract(screens, self.topic, 980))
             common = dict(common, interface_preview=screens)
-            guide += ("\n界面相关工作按同版界面稿核对布局、文字、状态与去向。用实际交付入口复现操作和错误恢复，"
-                      "试用稿只表达设计，不是交付程序或通过证据。有更新决定时以新决定为准。")
+            guide += ("\n结合已选画面或交互稿核对本任务相关的特征、状态与反馈。用实际交付入口复现关键体验，"
+                      "设计稿只能表达意图。采纳以最新决定为准，实测以当前成品为准。")
         examples = self.catalog.get("scenarios")
         if examples and common.get("action") in ("implement", "merge", "review"):
             guide += "\nscenarios 是规划时的举例。以确认原文为准，独立换一组输入核对结果，勿把示例当作新增承诺。"

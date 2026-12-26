@@ -113,7 +113,9 @@ function leadText(){
   if(j.gate==='boundary')return j.boundary?.topics?.length?'小组整理了几项需要你决定的产品行为':'小组发现一项需要你决定的产品行为';
   if(j.visual_chat?.task)return '主理人正在处理这次视觉讨论';
   if(j.gate==='design'&&j.visual_chat?.reselect)return '当前企划已保留，可以继续比较或返回确认';
+  if(j.gate==='design'&&j.visual_chat?.view_plan?.length)return '请核对视图清单，或告诉主理人要怎样调整';
   if(j.gate==='design')return '在同一需求下选择专业技能与视觉方向';
+  if(isSpec(j)&&s.docs?.documents?.interface?.preview_pages===0)return '企划、技术规划和视觉说明已就绪，请核对选稿';
   if(isSpec(j)&&s.docs?.documents?.interface)return '企划、技术规划和界面稿已就绪，请试用后一起确认';
   if(isSpec(j))return s.docs?.documents?.product?'两份文档已整理好，请确认产品方案':'产品方案已整理好，请核对后继续';
   if(j.status==='paused')return '进度已保存，可以继续执行';
@@ -159,7 +161,8 @@ function statusPanel(){
   const selected=j.visual_chat?.step==='selected';
   const drawing=!selected&&s.docs?.drafting?.kind==='interface';
   if(visual||playing||prototype||drawing||j.settings?.ui_preview==='on'){
-    const step=visual||playing?'美术选稿':'界面预览';
+    const step=selected&&!j.visual_chat?.total&&j.visual_chat?.view_plan?.length?'视图规划':
+      visual||playing||s.docs?.documents?.interface?.preview_pages===0?'美术选稿':'界面预览';
     const title=playing||selected?jobLink('atelier',step,'','phase-open'):prototype?b('readDoc','',step,'phase-open','data-kind="interface"'):step;
     phases.splice(1,0,[title,['visual']]);
   }
@@ -218,7 +221,7 @@ function choiceCard(){
   }
   if(isSpec(j)){
     return `<div class="decision"><h3>${e(leadText())}</h3><p>确认后会自动拆分任务、开发、自测、合并并从用户入口验收。实施中的技术选择仍可复议。</p>
-    ${j.visual_chat?S.visualSelection(j.visual_chat):''}${S.viewSets.adopted(j.visual_chat)}<div class="docshortcuts">${docButtons()}</div><div class="row wrap">${jobLink('proposal','阅读并确认','document','btn primary')}${S.visualDesk.inspect(j)}${b('focusInput','edit','提出修改')}</div></div>`;
+    ${j.visual_chat?S.visualSelection(j.visual_chat):''}${S.viewSets.adopted(j.visual_chat)}${S.viewSets.approach(j.visual_chat)}<div class="docshortcuts">${docButtons()}</div><div class="row wrap">${jobLink('proposal','阅读并确认','document','btn primary')}${S.visualDesk.inspect(j)}${S.viewSets.fromProposal(j)}</div></div>`;
   }
   if(j.status==='completed')return `<div class="decision success"><h3>${i('ok')} 已完成本轮交付</h3><p>保留交付版本与实测结果，下一轮可从这个版本继续。</p><div class="row wrap">${jobLink('versions','查看交付','box','btn primary')}${b('iterate','branch','开始下一轮')}</div></div>`;
   if(j.status==='failed')return `<div class="decision fault"><h3>${e(j.failure?.title||'已暂停本轮执行')}</h3><p>${e(j.failure?.guidance||j.error)}</p>
@@ -239,15 +242,16 @@ const chatMessage=(m,idx)=>{
   const long=text.length>640||text.split('\n').length>12;
   const brief=text.replace(/^[#>*\s]+/,'').replace(/[\x60*]/g,'').replace(/\s+/g,' ').slice(0,130);
   const inner=`<div class="markdown compact">${markdown(text,'msg-'+idx).html}</div>`;
+  const receipt=m.topic==='spec_consult'?'<small class="vs-receipt">仅答复 · 未改企划或出图</small>':'';
   return `<div class="message ${own?'my':''}"><div class="avatar">${own?i('user',17):'<img src="/desktop/mark.svg" width="32" height="32" alt="">'}</div>
     <div><div class="who"><b>${own?'我':e(S.roleLabel(m.role))}</b> <time>${date(m.time,'time')}</time></div>
-    <div class="bubble">${long?`<details data-fold="history-${idx}"><summary>${e(brief)}… <small>展开 · ${num(text.length)} 字</small></summary>${inner}</details>`:inner}</div></div></div>`;
+    <div class="bubble">${long?`<details data-fold="history-${idx}"><summary>${e(brief)}… <small>展开 · ${num(text.length)} 字</small></summary>${inner}</details>`:inner}${receipt}</div></div></div>`;
 };
 function placeholder(j){
   if(j.decision_wait)return '可先和主理人讨论。点「确认决定」后才会继续执行…';
   if(j.gate==='boundary')return '写下你的决定。还没想好时，输入问题并点「先问主理人」…';
   if(j.clarification||j.spec_return?.question)return '请补充你的决定…';
-  if(isSpec(j))return j.settings?.studio?'直接提问不会改企划。要改需求请点「修改方案」，想看视觉稿请点「聊设计」。':'希望方案如何调整？发送后主理人会起草修订版。';
+  if(isSpec(j))return j.settings?.studio?'直接说要补什么、改哪里，或接着上一条讨论。仅提问可点「只咨询」。':'希望方案如何调整？发送后主理人会起草修订版。';
   if(j.status==='completed')return '描述下一轮要增加、调整或移除的功能…';
   if(s.run?.active)return '直接说遇到了什么问题，主理人会定位原因，协调处理并跟进复验…';
   return '向主理人提问或补充要求…';
@@ -276,10 +280,11 @@ function renderChat(initial){
   $('#submitText').textContent=coordinating?'交给主理人':j.decision_wait?'讨论分歧':j.gate==='boundary'?'提交答复':isSpec(j)?'修改方案':j.status==='completed'?'启动迭代':'发送';
   const specChat=isSpec(j)&&j.settings?.studio;
   $('#specChange').hidden=!specChat||!!j.executor_conflict;
+  $('#specAsk').hidden=!specChat||!!j.executor_conflict;
   if(specChat){
     ask.hidden=false;ask.textContent='聊设计';ask.title='把这条消息发给主理人，先讨论或生成视觉稿，保留现有企划';
-    $('#submitText').textContent='只咨询';
-    $('#chatbox .keys').textContent='Enter 只咨询　Shift + Enter 换行';
+    $('#submitText').textContent='交给主理人';
+    $('#chatbox .keys').textContent='Enter 发送　Shift + Enter 换行';
   }
   const visual=S.visualDesk.active(),pending=S.visualDesk.busy();
   if(visual||pending){
@@ -294,7 +299,7 @@ function renderChat(initial){
   $('#statuspanel').innerHTML=statusPanel();
   if(tracking&&$('#statuspanel .op-ledger'))$('#statuspanel .op-ledger').open=true;
   $('#now').innerHTML=`<span class="livemark ${j.status}">${i(j.status==='running'?'pulse':j.status==='completed'?'ok':'info',16)}</span>
-    <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):j.stage==='confirm'&&s.docs?.drafting?b('readDoc','document','看草稿','small',`data-kind="${e(s.docs.drafting.kind)}"`):jobLink('proposal','查看讨论','people','btn small')}`;
+    <div><b>${e(leadText())}</b><div id="live" class="muted">${e(j.status==='completed'?'交付包和实测记录已归档，可开始下一轮。':j.gate==='design'?'正在等你选择，可继续讨论，尚未派发新任务。':j.activity)}</div></div>${j.status==='completed'?jobLink('versions','查看交付','box','btn small'):s.run?jobLink('graph','画布','graph','btn small'):j.stage==='confirm'&&s.docs?.drafting?b('readDoc','document','看草稿','small',`data-kind="${e(s.docs.drafting.kind)}"`):jobLink('proposal','查看讨论','people','btn small')}`;
   if(sticky&&newMessages){
     const decision=$('.decision',body);
     body.scrollTop=decision&&decision.offsetHeight>body.clientHeight-16?Math.max(0,decision.offsetTop-10):body.scrollHeight;
@@ -329,8 +334,9 @@ V.home=()=>{
    <button class="btn small" id="toLatest" data-action="latest" hidden>${i('down',13)} 查看新消息</button>
    <form class="composer" id="chatbox" data-form="chat"><textarea id="compose" name="text" rows="2" maxlength="20000" aria-label="给主理人发消息" data-send required></textarea>
     <div class="between"><small class="keys">Enter 发送　Shift + Enter 换行</small><div class="row wrap"><button type="submit" class="btn primary"><span id="submitText">发送</span>${i('send',16)}</button>
+      <button type="submit" id="specAsk" class="btn" hidden title="只答复，不修改企划、选稿或绘图">只咨询</button>
       <button type="submit" id="leadQuestion" class="btn" hidden title="只分析情况，不派发或修改任务">只问情况</button>
-      <button type="submit" id="specChange" class="btn" hidden title="把这条消息作为变更要求，生成下一版方案">修改方案</button></div></div>
+      <button type="submit" id="specChange" class="btn" hidden title="修订企划与技术规划，不会生成图片">只改企划</button></div></div>
     <small id="homeBusy" role="status" hidden></small>
    </form></div>
    <aside id="statuspanel" class="stack"></aside>
@@ -429,10 +435,12 @@ F.chat=async({text},form,button)=>{
   else if(j.gate==='boundary')await chat(t,button?.id==='leadQuestion'?'ask_boundary':'answer_boundary');
   else if(j.spec_return?.question)await chat(t,'answer_spec_return',{handoff_id:j.spec_return.handoff_id,question:j.spec_return.question});
   else if(isSpec(j)){
-    const cmd=!j.settings?.studio||button?.id==='specChange'?'revise':button?.id==='leadQuestion'?'visual_from_spec':'ask_spec';
+    const cmd=!j.settings?.studio||button?.id==='specChange'?'revise':
+      button?.id==='leadQuestion'?'visual_from_spec':button?.id==='specAsk'?'ask_spec':'steward_spec';
     const note=$('#homeBusy');
-    if(cmd==='ask_spec'){note.textContent='主理人正在核对资料，当前企划和选稿保持不变…';note.hidden=false;}
-    try{await chat(t,cmd);}finally{if(cmd==='ask_spec'&&note.isConnected)note.hidden=true;}
+    note.textContent=cmd==='ask_spec'?'只咨询，主理人正在查阅资料…':cmd==='revise'?'正在提交企划修改…':'主理人正在核对当前选稿和要求，尚未开始绘制…';
+    note.hidden=false;
+    try{await chat(t,cmd);}finally{if(note.isConnected)note.hidden=true;}
   }
   else if(S.leadActive())await S.askLead(t,button?.id==='leadQuestion');
   else await chat(t,undefined);
@@ -679,7 +687,7 @@ A.exportInterface=async()=>{
 function renderDocuments(keepScroll=false){
   const j=s.job,data=s.docs||{},docs=data.documents||{};
   const preparing=data.pending?.includes('interface');
-  const types={product:'产品企划书',...(docs.interface||preparing?{interface:'界面试用'}:{}),technology:'技术规划',decisions:'反问与决定',groups:'小组讨论'};
+  const types={product:'产品企划书',...(docs.interface||preparing?{interface:docs.interface?.preview_pages===0?'视觉说明':'界面试用'}:{}),technology:'技术规划',decisions:'反问与决定',groups:'小组讨论'};
   if(!s.docKind||!Object.hasOwn(types,s.docKind))s.docKind=docs.product||data.specification?'product':'groups';
   const kind=s.docKind;
   const present=docs[kind];
@@ -692,7 +700,7 @@ function renderDocuments(keepScroll=false){
   const nav=Object.entries(types).map(([k,n])=>b('readDoc','',n,'tab '+(k===kind?'active':''),`data-kind="${k}"`)).join('');
   const canEdit=!!present&&isSpec(j)&&!s.docOpen;
   let inside,tools='',left='';
-  const isUI=kind==='interface';
+  const isUI=kind==='interface'&&(doc?.preview_pages!==0||preparing);
   const uiKey=JSON.stringify([bookmark,j.status,j.gate,j.confirmation,docs.product?.revision,docs.technology?.revision,!!s.docOpen]);
   if(keepScroll&&isUI&&doc&&$('#uiPlayer')?.dataset.key===uiKey)return;
   if(isUI&&preparing&&!s.docOpen)inside=empty('monitor','正在准备新版交互原型','先看已保存的文档。新版交互原型完成后会自动显示。',b('draftPrompts','terminal','本次提示词'));
@@ -710,7 +718,7 @@ function renderDocuments(keepScroll=false){
     '工作台会保留已经完成的部分。可以先查看小组讨论及产品决定。',b('readDoc','people','查看小组讨论','','data-kind="groups"'));
   else{
     const parsed=markdown(text);
-    inside=`<div class="docmeta"><span>${draft?'正在编写 · 草稿':doc?e(label(kind)):'讨论形成的产品方案'}</span>
+    inside=`<div class="docmeta"><span>${draft?'正在编写 · 草稿':doc?e(kind==='interface'?'视觉说明':label(kind)):'讨论形成的产品方案'}</span>
        ${revising&&!draft?`<span>上次保存的版本 · ${j.status==='running'?'新版正在准备，保存后自动显示':'本次修订尚未完成'}</span>`:''}
        ${draft?`<span>已收到 ${num(text.length)} 字符 · 完成后保存修订</span>`:''}
        ${doc?`<span>${e(doc.author)} · ${date(doc.created)} · 修订 ${doc.revision}</span>`:''}</div>
@@ -718,7 +726,7 @@ function renderDocuments(keepScroll=false){
       ${draft?'':`<footer class="docend row wrap">
         ${!isSpec(j)?b('docTop','','返回顶部','small flat'):''}
         <span class="grow"></span>
-        ${kind==='product'&&docs.interface?b('readDoc','monitor','试用关键页面','small','data-kind="interface"'):''}
+        ${kind==='product'&&docs.interface?b('readDoc','monitor',docs.interface.preview_pages===0?'查看视觉说明':'试用关键页面','small','data-kind="interface"'):''}
         ${kind==='product'&&docs.technology?b('nextPlan','graph','阅读技术规划','small'):''}
         ${isSpec(j)?b('docTop','','返回方案确认区','small primary'):''}</footer>`}`;
     left=`<aside class="card outline"><h4>文档目录</h4>${parsed.toc.filter(t=>t.depth<5).map(t=>
@@ -728,6 +736,8 @@ function renderDocuments(keepScroll=false){
       ${kind==='technology'&&s.run?.active?b('rethink','people','发起技术复议','small'):''}
       ${draft?b('draftPrompts','terminal','本次提示词','small'):b('exportDoc','download','导出','small')}`;
   }
+  if(kind==='interface'&&!isUI&&!s.docOpen)
+    tools=jobLink('atelier','查看美术稿','panels','btn small')+(canEdit?b('uiDraft','monitor','补充界面试用','small'):'')+tools;
   if(isSpec(j)&&!s.docOpen&&!docs.interface&&docs.technology&&kind==='product')
     tools=b('uiDraft','monitor','补充界面试用','small')+tools;
   const root=$('#content'),old=root.scrollTop,focused=$('.askgroup input[name=text]')?.value;
@@ -740,7 +750,7 @@ function renderDocuments(keepScroll=false){
   const saved=bookmarks.get(bookmark);
   root.innerHTML=`<div class="page docs" data-bookmark="${e(bookmark)}"><div class="pagetitle"><div><h1>企划与规划</h1><p>产品决定用于验收。技术规划可以根据实测结果调整。</p></div>
     <div class="row wrap">${S.visualDesk.back(j)}${j.gate==='design'?jobLink('atelier','查看视觉与技能','panels','btn primary'):''}${b('prompts','terminal','完整提示词')}${j.gate==='boundary'?jobLink('home','回答反问','chat','btn primary'):''}</div></div>
-    ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':docs.interface?'将一并确认企划、技术规划和界面稿修订 '+docs.interface.revision+'。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
+    ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':docs.interface?'将一并确认企划、技术规划和'+(docs.interface.preview_pages===0?'视觉说明':'界面稿')+'修订 '+docs.interface.revision+'。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
       ${jobLink('home','提修改意见','chat')}${j.executor_conflict?jobLink('home','核对执行器','terminal','btn primary'):!s.docOpen?S.visualDesk.inspect(j)+b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
     <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${text&&left?b('docTop','','↑ 0%','small readmeter','title="阅读进度 · 点击回到顶部" aria-label="回到文档顶部"'):''}${tools}</div></div>
     ${!s.docOpen&&docs.technology?S.workshopPanel(data.workshop,kind,isSpec(j)):''}

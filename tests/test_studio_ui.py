@@ -51,6 +51,25 @@ class StudioUI(unittest.TestCase):
         p.locator(".ev-examples").filter(has_text="已有实测记录").filter(has_text="回执可被读取").wait_for()
         self.assertEqual(errors, [])
 
+    def test_project_specific_milestone_shows_its_own_goal_and_real_receipt(self):
+        from test_toolchain import portable, project
+
+        f, p = self.fixture, self.page
+        label = "回读<预约回执>"
+        goal = "对照发出的地址与已保存的结果"
+        job, _, _ = project(f, portable(f.home), milestone=dict(label=label, objective=goal))
+        self.visit("w/" + job + "/proposal")
+        p.locator(".ws-callout button").click()
+        self.tap("toolBind")
+        p.locator(".ws-state.chosen").wait_for()
+        self.tap("confirm")
+        f.wait(job, "completed", seconds=140)
+        self.visit("w/" + job + "/graph")
+        p.locator(".tile[data-taskid=T1]").filter(has_text=label).locator(".nodetitle").click()
+        info = p.locator("#panel .ev-examples").filter(has_text=label)
+        info.filter(has_text="已有实测记录").filter(has_text="回执可被读取").wait_for()
+        self.assertIn(goal, info.inner_text())
+
     def test_choose_visual_and_redraw_before_confirming(self):
         import test_design_studio as visual
 
@@ -387,6 +406,8 @@ class StudioUI(unittest.TestCase):
         p.wait_for_function("old=>!location.hash.includes(old)", arg=key, timeout=30000)
         second = p.url.partition("#w/")[2].split("/")[0]
         pending = w.wait(second, "gate")
+        self.assertEqual(pending["gate"], "spec")
+        self.assertEqual(self.pipeline._read(second)["design"]["samples"][0]["sample"], "两人提交相同申请")
         self.assertEqual(tip, pending["iteration_base"]["commit"])
         self.assertEqual(delivery["git_commit"], pending["iteration_base"]["source_update"]["parent"])
 
@@ -420,6 +441,7 @@ class StudioUI(unittest.TestCase):
         p = self.page
         self.visit("projects")
         self.tap("new")
+        self.assertEqual(p.locator("#panel [name=ui_preview]").input_value(), "adaptive")
         p.fill("#panel [name=title]", "我的预约平台")
         p.fill("#panel [name=goal]", "成员预约实验室里的设备，并查看自己的结果")
         p.locator("#panel details summary").click()
@@ -429,6 +451,8 @@ class StudioUI(unittest.TestCase):
         p.wait_for_url("**#w/*/home")
         key = p.url.partition("#w/")[2].split("/")[0]
         self.fixture.wait(key, "gate")
+        p.locator("#thread .vs-approach summary").click()
+        self.assertIn("核对成功的预约数量", p.locator("#thread .vs-approach").inner_text())
         p.locator('a[href$="/proposal"]').first.click()
         p.locator(".markdown").filter(has_text="验收矩阵").first.wait_for()
         self.tap("editDoc")

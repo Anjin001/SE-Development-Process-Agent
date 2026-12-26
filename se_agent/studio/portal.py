@@ -480,6 +480,14 @@ def read(server, q):
         return ui_design.parse(text)
     if view == "documents":
         data = redact(documents.listing(pipeline, key, int(q["revision"]) if q.get("revision") else None))
+        # A signed picture can share the interface revision history with playable
+        # prototypes. Only actual parsed pages warrant the interactive controls.
+        interface = data if q.get("revision") else data.get("documents", {}).get("interface")
+        if interface and interface.get("kind") == "interface" and q.get("compact") != "1":
+            from .ui_design import parse
+            interface["preview_pages"] = len(parse(interface["content"])["pages"])
+            if not interface["preview_pages"]:
+                interface["title"] = "视觉说明"
         if not q.get("revision"):
             data["pending"] = documents.pending(row, data["documents"])
             try:

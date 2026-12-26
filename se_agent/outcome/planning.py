@@ -334,6 +334,12 @@ def plan_job(pipeline, row, cli):
     from ..studio import design
     pinned = read_pinned(store, {"documents": documents, "job": key}) if documents else {}
     visual = design.snapshot(store, row, pinned)
+    art = row.get("design") or {}
+    samples = []
+    if documents and art.get("binding") == documents.get("binding") and art.get("owner") == row["project_id"]:
+        samples = art.get("samples") or []
+        if samples:
+            inputs["samples"] = samples
     if visual:
         inputs["design"] = dict(target=visual.get("summary", "")[:1800],
                                 capabilities=[s["title"] for s in visual["skills"] if "plan" in s["scope"]])
@@ -351,8 +357,8 @@ def plan_job(pipeline, row, cli):
             "非阻塞问题保留验证时机，不能自动变成前置审批。避免为了分工把小功能切成许多互相等待的节点。"
         )
         if pinned.get("interface"):
-            inputs["planning_note"] += ("把界面稿里的用户旅程分给实际实现和验收任务。对照可见布局、主要按钮和状态切换，"
-                                        "以成品操作结果为证据。暂缺的状态按已确认业务判断，不把原型当作实测。")
+            inputs["planning_note"] += ("把已选设计的关键特征和可操作流程交给相关任务。需要实际输入、运动、"
+                                         "持久化或其他环境能力时，尽早在目标环境验证。不能用设计稿替代实测。")
     survey = (toolchain.for_document(row, documents["binding"], documents["revisions"].get("technology"))
               if documents else {})
     if toolchain.brief(survey):
@@ -376,6 +382,9 @@ def plan_job(pipeline, row, cli):
                     return invoke(cli, prompt, workdir=source, mode="ask")
 
             guide = PLAN_GUIDE + toolchain.PLAN + (task_models.GUIDE if profiles else "")
+            if samples:
+                guide += ("\nsamples 是对关键不确定性的验证建议。结合确认目标调整，在最小可运行成果上验证高风险点。"
+                          "可用 sample_ids 将适用建议分给相关任务。可直接在现有任务中验证，不为建议额外设关。")
             reply = ask(guide, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作", documents=pinned)
             try:
                 proposal = object_reply(reply)
@@ -433,7 +442,7 @@ def plan_job(pipeline, row, cli):
         store._insert_plan(db, pid, plan)
         settings = dict(
             policy=POLICY,
-            task_briefs=capture(proposal, tasks, spec["decisions"]),
+            task_briefs=capture(proposal, tasks, spec["decisions"], samples=samples),
             decision_updates=links(spec["decisions"], proposal.get("decision_updates")),
             agreements=redact(proposal.get("agreements") or []),
             concepts=concepts(redact(proposal.get("concepts"))),

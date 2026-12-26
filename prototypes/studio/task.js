@@ -402,6 +402,7 @@ function summary(t){
     ${S.nodeDiscussion?.(t)||''}
     ${!history?S.checkpointInfo(n):''}
     ${!history?S.taskProfile(n):''}
+    ${!history?S.viewSets.approach(n,'本任务建议验证的内容'):''}
     ${breakdown(t)}
     ${!history?(n.shared_cases||[]).map(x=>`<section class="ev-examples"><h4>${e(x.topic||'交接示例')} · ${e(x.members.join('、'))}</h4>
       ${x.example?`<p><b>两端核对</b>${e(x.example)}</p>`:''}

@@ -249,7 +249,7 @@ def options(body, previous=None):
         raise InvalidReference("请选择本轮公开资料与资源使用范围。")
     if type(result["skill_network"]) is not bool:
         raise InvalidReference("请确认是否允许检索公开技能目录。")
-    if result["ui_preview"] not in ("auto", "on", "off", "concept", "art", "skills"):
+    if result["ui_preview"] not in ("adaptive", "auto", "on", "off", "concept", "art", "skills"):
         raise InvalidReference("请选择界面试用方式。")
     if result["engine"] not in ("auto","classic","outcome"):
         raise InvalidReference("请选择可用的编排策略")
@@ -608,10 +608,13 @@ class StewardPipeline:
             data.update(activity=title, activity_at=now, timeout=timeout)
             self._save(data)
 
-    def _message(self, key, role, text):
+    def _message(self, key, role, text, *, topic=None):
         with self.db.tx():
             data = self._read(key)
-            data["messages"].append(dict(role=role, text=text, time=time()))
+            entry = dict(role=role, text=text, time=time())
+            if topic:
+                entry["topic"] = topic
+            data["messages"].append(entry)
             self._save(data)
 
     def public(self, key):
@@ -649,6 +652,10 @@ class StewardPipeline:
                 output["source_summary"] = sourcing.summary(self.db, record)
                 output["can_route_models"] = record.get("outcome_provider") == "codex" and not record.get("switched_executor")
 
+                output["individual_models"] = sum(
+                    c.get("tier") == "custom" and c.get("run") == record.get("run_id")
+                    for c in (record.get("task_choices") or {}).values()
+                )
                 output["operator_activity"] = interventions.report(
                     self.db.db, key, record.get("run_id"),
                     detail=record["status"] in ("failed", "completed", "paused", "cancelled"))
@@ -1094,7 +1101,7 @@ class StewardPipeline:
                 current.update(status="gate", gate=name, timeout=0)
                 self._save(current)
                 version = f" 当前待确认版本为 v{ref['version']}。" if ref else ""
-                hint = ("可以直接提问。修改请点「修改方案」，确认请在企划页操作。"
+                hint = ("可以直接提问、请我补图或调整企划。正式开工请在企划页确认。"
                         if name == "spec" and current["settings"].get("studio")
                         else "可以告诉我继续，或说要改哪里。")
                 self._message(row["id"], "steward", f"已到「{GATES[name]}」。{version}{hint}")
@@ -2392,7 +2399,8 @@ class StewardPipeline:
             next_step = "请在方案页调整后确认。" if manual else "我会按这条意见修改方案，再交回任务分解复核。"
             self._message(key, "steward", f"任务分解退回了方案 v{version}。{reason}\n{next_step}")
 
-    def _begin_project_revision(self, key, message, *, deadline=None, follow_gates=False, interface=None, expected_spec=None):
+    def _begin_project_revision(self, key, message, *, deadline=None, follow_gates=False, interface=None,
+                                expected_spec=None, steward_context=None):
         with self.review_lock, self.db.tx():
             row = self._read(key)
             if expected_spec is not None and (row.get("gate") != "spec" or row["status"] != "gate"
@@ -2416,6 +2424,10 @@ class StewardPipeline:
                             version=spec["version"], source_run=row["run_id"], count=0, pending=True,
                             kind="revision", requested_by="steward" if deadline is not None else "user",
                             handoff_id=uuid4().hex, created_at=time())
+            if steward_context is not None:
+                self._message(key, "user", message)
+                if steward_context:
+                    feedback["discussion_context"] = steward_context
             if run:
                 feedback["source_plan"] = run["plan_ref"]
             elif project["planning"]:
@@ -4291,13 +4303,13 @@ class StewardPipeline:
         if not isinstance(message, str) or not message.strip() or len(message.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InvalidReference("请输入给主理人的消息（最多 1 MB（UTF-8））。")
         message = message.strip()
-        if command in ("continue", "visual", "visual_ask", "visual_from_spec", "answer_boundary", "ask_boundary"):
+        if command in ("continue", "visual", "visual_ask", "visual_from_spec", "steward_spec", "answer_boundary", "ask_boundary"):
             from .studio.before_run import require_binding
             with self.db._lock:
                 require_binding(self._read(key), self.agent())
-        if command == "ask_spec":
+        if command in ("ask_spec", "steward_spec"):
             from .studio.spec_questions import ask
-            return ask(self, key, message, confirmation)
+            return ask(self, key, message, confirmation, manage=command == "steward_spec", settings=settings)
         if not command or command == "ask":
             from .studio import documents, spec_questions
             with self.review_lock, self.db._lock:

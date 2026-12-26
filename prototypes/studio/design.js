@@ -32,8 +32,10 @@ const results=list=>list.map(r=>`<div class="ds-remote"><div><b>${e(r.repo)}</b>
    ${b('dsTree','folder','查看技能','small',`data-repo="${e(r.repo)}"`)}</div>`).join('')||'<p>未找到匹配项。可输入其他关键词或指定已知仓库。</p>';
 function pick(x){
   const a=x.design,only=a.mode==='skills';
-  return `<div class="ds-note"><strong>主理人的建议</strong><p>${e(a.reason)}</p>
+  const proposed=a.mode==='art'&&a.view_plan?.views?.length;
+  return `${proposed?S.viewSets.checklist(a):''}${S.viewSets.approach(a)}<div class="ds-note"><strong>主理人的建议</strong><p>${e(a.reason)}</p>
     ${a.directions.length?`<ol>${a.directions.map(d=>`<li>${e(d)}</li>`).join('')}</ol>`:''}</div>
+    ${proposed?`<details class="ds-public vs-methods"><summary>专业技能与来源 · 已推荐 ${a.recommended.length} 项</summary>`:''}
     <div class="ds-bar"><h2>本轮启用的专业方法</h2>${b('dsClear','','清空勾选','small')}</div>
     <section class="ds-grid" id="ds-skills">${x.skills.map(v=>skill(v,a.recommended.includes(v.id))).join('')}</section>
     ${a.remote.length?`<div class="ds-row">已保存的外部说明，需重新勾选授权 ${a.remote.map(v=>b('dsSaved','document',v.title,'small',`data-id="${e(v.id)}"`)).join('')}</div>`:''}
@@ -48,13 +50,15 @@ function pick(x){
       <p>选择一份 UTF-8 文本，预览时仅保存到本项目。不会上传给 GitHub。确认启用后，所选模型会读到说明内容，请先移除私人信息。</p>
       <div class="ds-row"><input id="ds-local" type="file" accept=".md" aria-label="本地技能说明">
       ${b('dsLocal','document','预览本地说明','small')}</div></details>
+    ${proposed?`</details><details class="ds-public"><summary>另外制作可点击的界面示意</summary>`:''}
     <div class="ds-options">
     ${only?'':`<label>可点击原型数量<select id="ds-count"><option value="2">2 份</option><option value="1">1 份</option><option value="custom">自定数量</option></select>
        <input id="ds-count-custom" type="number" value="3" min="1" step="1" aria-label="自定原型份数" hidden></label>
-     <label>主观美术判断<select id="ds-pref">${options(prefs)}</select></label>
-     <label class="ds-wide">重点比较什么 <small>可选</small><textarea rows="2" id="ds-note" placeholder="例如用同一组数据，比较紧凑布局和留白布局。保留所有业务入口。"></textarea></label>`}
+     ${proposed?'':`<label>主观美术判断<select id="ds-pref">${options(prefs)}</select></label>`}
+     <label class="ds-wide">重点比较什么 <small>可选</small><textarea rows="2" id="ds-note" placeholder="写下希望对照的操作、状态或视觉差异。"></textarea></label>`}
     <div class="ds-row ds-wide">${b('dsGenerate','play',only?'采用所选技能':'生成交互原型','primary')}
-    ${b('dsSkip','','全部跳过','quiet')}<small>${only?'仅当前项目，原有权限不变':'每份原型占用一次 CLI 调用。想要静态原图，在对话里告诉主理人想看几张。'}</small></div></div>`;
+    ${proposed?'':b('dsSkip','','全部跳过','quiet')}<small>${only?'仅当前项目，原有权限不变':'每份原型占用一次 CLI 调用，用于试用界面交互。'}</small></div></div>
+    ${proposed?`</details><label>主观美术判断<select id="ds-pref">${options(prefs)}</select></label>`:''}`;
 }
 A.dsClear=()=>$$('.ds-tick').forEach(el=>el.checked=false);
 A.dsSearch=async()=>{const r=await send('search',{query:$('#ds-query').value});$('#ds-results').innerHTML=results(r.results);};
@@ -446,6 +450,7 @@ V.atelier=async signal=>{
   active?.watchers.forEach(ro=>ro.disconnect());
   const x=active={...data,job,watchers:[]},a=x.design;
   const choose=a.step==='choose'&&x.gate==='design',drawing=a.step==='drawing',waiting=x.gate==='design';
+  const planning=choose&&a.mode==='art'&&a.view_plan?.views?.length;
   const step=choose?0:drawing||waiting?1:s.job.run_id?3:2;
   const live=S.visualDesk.active()||S.visualDesk.busy();
   const tracking=adopting(a);
@@ -459,11 +464,11 @@ V.atelier=async signal=>{
     <div class="ds-row">
       ${S.visualDesk.back(s.job)}
       ${a.cards?.length?b('dsIndex','history','导出选稿索引','small'):''}
-      ${live&&(s.job.interface_revision||s.docs?.documents?.interface)?b('readDoc','monitor','试用已有界面','small','data-kind="interface"'):''}
+      ${live&&(s.job.interface_revision||s.docs?.documents?.interface)?b('readDoc','monitor',s.docs?.documents?.interface?.preview_pages===0?'查看视觉说明':'试用已有界面','small','data-kind="interface"'):''}
       ${!tracking&&(!waiting||a.reselect)?jobLink('proposal',s.job.gate==='spec'?'阅读并确认方案':'查看企划','document','btn '+(s.job.gate==='spec'?'primary':'small')):''}
     </div></div>
-    <div class="ds-steps">${['专业技能','比较候选','企划定稿','实测评审'].map((t,j)=>`<span class="${j===step?'current':j<step?'past':''}">${num(j+1)}　${t}</span>`).join('')}</div>
-    ${historyBar(x)}
+    <div class="ds-steps">${[planning?'核对视图':'专业技能','比较候选','企划定稿','实测评审'].map((t,j)=>`<span class="${j===step?'current':j<step?'past':''}">${num(j+1)}　${t}</span>`).join('')}</div>
+    ${historyBar(x)}${!choose?S.viewSets.approach(a):''}
     ${tracking?'<section id="ds-progress" aria-label="选稿后的进度"></section>':''}
     ${a.notice&&!live?`<p class="ds-note">${e(a.notice)}</p>`:''}
     ${x.gate==='spec'&&!a.cards?.length&&s.job.settings?.studio?`<div class="ds-note">想先试几种视觉方向？ ${b('vaStart','chat','发起设计讨论','small')}</div>`:''}

@@ -23,7 +23,7 @@ class Codex(CodeBuddy):
             _image_inputs.reset(token)
 
     model = "Codex CLI"
-    effort_levels = ("low", "medium", "high", "xhigh", "max", "ultra")
+    effort_levels = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
     reasoning_effort = ""
     execution_backend = "codex"
 

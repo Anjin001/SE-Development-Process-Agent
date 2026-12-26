@@ -33,6 +33,11 @@ def overview(row, cli):
         step=art["step"],
         view_sets=visual_sets.preview(art),
         view_plan=([v["title"] for v in art["view_plan"]["views"]] if art.get("view_plan") else []),
+        pending_views=sum(1 for v in (art.get("view_plan") or {}).get("views", []) if not v.get("number")),
+        samples=art.get("samples", []),
+        interactive=art.get("interactive", False),
+        drawing=(dict(number=batch["number"], title=batch["title"], count=batch["count"],
+                      received=len(batch["cards"]), issued=bool(task.get("issued"))) if batch else None),
         reselect=bool(art.get("reselect")),
         visual=art.get("mode") in ("concept", "art"),
         native=art_images.supports(cli),
@@ -47,6 +52,7 @@ def overview(row, cli):
         proposed=_picks(art, "proposed"),
         proposed_view_set=art.get("proposed_view_set"),
         total=len(cards),
+        images=sum(bool(c.get("image")) for c in cards),
         keep=art.get("keep", ""),
         remaining=batch["count"] - len(batch["cards"]) if batch else 0,
         recent=[
@@ -132,7 +138,7 @@ def _schedule(pipeline, row, art, task):
     design._write(pipeline, row, art, status="running", gate=None, timeout=0, visual_stop=None)
 
 
-def start(pipeline, key, message, settings, *, readonly=False, from_spec=False, confirmation=None):
+def start(pipeline, key, message, settings, *, readonly=False, from_spec=False, confirmation=None, decision=None):
     if len(message) > 20000:
         raise InvalidReference("请把本次视觉反馈控制在 2 万字以内，图片可单独添加。")
     settings = settings if isinstance(settings, dict) else {}
@@ -165,8 +171,16 @@ def start(pipeline, key, message, settings, *, readonly=False, from_spec=False, 
             engine=engine,
             model=model,
             readonly=readonly,
+            consent=engine == "service",
             suggest_views=settings.get("suggest_views") is True and not readonly,
         )
+        # Let a short design follow-up refer to the immediately preceding Q&A.
+        # An explicit view-plan request carries its own, user-reviewed source.
+        if decision is not None:
+            task["decision"] = decision
+        elif from_spec and not task["suggest_views"]:
+            from .spec_questions import discussion
+            task["consult"] = discussion(row)
         if art["step"] == "choose" and not readonly and "skills" in settings:
             # Validate any opt-in import in the foreground, before the model gets the brief.
             _skills(db, key, art, settings)
@@ -399,7 +413,12 @@ def _decide(pipeline, row, cli, art, material):
     from ..outcome import sourcing, toolchain
 
     with sourcing.session(pipeline.db, key, "visual"), toolchain.research(True):
-        action, msg, picks, answer = brief.consult(pipeline, row, cli, art, material)
+        if "decision" in task:
+            action, msg, picks, answer = brief.interpret(
+                pipeline, row, cli, art, task, task.pop("decision"), material["goal"]
+            )
+        else:
+            action, msg, picks, answer = brief.consult(pipeline, row, cli, art, material)
     with pipeline.review_lock, pipeline.db.tx() as db:
         row = _current(pipeline, key, art)
         if not row:
@@ -410,6 +429,48 @@ def _decide(pipeline, row, cli, art, material):
             return
         if action == "reply":
             _return(pipeline, row, art, msg)
+            return
+        if action == "continue_plan" and not art.get("reselect"):
+            _skills(db, key, art, {})
+            design.adjust_approach(art, answer)
+            spec = pipeline.workspace.reviews.get(row["project_id"])["versions"][-1]
+            _say(pipeline, row, art, "保留现有稿件，继续准备企划与规划。等你确认后再开发。")
+            design._finish(pipeline, row, spec, art, None)
+            return
+        if action in ("return_spec", "continue_plan"):
+            if not art.get("reselect"):
+                _return(pipeline, row, art, "还没有旧企划可以返回。可以继续讨论，或跳过本次选稿。")
+                return
+            spec = pipeline.workspace.reviews.get(row["project_id"])["versions"][-1]
+            _say(pipeline, row, art, "已返回原企划确认。保留选稿和新增稿件，未重写方案。")
+            design._finish(pipeline, row, spec, art, None)
+            return
+        if action == "assemble":
+            draft = visual_sets.sketch(art, answer, picks)
+            if any(not v.get("number") for v in draft["views"]):
+                raise InvalidReference("合组需要已有图片。可以先拟视图计划，补齐缺图再采用。")
+            group = visual_sets.add(art, draft)
+            _return(pipeline, row, art, f"已用现有图片保存图组 {group['number']}《{group['title']}》，未绘制新图或更换主稿。")
+            return
+        views = answer.get("views")
+        reuse = action == "draw" and isinstance(views, list) and (
+            answer.get("based_on") is not None or
+            any(isinstance(v, dict) and (v.get("number") or v.get("replace")) for v in views)
+        )
+        if action == "make_views" or reuse:
+            draft = visual_sets.sketch(art, answer, picks) if reuse else art.get("view_plan")
+            if not draft:
+                raise InvalidReference("还没有可直接绘制的视图计划。请告诉我想要的内容，我可以先拟清单。")
+            count = sum(1 for v in draft["views"] if not v.get("number"))
+            if reuse and answer.get("count") is not None and str(answer["count"]).strip() != str(count):
+                art["view_plan"] = draft
+                _return(pipeline, row, art, f"按保留的原图计算，实际需要画 {count} 张。数量有差异，我已保存清单，请核对后再画。")
+                return
+            result = _views(pipeline, row, db, art, dict(
+                op="make_views", draws=count, draft=draft, **{k: task[k] for k in ("engine", "model", "consent") if k in task}
+            ))
+            if result:
+                _return(pipeline, row, art, f"已保存图组 {result['group']}，全部复用原图，没有新绘图。")
             return
         if action == "views":
             draft = visual_sets.sketch(art,answer,picks)

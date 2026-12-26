@@ -12,35 +12,38 @@ from .protocol import digest, redact
 
 _current = ContextVar("task_model_arguments", default=None)
 TIERS = ("light", "normal", "deep")
-LABELS = {"light": "轻量", "normal": "常规", "deep": "深度"}
+LABELS = {"light": "轻量", "normal": "常规", "deep": "深度", "custom": "单独指定"}
 GUIDE = """
 用户已开启按工作难度派发。按工作量、依赖、失败代价和验证难度判断，每个任务可用 model_tier 给出建议，
 model_reason 用一句话写依据。light 适合边界清楚且容易验证的改动，normal 沿用项目常规配置，deep 用于需要深入推演的难题。
 用户写在 deep_focus 中的工作优先交给 deep，尽量单独拆出，其他任务依实际需要分配。只建议档位，勿指定账号、模型或参数。"""
 
 
-def validate(value):
-    if value is None or value is False or value == {}:
-        return None
+def _profile(part):
     from ..cli_registry import model_name
     from ..codex_runtime import Codex
 
+    if not isinstance(part, dict) or part.get("effort") not in Codex.effort_levels:
+        raise InvalidReference("请为任务选择 Codex 思考与执行模式。")
+    try:
+        model = model_name(part.get("model"))
+    except ValueError as exc:
+        raise InvalidReference(str(exc)) from exc
+    if not model:
+        raise InvalidReference("请填写 Codex 模型标识。")
+    return dict(model=model, effort=part["effort"])
+
+
+def validate(value):
+    if value is None or value is False or value == {}:
+        return None
     if not isinstance(value, dict) or not isinstance(value.get("focus", ""), str):
         raise InvalidReference("请核对任务模型偏好。")
     if len(value.get("focus", "")) > 750:
         raise InvalidReference("请简要说明需要深度推理的工作。")
     result = dict(focus=redact(value.get("focus", "").strip()))
     for tier in ("light", "deep"):
-        part = value.get(tier)
-        if not isinstance(part, dict) or part.get("effort") not in Codex.effort_levels:
-            raise InvalidReference("请为每档选择可用的思考强度。")
-        try:
-            model = model_name(part.get("model"))
-        except ValueError as exc:
-            raise InvalidReference(str(exc)) from exc
-        if not model:
-            raise InvalidReference("请为轻量和深度任务分别选择 Codex 模型。")
-        result[tier] = dict(model=model, effort=part["effort"])
+        result[tier] = _profile(value.get(tier))
     return result
 
 
@@ -81,12 +84,16 @@ def select(policy, row, task):
     if not supported(policy, row):
         return None
     config = row["settings"].get("task_models")
-    if not config:
-        return None
     identity = _identity(task)
     custom = (row.get("task_choices") or {}).get(task["id"]) or {}
+    manual = custom.get("run") == row.get("run_id") and custom.get("task") == identity
+    # Explicit per-node choices are independent of enabling planner recommendations.
+    if manual and custom.get("tier") == "custom":
+        return dict(tier="custom", source="operator", reason="仅为此节点指定", **_profile(custom))
+    if not config:
+        return None
     suggested = (policy.get("model_assignments") or {}).get(task["id"]) or {}
-    if custom.get("run") == row.get("run_id") and custom.get("task") == identity:
+    if manual:
         tier, source, reason = custom["tier"], "operator", "手动指定此节点"
     elif suggested.get("task") == identity:
         tier, source = suggested["tier"], "planner"
@@ -156,8 +163,10 @@ def configure(pipeline, key, body):
         config = row["settings"].get("task_models")
         if body.get("task"):
             run, tid, tier = row.get("run_id"), body["task"], body.get("tier")
-            if not config or tier not in (*TIERS, "auto") or not run or body.get("run") != run:
-                raise InvalidReference("请启用本轮任务模型并核对运行。")
+            if not run or body.get("run") != run:
+                raise InvalidReference("本轮执行已改变，请刷新任务。")
+            if tier not in ("auto", "custom") and (not config or tier not in TIERS):
+                raise InvalidReference("请启用本轮按难度分配后再指定档位。")
             state, policy, job = identify(pipeline, row["project_id"], run, tid)
             _active(state, policy, job)
             ref = state["plan_ref"]
@@ -173,18 +182,24 @@ def configure(pipeline, key, body):
             if tier == "auto":
                 choices.pop(tid, None)
             else:
-                choices[tid] = dict(run=run, task=_identity(task), tier=tier)
+                profile = _profile(body.get("profile")) if tier == "custom" else {}
+                choices[tid] = dict(run=run, task=_identity(task), tier=tier, **profile)
             pipeline._update(key, task_choices=choices)
-            title = tid + " · " + LABELS.get(tier, "按主理人建议")
+            title = tid + " · " + LABELS.get(tier, "恢复默认分配")
+            if tier == "custom":
+                title += " · " + profile["model"] + " · " + profile["effort"]
         else:
             if config != body.get("previous"):
                 raise InvalidState("任务模型设置已改变，请重新打开确认。")
             updated = validate(body.get("config"))
+            choices = row.get("task_choices") or {}
+            if not updated:
+                choices = {tid: c for tid, c in choices.items() if c.get("tier") == "custom"}
             pipeline._update(
                 key,
                 settings=dict(row["settings"], task_models=updated),
-                task_choices=(row.get("task_choices") or {}) if updated else {},
+                task_choices=choices,
             )
-            title = "已更新按难度分配" if updated else "已恢复统一模型"
+            title = "已更新按难度分配" if updated else "已关闭按难度分配，保留单独指定的节点"
         pipeline._event(key, title, "仅影响后续开发调用，保留当前进度和项目总预算。")
         return {"ok": True}

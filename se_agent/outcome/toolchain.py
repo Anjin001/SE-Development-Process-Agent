@@ -23,9 +23,9 @@ BRIEF = """
 不填无关项。不传参数、路径或脚本。仅发现程序不等于验证可行。"""
 
 PLAN = """
-按项目风险自主安排早期实测。可在任一已有任务使用 milestone="probe" 表示验证关键技术假设，或 "slice"
-表示最小可用版本。只让真正依赖其结果的节点 depends_on 它，小项目可合并或略过。写清要交付的可复用成果、
-观察方法、何时换路线。探测版本不证明路线可行，原型展示不证明产品能运行。尽早在交付目标上走通真实操作。
+按真实交付目标选择要尽早验证的假设。任何任务可用 milestone={"label":"该项目的阶段名","objective":"这一步要实际验证什么"}，
+或直接给短名称，也可沿用 "probe"（技术验证）和 "slice"（最小可用版）。顺序、数量按需，可并行、合并或略过。只在真正依赖时
+使用 depends_on。写清可复用成果、观察方法和换路线的条件。工具可用或展示原型不能代替实测。
 需要资源时安排制作或获取、实际接入和验收，明确输入输出与可替换部分，按需合并任务。
 若技术路线变更，保留未受影响的成果。可用 tools 列出新发现需要的命令名，不规定工具、数量、文件名和测试框架。"""
 MARKER = re.compile(r"<!--\s*se-tools\s+(.+?)-->", re.I | re.S)
@@ -242,19 +242,33 @@ def plan(survey, proposal, tasks):
         if alias not in existing:
             resolved = inspect_path(alias) or dict(command=alias, source="unavailable")
             result.setdefault("programs", []).append(dict(resolved, purpose=purpose))
+    from ..studio.assignment import task_scope
+
     stages = {}
     for task, unit in zip(tasks, units):
         stage = unit.get("milestone") if isinstance(unit, dict) else None
         if stage in ("probe", "slice"):
-            stages[task["id"]] = dict(kind=stage, title=task["title"], objective=result.get(stage, ""))
+            mark = dict(kind=stage, objective=result.get(stage, ""))
+        else:
+            details = stage if isinstance(stage, dict) else {"label": stage}
+            label = " ".join(clean(details.get("label"), 80).split())
+            if not label:
+                continue
+            mark = dict(kind="custom", label=label, objective=clean(details.get("objective"), 600))
+        stages[task["id"]] = dict(mark, title=task["title"], scope=task_scope(task))
     if stages:
         result["milestones"] = stages
     return result
 
 
 def stage(policy, task):
+    from ..studio.assignment import task_scope
+
     mark = ((policy or {}).get("workshop") or {}).get("milestones", {}).get(task["id"])
-    return mark if mark and mark["title"] == task["title"] else None
+    if not mark or mark.get("title") != task["title"]:
+        return None
+    # Existing runs stored only a title. New marks also follow the actual task definition.
+    return mark if "scope" not in mark or mark["scope"] == task_scope(task) else None
 
 
 def env_name(alias):
@@ -311,8 +325,13 @@ def prompt(policy, task, review):
     if notes:
         notes.append("项目复测直接用命令名作为 argv 首项，勿使用绝对路径。仅在需要时使用，不更改系统设置。")
     if mark:
-        notes.append(("优先验证技术风险，用真实输入和产物检验路线，说明局限和可复用结果。" if mark["kind"] == "probe"
-                      else "先走通最小用户路径，实际执行入口、操作并核对结果，保留可扩展的实现。") + mark["objective"])
+        if mark["kind"] == "probe":
+            focus = "优先验证技术风险，用真实输入和产物检验路线，说明局限和可复用结果。"
+        elif mark["kind"] == "slice":
+            focus = "先走通最小用户路径，实际执行入口、操作并核对结果，保留可扩展的实现。"
+        else:
+            focus = f"本步验证「{mark['label']}」。在合适的环境核对实际结果，说明依据和局限。"
+        notes.append(focus + mark.get("objective", ""))
         notes.append("仅版本号、程序启动、截图或模拟界面不能证明核心行为。请对照实测与需求核实。")
         if review:
             notes.append("独立核对本次假设是否成立，指出未覆盖项，不要求当前节点完成未来的整个产品。")

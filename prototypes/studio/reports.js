@@ -370,9 +370,9 @@ V.settings=async signal=>{
         <input type="hidden" name="key" value="${r.key}">
         <label>程序路径<input name="path" spellcheck="false" value="${e(r.manual)}" placeholder="${e(r.path||'留空自动检测，或填写已安装的程序完整路径')}"></label>
         <label>模型标识<input name="model" spellcheck="false" value="${e(r.model)}" placeholder="${e(r.model_hint)}" ${r.model_editable?'':'disabled'}></label>
-        ${r.key==='codex'?`<label>思考强度<select name="effort">
+        ${r.key==='codex'?`<label>思考与执行<select name="effort">
           <option value="">沿用启动设置</option>${S.effortOptions(r.effort)}
-        </select></label><p class="hint">用于常规 Codex 调用。Max 为最高思考深度，Ultra 还会自动分派。具体档位取决于模型与账号。</p>`:''}
+        </select></label><p class="hint">影响常规 Codex 调用。Max 为最高思考深度，Persistent 用于持续执行，可能增加用量。只想用于一项任务时，请在执行画布为该节点设置。</p>`:''}
         <p class="hint">${r.key==='trae'?'使用 TRAE Code CLI 2.0 的 traecli 命令。':r.key==='opencode'?'模型可填写供应商和模型标识，例如 provider/model。':''}${r.model_editable?'沿用本机客户端登录。保存路径和模型不会调用模型。':'请在客户端直接选择模型。'}</p>
         <div class="row wrap"><button type="submit" class="btn small">保存设置</button>${b('connectTest','pulse','测试连接','small',`data-key="${r.key}"`)}
         ${b('prefer','check','设为默认','primary small',`data-key="${r.key}"`)}</div>

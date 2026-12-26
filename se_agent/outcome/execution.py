@@ -724,6 +724,10 @@ class Attempt:
                     review_repo=self.branch.repo if reviewing else None,
                 ):
                     guide += "\n可按需查阅 steward_followup 的转述全文与所引历史实测。区分消息和工作台记录，核对版本与文件摘要，不得替代本次检查。"
+        samples = assignment.saved_for(self.policy, self.task).get("samples")
+        if samples and (write or reviewing):
+            common["samples"] = samples
+            guide += "\nsamples 是分给本任务的验证建议。按实际情况选取或调整，用可复核的实测回答问题，不把建议当成证据或新增要求。"
         if self.policy.get("visual"):
             from ..studio import art_review
             note, art = art_review.task_context(self.board, self.run, self.tid, workdir, reviewing, reading,

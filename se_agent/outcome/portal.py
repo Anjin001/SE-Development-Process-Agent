@@ -147,6 +147,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     completion_condition=spec["completion_condition"],
                     scenario=next((x for x in examples if x["task"] == tid and not x.get("members")), None),
                     shared_cases=[x for x in examples if tid in x.get("members", [])],
+                    samples=assignment.saved_for(policy or {}, spec).get("samples", []),
                     depends_on=spec["depends_on"],
                     state=task["state"],
                     suspended=task["state"] == "failed" and data.get("category") == "suspended",

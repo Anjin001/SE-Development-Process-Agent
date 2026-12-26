@@ -14,6 +14,11 @@
 .src-options input,.src-options select{min-width:0;width:100%}
 .src-task .ws-line{margin-top:10px}
 .src-task select{padding:6px;border:1px solid #d7e3f6;border-radius:7px;background:#fff;color:#13335f;min-width:118px}
+.src-direct{margin-top:12px;border-top:1px solid #dce6f5;padding-top:10px}
+.src-direct summary{cursor:pointer;color:#194d9d;font-size:14px;font-weight:600}
+.src-direct .src-assign,.src-direct .row{margin-top:10px}
+.src-direct label{font-size:13px;display:grid;gap:5px;min-width:0}
+.src-direct select,.src-direct input{width:100%;min-width:0;font-size:14px;border:1px solid #d7e3f6;color:#13335f;background:#fff;padding:8px;border-radius:7px}
 #panel.source-panel{width:min(830px,96vw);height:min(850px,92vh);max-height:94vh}
 .src-hub{display:flex;min-height:0;flex-direction:column;flex:auto}
 .src-hub-top{padding:13px 25px 0;background:#fff;border-bottom:1px solid #e2ebfa}

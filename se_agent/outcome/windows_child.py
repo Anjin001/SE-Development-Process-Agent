@@ -362,7 +362,8 @@ def run(base, command, private_runtime=None, *, desktop=False, container=None, m
         need(K.GetExitCodeProcess(handles.process, C.byref(status)))
         if measure:
             _record_span(measure, handles.process, resumed)
-        if status.value >= 0x80000000:
+        if status.value >= 0x40000000:
+            # Preserve the native status even for fatal exits in the informational NTSTATUS range.
             print(f"Windows process ended with status 0x{status.value:08X}", file=sys.stderr)
         return C.c_int32(status.value).value
     finally:
@@ -387,6 +388,11 @@ def packaged_runtime():
 
 
 if __name__ == "__main__":
+    # This one-shot launcher only. Command failures belong in the captured log and exit
+    # code, not in modal fault dialogs which can stall the whole unattended run.
+    # The host, preview apps, and user desktop keep their own error modes.
+    SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX = 0x1, 0x2, 0x8000
+    K.SetErrorMode(K.GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
     options = sys.argv[1:]
     desktop = options[0] == "--isolated-desktop"
     if desktop:

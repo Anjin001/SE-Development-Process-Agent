@@ -19,7 +19,7 @@ def answer_only(wire, seen):
     execute = wire._execute
 
     def respond(workdir, prompt, on_event, **options):
-        if not prompt.startswith(spec_questions.GUIDE):
+        if not prompt.startswith((spec_questions.GUIDE, spec_questions.OWNER)):
             return execute(workdir, prompt, on_event, **options)
         seen.append((toolchain.researching(), sourcing.current() is not None, prompt))
         reply = "找到了候选工具，还需要实际运行才能确认。"
@@ -476,7 +476,7 @@ class HistoryUI(unittest.TestCase):
         p.locator("#jobTimeline").get_by_text("历史留言 000").wait_for()
         self.assertEqual(p.locator("#jobTimeline").get_by_text("历史留言 080").count(), 1)
 
-    def test_enter_only_consults_and_change_button_explicitly_revises(self):
+    def test_enter_answers_a_question_and_change_button_explicitly_revises(self):
         f, p = self.fixture, self.page
         self.cli, self.job = studio.begin(f, mode="auto")
         before = f.wait(self.job, "gate")
@@ -488,6 +488,12 @@ class HistoryUI(unittest.TestCase):
         p.get_by_text("找到了候选工具", exact=False).first.wait_for()
         self.assertEqual(f.pipeline.public(self.job)["confirmation"], before["confirmation"])
         self.assertEqual(len(seen), 1)
+        p.locator("#compose").fill("只想讨论另一个方向")
+        p.locator("#specAsk").click()
+        p.locator(".vs-receipt").nth(1).wait_for()
+        self.assertTrue(seen[0][2].startswith(spec_questions.OWNER))
+        self.assertTrue(seen[1][2].startswith(spec_questions.GUIDE))
+        self.assertEqual(f.pipeline.public(self.job)["confirmation"], before["confirmation"])
         p.locator("#compose").fill("请加上取消预约")
         p.locator("#specChange").click()
         p.get_by_text("已收到修改", exact=False).first.wait_for()

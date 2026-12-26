@@ -7,7 +7,7 @@ from pathlib import Path
 import test_outcome_flow as flow
 
 from se_agent.contracts import InvalidState
-from se_agent.studio import documents, revisions
+from se_agent.studio import design, documents, revisions
 
 
 class StudioFlow(unittest.TestCase):
@@ -22,7 +22,13 @@ class StudioFlow(unittest.TestCase):
 
         def simulated(workdir, prompt, on_event, **kwargs):
             nonlocal interrupt
-            if prompt.startswith(documents.OVERVIEW):
+            if prompt.startswith(design.DISCOVER):
+                reply = json.dumps({
+                    "samples": [{"question": "同一时段只能预约一次吗", "sample": "两人提交相同申请",
+                                 "check": "核对成功的预约数量"}],
+                    "interactive": False,
+                }, ensure_ascii=False)
+            elif prompt.startswith(documents.OVERVIEW):
                 if "正式立项企划书" in prompt:
                     reply = "# 产品企划书\n\n预约后可以查看结果。\n\n## 验收矩阵"
                 else:

@@ -8,7 +8,8 @@ const types={all:'全部',file:'资源',read:'查阅',search:'搜索',tool:'本�
 const stages={product:'产品企划',technology:'技术规划',plan:'任务编排',implement:'开发',repair:'修复',steward:'主理人',reconsider:'技术复议',merge:'联调',intake:'需求',decisions:'讨论',groups:'讨论'};
 const services={tools:'GitHub 项目',zh:'中文百科',en:'英文百科',media:'维基共享资源',papers:'Crossref 论文',web:'网页'};
 const tiers={light:'轻量',normal:'常规',deep:'深度'};
-const effortNames={low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'最高并自动分派'};
+const tierNames={...tiers,custom:'单独指定'};
+const effortNames={low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'最高并自动分派',persistent:'持续执行'};
 const editable=()=>!['completed','cancelled'].includes(s.job?.status);
 const select=(options,active)=>Object.entries(options).map(([key,text])=>
   `<option value="${e(key)}" ${key===active?'selected':''}>${e(text)}</option>`).join('');
@@ -21,14 +22,14 @@ function modelFields(config){
   const preset=config||{light:{model:'gpt-6-luna',effort:'low'},deep:{model:'gpt-6.3-astra',effort:'max'}};
   const group=key=>`<div class="src-assign">
     <label>${tiers[key]}任务<input name="${key}_model" maxlength="200" spellcheck="false" value="${e(preset[key].model)}" autocomplete="off"></label>
-    <label>思考强度<select name="${key}_effort">${S.effortOptions(preset[key].effort)}</select></label></div>`;
+    <label>思考与执行<select name="${key}_effort">${S.effortOptions(preset[key].effort)}</select></label></div>`;
   return `<div class="src-profiles">
     <label class="ds-permit"><input type="checkbox" name="auto_models" value="yes" ${config?'checked':''}> 让主理人按任务难度分配 Codex 模型</label>
     <div class="formgrid src-options">
       ${group('light')}<p class="hint">常规工作、主理人和独立评审沿用当前执行器设置。</p>${group('deep')}
       <label>优先交给深度模型的工作 <small>可选</small>
         <input name="model_focus" placeholder="例如，复杂的几何处理或数据迁移" maxlength="750" value="${e(preset.focus||'')}"></label>
-      <small>主理人在拆任务时决定档位。高档位可能增加用量，请确认账号支持所选模型和强度。未分配的任务沿用常规配置。</small>
+      <small>同一档位共用设置。Max 用于最高思考深度，Persistent 用于长时间持续执行，可能增加用量。可用模式取决于账号与 CLI，仍受项目预算限制。</small>
     </div></div>`;
 }
 S.modelFields=modelFields;
@@ -38,7 +39,7 @@ S.modelValues=data=>data.auto_models==='yes'?{
 }:null;
 A.modelSetup=()=>{
   const current=s.job.settings?.task_models||null;
-  const tip=s.job.run_id?'编排已完成。现有节点保留原建议，你也可以在节点里手动选档。调整从下一次开发调用生效。':
+  const tip=s.job.run_id?'编排已完成。现有节点保留原建议，单独指定的节点仍优先。调整从下一次开发调用生效。':
     '独立分支可以同时用不同模型。可在确认企划前设置，之后在执行画布查看分配依据。';
   panel('任务模型',`<form data-form="modelSetup"><div class="diabody formgrid">
     <div class="tip">${e(tip)}</div>${modelFields(current)}</div>${foot('保存本轮设置','','check')}</form>`,
@@ -52,28 +53,44 @@ F.modelSetup=async(data,form)=>{
   close();await refresh();toast('已更新本轮任务模型');
 };
 const modelText=choice=>[choice.model||'执行器默认',choice.effort].filter(Boolean).join(' · ');
-S.tierLabel=n=>tiers[(n.state==='done'?n.model_call:n.model_choice)?.tier]||'';
+S.tierLabel=n=>tierNames[(n.state==='done'?n.model_call:n.model_choice)?.tier]||'';
 S.taskProfile=n=>{
-  const picked=n.model_choice, last=n.model_call;
+  const picked=n.model_choice,last=n.model_call;
   const can=s.job?.can_route_models&&s.run?.active&&n.state!=='done'&&editable();
   if(!picked&&!last&&!can)return '';
+  const config=s.job?.settings?.task_models;
+  const direct=picked?.tier==='custom';
+  const preset=direct?picked:config?.deep||{};
   const options={auto:'按主理人建议',...tiers};
-  const planned=picked&&n.state!=='done'?`<p>下次开发 · ${tiers[picked.tier]} · ${e(modelText(picked))}</p><small>${e(picked.reason)}</small>`:'';
-  return `<section class="ev-examples src-task"><h4>任务模型</h4>
+  const planned=picked&&n.state!=='done'?`<p>下次开发 · ${e(tierNames[picked.tier]||'')} · ${e(modelText(picked))}</p><small>${e(picked.reason)}</small>`:'';
+  const target=can?`data-task="${e(n.id)}" data-run="${e(s.run.id)}" data-job="${e(s.jobId)}" data-plan="${e(JSON.stringify(s.run.plan_ref))}"`:'';
+  return `<section class="ev-examples src-task" ${target}><h4>任务模型</h4>
     ${last?`<p>上次派发 · ${e(modelText(last))}</p><small>${e(last.reason)}</small>`:''}
     ${planned}
-    ${can&&picked?`<div class="ws-line"><select aria-label="本节点模型档位">${select(options,picked.source==='operator'?picked.tier:'auto')}</select>
-      ${b('modelOverride','check','应用到节点','small',`data-task="${e(n.id)}"`)}<small>从下次开发调用起生效</small></div>`:''}
-    ${can&&!picked?b('modelSetup','sliders','设置本轮任务模型','small'):''}</section>`;
+    ${can&&config&&!direct?`<div class="ws-line"><select aria-label="本节点模型档位" name="tier">${select(options,picked?.source==='operator'?picked.tier:'auto')}</select>
+      ${b('modelOverride','check','应用到节点','small')}<small>从下次开发调用起生效</small></div>`:''}
+    ${can&&!config&&!direct?b('modelSetup','sliders','设置本轮任务模型','small'):''}
+    ${can?`<details class="src-direct" ${direct?'open':''}><summary>仅为此节点指定模型</summary>
+      <div class="src-assign"><label>模型标识<input name="nodeModel" maxlength="200" spellcheck="false" placeholder="例如 gpt-6.3-astra" value="${e(preset.model||'')}"></label>
+      <label>思考与执行<select name="nodeEffort">${S.effortOptions(preset.effort||'medium')}</select></label></div>
+      <small>只影响该任务后续开发调用。Persistent 适合持续工作，可能增加用量，仍受项目预算和执行器限制。</small>
+      <div class="row wrap">${b('modelDirect','check','仅应用到此节点','small primary')}
+      ${direct?b('modelReset','back','恢复默认分配','small'):''}</div></details>`:''}</section>`;
 };
-A.modelOverride=async el=>{
-  const task=el.dataset.task, run=s.run.id;
-  const tier=$('select',el.closest('.src-task')).value;
-  await post('task_models',{task,tier,run,plan:s.run.plan_ref});
-  if(s.run?.id!==run)return;
-  await refresh();toast('已保存，本次正在执行的调用不受影响。');
-  if(s.run?.id===run&&$('#panel').open)await S.showTask(task,'detail');
-};
+async function setNodeModel(el,mode){
+  const box=el.closest('.src-task'),{task,run,job,plan}=box.dataset;
+  if(job!==s.jobId||run!==s.run?.id||!plan)throw Error('项目或运行已切换，请重新打开任务。');
+  const tier=mode||$('[name=tier]',box).value;
+  const profile=tier==='custom'?{model:$('[name=nodeModel]',box).value.trim(),effort:$('[name=nodeEffort]',box).value}:undefined;
+  if(profile&&!profile.model)throw Error('请填写此节点使用的 Codex 模型。');
+  await post('task_models',{task,tier,profile,run,plan:JSON.parse(plan)});
+  if(s.jobId!==job||s.run?.id!==run)return;
+  await refresh();toast('已保存，从下次开发调用起生效。');
+  if(s.jobId===job&&s.run?.id===run&&box.isConnected&&$('#panel').open)await S.showTask(task,'detail');
+}
+A.modelOverride=el=>setNodeModel(el);
+A.modelDirect=el=>setNodeModel(el,'custom');
+A.modelReset=el=>setNodeModel(el,'auto');
 const count=(r,key)=>key==='all'?Object.values(r.counts||{}).reduce((a,v)=>a+v,0):r.counts?.[key]||0;
 S.sourceCard=job=>{
   const entry=job.source_summary;
@@ -83,7 +100,7 @@ S.sourceCard=job=>{
     <div class="between"><h3>调研与资源</h3>${b('sources','next','查看','flat small')}</div>
     <div class="src-mode">${i('search',15)} ${e(permissions[entry.mode])}</div>
     <div class="src-counts">${[['资料',count(entry,'read')+count(entry,'search')],['工具查询',count(entry,'tool')],['文件登记',count(entry,'file')]].map(([t,k])=>`<div><strong>${num(k)}</strong><small>${t}</small></div>`).join('')}</div>
-    ${models?`<div class="between src-setup"><span>任务模型 · ${job.settings?.task_models?'按难度':'统一'}</span>${b('modelSetup','sliders','设置','flat small')}</div>`:''}
+    ${models?`<div class="between src-setup"><span>任务模型 · ${job.settings?.task_models?'按难度':job.individual_models?'执行器默认':'统一'}${job.individual_models?' · 单独指定 '+job.individual_models+' 项':''}</span>${b('modelSetup','sliders','设置','flat small')}</div>`:''}
   </div>`;
 };
 const size=bytes=>bytes>=1048576?(bytes/1048576).toFixed(1)+' MiB':bytes>=1024?(bytes/1024).toFixed(1)+' KiB':num(bytes)+' B';

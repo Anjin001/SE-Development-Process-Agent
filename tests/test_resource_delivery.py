@@ -9,7 +9,7 @@ from zipfile import ZipFile
 import test_studio_documents as docs
 from test_resource_workflow import exchange, rpc, SETTINGS
 from se_agent.outcome import planning, portal as runs, sourcing, task_models
-from se_agent.studio import portal
+from se_agent.studio import design, portal
 
 
 class Delivery(unittest.TestCase):
@@ -25,17 +25,22 @@ class Delivery(unittest.TestCase):
         calls = []
         handed = []
         guide = []
+        briefs = {}
 
         def respond(workdir, prompt, on_event, **kwargs):
             # The offline agent only consumes the request. The CLI also appends help about tools.
             original = prompt.split("\n按需用 project_research")[0].split("\n可用 se_project")[0]
+            if prompt.startswith(design.DISCOVER):
+                reply = json.dumps(dict(samples=[dict(sample="输入边界"), dict(sample="逐项比对两份计算结果")]))
+                on_event("cli", dict(type="result", result=reply))
+                return reply, None
             if prompt.startswith(planning.PLAN_GUIDE):
                 guide.append(prompt)
                 reply = json.dumps(
                     dict(
                         tasks=[
                             dict(
-                                id="a", title="按日期生成表格", model_tier="light", model_reason="一份小文件"
+                                id="a", title="按日期生成表格", model_tier="light", model_reason="一份小文件", sample_ids=["S9"]
                             ),
                             dict(
                                 id="b",
@@ -43,6 +48,8 @@ class Delivery(unittest.TestCase):
                                 depends_on=["a"],
                                 model_tier="deep",
                                 model_reason="数据转换及核对",
+                                sample_ids=["S2"],
+                                milestone=dict(label="跨文件对账", objective="复核两个文件的总额"),
                             ),
                         ],
                         entry="提交预约并确认结果",
@@ -52,6 +59,7 @@ class Delivery(unittest.TestCase):
                 return reply, None
             if kwargs["mode"] == "craft" and sourcing.current():
                 calls.append((sourcing.current().task, task_models.arguments().get("model")))
+                briefs.setdefault(sourcing.current().task, []).append(prompt)
             elif task_models.arguments():
                 raise AssertionError("review incorrectly inherited model")
             return normal(workdir, original, on_event, **kwargs)
@@ -94,6 +102,7 @@ class Delivery(unittest.TestCase):
                 engine="outcome",
                 delivery_directory=str(self.home / "delivery"),
                 research_mode="read",
+                ui_preview="adaptive",
             ),
         )["id"]
         first = self.wait(job, "gate")
@@ -102,6 +111,10 @@ class Delivery(unittest.TestCase):
         done = self.wait(job, "completed", seconds=155)
         release = Path(done["delivery"]["release_directory"])
         self.assertIn("deep_focus", guide[0])
+        self.assertIn("逐项比对两份计算结果", guide[0])
+        self.assertNotIn("逐项比对两份计算结果", briefs["T1"][0])
+        self.assertIn("逐项比对两份计算结果", briefs["T2"][0])
+        self.assertNotIn("输入边界", briefs["T2"][0])
         self.assertIn(("T1", SETTINGS["light"]["model"]), calls)
         self.assertIn(("T2", SETTINGS["deep"]["model"]), calls)
         self.assertEqual(task_models.arguments(), {})
@@ -115,3 +128,14 @@ class Delivery(unittest.TestCase):
         nodes = runs.overview(self.pipeline, done["project_id"], done["run_id"], "owner")["nodes"]
         self.assertEqual([n["model_call"]["tier"] for n in nodes[:2]], ["light", "deep"])
         self.assertEqual(nodes[1]["model_call"]["effort"], "max")
+        self.assertEqual([v["id"] for v in nodes[1]["samples"]], ["S2"])
+        self.assertFalse(any(n["samples"] for n in nodes if n["id"] != "T2"))
+        self.assertEqual(nodes[1]["milestone"]["label"], "跨文件对账")
+        self.assertIn("复核两个文件的总额", briefs["T2"][0])
+        self.assertNotIn("复核两个文件的总额", briefs["T1"][0])
+        archive = json.loads((release / "early-validation.json").read_text("utf8"))
+        self.assertEqual([v["task"] for v in archive["verified"]], ["T2"])
+        mark = archive["verified"][0]
+        self.assertEqual(mark["label"], "跨文件对账")
+        self.assertEqual(mark["commit"], nodes[1]["commit"])
+        self.assertTrue(mark["checks"])

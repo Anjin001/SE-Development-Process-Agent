@@ -68,6 +68,31 @@ class DesktopCommands(unittest.TestCase):
             self.assertIsNone(result["exit_code"])
             self.assertEqual(explain(result, result["detail"])["title"], "独立测试桌面未能启动")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows process error modes")
+    def test_unattended_native_error_is_captured_without_changing_the_host(self):
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32")
+        before = kernel.GetErrorMode()
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            root = base / "work"
+            root.mkdir()
+            (root / "probe.py").write_text(
+                "import ctypes\n"
+                "k = ctypes.WinDLL('kernel32')\n"
+                "print('child-mode', k.GetErrorMode() & 0x8003, flush=True)\n"
+                # Exercise the same exit code deterministically without crashing a program.
+                "k.ExitProcess(0x40000015)\n"
+            )
+            check = dict(kind="test", argv=["python", "probe.py"])
+            result = run_check(root, check, base / "receipt", timeout=15)
+            self.assertEqual(kernel.GetErrorMode(), before)
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["exit_code"], 0x40000015, result["detail"])
+            self.assertIn("child-mode 32771", result["detail"])
+            self.assertIn("0x40000015", result["detail"])
+
     @unittest.skipUnless(sys.platform == "win32", "Windows job objects")
     def test_incomplete_job_limits_are_fatal_before_launch(self):
         from se_agent.outcome import windows_child as win

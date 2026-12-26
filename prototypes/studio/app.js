@@ -328,11 +328,12 @@ function searchAll(){
   $('#searchbox').oninput=update;$('#searchbox').onkeydown=ev=>{if(ev.key==='Enter')$('#matches a,#matches .libopen')?.click();};update();
 }
 S.interfaceChoice=()=>`<label>设计与专业技能<select name="ui_preview">
-  <option value="auto">自动 · 主理人按需做界面试用，美术选稿可另选</option>
+  <option value="adaptive">由主理人按项目安排设计和验证方式</option>
+  <option value="auto">先写企划 · 按需补充界面试用</option>
   <option value="concept">先比较软件界面 · 推荐技能与可点击候选</option>
   <option value="art">先选视觉方向 · 对话出图、多图参考与连续改稿</option>
   <option value="skills">只推荐技能 · 跳过视觉提案</option><option value="on">生成可点击的关键页面</option><option value="off">只写企划与技术规划</option>
-  </select><small>希望先看多张美术稿，请选「先选视觉方向」。自动模式下也能在确认企划前补看美术稿。选稿本身不会启动开发。</small></label>
+  </select><small>主理人会根据最需要验证的体验安排对照图、可点击试用或开发中的实测。可在对话中调整。不会自动花费绘图额度或确认开发。</small></label>
   <label class="ds-permit"><input type="checkbox" name="skill_network" value="yes"> 允许推荐技能时用主理人拟定的技术关键词搜索 GitHub。也可稍后手动搜索。</label>`;
 function newProject(){
   const provider=(s.homeLibrary||s.library)?.provider;

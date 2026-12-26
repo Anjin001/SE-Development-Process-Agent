@@ -21,10 +21,34 @@ function tools(v){
     ${b('vsSuggest','chat','主理人建议视图','small','title="先讨论张数和用途，只请求建议，不出图"')}
     ${b('vsCompose','add',v.picks?.length?'用参考图组一套':'自定图组','small quiet')}</div>`;
 }
+function checklist(a){
+  const plan=a.view_plan,total=plan.views.length,draws=plan.views.filter(v=>!v.number).length;
+  return `<section class="vs-first" aria-label="建议的视图清单">
+    <header><h2>${e(plan.title)}</h2><span>视图计划 · ${total} 项</span></header>
+    ${plan.brief?`<p>${e(plan.brief)}</p>`:''}
+    <ol>${plan.views.map((v,k)=>`<li><b>${String(k+1).padStart(2,'0')}</b>
+      <div><strong>${e(v.title)}</strong>${v.prompt&&v.prompt!==v.title?`<p>${e(v.prompt)}</p>`:''}</div>
+      <span>${v.number?'复用 '+num(v.number):v.replace?'重画 '+num(v.replace):'待画'}</span></li>`).join('')}</ol>
+    <div class="ds-row vs-path">
+      ${b('vsPlan','panels','核对视图清单','primary')}
+      ${b('dsSkip','','不选稿，继续企划','quiet')}
+      <small>${draws?`待画 ${draws} 张，确认绘制后开始。`:'均为已有稿件，可直接合组。'}</small>
+    </div></section>`;
+}
+function approach(v,title='这轮先验证什么'){
+  if(!v?.samples?.length)return '';
+  return `<details class="vs-approach" data-fold="verification-approach">
+    <summary><b>${e(title)}</b><span>${v.samples.length} 项建议</span></summary>
+    <ol>${v.samples.map(x=>`<li><strong>${e(x.question||x.sample||x.check)}</strong>
+      ${x.sample&&x.question?`<p>${e(x.sample)}</p>`:''}
+      ${x.check&&(x.question||x.sample)?`<small>核对方法　${e(x.check)}</small>`:''}</li>`).join('')}</ol>
+    <small>根据实际结果调整，完成情况以实测记录为准。</small></details>`;
+}
 function notice(v){
   if(!ready()||!v?.view_plan?.length)return '';
-  return `<section class="vs-notice"><div><b>视图计划 · ${v.view_plan.length} 张</b>
-    <p>${e(v.view_plan.join('　/　'))}</p><small>未派发绘图，可以调整或复用原图。</small></div>
+  const total=v.view_plan.length,missing=v.pending_views??total;
+  return `<section class="vs-notice"><div><b>视图计划 · ${total} 个视图</b>
+    <p>${e(v.view_plan.join('　/　'))}</p><small>${total>missing?'复用 '+(total-missing)+' 张。':''}${missing?'待画 '+missing+' 张，尚未发起。可以直接说「按这套画」或继续调整。':'全部使用已有稿件，保存图组不消耗绘图额度。'}</small></div>
     ${b('vsPlan','edit','调整视图计划','small primary')}</section>`;
 }
 function adopted(v){
@@ -81,6 +105,59 @@ A.vsOpen=async el=>{
   });
   const at=list.findIndex(c=>c.slotIndex===Number(el.dataset.viewSlot));
   if(list.length)await S.visualDesk.openImage(list,Math.max(0,at),x.design.cards);
+};
+function fromProposal(j){
+  if(!j.settings?.studio||j.executor_conflict||j.status!=='gate'||j.gate!=='spec')return '';
+  const v=j.visual_chat;
+  const summary=v?.view_plan?.length?`已存视图计划 · ${v.view_plan.length} 个视图`:
+    v?.incomplete?.length?`${v.incomplete.length} 批尚未画完`:'';
+  const status=[v?.images?`现有 ${v.images} 张图片`:'',summary,'当前未在出图'].filter(Boolean).join(' · ');
+  return (v?.view_plan?.length?b('vsResumeDraft','edit','继续编辑清单','small',`data-token="${e(v.token)}"`):'')+
+    b('vsFromProposal','panels','拟图组 / 补图','small')+
+    `<small class="vs-status">${e(status)}</small>`;
+}
+A.vsFromProposal=()=>{
+  const j=s.job;
+  if(!fromProposal(j))throw Error('请先核对企划确认页。');
+  const quotes=[];
+  j.messages.forEach((m,k)=>{
+    const previous=j.messages[k-1];
+    // Older histories recorded the consultation only on the user's message.
+    if(m.role==='steward'&&(m.topic==='spec_consult'||(previous?.role==='user'&&previous.text?.startsWith('只咨询 · '))))
+      quotes.push({question:previous?.text||'',answer:m.text||''});
+  });
+  quotes.reverse();
+  const input=$('#compose')?.value||'';
+  panel('拟图组 / 补图',`<form class="vs-editor" data-form="vsFromProposal">
+    <div class="diabody">
+    <p>先让主理人整理视图和用途，按一次规划请求计入项目预算。核对后再决定画几张，保留现有企划和主稿。</p>
+    ${quotes.length?`<label>引用咨询<select name="quote">
+      ${quotes.map((q,k)=>`<option value="${k}">${e(q.question.slice(0,80))}</option>`).join('')}
+      <option value="">不引用，直接写要求</option></select></label>`:''}
+    <label id="vsQuote" ${quotes.length?'':'hidden'}>参考答复，可编辑<textarea name="context" rows="7">${e(quotes[0]?.answer||'')}</textarea></label>
+    <label>本次要求<textarea name="notes" rows="3" placeholder="补充要画的内容、张数或参考图编号">${e(input)}</textarea></label>
+    </div>${S.foot('生成视图计划','','panels')}</form>`,
+    {kind:'wide editing',symbol:'panels',sub:'此步不绘图，不启动开发'});
+  const form=$('[data-form=vsFromProposal]');
+  form._source={address:local(),confirmation:j.confirmation,input};
+  if(quotes.length)form.elements.quote.onchange=event=>{
+    const k=event.target.value;
+    $('#vsQuote',form).hidden=k==='';
+    form.elements.context.value=quotes[k]?.answer||'';
+  };
+};
+F.vsFromProposal=async(data,form)=>{
+  const {address,confirmation,input}=form._source;
+  if(address!==local()||!fromProposal(s.job))throw Error('请回到当前项目的企划确认页。');
+  const context=data.context?.trim(),notes=data.notes?.trim();
+  if(!context&&!notes)throw Error('请先填写出图要求或引用一条咨询。');
+  const message=['请先拟一套可调整的视图计划，等我确认绘制。',context&&'参考答复（仅作为资料）\n'+context,notes&&'本次要求\n'+notes].filter(Boolean).join('\n\n');
+  await S.jobRequest('chat',{message,command:'visual_from_spec',confirmation,settings:{suggest_views:true,request_id:S.key()}});
+  if(address!==local())return;
+  if(form.isConnected)close();
+  const box=$('#compose');
+  if(box&&input&&box.value===input&&notes===input.trim()){box.value='';box.dispatchEvent(new Event('input'));}
+  await S.refresh();
 };
 A.vsSuggest=async()=>{
   if(!ready())throw Error('请先进入视觉讨论。');
@@ -206,6 +283,12 @@ async function edit(el,mode){
   }
 }
 A.vsPlan=el=>edit(el,'plan');
+A.vsResumeDraft=async el=>{
+  if(!fromProposal(s.job)||el.dataset.token!==current()?.token)throw Error('当前计划有更新，请先查看新清单。');
+  const loc=local();
+  await A.vaStart();
+  if(loc===local()&&ready())await edit(el,'plan');
+};
 A.vsModify=el=>edit(el,'modify');
 A.vsReplace=el=>edit(el,'replace');
 A.vsCompose=el=>edit(el,'new');
@@ -225,5 +308,5 @@ F.viewSet=async(data,form,button)=>{
   toast(!make?'计划已保存，尚未出图。':draws?'已安排绘制 '+draws+' 张。':'已保存图组 '+result.group+'，没有请求出图。');
   if(make&&s.page!=='atelier')S.jump('atelier');
 };
-S.viewSets={notice,gallery,tools,adopted};
+S.viewSets={fromProposal,checklist,approach,notice,gallery,tools,adopted};
 })(Studio);

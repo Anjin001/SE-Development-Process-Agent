@@ -1,6 +1,7 @@
 """The desktop edits routing and resource scope and renders actual tool receipts."""
 
 import os
+import threading
 import unittest
 
 import test_studio_documents as docs
@@ -16,6 +17,61 @@ class ResourcesUI(unittest.TestCase):
     button = studio.StudioUI.button
     visit = studio.StudioUI.visit
     tap = studio.StudioUI.tap
+
+    def test_assign_one_future_task_without_changing_the_rest_of_the_run(self):
+        from se_agent.outcome import task_models
+
+        f, p = self.fixture, self.page
+        cli = docs.StudioFlow.studio_wire(f)
+        cli.execution_backend = "codex"
+        execute = cli._execute
+        entered, unblock = threading.Event(), threading.Event()
+        self.addCleanup(unblock.set)
+        actual = {}
+
+        def observe(workdir, prompt, on_event, **kwargs):
+            # Offline Team parses the final JSON line; tool availability is appended after it.
+            prompt = prompt.split("\n本轮资料工具限本地")[0].split("\n可用 se_project")[0]
+            return execute(workdir, prompt, on_event, **kwargs)
+
+        def pause(tid, root, payload):
+            if payload["action"] == "implement":
+                actual[tid] = task_models.arguments()
+                if tid in ("T1", "T2"):
+                    entered.set()
+                    unblock.wait(60)
+
+        cli._execute = observe
+        f.cli.fail = pause
+        job = docs.StudioFlow.start(f)
+        ready = f.wait(job, "gate")
+        f.pipeline.chat(job, "确认", "continue", confirmation=ready["confirmation"])
+        f.wait_entered(job, entered)
+        try:
+            self.visit("w/" + job + "/graph")
+            p.locator(".tile[data-taskid=T3] .nodetitle").click()
+            controls = p.locator("#panel .src-direct")
+            for effort in ("max", "persistent"):
+                controls.locator("summary").click()
+                controls.locator("[name=nodeModel]").fill("gpt-6.3-astra")
+                controls.locator("[name=nodeEffort]").select_option(effort)
+                self.tap("modelDirect")
+                controls.locator("[data-action=modelReset]").wait_for()
+                self.assertEqual(controls.locator("[name=nodeEffort]").input_value(), effort)
+                self.assertEqual(f.pipeline.public(job)["individual_models"], 1)
+                if effort == "max":
+                    self.tap("modelReset")
+                    controls.locator("[data-action=modelReset]").wait_for(state="detached")
+                    self.assertEqual(f.pipeline.public(job)["individual_models"], 0)
+            self.assertFalse(f.pipeline.public(job)["settings"].get("task_models"))
+        finally:
+            unblock.set()
+        f.wait(job, "completed", seconds=135)
+        self.assertEqual(actual["T3"]["model"], "gpt-6.3-astra")
+        self.assertEqual(actual["T3"]["effort"], "persistent")
+        self.assertEqual(actual["T3"]["source"], "operator")
+        self.assertFalse(actual["T1"] or actual["T2"] or actual["T4"])
+        self.assertEqual(self.errors, [])
 
     def test_sources_and_task_profiles(self):
         f, p = self.fixture, self.page
@@ -60,12 +116,14 @@ class ResourcesUI(unittest.TestCase):
         panel = p.locator("#panel")
         panel.locator("[name=auto_models]").check()
         self.assertEqual(panel.locator("[name=deep_effort]").input_value(), "max")
+        panel.locator("[name=deep_effort]").select_option("persistent")
         panel.locator("[name=model_focus]").fill("复杂几何计算")
         panel.locator("button[type=submit]").click()
         panel.wait_for(state="hidden")
         settings = f.pipeline._read(job)["settings"]["task_models"]
         self.assertEqual(settings["focus"], "复杂几何计算")
         self.assertEqual(settings["deep"]["model"], "gpt-6.3-astra")
+        self.assertEqual(settings["deep"]["effort"], "persistent")
         p.locator(".src-card [data-action=sources]").click()
         p.locator(".src-entry").nth(29).wait_for()
         self.assertEqual(p.locator(".src-entry").first.locator("h4").inner_text(), "sketch.png")

@@ -2,6 +2,38 @@
 .vs-tools{row-gap:4px}.va-library>.vs-tools{margin-bottom:7px}
 .vs-notice,.vs-adopted{padding:12px 14px;background:#f1f7ff;border:1px solid #c9dffc;border-radius:12px;justify-content:space-between;min-width:0;overflow-wrap:anywhere}
 .va-home .vs-notice,.vs-adopted{margin:10px 0}
+.vs-receipt{display:block;border-top:1px solid #e1e9f3;color:#52688b;line-height:1.6;font-size:12px;margin-top:9px;padding-top:7px}
+.vs-approach{border:1px solid #d8e4f7;background:#f6faff;border-radius:12px;padding:12px 15px;margin:12px 0;color:#193655;overflow-wrap:anywhere}
+.vs-approach summary{cursor:pointer;font-size:14px}
+.vs-approach summary span{margin-left:12px;color:#516b88;font-size:13px}
+.vs-approach ol{padding-left:22px;margin:10px 0;font-size:14px;line-height:1.55}
+.vs-approach li+li{margin-top:10px}
+.vs-approach p{margin:4px 0;color:#345575}
+.vs-approach small,.vs-status{color:#4c678b;line-height:1.6}
+.vs-status{flex-basis:100%;order:2}
+.vs-path{padding:12px 0;gap:10px;flex-wrap:wrap}
+.vs-first{padding:20px 22px 8px;border:1px solid #ccdff9;border-radius:16px;background:white;overflow-wrap:anywhere}
+.vs-first header,.vs-first li{display:flex;align-items:baseline;gap:12px;justify-content:space-between}
+.vs-first header{flex-wrap:wrap}
+.vs-first h2{font-size:19px;margin:0;line-height:1.4}
+.vs-first span{flex-shrink:0;background:#edf4ff;color:#205ab8;padding:3px 9px;font-size:12px;border-radius:7px}
+.vs-first ol{margin:14px 0 0;padding:0;max-height:38vh;overflow:auto}
+.vs-first li{padding:11px 4px;border-top:1px solid #e6eef9}
+.vs-first li div{flex:1;min-width:0}
+.vs-first li b{font-size:13px;color:#3c72be;font-variant-numeric:tabular-nums}
+.vs-first li strong{font-size:15px}
+.vs-first p{font-size:13px;color:#4c678b;margin:4px 0 0;line-height:1.65}
+.vs-first .ds-row small{color:#536a86}
+.vs-methods .ds-bar{margin:14px 0}
+@media(max-width:600px){.vs-first{padding:15px 13px 5px}.vs-first li{gap:8px}}
+.vs-approach summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+.vs-approach summary::before{content:'▸';color:#336fc9}
+.vs-approach[open] summary::before{content:'▾'}
+.vs-approach li,.vs-approach summary{overflow-wrap:anywhere}
+.vs-drawing{padding:12px 14px;background:#eff6ff;border-radius:10px;color:#174477;display:grid;gap:6px;margin:10px 0;overflow-wrap:anywhere}
+.vs-drawing progress{width:100%;height:6px;accent-color:#1d64db}
+.vs-editor .diabody>label{min-width:0;max-width:100%}
+.vs-editor .diabody{grid-template-columns:minmax(0,1fr)}
 .vs-notice>div{flex:1 1 180px;min-width:0}
 .vs-notice b,.vs-adopted b{color:#174477;font-size:14px}
 .vs-notice p,.va-home .vs-notice p{color:#345575;margin:4px 0;font-size:13px;line-height:1.5;max-height:5.8em;overflow:auto}

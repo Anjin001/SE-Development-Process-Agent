@@ -158,6 +158,53 @@ class Usage(unittest.TestCase):
             with self.assertRaises(InvalidReference):
                 usage.rates(self.store, dict(provider="codex", currency="USD", output=bad))
 
+    def test_adopted_art_tracks_revisions_and_only_current_public_feedback(self):
+        from se_agent.studio.documents import pending
+        from se_agent.studio.portal import drafting
+
+        row = dict(
+            id="book",
+            stage="confirm",
+            status="running",
+            execution_policy="outcome-v1",
+            outcome_provider="codex",
+            design=dict(step="selected", binding="now", replan=dict(product=1, technology=2)),
+            interface_request=dict(binding="now", replace=4, wanted=True),
+        )
+        saved = {kind: dict(revision=n) for kind, n in (("product", 1), ("technology", 2), ("interface", 4))}
+        self.assertEqual(pending(row, saved), ["product", "technology", "interface"])
+        saved["product"]["revision"] = 5
+        self.assertEqual(pending(row, saved), ["technology", "interface"])
+        data = dict(documents=saved)
+        cli = Codex(self.index.paths["codex"], sys.executable)
+        target = ("workflow", row["id"], "confirm:technology")
+        cli._record(target, "prompt", "旧的执行")
+        cli._record(target, "cli", dict(type="item.completed", item=dict(
+            type="agent_message", phase="commentary", text="旧的进度")))
+        cli._record(target, "prompt", "重新修订")
+        for item in (
+            dict(type="agent_message", phase="commentary", text="核对原技术规划"),
+            dict(type="reasoning", text="不属于公开进度"),
+            dict(type="mcp_tool_call", result="大段无关内容"),
+        ):
+            cli._record(target, "cli", dict(type="item.completed", item=item))
+        cli._record(("workflow", "other", target[2]), "cli", dict(type="turn.failed"))
+        live = drafting(self.index, row, data)
+        self.assertEqual(live["kind"], "technology")
+        self.assertEqual(live["event"], "tool_done")
+        self.assertEqual(live["note"], "核对原技术规划")
+        self.assertEqual(live["content"], "")
+        self.assertNotIn("无关内容", json.dumps(live, ensure_ascii=False))
+        self.assertIsNone(drafting(self.index, dict(row, activity_at=live["started"] + 10), data))
+        self.assertIsNone(drafting(self.index, dict(row, status="paused"), data))
+        saved["technology"]["revision"] = 6
+        self.assertEqual(pending(row, saved), ["interface"])
+        self.assertIsNone(drafting(self.index, row, data))
+        self.assertEqual(pending(dict(row, interface_request=dict(binding="stale", replace=4)), saved), [])
+        saved["interface"]["revision"] = 7
+        self.assertEqual(pending(row, saved), [])
+        self.assertIsNone(drafting(self.index, row, data))
+
     def test_busy_calls_continue_but_stop_at_total_budget(self):
         cli = CodeBuddy(self.path, sys.executable)
         script = (

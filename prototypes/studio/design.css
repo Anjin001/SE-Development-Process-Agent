@@ -40,3 +40,34 @@
 .ds-decision .ds-grid{margin-top:14px}.ds-decision .uid-stage iframe,.ds-judge .uid-stage iframe{max-height:420px}
 @media(max-width:1080px){.ds-grid,.ds-options{grid-template-columns:minmax(0,1fr)}.ds-steps{font-size:12px}.ds-steps span{padding-right:6px}}
 @media(max-width:600px){.ds-skill,.ds-public,.ds-options,.ds-note,.ds-judge,.ds-pad{padding:14px}.ds-steps span{font-size:11px;word-spacing:20px}}
+.ds-progress{box-sizing:border-box;border:1px solid #c8dcfa;border-radius:16px;background:linear-gradient(110deg,#f4f8ff,#fff 75%);padding:17px 20px 18px;box-shadow:0 3px 12px #25477706}
+.ds-progress .ds-bar{gap:12px 20px}
+.ds-progress strong{font-size:17px;line-height:1.5;color:#183a70;overflow-wrap:anywhere}
+.ds-progress .ds-next{margin:4px 0 0}
+.ds-phase{border-radius:50%;display:grid;place-items:center;width:30px;height:30px;color:#155fdb;background:#dfecff;flex:none}
+.ds-progress.finished{border-color:#b6e3d6;background:linear-gradient(110deg,#f2fcf9,#fff 75%)}
+.ds-progress.finished .ds-phase{background:#dbf6eb;color:#05755a}
+.ds-progress.error{background:#fff8f5;border-color:#fad1bb}
+.ds-progress.error .ds-phase{color:#b94012;background:#ffe7d9}
+.ds-report{display:flex;gap:12px;color:#284568;align-items:baseline;font-size:14px;line-height:1.7;overflow-wrap:anywhere;margin-top:7px}
+.ds-report b{color:#285ab4;font-size:13px;flex:none}
+.ds-recent{display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+.ds-files{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin-top:14px}
+.ds-file{display:flex;gap:10px;align-items:center;text-align:left;padding:10px 13px;border:1px solid #dae4f1;border-radius:10px;background:#fff;color:#304563;line-height:1.4;font:inherit;font-size:14px;min-width:0}
+.ds-file span{display:flex;align-items:baseline;gap:0 9px;flex:1;flex-wrap:wrap}
+.ds-file small{font-size:12px;white-space:normal}
+.ds-file.done>svg:first-child{color:#00805e}
+.ds-file.writing,.ds-file.writing small{color:#115acd}
+.ds-file.writing{background:#eef5ff;border-color:#bcd7ff}
+.ds-file.later{background:#f6f8fb;color:#596e8a}
+button.ds-file:hover,button.ds-file:focus-visible{cursor:pointer;box-shadow:0 0 0 2px #dceaff;border-color:#779ee8}
+@media(max-width:650px){.ds-progress{padding:13px}.ds-report{display:block}.ds-report b{margin-right:8px}.ds-progress .ds-row{gap:6px}.ds-progress .ds-bar{gap:8px}.ds-files{gap:6px}.ds-file{padding:8px 10px}}
+.ds-current.ds-only .ds-win{display:grid;grid-column:1/-1;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:center}
+.ds-current.ds-only .ds-stage{border-bottom:0}
+.ds-current .ds-pad p{max-height:6.6em;overflow:auto}
+.ds-current .ds-caption{padding:12px 16px;border-bottom:1px solid #e0eafa;gap:6px 12px}
+.ds-current .ds-caption b{color:#183a70;font-size:15px}
+.ds-current .ds-caption .btn{margin-left:auto}
+.ds-rest .ds-grid{margin-top:16px}
+.ds-rest .ds-stage{background:#f4f7fc}
+@media(max-width:900px){.ds-current.ds-only .ds-win{display:flex;align-items:stretch}}

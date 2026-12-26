@@ -8,6 +8,18 @@ button{background:none;border:0;padding:0}button:disabled,button[aria-busy=true]
 button,input,textarea,select,a{outline-offset:3px}
 :focus-visible{outline:2px solid #4292f4}
 #content:focus{outline:none}
+@media(max-width:610px){
+  #main{grid-column:2;grid-template-columns:minmax(0,1fr)}
+  #top,#top .crumb,#top #topactions,#top>.row.gap12{gap:5px}
+  #top>.row.gap12{flex-shrink:0}
+  #top .crumb b+svg,#top .crumb b+svg+span{display:none}
+  #top .crumb b{max-width:30vw}
+}
+@media(max-width:480px){
+  #top .topPreview.btn{gap:0;font-size:0}
+  #top .topPreview .ico{width:16px;height:16px}
+  #top #topactions .badge{display:none}
+}
 button:not(:disabled),a{transition:color .14s,background-color .14s,border-color .14s,box-shadow .14s}
 input:not([type=checkbox]):not([type=radio]),textarea,select{display:block;border:1px solid var(--border);border-radius:9px;background:#fff;padding:9px 11px;line-height:1.55;font-size:14px;font-weight:400;max-width:100%;min-width:0;width:100%;color:var(--ink)}
 textarea{resize:vertical;min-height:76px}

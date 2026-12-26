@@ -544,6 +544,61 @@ class VisualDesk(unittest.TestCase):
         self.assertIsNone(self.pipeline.public(self.job)["run_id"])
         self.assertFalse(self.errors)
 
+    def test_adoption_shows_live_document_progress_until_explicit_confirmation(self):
+        self.seed()
+        p = self.page
+        self.goto("atelier")
+        self.send("给两张独立的候选", dict(action="draw", count=2), "#va-prompt")
+        p.locator(".va-card [data-action=dsAdopt]").nth(1).wait_for(timeout=22000)
+        original = self.fake.original
+        entered = {k: threading.Event() for k in ("product", "technology")}
+        releases = {k: threading.Event() for k in entered}
+        for release in releases.values():
+            self.addCleanup(release.set)
+
+        def hold_documents(workdir, prompt, on_event, **kwargs):
+            if prompt.startswith(documents.OVERVIEW):
+                kind = "product" if "正式立项企划书" in prompt else "technology"
+                entered[kind].set()
+                releases[kind].wait(45)
+            return original(workdir, prompt, on_event, **kwargs)
+
+        self.fake.original = hold_documents
+        try:
+            p.locator(".va-card [data-action=dsAdopt]").first.click()
+            self.assertTrue(entered["product"].wait(15))
+            p.locator("#ds-progress .ds-file.writing").filter(has_text="产品企划书").wait_for()
+            self.assertIn("已采用 #01", p.locator("#studio-design h1").inner_text())
+            self.assertEqual(p.locator(".ds-card:visible").count(), 1)
+            p.locator(".ds-rest summary").click()
+            p.locator(".ds-rest .ds-stage img").wait_for()
+            p.locator(".ds-win img").evaluate("el=>el.dataset.keep='kept'")
+            releases["product"].set()
+            self.assertTrue(entered["technology"].wait(15))
+            p.locator("#ds-progress .ds-file.writing").filter(has_text="技术规划").wait_for(timeout=15000)
+            self.assertEqual(p.locator(".ds-win img").get_attribute("data-keep"), "kept")
+            self.assertTrue(p.locator(".ds-rest").evaluate("el=>el.open"))
+            p.locator("[data-action=dsLogs]").click()
+            self.assertEqual(p.locator("#streamfilter [name=node]").input_value(), "confirm:technology")
+            p.keyboard.press("Escape")
+            p.locator("#panel").wait_for(state="hidden")
+            p.set_viewport_size({"width":390,"height":830})
+            self.assertTrue(p.locator("#content").evaluate("el=>el.scrollWidth<=el.clientWidth+1"))
+            self.assertTrue(p.evaluate("()=>document.body.scrollWidth<=window.innerWidth+1"))
+            releases["technology"].set()
+            next_step = p.locator("#ds-progress a[href$='/proposal']")
+            next_step.wait_for(timeout=20000)
+            self.assertIn("等你确认", p.locator("#ds-progress").inner_text())
+            next_step.click()
+            p.locator(".signoff").wait_for()
+            state = self.pipeline.public(self.job)
+            self.assertEqual(state["gate"], "spec")
+            self.assertIsNone(state["run_id"])
+            self.assertFalse(self.errors)
+        finally:
+            for release in releases.values():
+                release.set()
+
     def test_proposal_chat_choose_primary_edit_retract_and_restore(self):
         self.cli, self.job = old.begin(self.fixture, mode="auto")
         self.fake = Transport(self.fixture.home, self.cli)

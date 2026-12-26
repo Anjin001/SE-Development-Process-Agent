@@ -74,6 +74,33 @@ def revision_map(documents):
     return {kind: item["revision"] for kind, item in documents.items()}
 
 
+def replacement(kind, saved, replan, request):
+    """Use the same revision test for the writer and its read-only progress view."""
+    if kind not in saved:
+        return False
+    current = saved[kind]["revision"]
+    return replan.get(kind) == current or (kind == "interface" and request.get("replace") == current)
+
+
+def pending(row, saved):
+    """An earlier revision remains readable while its successor is being prepared."""
+    if row.get("stage") != "confirm" or row.get("status") not in ("running", "pausing", "paused", "failed"):
+        return []
+    art = row.get("design") or {}
+    if art.get("step") and art["step"] != "selected":
+        return []
+    request = row.get("interface_request") or {}
+    if art.get("binding") and request.get("binding") != art["binding"]:
+        request = {}
+    replan = art.get("replan") or {}
+    wants_ui = request.get("wanted") or (row.get("settings") or {}).get("ui_preview") == "on"
+    return [
+        kind for kind in ALL_TITLES
+        if (kind != "interface" or wants_ui or kind in saved)
+        and (kind not in saved or replacement(kind, saved, replan, request))
+    ]
+
+
 def insert(store, row, spec, kind, content, author, reason):
     if kind not in ALL_TITLES or not isinstance(content, str) or not content.strip():
         raise InvalidReference("请保留文档正文。")
@@ -147,16 +174,15 @@ def create_pair(pipeline, row, cli):
         materials.pop("prior_interface", None)
     replan = (row.get("design") or {}).get("replan") or {}
     for kind, title in ALL_TITLES.items():
-        replace = kind in replan and kind in documents and replan[kind] == documents[kind]["revision"]
-        if replace:
+        replace = replacement(kind, documents, replan, request)
+        if replace and kind != "interface":
             materials["previous_draft"] = documents[kind]["content"]
         if kind == "interface":
             if not wanted:
                 continue
             if request.get("feedback"):
                 materials["interface_feedback"] = request["feedback"]
-            if kind in documents and request.get("replace") == documents[kind]["revision"]:
-                replace = True
+            if replace:
                 materials["prior_interface"] = documents[kind]["content"]
         if kind not in documents or replace:
             if pipeline._current_status(key) != "running":

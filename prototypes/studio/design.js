@@ -100,23 +100,109 @@ A.dsGenerate=async()=>{
   await act('generate',{...S.designSkills(),count:Number($('#ds-count')?.value||1),note:$('#ds-note')?.value||''});
 };
 A.dsSkip=()=>act('skip');
-function tile(c,a){
+const docNames={product:'产品企划书',technology:'技术规划',interface:'交互原型'};
+const adopting=(a,j=s.job)=>a.step==='selected'&&!!a.winner&&j.stage==='confirm'&&!j.run_id;
+function pickedTitle(a){
+  const main=a.cards.find(c=>c.id===a.winner);
+  return main?'已采用 #'+num(main.number)+' · '+main.title:'视觉方向已选定';
+}
+function reviewProgress(a){
+  const j=s.job,docs=s.docs?.documents||{},draft=s.docs?.drafting;
+  const pending=s.docs?.pending||[],current=pending[0],ready=j.status==='gate'&&j.gate==='spec'&&!j.executor_conflict;
+  const busy=j.status==='running',paused=j.status==='paused',stopping=j.status==='pausing',failed=j.status==='failed';
+  const active=current&&docNames[current],stamp=draft?.started||j.activity_at;
+  const after=pending.slice(1).map(k=>docNames[k]).filter(Boolean);
+  const title=j.executor_conflict?'需要核对本轮执行器':ready?'企划已就绪，等你确认':failed?'执行中断，已保留进度':paused?'已暂停，进度已保存':
+    stopping?'正在暂停，等待当前调用收尾':busy?(active?'正在'+(docs[current]?'修订':'编写')+active:j.activity||'正在整理方案'):S.statusLabel(j);
+  const elapsed=stamp&&busy?'已用 '+S.duration(Math.max(0,Date.now()/1000-stamp)):'';
+  const help=j.executor_conflict?'请先核对原绑定和当前模型。':ready?'请核对下方的文档。只有点击「确认方案并开发」后才会开工。':
+    failed?(j.failure?.detail||j.error||j.failure?.title||'在项目概览查看中断原因并从检查点继续。'):
+    paused?'可以从检查点继续，已保存的版本会保留。':stopping?'已发出的调用仍可能返回。暂停后可从检查点继续。':
+    busy?(after.length?'接下来准备'+after.join('、')+'，完成后等你确认。':'完成后等你确认，不会自动开工。'):j.activity;
+  let hint='';
+  if(busy||stopping){
+    const signals={tool:'开始调用工具',tool_done:'工具已返回',note:'主理人已回复',text:'收到正文',received:'本次调用已返回',interrupted:'本次调用中断，正在核对进度'};
+    const recent=draft?.updated?new Date(draft.updated*1000).toLocaleTimeString('zh-CN',{hour12:false}):'';
+    const report=draft?.characters?'已收到 '+S.num(draft.characters)+' 字符':signals[draft?.event];
+    hint=s.docs?.live_unavailable?'暂时无法读取调用记录，正在重试读取':report?['最近回报 '+recent,report,draft.event==='tool_done'&&!draft.characters?'等待正文':''].filter(Boolean).join(' · '):
+      draft?'已发出请求，等待执行器返回':'等待本次调用记录';
+  }
+  const files=Object.entries(docNames).filter(([id])=>docs[id]||pending.includes(id));
+  const items=files.map(([id,name])=>{
+    const waiting=pending.includes(id),now=id===current,doc=docs[id];
+    const state=waiting?now&&busy?(doc?'修订中':'编写中'):doc?'待修订':'待生成':'已保存';
+    const sub=doc&&!(waiting&&id==='interface')?' · '+(waiting?'上版 ':'修订 ')+doc.revision:'';
+    const link=doc&&(!waiting||id!=='interface')||now&&!!draft?.characters&&id!=='interface';
+    const icon=!waiting?'ok':now&&busy?'pulse':'clock';
+    const inside=`${i(icon,16)}<span><b>${name}</b><small>${state}${e(sub)}</small></span>${link?i('next',14):''}`;
+    const cls='ds-file '+(!waiting?'done':now&&busy?'writing':'later');
+    return link?`<button type="button" class="${cls}" data-action="readDoc" data-kind="${id}">${inside}</button>`:`<div class="${cls}">${inside}</div>`;
+  }).join('');
+  const call=j.executor_conflict||failed?jobLink('home','查看原因并处理','alert','btn primary small'):paused&&!j.decision_wait?
+    b('resume','play','从检查点继续','primary small'):ready?jobLink('proposal','阅读并确认方案','document','btn primary'):
+    jobLink('home','项目概览','chat','btn small');
+  const node=draft?.node||(current?'confirm:'+current:'');
+  return `<div class="ds-progress ${ready?'finished':failed||j.executor_conflict?'error':''}">
+    <div class="ds-bar"><div class="ds-row"><span class="ds-phase">${i(ready?'ok':busy?'pulse':failed?'alert':'info',18)}</span>
+      <strong role="status">${e(title)}</strong><small>${e([S.label(j.bound_provider||j.execution_backend),elapsed].filter(Boolean).join(' · '))}</small></div>
+      <div class="ds-row">${b('dsLogs','terminal','提示词与日志','small',`data-node="${e(node)}"`)}${call}</div></div>
+    <p class="ds-next">${e(help)}</p>
+    ${draft?.note?`<div class="ds-report"><b>主理人</b><span>${e(draft.note)}</span></div>`:''}
+    ${hint?`<small class="ds-recent">${e(hint)} · 自动更新</small>`:''}
+    ${items?`<div class="ds-files">${items}</div>`:''}
+    </div>`;
+}
+A.dsLogs=el=>S.prompts({node:el.dataset.node||'',scope:'workflow',provider:s.job.bound_provider||s.job.execution_backend||undefined});
+S.updateDesignProgress=()=>{
+  const slot=$('#ds-progress');
+  if(!slot||!active||!valid(active)||!adopting(active.design))return;
+  const markup=reviewProgress(active.design);
+  if(markup===slot.lastMarkup)return;
+  const was=slot.contains(document.activeElement)?document.activeElement.dataset:null;
+  slot.innerHTML=markup;slot.lastMarkup=markup;
+  if(was?.action)$$('button',slot).find(n=>n.dataset.action===was.action&&n.dataset.kind===was.kind)?.focus({preventScroll:true});
+};
+function tile(c,a,sideBySide=false){
   if(c.image&&(S.visualDesk.active()||S.visualDesk.busy()))return S.visualDesk.tile(c,a,S.visualDesk.active());
   const parent=a.cards.find(t=>t.id===c.parent),winner=c.id===a.winner;
   const button=(id,icon,label,cls='small')=>b(id,icon,label,cls,`data-card="${e(c.id)}"`);
+  const view=button('dsTry','monitor',c.image&&!c.pages?'查看原图':'查看与试用');
   return `<article class="ds-card ${winner?'ds-win':''}" data-entry="${e(c.id)}">
+    ${sideBySide?`<div class="ds-bar ds-caption"><b>${c.image&&!c.pages?'已选美术原图':c.pages?'已选原型':'已选视觉方向'} · #${num(c.number)}</b>${view}</div>`:''}
     <div class="ds-stage" data-preview="${e(c.id)}">正在加载设计…</div>
     <div class="ds-pad"><div class="ds-bar"><span class="ds-id">方案 ${num(c.number)}${parent?'　← '+num(parent.number):''}</span>
-      ${tag(winner?'已采用':c.image?'美术参考':c.pages?c.pages+' 个场景':'设计说明')}</div>
+      ${tag(winner?'已采用':a.adopted_set?.some(ref=>ref.id===c.id)?'辅助参考':c.image?'美术参考':c.pages?'可点击原型 · '+c.pages+' 个场景':'设计说明')}</div>
       <h2>${e(c.title)}</h2><p>${e(c.summary)}</p>
       ${c.locked?`<small>保留　${e(c.locked)}</small>`:''}
       ${c.image?`<p>${e(c.image.description)}</p><small>${e(c.image.model)}${c.image.usage?.total_tokens?' · '+e(c.image.usage.total_tokens)+' Token':''}</small>`:''}
-      <div class="ds-row">${button('dsTry','monitor','查看与试用')}
-       ${active.gate==='design'?button('dsChange','edit','改一版')+button('dsPicture','panels','参考图')+button('dsAdopt','check','采用','small primary'):''}</div>
+      ${sideBySide?'':`<div class="ds-row">${view}
+       ${active.gate==='design'?button('dsChange','edit','改一版')+button('dsPicture','panels','参考图')+button('dsAdopt','check','采用','small primary'):''}</div>`}
     </div></article>`;
 }
+function afterSelection(a,list){
+  const winner=list.find(c=>c.id===a.winner);
+  if(!winner)return '';
+  const refs=new Set([a.winner,...(a.adopted_set||[]).map(c=>c.id)]);
+  const helpers=list.filter(c=>c!==winner&&refs.has(c.id)),others=list.filter(c=>!refs.has(c.id));
+  const revision=s.docs?.documents?.interface?.revision;
+  const preparing=s.docs?.pending?.includes('interface');
+  const interactive=!!active.preview?.pages?.length&&!preparing;
+  const companion=!winner.pages||revision!==a.revision;
+  const preview=interactive&&companion?`<article class="ds-card ds-current-ui">
+    <div class="ds-bar ds-caption"><b>交互原型 · 修订 ${revision}</b>${b('readDoc','monitor','打开界面试用','small primary','data-kind="interface"')}</div>
+    <div class="ds-stage" id="ds-current-preview">正在加载当前原型…</div>
+    <div class="ds-pad"><h2>试用关键操作</h2>
+    <p>用示例数据核对操作流程和页面状态。图片可能是占位素材，视觉细节以选定稿为准。试用不会写入真实数据。</p></div>
+    </article>`:'';
+  const group=[tile(winner,a,!!preview),preview,...helpers.map(c=>tile(c,a))].filter(Boolean);
+  return `<div class="ds-grid ds-current ${group.length===1?'ds-only':''}">${group.join('')}</div>
+   ${others.length?`<details class="ds-public ds-rest"><summary>其他候选 · ${others.length} 份，未采用</summary>
+    <div class="ds-grid">${others.map(c=>tile(c,a)).join('')}</div></details>`:''}`;
+}
 function gallery(a){
-  return `<div class="ds-grid">${S.visualDesk.reviewOrder(a.cards).map(c=>tile(c,a)).join('')}</div>
+  const list=S.visualDesk.reviewOrder(a.cards);
+  if(adopting(a))return afterSelection(a,list);
+  return `<div class="ds-grid">${list.map(c=>tile(c,a)).join('')}</div>
     ${active.gate==='design'&&a.step==='compare'?`<div class="ds-options">
       <label class="ds-wide">需要补充可点击的交互原型？<input id="ds-more" placeholder="写下新的视觉想法，保持原有功能"></label>
        <div class="ds-wide ds-row">${b('dsMore','add','增加一个原型')}${b('dsSkip','',a.reselect?'保留原方案，返回确认':'不选稿，继续企划','quiet')}</div></div>`:''}`;
@@ -307,33 +393,45 @@ V.atelier=async signal=>{
   const choose=a.step==='choose'&&x.gate==='design',drawing=a.step==='drawing',waiting=x.gate==='design';
   const step=choose?0:drawing||waiting?1:s.job.run_id?3:2;
   const live=S.visualDesk.active()||S.visualDesk.busy();
-  const title=live?'视觉选稿':choose?'选择专业方法':drawing?'正在绘制候选':waiting?'比较同一场景的不同表达':s.job.run_id?'设计与实测':'确认视觉方向';
+  const tracking=adopting(a);
+  const title=tracking?pickedTitle(a):live?'视觉选稿':choose?'选择专业方法':drawing?'正在绘制候选':waiting?'比较同一场景的不同表达':s.job.run_id?'设计与实测':a.winner?'已采用的视觉方向':'确认视觉方向';
   const focused=document.activeElement?.id==='va-prompt'?[document.activeElement.selectionStart,document.activeElement.selectionEnd]:null;
   const main=choose?(a.cards.length?gallery(a):'')+pick(x):reviewPanel(x)+(a.cards?gallery(a):'');
   const oldInfo=choose?'':info(a);
   const desk=live?S.visualDesk.section(x,main,oldInfo):oldInfo+main;
   $('#content').innerHTML=`<div class="page ds" id="studio-design">
-    <div class="ds-bar"><div><div class="ds-id">第 ${e(s.job.phase)} 轮　/　视觉与技能</div><h1>${title}</h1></div>
+    <div class="ds-bar"><div><div class="ds-id">第 ${e(s.job.phase)} 轮　/　视觉与技能</div><h1>${e(title)}</h1></div>
     <div class="ds-row">
       ${live&&(s.job.interface_revision||s.docs?.documents?.interface)?b('readDoc','monitor','试用已有界面','small','data-kind="interface"'):''}
-      ${!waiting||a.reselect?jobLink('proposal',s.job.gate==='spec'?'阅读并确认方案':'查看企划','document','btn '+(s.job.gate==='spec'?'primary':'small')):''}
+      ${!tracking&&(!waiting||a.reselect)?jobLink('proposal',s.job.gate==='spec'?'阅读并确认方案':'查看企划','document','btn '+(s.job.gate==='spec'?'primary':'small')):''}
     </div></div>
     <div class="ds-steps">${['专业技能','比较候选','企划定稿','实测评审'].map((t,j)=>`<span class="${j===step?'current':j<step?'past':''}">${num(j+1)}　${t}</span>`).join('')}</div>
+    ${tracking?'<section id="ds-progress" aria-label="选稿后的进度"></section>':''}
     ${a.notice&&!live?`<p class="ds-note">${e(a.notice)}</p>`:''}
     ${x.gate==='spec'&&!a.cards?.length&&s.job.settings?.studio?`<div class="ds-note">想先试几种视觉方向？ ${b('vaStart','chat','和主理人聊设计','small')}</div>`:''}
-    ${x.gate==='spec'&&a.cards?.length?`<div class="ds-bar"><p>开发尚未开始。重新选稿会同步修订企划和规划，旧版本保留。</p>${b('dsReselect','branch','重新选稿','small')}</div>`:''}
+    ${x.gate==='spec'&&a.cards?.length?`<div class="ds-bar"><p>如需换稿，可以从这里重新选择。旧版本会保留。</p>${b('dsReselect','branch','重新选稿','small')}</div>`:''}
     ${drawing&&!live?`<p class="ds-note">${s.job.status==='running'?'主理人正在处理':'当前进度已保存'} · 已有 ${a.cards.length} 份，剩余 ${a.pending.length} 份。${b('dsRefresh','repeat','更新','small')}</p>`:''}
     ${desk}
     ${!choose&&!a.cards?`<div class="ds-note"><b>${x.preview?'已有企划界面稿':'本轮还没有视觉提案'}</b><p>在项目概览与主理人讨论，企划确认前可以随时添加视觉稿。</p>${jobLink('home','查看主理人进度','chat','btn')}</div>`:''}
     </div>`;
+  if(tracking)S.updateDesignProgress();
   if(live)S.visualDesk.mount($('#studio-design'),focused);
   const shot=$('#ds-shot');
   if(shot){shot.onchange=()=>showShot($('#ds-result'),x.shots[shot.value]);shot.onchange();}
   await baseline($('#ds-source'),x);
-  for(const node of $$('#studio-design [data-preview]')){
-    if(!valid(x))return;
-    try{const m=await get('design',{card:node.dataset.preview},signal);if(valid(x))renderPreview(node,m,true);}
-    catch(err){node.textContent=err.message;}
+  if(!valid(x))return;
+  if($('#ds-current-preview'))renderPreview($('#ds-current-preview'),x.preview,true);
+  const rest=$('#studio-design .ds-rest');
+  if(rest)rest.addEventListener('toggle',()=>{if(rest.open&&valid(x))loadCards(rest);},{once:true});
+  await loadCards($('#studio-design'));
+  async function loadCards(host){
+    for(const node of $$('[data-preview]',host)){
+      if(!valid(x))return;
+      if(node.closest('details:not([open])')||node.dataset.started)continue;
+      node.dataset.started='yes';
+      try{const m=await get('design',{card:node.dataset.preview},signal);if(valid(x))renderPreview(node,m,true);}
+      catch(err){node.textContent=err.message;}
+    }
   }
 };
 })(Studio);

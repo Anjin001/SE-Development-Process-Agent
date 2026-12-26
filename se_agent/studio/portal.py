@@ -203,14 +203,68 @@ def workflow(pipeline, job):
         )
 
 
+def _document_updates(con, key, seq):
+    """Read only public text for this call. Never surface tool payloads, reasoning or diagnostics."""
+    parts, updates = [], {}
+    for stamp, raw in con.execute(
+        "SELECT CAST(strftime('%s',stamp) AS INTEGER),body FROM node_events "
+        "WHERE scope='workflow' AND owner=? AND node=? AND seq>? AND kind='cli' ORDER BY seq",
+        (*key, seq),
+    ):
+        try:
+            event = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(event, dict):
+            continue
+        event_type = event.get("type")
+        event_kind = None
+        if event_type == "assistant":
+            message = event.get("message")
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            for block in message.get("content") or []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+                    event_kind = "text"
+                elif block.get("type") == "tool_use":
+                    event_kind = "tool"
+        elif event_type in ("item.started", "item.completed"):
+            item = event.get("item")
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "agent_message" and event_type == "item.completed":
+                text = item.get("text")
+                if not isinstance(text, str):
+                    continue
+                if item.get("phase") == "commentary":
+                    updates["note"] = redact(text.strip())[:260]
+                    event_kind = "note"
+                elif item.get("phase") == "final_answer":
+                    parts.append(text)
+                    event_kind = "text"
+            elif item.get("type") in ("tool_call", "mcp_tool_call", "command_execution", "web_search"):
+                event_kind = "tool" if event_type == "item.started" else "tool_done"
+        elif event_type == "turn.failed" or (event_type == "result" and event.get("is_error")):
+            event_kind = "interrupted"
+        elif event_type in ("turn.completed", "result"):
+            event_kind = "received"
+        if event_kind:
+            updates.update(event=event_kind, updated=stamp)
+    return redact("".join(parts)), updates
+
+
 def drafting(index, row, data):
     """A read-only projection of public text chunks from this document's latest call."""
-    if row["status"] != "running" or row["stage"] != "confirm" or row.get("execution_policy") != "outcome-v1":
+    if row["status"] not in ("running", "pausing") or row.get("execution_policy") != "outcome-v1":
         return None
-    kind = next((k for k in documents.TITLES if k not in data["documents"]), None)
+    pending = documents.pending(row, data["documents"])
     path = index.paths.get(row.get("outcome_provider"))
-    if not kind or not path or not path.is_file():
+    if not pending or not path or not path.is_file():
         return None
+    kind = pending[0]
     node = "confirm:" + kind
     progress = row.get("document_progress") or {}
     prefix = ""
@@ -219,10 +273,11 @@ def drafting(index, row, data):
         and data.get("specification")
         and documents.binding(row, data["specification"]) == progress.get("binding")
     ):
-        if not progress["topics"]:
-            return None
-        node += f":part:{len(progress['sections']) + 1}"
-        prefix = "\n\n".join(progress["sections"])
+        if progress["topics"]:
+            node += f":part:{len(progress['sections']) + 1}"
+            prefix = "\n\n".join(progress["sections"])
+        else:
+            node += ":outline"
     key = (row["id"], node)
     con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
     try:
@@ -235,16 +290,12 @@ def drafting(index, row, data):
             return (
                 dict(kind=kind, node=node, started=row.get("activity_at"), content=prefix) if prefix else None
             )
-        parts = con.execute(
-            "SELECT json_extract(body,'$.message.content[0].text') FROM node_events "
-            "WHERE scope='workflow' AND owner=? AND node=? AND seq>? AND kind='cli' "
-            "AND json_extract(body,'$.type')='assistant' AND json_extract(body,'$.message.role')='assistant' "
-            "AND json_extract(body,'$.message.content[0].type')='text' ORDER BY seq",
-            (*key, prompt[0]),
-        )
-        text = redact("".join(row[0] for row in parts if isinstance(row[0], str)))
+        text, updates = _document_updates(con, key, prompt[0])
+        if node.endswith(":outline"):
+            text = ""
         return dict(
-            kind=kind, node=node, started=prompt[1], content="\n\n".join(x for x in (prefix, text) if x)
+            kind=kind, node=node, started=prompt[1], content="\n\n".join(x for x in (prefix, text) if x),
+            **updates,
         )
     finally:
         con.close()
@@ -422,9 +473,20 @@ def read(server, q):
     if view == "documents":
         data = redact(documents.listing(pipeline, key, int(q["revision"]) if q.get("revision") else None))
         if not q.get("revision"):
-            live = drafting(server.usage_index, row, data)
+            data["pending"] = documents.pending(row, data["documents"])
+            try:
+                live = drafting(server.usage_index, row, data)
+            except sqlite3.OperationalError:
+                # The event store can be busy during a write. Keep saved documents accessible.
+                data["live_unavailable"] = True
+                live = None
             if live:
                 data["drafting"] = live
+            if q.get("compact") == "1":
+                if live:
+                    live["characters"] = len(live.pop("content"))
+                data["documents"] = {k: dict(revision=v["revision"]) for k, v in data["documents"].items()}
+                return {k: data[k] for k in ("documents", "pending", "drafting", "live_unavailable") if k in data}
         return data
     if view in ("usage", "meter"):
         report = usage.report(store, server.usage_index, key)

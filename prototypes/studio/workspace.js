@@ -21,9 +21,10 @@ async function loadWorkspace(signal){
   if(!s.card){s.title=j.markdown?.split('\n')[0].slice(0,50)||'项目工作空间';}
   const run=s.runId||j.run_id;
   if(!run||j.execution_policy!=='outcome-v1'){s.run=null;s.flow=null;}
+  const track=s.page==='atelier'&&j.stage==='confirm'&&j.visual_chat?.step==='selected';
   const data=await Promise.all([
     run&&j.execution_policy==='outcome-v1'?outcome('overview',{},signal):null,
-    (s.page==='proposal'||j.gate==='spec'||s.page==='versions'||(s.page==='home'&&j.stage==='confirm'))?get('documents',{},signal):null,
+    track?get('documents',{compact:'1'},signal):(s.page==='proposal'||j.gate==='spec'||s.page==='versions'||(s.page==='home'&&j.stage==='confirm'))?get('documents',{},signal):null,
     (run&&s.page==='graph'&&j.execution_policy==='outcome-v1')?get('workflow',{},signal):null,
     j.execution_policy==='outcome-v1'&&s.page!=='usage'?get('meter',{},signal).catch(()=>null):null
   ]);
@@ -44,7 +45,8 @@ async function updateWorkspace(signal,force){
   if(s.page==='home'){if(changed)renderChat(false);updateMeter();await loadLive(signal);}
   const liveChange=d0?.drafting?.kind!==s.docs?.drafting?.kind||d0?.drafting?.content?.length!==s.docs?.drafting?.content?.length;
   if(s.page==='proposal'&&(changed||liveChange||d0?.history?.length!==s.docs?.history?.length))renderDocuments(true);
-  if(s.page==='atelier' && (force||j0.status!==s.job.status||j0.gate!==s.job.gate||j0.visual_chat?.token!==s.job.visual_chat?.token||j0.visual_chat?.stop!==s.job.visual_chat?.stop||j0.decisions_waiting?.length!==s.job.decisions_waiting?.length))await V.atelier(signal);
+  if(s.page==='atelier' && (force||j0.stage!==s.job.stage||j0.status!==s.job.status||j0.gate!==s.job.gate||j0.visual_chat?.token!==s.job.visual_chat?.token||j0.visual_chat?.stop!==s.job.visual_chat?.stop||j0.decisions_waiting?.length!==s.job.decisions_waiting?.length))await V.atelier(signal);
+  else if(s.page==='atelier')S.updateDesignProgress?.();
   if(s.page==='graph')S.refreshGraph?.(changed);
   if(s.page==='knowledge')await S.updateKnowledge?.(signal,changed,force);
   if(s.page==='usage'&&(changed||s.job.status==='running'))await S.renderUsage(signal,true);
@@ -152,10 +154,11 @@ function statusPanel(){
   const playing=S.visualDesk.active()||S.visualDesk.busy();
   const prototype=!!(j.interface_revision||s.docs?.documents?.interface);
   const visual=!!j.visual_chat?.visual||['concept','art'].includes(j.settings?.ui_preview);
-  const drawing=s.docs?.drafting?.kind==='interface';
+  const selected=j.visual_chat?.step==='selected';
+  const drawing=!selected&&s.docs?.drafting?.kind==='interface';
   if(visual||playing||prototype||drawing||j.settings?.ui_preview==='on'){
     const step=visual||playing?'美术选稿':'界面预览';
-    const title=playing?jobLink('atelier',step,'','phase-open'):prototype?b('readDoc','',step,'phase-open','data-kind="interface"'):step;
+    const title=playing||selected?jobLink('atelier',step,'','phase-open'):prototype?b('readDoc','',step,'phase-open','data-kind="interface"'):step;
     phases.splice(1,0,[title,['visual']]);
   }
   const at=phases.findIndex(p=>p[1].includes(playing||drawing?'visual':j.stage)),complete=j.status==='completed';
@@ -628,13 +631,14 @@ A.exportInterface=async()=>{
 };
 function renderDocuments(keepScroll=false){
   const j=s.job,data=s.docs||{},docs=data.documents||{};
-  const preparing=j.stage==='confirm'&&j.status==='running'&&docs.product&&docs.technology;
+  const preparing=data.pending?.includes('interface');
   const types={product:'产品企划书',...(docs.interface||preparing?{interface:'界面试用'}:{}),technology:'技术规划',decisions:'反问与决定',groups:'小组讨论'};
   if(!s.docKind||!Object.hasOwn(types,s.docKind))s.docKind=docs.product||data.specification?'product':'groups';
   const kind=s.docKind;
   const present=docs[kind];
-  const doc=s.docOpen?.kind===kind?s.docOpen:present;
-  const draft=!doc&&data.drafting?.kind===kind?data.drafting:null;
+  const draft=!s.docOpen&&data.drafting?.kind===kind&&(!present||data.drafting?.content)?data.drafting:null;
+  const doc=s.docOpen?.kind===kind?s.docOpen:draft?null:present;
+  const revising=!s.docOpen&&present&&data.pending?.includes(kind);
   const bookmark=[s.jobId,kind,doc?.revision||draft?.node||s.currentGroup||''].join('/');
   const text=doc?.content||(draft?draft.content:kind==='product'?data.specification?.markdown:'');
   const history=(data.history||[]).filter(h=>h.kind===kind);
@@ -644,7 +648,7 @@ function renderDocuments(keepScroll=false){
   const isUI=kind==='interface';
   const uiKey=JSON.stringify([bookmark,j.status,j.gate,j.confirmation,docs.product?.revision,docs.technology?.revision,!!s.docOpen]);
   if(keepScroll&&isUI&&doc&&$('#uiPlayer')?.dataset.key===uiKey)return;
-  if(isUI&&preparing&&!s.docOpen)inside=empty('monitor','正在准备界面试用','可以先看企划和技术规划。界面稿完成后将自动显示。',b('draftPrompts','terminal','本次提示词'));
+  if(isUI&&preparing&&!s.docOpen)inside=empty('monitor','正在准备新版交互原型','先看已保存的文档。新版交互原型完成后会自动显示。',b('draftPrompts','terminal','本次提示词'));
   else if(isUI&&doc){
     inside=uiPage(doc,docs,history);
     tools=`${s.docOpen?b('latestDoc','repeat','回到当前版本','small'):''}
@@ -660,6 +664,7 @@ function renderDocuments(keepScroll=false){
   else{
     const parsed=markdown(text);
     inside=`<div class="docmeta"><span>${draft?'正在编写 · 草稿':doc?e(label(kind)):'讨论形成的产品方案'}</span>
+       ${revising&&!draft?`<span>上次保存的版本 · ${j.status==='running'?'新版正在准备，保存后自动显示':'本次修订尚未完成'}</span>`:''}
        ${draft?`<span>已收到 ${num(text.length)} 字符 · 完成后保存修订</span>`:''}
        ${doc?`<span>${e(doc.author)} · ${date(doc.created)} · 修订 ${doc.revision}</span>`:''}</div>
       <article class="markdown docbody">${parsed.html}</article>
@@ -713,7 +718,7 @@ F.group=async d=>{await jobRequest('discussion',{action:'group_chat',group_id:d.
 A.groupPrompts=()=>S.prompts({node:'race:'+s.currentGroup,scope:'workflow'});
 A.revision=async el=>{
   const rev=Number(el.dataset.v);
-  s.docOpen=s.docs.documents[s.docKind]?.revision===rev?null:await get('documents',{revision:rev});
+  s.docOpen=s.docs.documents[s.docKind]?.revision===rev&&!s.docs.pending?.includes(s.docKind)?null:await get('documents',{revision:rev});
   renderDocuments();
 };
 A.latestDoc=()=>{s.docOpen=null;renderDocuments();};

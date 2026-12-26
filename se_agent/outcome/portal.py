@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from ..agent_client import AgentError
 from ..contracts import InvalidReference, InvalidState, NotFound
-from . import subtasks
+from . import subtasks, toolchain
 from .branches import changed, git
 from .changes import impact, temporary_tasks
 from .evidence import verified_kinds
@@ -155,6 +155,7 @@ def overview(pipeline, pid, rid, owner, after=0):
                     blockers=task["blockers"],
                     attempt=last.get("id"),
                     steps=subtasks.progress(policy, tid, data, task["state"]),
+                    milestone=toolchain.stage(policy, spec),
                     check_plan=data.get("check_plan"),
                     count=len(task["attempts"]),
                     adopted=last.get("number") if last and last is not task["attempts"][-1] else None,
@@ -225,6 +226,8 @@ def overview(pipeline, pid, rid, owner, after=0):
                 "SELECT max(seq) FROM outcome_journal WHERE run=?", (rid,)
             ).fetchone()[0],
         )
+        if policy and policy.get("workshop"):
+            result["workshop"] = dict(policy["workshop"], verified=toolchain.approved(store, policy, tasks, state))
         return redact(result)
 
 

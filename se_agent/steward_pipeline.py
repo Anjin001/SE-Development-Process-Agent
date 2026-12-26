@@ -967,6 +967,10 @@ class StewardPipeline:
                 docs = pin(self.db,row,artifact)
                 if docs:
                     ref["documents"] = docs["revisions"]
+                    from .outcome.toolchain import for_document
+                    choice = for_document(row, docs["binding"], docs["revisions"].get("technology"))
+                    if choice.get("token"):
+                        ref["tools"] = choice["token"]
             return ref
 
     def save_settled_clarification_draft(self, project_id, payload):

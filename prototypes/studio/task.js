@@ -400,6 +400,7 @@ function summary(t){
     <div class="stack"><div class="between"><h3>要完成的工作</h3>${badge(history?a?.state:d.hold?.state||d.task.state)}</div>
     ${a?.parked?'<div class="planhint">本次改派已撤回，记录和分支仍可查阅。当前采用此前已通过的版本。</div>':n.adopted&&!history?`<div class="planhint">已恢复第 ${n.adopted} 次通过的成果。撤回的派发保留在尝试记录中。</div>`:''}
     ${S.nodeDiscussion?.(t)||''}
+    ${!history?S.checkpointInfo(n):''}
     ${breakdown(t)}
     ${!history?(n.shared_cases||[]).map(x=>`<section class="ev-examples"><h4>${e(x.topic||'交接示例')} · ${e(x.members.join('、'))}</h4>
       ${x.example?`<p><b>两端核对</b>${e(x.example)}</p>`:''}

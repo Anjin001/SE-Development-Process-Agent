@@ -166,7 +166,7 @@ def app_files(out):
             shutil.copy2(source, target)
     (app / "docs").mkdir(exist_ok=True)
     for name in ("整合运行说明.md", "接口契约-v2.md", "outcome-workbench.md", "desktop-p8-p14.md",
-                 "desktop-p15-p21.md", "desktop-p22-p28.md"):
+                 "desktop-p15-p21.md", "desktop-p22-p28.md", "professional-tools.md"):
         shutil.copy2(REPO / "docs" / name, app / "docs" / name)
     for name in ("requirements-smoke.txt", "requirements-workbench.txt"):
         shutil.copy2(REPO / name, app / name)

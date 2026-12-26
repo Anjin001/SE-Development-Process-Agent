@@ -6,6 +6,7 @@ from copy import deepcopy
 
 from ..contracts import InvalidReference, InvalidState, NotFound
 from ..outcome.protocol import digest, redact
+from ..outcome import toolchain
 from . import ui_design
 
 TITLES = {"product": "产品企划书", "technology": "技术与实施规划"}
@@ -164,16 +165,28 @@ def create_pair(pipeline, row, cli):
             from .long_form import draft
 
             guide = OVERVIEW + GUIDES[kind]
+            if kind == "technology":
+                guide += toolchain.BRIEF
+                sample = row["markdown"] + "\n" + materials.get("product", "")
+                names = toolchain.discover(sample)
+                if names:
+                    materials["local_candidates"] = [p["command"] for p in names]
+                    guide += "\nlocal_candidates 来自本机应用记录，尚未授权或验证。只选适合本项目的工具。"
             if materials.get("selected_design"):
                 guide += "\n以 selected_design 为已选视觉基准，反推布局、交互、素材交接与验证，明确哪些是主观取舍。"
             if mode == "auto" and kind == "product" and not wanted:
                 guide += "\n如果本轮涉及用户可操作的界面，请在末尾单独写 <!--se-ui-->，工作台将随企划准备可试用的原型。无界面则略过。"
             if replace and kind != "interface":
                 guide += "\n只对照新选稿修改 previous_draft 中受影响的部分，保留用户其他修订。输出更新后的全文。"
-            content = draft(pipeline, row, cli, bound, kind, title, guide, materials)
+            with toolchain.research(kind == "technology"):
+                content = draft(pipeline, row, cli, bound, kind, title, guide, materials)
             materials.pop("previous_draft", None)
+            materials.pop("local_candidates", None)
             if content is None:
                 return False
+            if kind == "technology":
+                content, hints = toolchain.extract(content)
+                survey = toolchain.suggest(sample + "\n" + content, hints)
             if kind == "product" and isinstance(content, str):
                 wanted = wanted or (mode == "auto" and bool(ui_design.MARKER.search(content)))
                 content = ui_design.MARKER.sub("", content).strip()
@@ -191,7 +204,9 @@ def create_pair(pipeline, row, cli):
                     return False
                 if kind not in active or replace:
                     reason = request.get("feedback") if kind == "interface" else ""
-                    insert(store, row, spec, kind, content, "主理人", reason or "根据方案及讨论起草")
+                    revision = insert(store, row, spec, kind, content, "主理人", reason or "根据方案及讨论起草")
+                    if kind == "technology":
+                        pipeline._update(key, workshop=dict(survey, binding=bound, revision=revision))
                     if kind == "interface":
                         request = {}
                     elif wanted:
@@ -219,7 +234,7 @@ def edit(pipeline, job, body):
         if not existing:
             raise NotFound("未找到待编辑的文档。")
         if body.get("content") != existing["content"]:
-            insert(
+            revision = insert(
                 pipeline.db,
                 row,
                 spec,
@@ -228,6 +243,9 @@ def edit(pipeline, job, body):
                 "用户",
                 str(body.get("reason") or "确认前修订"),
             )
+            if kind == "technology":
+                survey = toolchain.suggest(row["markdown"] + "\n" + body["content"], {})
+                pipeline._update(job, workshop=dict(survey, binding=binding(row, spec), revision=revision))
             pipeline._event(job, "已保存" + ALL_TITLES[kind] + "的新版本")
         return pipeline._confirmation_ref(row, "spec")
 
@@ -286,6 +304,8 @@ def listing(pipeline, job, revision=None):
             docs = select(store, job, binding(row, spec)) if spec else {}
         return dict(
             documents=docs,
+            workshop=toolchain.for_document(row, binding(row, spec), docs["technology"]["revision"])
+            if spec and "technology" in docs else {},
             history=history,
             specification=spec,
             answers=row.get("boundary_answers", []),

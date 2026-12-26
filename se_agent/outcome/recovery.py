@@ -232,6 +232,14 @@ def _diagnose(pipeline, cli, run, task, error):
     from ..studio import triage
 
     payload["remaining_work"] = triage.workload(payload["plan"], tid)
+    if policy.get("workshop"):
+        from .toolchain import describe
+        ws = policy["workshop"]
+        payload["early_validation"] = dict(
+            milestone=ws.get("milestones", {}).get(tid),
+            tools=[describe(info) for info in ws.get("programs", [])],
+            advice="区分未安装、不可调用、实际能力不足和实现缺陷。优先用新证据调整内部工具或方案，保留无关成果。"
+                   "仅在涉及明确承诺、额外授权或费用时请用户决定。")
     payload["related_observations"] = triage.related(board, rid, tid, payload["plan"])
     peers = triage.peer_work(board, rid, tid, payload["plan"], candidate.get("paths"))
     if peers:

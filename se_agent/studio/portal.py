@@ -486,6 +486,9 @@ def write(server, body):
     if action == "design":
         from .design import command
         return command(pipeline, key, body)
+    if action == "tool_choice":
+        from ..outcome.toolchain import update
+        return update(pipeline, key, body)
     if action == "brief_strategy" and row.get("project_id"):
         from . import brief_strategy
 

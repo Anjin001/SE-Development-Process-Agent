@@ -626,6 +626,7 @@ function renderDocuments(keepScroll=false){
     ${isSpec(j)?`<div class="signoff"><div class="row gap12">${i('document',21)}<div><b>产品方案 v${e(j.confirmation?.version)} 等待确认</b><p>${s.docOpen?'当前正在查看历史修订。':docs.interface?'将一并确认企划、技术规划和界面稿修订 '+docs.interface.revision+'。':'确认后自动开发和验收。开放问题仍可保留。'}</p></div></div><div class="row">
       ${jobLink('home','提修改意见','chat')}${!s.docOpen?b('confirm','check','确认方案并开发','primary'):b('latestDoc','repeat','查看当前版本','primary')}</div></div>`:''}
     <div class="toolbar"><div class="tabs">${nav}</div><div class="row">${text&&left?b('docTop','','↑ 0%','small readmeter','title="阅读进度 · 点击回到顶部" aria-label="回到文档顶部"'):''}${tools}</div></div>
+    ${!s.docOpen&&docs.technology?S.workshopPanel(data.workshop,kind,isSpec(j)):''}
     <div class="doclayout ${left?'hasoutline':isUI?'ui-layout':''}">${left}<div class="card sheet">${inside}</div></div>
     </div>`;
   if(isUI&&doc&&$('#uiPlayer',root)){
@@ -655,6 +656,7 @@ A.editDoc=()=>{
   const d=s.docs.documents[s.docKind];s.edited={kind:s.docKind,confirmation:s.job.confirmation};
   panel('编辑'+label(s.docKind),`<form data-form="editDoc"><div class="diabody formgrid">
       <div class="tip">保存会创建新修订。变更用户可见的需求时，请在主理人对话中提出，确保同步更新产品决定。</div>
+      ${s.docKind==='technology'&&s.docs.workshop?.programs?.length?'<small>修改技术规划后会重新查找本机工具。之前选中的便携程序需在新修订中重新选择。</small>':''}
       <textarea name="content" class="doceditor" required aria-label="Markdown 正文">${e(d.content)}</textarea>
       <input name="reason" placeholder="这次修改了什么（可选）" aria-label="修改说明"></div>${foot('保存新修订','','save')}</form>`,
       {kind:'wide editing',symbol:'edit',sub:'当前修订 '+d.revision+' · Markdown'});

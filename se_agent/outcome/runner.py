@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 from uuid import uuid4
 
-from . import launch_evidence, review_files
+from . import launch_evidence, review_files, toolchain
 from .branches import is_git_command, read_git
 from .protocol import Blocked, cached, file_sha256, project_name, project_path, redact
 from .resources import active_window
@@ -134,6 +134,7 @@ def clean_env(root):
         # The module resolver should follow our checked project paths, without
         # enumerating private parent folders to resolve directory links.
         env["NODE_OPTIONS"] = "--preserve-symlinks --preserve-symlinks-main"
+    env.update(toolchain.environment())
     return env
 
 
@@ -157,7 +158,7 @@ def command(root, argv):
     # worker can replace the declaration without changing the isolation policy.
     if launcher and re.match(r"^[a-zA-Z]:[/\\]", name):
         raise CommandDeclarationError(
-            "尚未启动。复测副本不接受本机工具的绝对路径。请用 PATH 中的工具名或项目内的相对入口，"
+            "尚未启动。复测副本不接受本机工具的绝对路径。请用已选命令名、PATH 中的工具名或项目内的相对入口，"
             "由项目构建脚本检测可用工具。保留原测试范围，替换旧命令时用 test_change 说明依据。"
         )
     # Identify shell wrappers before looking at their flags. On Windows /c
@@ -213,7 +214,7 @@ def command(root, argv):
             "git",
         }:
             raise Blocked("isolation", "请直接请求项目工具，Git 和系统管理由工作台负责")
-        exe = shutil.which(name)
+        exe = toolchain.resolve(name) or shutil.which(name)
         # The desktop and the tested project have different working directories.
         # An explicitly named local launcher can also be written without "./".
         if not exe and launcher:
@@ -614,6 +615,10 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
     progress("打开浏览器验证操作" if kind == "browser" else heading[kind] + " · " + command_name(argv))
     detail = ""
     env = clean_env(root)
+    if argv and isinstance(argv[0], str):
+        alias = toolchain.key(argv[0])
+        if alias in toolchain.active() and toolchain.env_name(alias) in env:
+            result["project_tool"] = dict(command=alias, sha=toolchain.active()[alias]["sha"])
     log = folder / "output.log"
     phase = "browser" if kind == "browser" else "command"
     try:

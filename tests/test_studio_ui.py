@@ -24,6 +24,33 @@ class StudioUI(unittest.TestCase):
     def tap(self, name):
         self.page.locator('[data-action="' + name + '"]:visible').first.click()
 
+    def test_choose_tool_then_inspect_early_evidence(self):
+        from test_toolchain import portable, project
+
+        f, p = self.fixture, self.page
+        errors = []
+        p.on("pageerror", lambda ex: errors.append(str(ex)))
+        job, _, _ = project(f, portable(f.home))
+        self.visit("w/" + job + "/proposal")
+        p.locator(".ws-callout button").click()
+        p.locator(".ws-stages").get_by_text("预约后得到回执").wait_for()
+        p.locator("#ws-command").fill("absent-command-example")
+        self.tap("toolFind")
+        p.locator(".ws-program").filter(has_text="absent-command-example").wait_for()
+        self.tap("toolBind")
+        p.locator(".ws-state.chosen").wait_for()
+        self.tap("toolBind")
+        p.locator(".ws-state.chosen").wait_for(state="detached")
+        self.tap("toolBind")
+        p.locator(".ws-state.chosen").wait_for()
+        self.tap("confirm")
+        f.wait(job, "completed", seconds=140)
+        self.visit("w/" + job + "/graph")
+        p.locator(".tile[data-taskid=T2]").filter(has_text="最小可用版").wait_for()
+        p.locator(".tile[data-taskid=T1] .nodetitle").click()
+        p.locator(".ev-examples").filter(has_text="已有实测记录").filter(has_text="回执可被读取").wait_for()
+        self.assertEqual(errors, [])
+
     def test_choose_visual_and_redraw_before_confirming(self):
         import test_design_studio as visual
 

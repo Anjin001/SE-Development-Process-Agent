@@ -376,7 +376,9 @@ def manual(pipeline, project, run, task, body):
             result = _edit(folder, body)
         elif action == "command":
             dest = folder.parent / "evidence" / uuid4().hex
-            result = run_check(folder, dict(kind="inspect", argv=body.get("argv")), dest)
+            from . import toolchain
+            with toolchain.use(toolchain.bindings(store, info)):
+                result = run_check(folder, dict(kind="inspect", argv=body.get("argv")), dest)
             result["folder"] = dest.name
         else:
             raise InvalidReference("操作无法识别。")

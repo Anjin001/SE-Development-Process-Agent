@@ -610,6 +610,10 @@ class Attempt:
     def ask(self, guide, details, *, write=True, folder=None, label="implement", on_pause=None,
             observation=False, trial=None):
         self.guard()
+        if self.policy.get("workshop"):
+            from .toolchain import prompt as tool_prompt
+
+            guide += tool_prompt(self.policy, self.task, label == "review")
         docs = {}
         if self.policy.get("documents"):
             from ..studio.documents import read_pinned
@@ -693,6 +697,13 @@ class Attempt:
             details = dict(details, initial_agreements=self.policy["agreements"])
             guide += "\ninitial_agreements 是编排时的约定，以已确认产品目标和后续有效协作变更为准。"
         runtime = (self.policy.get("environment") or {}).get("node_runtime") or {}
+        if write and self.policy.get("workshop"):
+            from .toolchain import handover
+
+            verified = handover(self)
+            if verified:
+                common["early_results"] = verified
+                guide += "\nearly_results 是当前输入版本已核对的先行成果。延续它们，只复验有影响的变化，不能代替最终入口验收。"
         if write and self.tool_history:
             common["recent_tools"] = runtime_notes.briefing(self.tool_history)
             guide += "\nrecent_tools 是本轮实测的环境限制和已跑通的例子。先核对是否适用，优先借用可行方法，保留断言并在本次提交复测。"
@@ -1905,7 +1916,10 @@ def execute(worker, req, session, progress, started_at):
     attempt = None
     try:
         attempt = Attempt(worker, req, session, progress)
-        artifacts, checks = attempt.work()
+        from . import toolchain
+
+        with toolchain.use(toolchain.bindings(attempt.board.store, attempt.policy)):
+            artifacts, checks = attempt.work()
         state.update(checkout_commit=attempt.branch.checkout, validation_checks=checks)
         return worker._result(req, "succeeded", started_at, state=state, artifacts=artifacts)
     except Exception as exc:

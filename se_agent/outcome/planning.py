@@ -24,6 +24,7 @@ from .protocol import (
     unclear_review,
 )
 from .subtasks import definitions
+from . import toolchain
 
 PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库，按可独立验证的用户行为拆开发任务。
 只把真正需要先拿到的成果写进依赖，能同时做的并行做。覆盖所有必需结果，不得擅自删减。
@@ -332,6 +333,10 @@ def plan_job(pipeline, row, cli):
         if pinned.get("interface"):
             inputs["planning_note"] += ("把界面稿里的用户旅程分给实际实现和验收任务。对照可见布局、主要按钮和状态切换，"
                                         "以成品操作结果为证据。暂缺的状态按已确认业务判断，不把原型当作实测。")
+    survey = (toolchain.for_document(row, documents["binding"], documents["revisions"].get("technology"))
+              if documents else {})
+    if toolchain.brief(survey):
+        inputs["workshop"] = toolchain.brief(survey)
     with inspection_snapshot(target["repo"], parent) as source:
         if not source:
             raise InvalidState("无法检出方案复核所需的版本。")
@@ -346,15 +351,17 @@ def plan_job(pipeline, row, cli):
 
                 progress(name)
                 prompt = reading.planning_prompt(guide, context, documents, review=review)
-                with references.attached(reading.sources):
+                with references.attached(reading.sources), toolchain.research(not review):
                     return invoke(cli, prompt, workdir=source, mode="ask")
 
-            reply = ask(PLAN_GUIDE, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作", documents=pinned)
+            reply = ask(PLAN_GUIDE + toolchain.PLAN, {**inputs, "correction": feedback}, "按功能和真实依赖拆分开发工作", documents=pinned)
             try:
                 proposal = object_reply(reply)
                 tasks = normalize(proposal, requirement, spec)
                 answer = ask(
-                    PLAN_REVIEW, dict(confirmed=inputs, proposal=proposal), "独立复核可行性和遗漏的用户行为",
+                    PLAN_REVIEW + "\n若有前置风险，核对先行验证能否真正排除风险，后续是否仅按实际依赖展开。允许合并到日常开发。",
+                    dict(confirmed=inputs, proposal=proposal, workshop=toolchain.plan(survey, proposal, tasks)),
+                    "独立复核可行性和遗漏的用户行为",
                     review=True, documents=pinned,
                 )
                 if str(answer).strip() not in ("通过", "可行") and unclear_review(answer):
@@ -436,6 +443,16 @@ def plan_job(pipeline, row, cli):
             settings["switched_executor"] = current["switched_executor"]
         if visual:
             settings["visual"] = visual
+        workshop = toolchain.plan(survey, proposal, tasks)
+        if workshop:
+            settings["workshop"] = workshop
+            vault = dict(current.get("tool_files") or {})
+            for item in survey.get("programs", []):
+                if item.get("chosen"):
+                    choice = item["chosen"]
+                    vault[choice["id"]] = choice["path"]
+            if vault:
+                pipeline._update(key, tool_files=vault)
         if documents:
             settings["documents"] = documents
         db.execute("INSERT INTO outcome_plans VALUES(?,?,?,?)", (pid, plan["id"], 1, dump(redact(settings))))

@@ -23,7 +23,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 4 and sys.argv[4]:
         sys.path.append(sys.argv[4])
 
-from se_agent.outcome import references
+from se_agent.outcome import references, toolchain
 from se_agent.outcome.diagnostics import diagnostic_excerpt
 from se_agent.outcome.protocol import redact
 from se_agent.outcome.replay import operation, remember
@@ -33,6 +33,7 @@ _config = ContextVar("se_project_mcp", default=None)
 _receipts = ContextVar("se_project_receipts", default=None)
 
 HINT = """本次对话通过项目工具使用终端和浏览器。Bash 和 PowerShell 不在工具列表，无需反复尝试授权。
+需要比较专业工具或更换路线时，可用 mcp__se_project__project_discover 按命令名查询，再用项目命令做真实验证。
 调用 mcp__se_project__project_command，argv 数组一次传一条命令。工具直接执行参数，不解析 && 或管道，多步请分次调用或用项目脚本。
 调用 mcp__se_project__project_browser，传 steps。
 如需查找工具，请使用 ToolSearch，再用 DeferExecuteTool 执行。目录固定在你的项目分支。
@@ -65,6 +66,16 @@ _STEPS = {
     "description": "Playwright steps. Include a content, visibility, download or layout assertion.",
 }
 
+DISCOVER = {
+    "name": "project_discover",
+    "description": "按需查询命令名。project 和 PATH 可尝试使用，unselected 尚未选用，changed 已变化，unavailable 未找到。仅查询，不执行或安装。",
+    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    "inputSchema": {
+        "type": "object",
+        "properties": {"commands": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
+        "required": ["commands"],
+    },
+}
 OUTPUT = {
     "name": "project_output",
     "description": "Read a longer diagnostic by output_id from this call. No re-execution or file access.",
@@ -135,7 +146,7 @@ def collect_results():
 
 
 @contextmanager
-def session(root, folder, deadline=None, *, read_only=False):
+def session(root, folder, deadline=None, *, read_only=False, catalog=False):
     root = Path(root).resolve(strict=True)
     parent = Path(folder).resolve() / uuid4().hex
     parent.mkdir()
@@ -144,11 +155,16 @@ def session(root, folder, deadline=None, *, read_only=False):
     deps = str(Path(browser.origin).parent.parent) if browser and browser.origin else ""
     args = ["-I", "-B", "-u", str(Path(__file__).resolve()), str(root), str(parent), str(deadline or 0), deps]
     sources = references.current()
+    bindings = parent / "bindings.json"
+    if (not read_only or catalog) and toolchain.active():
+        bindings.write_text(json.dumps(toolchain.active()), encoding="utf8")
     if sources:
         (parent / "references.json").write_text(json.dumps(sources, ensure_ascii=False), encoding="utf8")
-    if read_only and not sources:
+    if read_only and not sources and not catalog:
         raise ValueError("只读资料服务缺少源材料")
-    if sources:
+    if read_only and catalog:
+        args.append("catalog")
+    elif sources:
         args.append("reference" if read_only else "craft")
     server = {"command": sys.executable, "args": args}
     if os.environ.get("SE_AGENT_BROWSER"):
@@ -159,6 +175,10 @@ def session(root, folder, deadline=None, *, read_only=False):
         yield
     finally:
         _config.reset(token)
+        try:
+            bindings.unlink(missing_ok=True)
+        except OSError:
+            pass
         # Remove the pinned copy as soon as the process returns, even if the
         # enclosing scratch directory needs an additional Windows cleanup pass.
         if sources:
@@ -184,8 +204,9 @@ def session(root, folder, deadline=None, *, read_only=False):
                     pass
 
 
-def available(sources, read_only=False):
-    return ([] if read_only else [*TOOLS, OUTPUT]) + ([references.schema(sources)] if sources else [])
+def available(sources, read_only=False, catalog=False):
+    tools = ([DISCOVER] if catalog else []) if read_only else [*TOOLS, DISCOVER, OUTPUT]
+    return tools + ([references.schema(sources)] if sources else [])
 
 
 def codex_flags(tool_tokens=0):
@@ -216,7 +237,7 @@ def flags(mode="craft"):
         return []
     # Only these project tools receive preauthorization in print mode.
     args = ["--mcp-config", str(config), "--disallowedTools", "Bash", "--disallowedTools", "PowerShell"]
-    for tool in available(references.current(), read_only):
+    for tool in available(references.current(), read_only, current[2]["args"][-1] == "catalog"):
         args.extend(["--allowedTools", "mcp__se_project__" + tool["name"]])
     return args
 
@@ -269,7 +290,7 @@ def call(root, parent, deadline, params, outputs=None):
     }
 
 
-def respond(request, root, parent, deadline, sources=None, read_only=False, outputs=None, *, page_bytes=0):
+def respond(request, root, parent, deadline, sources=None, read_only=False, outputs=None, *, page_bytes=0, catalog=False):
     if not isinstance(request, dict) or "id" not in request:
         return None
     response = {"jsonrpc": "2.0", "id": request["id"]}
@@ -282,7 +303,7 @@ def respond(request, root, parent, deadline, sources=None, read_only=False, outp
             "serverInfo": {"name": "se_project", "version": "1.0.0"},
         }
     elif method == "tools/list":
-        result = {"tools": available(sources, read_only)}
+        result = {"tools": available(sources, read_only, catalog)}
     elif method == "tools/call":
         try:
             if sources and params.get("name") == "project_reference":
@@ -306,6 +327,9 @@ def respond(request, root, parent, deadline, sources=None, read_only=False, outp
                     "isError": False,
                     "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}],
                 }
+            elif params.get("name") == "project_discover" and (catalog or not read_only):
+                data = toolchain.lookup((params.get("arguments") or {}).get("commands"))
+                result = {"isError": False, "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}
             elif read_only:
                 raise ValueError("只读会话仅提供本轮项目资料。")
             elif params.get("name") == "project_output":
@@ -332,12 +356,17 @@ def main():
     deadline = float(sys.argv[3])
     mode = sys.argv[5] if len(sys.argv) > 5 else None
     page_bytes = int(sys.argv[6]) if len(sys.argv) > 6 else 0
-    sources = json.loads((parent / "references.json").read_text(encoding="utf8")) if mode else None
+    path = parent / "references.json"
+    sources = json.loads(path.read_text(encoding="utf8")) if mode and path.is_file() else None
+    bound = parent / "bindings.json"
+    files = json.loads(bound.read_text("utf8")) if mode != "reference" and bound.is_file() else {}
     outputs = {}
     for raw in sys.stdin.buffer:
         try:
-            message = respond(json.loads(raw), root, parent, deadline, sources, mode == "reference", outputs,
-                              page_bytes=page_bytes)
+            with toolchain.use(files):
+                message = respond(json.loads(raw), root, parent, deadline, sources,
+                                  mode in ("reference", "catalog"), outputs,
+                                  page_bytes=page_bytes, catalog=mode == "catalog")
         except (TypeError, ValueError, AttributeError):
             message = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid message"}}
         if message is not None:

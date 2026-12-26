@@ -291,6 +291,11 @@ def publish(service, project, settings, *, rebuild=False):
                      "interface": "interface-design.md"}
             for kind, text in read_pinned(store, settings).items():
                 files[document_names[kind]] = text
+        if settings.get("workshop"):
+            from . import toolchain
+            notes = toolchain.approved(store, settings, plan["tasks"], run)
+            files["early-validation.json"] = json.dumps(
+                dict(settings["workshop"], verified=notes), ensure_ascii=False, indent=2)
         visual = settings.get("visual")
         image = None
         baselines = {}

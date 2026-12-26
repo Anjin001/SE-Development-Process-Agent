@@ -171,7 +171,7 @@ function tile(n){
      n.state==='done'?n.passed+' / '+n.checks+' 项实测通过':n.depends_on.length?'依赖 '+n.depends_on.join('、'):'可独立开始';
   const connector=live()&&n.phase==='development'?`<button type="button" class="outlet" data-link="${n.id}" aria-label="将 ${n.id} 设为前置任务" title="点击后选择下游节点，也可拖到下游节点">${i('add',12)}</button>`:'';
   return `<article class="tile ${e(n.state||'')} ${e(n.phase)} ${g.from===n.id?'source':''}" style="left:${x}px;top:${y}px;width:${span(n)}px;height:${height(n)}px" data-taskid="${n.id}">
-     <div class="tiletop"><span>${i(n.role==='integrate'||n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code',15)} ${n.id} · ${e(n.phase==='development'&&n.role==='integrate'?'阶段联调':label(n.phase))}</span>${!fixed?badge(n.hold?.state||n.state):''}</div>
+     <div class="tiletop"><span>${i(n.role==='integrate'||n.phase==='integration'?'branch':n.phase==='verification'?'shield':'code',15)} ${n.id} · ${e(S.workPhase(n)||(n.phase==='development'&&n.role==='integrate'?'阶段联调':label(n.phase)))}</span>${!fixed?badge(n.hold?.state||n.state):''}</div>
      <button type="button" class="nodetitle" data-task="${n.id}" data-action="viewTask" title="${title}">${title}</button>
      <div class="tilebottom">${toggleLabel(n,summary)}${ctl}</div>${childNodes(n)}
      ${connector}

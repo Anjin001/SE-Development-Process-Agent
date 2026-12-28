@@ -200,6 +200,71 @@ class ToolChecks(unittest.TestCase):
         self.assertEqual(len(set(paths)), 3)
         self.assertFalse((self.src / "left").exists())
 
+    def _three_inputs(self):
+        from se_agent.outcome.branches import Branch, git
+
+        git(self.src, "init", "-q")
+        (self.src / "common").write_text("base\n", newline="\n")
+        (self.src / "config").write_text("base\n", newline="\n")
+        git(self.src, "add", ".")
+        git(self.src, "commit", "-qm", "base")
+        base = git(self.src, "rev-parse", "HEAD")
+        inputs = []
+        for ref in ("first", "second", "last"):
+            git(self.src, "checkout", "-qb", ref, base)
+            if ref == "last":
+                (self.src / "config").write_text("updated\n", newline="\n")
+                (self.src / "added").write_text("incoming\n", newline="\n")
+            else:
+                (self.src / "common").write_text(ref + "\n")
+            git(self.src, "add", "-A")
+            git(self.src, "commit", "-qm", ref)
+            inputs.append(dict(commit_sha=git(self.src, "rev-parse", "HEAD")))
+        branch = Branch(self.src, dict(base_commit=base, run_id="RUN-01",
+                        task={"id": "T4"}, attempt_id="T4.1", inputs=inputs))
+        branch.init()
+        return branch
+
+    def test_resolved_files_overlapping_a_later_input_are_not_left_dirty(self):
+        from se_agent.outcome.branches import git
+
+        branch = self._three_inputs()
+        calls = []
+
+        def resolve(paths):
+            calls.append(paths)
+            if paths == ["common"]:
+                (branch.path / "common").write_text("both\n", newline="\n")
+                (branch.path / "config").write_text("updated\n", newline="\n")
+                (branch.path / "added").write_text("local\n", newline="\n")
+                (branch.path / "unrelated").write_text("later work\n", newline="\n")
+                (branch.path / ".se-local").mkdir()
+                (branch.path / ".se-local" / "scratch").write_text("sandbox\n", newline="\n")
+            else:
+                self.assertEqual(paths, ["added"])
+                self.assertEqual(git(branch.path, "show", ":2:added"), "local")
+                self.assertEqual(git(branch.path, "show", ":3:added"), "incoming")
+                (branch.path / "added").write_text("combined\n", newline="\n")
+
+        tip = branch.merge(resolve)
+        self.assertEqual(calls, [["common"], ["added"]])
+        self.assertEqual(git(branch.path, "show", tip + ":config"), "updated")
+        self.assertEqual(git(branch.path, "show", tip + ":added"), "combined")
+        self.assertEqual(git(branch.path, "status", "--porcelain"), "?? unrelated")
+        self.assertEqual(git(branch.path, "ls-tree", "--name-only", tip), "added\ncommon\nconfig")
+        for sha in branch.commits:
+            git(branch.path, "merge-base", "--is-ancestor", sha, tip)
+
+    def test_incoming_overlap_checks_private_content_before_staging(self):
+        branch = self._three_inputs()
+
+        def resolve(paths):
+            (branch.path / "common").write_text("both\n", newline="\n")
+            (branch.path / "added").write_text("-----BEGIN PRIVATE KEY-----\n", newline="\n")
+
+        with self.assertRaisesRegex(Blocked, "私密材料"):
+            branch.merge(resolve)
+
     def test_parallel_allocation_checks_real_parent(self):
         from concurrent.futures import ThreadPoolExecutor
 

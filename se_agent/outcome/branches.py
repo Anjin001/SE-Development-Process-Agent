@@ -322,17 +322,37 @@ class Branch:
                 return name
         return None
 
+    def _resolution_paths(self, conflicts, remaining):
+        # A resolver (or restored attempt) may already have integrated parts of
+        # a later input. Let Git merge those edits instead of aborting on a
+        # dirty checkout. Leave unrelated work out of this merge commit.
+        paths = set(conflicts)
+        if remaining:
+            extra = names(self.path, "diff", "--name-only", "--no-renames")
+            extra.update(names(self.path, "ls-files", "--others", "--exclude-standard"))
+            extra.difference_update(paths)
+            for tip in remaining:
+                if not extra:
+                    break
+                incoming = names(self.path, "diff", "--name-only", "--no-renames", "HEAD..." + tip)
+                overlap = extra & incoming
+                paths.update(name for name in overlap if not cached(name))
+                extra.difference_update(overlap)
+        return sorted(paths)
+
     def merge(self, resolve):
-        for sha in self.commits:
+        for index, sha in enumerate(self.commits):
             merged = git(self.path, "merge", "--no-edit", sha, check=False)
             if merged.returncode:
                 paths = sorted(names(self.path, "diff", "--name-only", "--diff-filter=U"))
                 if not paths:
                     raise ValueError(merged.stderr.decode("utf8", "replace"))
                 resolve(paths)
+                paths = self._resolution_paths(paths, self.commits[index + 1:])
                 if conflict := self.unresolved(paths):
                     raise ValueError("冲突标记仍存在 " + conflict)
-                git(self.path, "add", "-A", "--", *paths)
+                for pos in range(0, len(paths), 100):
+                    git(self.path, "add", "-A", "--", *paths[pos : pos + 100])
                 git(self.path, "commit", "-qm", "Resolve integration conflicts")
         self.checkout = self.head()
         return self.checkout

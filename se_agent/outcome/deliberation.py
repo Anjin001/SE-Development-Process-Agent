@@ -6,6 +6,7 @@ from copy import deepcopy
 
 from ..codebuddy_runtime import cli_node
 from ..contracts import InvalidState
+from . import task_models
 from .dialog import invoke
 from .protocol import digest, dump, object_reply, redact
 from .questions import answered_topics
@@ -72,7 +73,8 @@ def _choices(pipeline, row, agent, review, issue):
             return None
         views = latest.get("deliberations", {}).get(marker, {}).get("views", {})
     pipeline._event(key, "主理人正在核对各组依据和你的决定")
-    result = invoke(agent, MODERATE + "\n" + dump(redact(dict(views=views, **context))), mode="ask")
+    with task_models.steward(key):
+        result = invoke(agent, MODERATE + "\n" + dump(redact(dict(views=views, **context))), mode="ask")
     try:
         verdict = object_reply(result)
     except ValueError:

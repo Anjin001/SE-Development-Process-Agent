@@ -11,6 +11,7 @@ from ..contracts import InvalidReference, InvalidState
 from .protocol import digest, redact
 
 _current = ContextVar("task_model_arguments", default=None)
+_steward = ContextVar("steward_job", default=None)
 TIERS = ("light", "normal", "deep")
 LABELS = {"light": "轻量", "normal": "常规", "deep": "深度", "custom": "单独指定"}
 GUIDE = """
@@ -32,6 +33,21 @@ def _profile(part):
     if not model:
         raise InvalidReference("请填写 Codex 模型标识。")
     return dict(model=model, effort=part["effort"])
+
+
+@contextmanager
+def steward(job):
+    """Bind only the project owner's call, without changing the shared executor."""
+    token = _steward.set(job)
+    try:
+        yield
+    finally:
+        _steward.reset(token)
+
+
+def steward_arguments(profiles):
+    job = _steward.get()
+    return _profile(profiles[job]) if job and job in profiles else {}
 
 
 def validate(value):

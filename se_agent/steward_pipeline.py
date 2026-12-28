@@ -56,6 +56,7 @@ RUNNING = {"running", "pausing"}
 STEP_RETRY_DELAY_SECONDS = 1
 MAX_STAGE_RETRIES = 5
 DEFAULT_RACE_PARALLEL = 3
+MAX_DEVELOPMENT_PARALLEL = 6
 MAX_DEVELOPMENT_RETRIES = 5
 CHAT_QUESTION = re.compile(r"为什么|为何|为啥|什么意思|有(?:什么|啥)(?:意义|用|作用)|怎么回事|如何|怎么办|怎么做|怎么改|怎么解决|是不是|是否|[吗呢][。！!？?\s]*$|[？?]")
 CHAT_FOLLOWUP_ACTION = re.compile(r"(?:[，,。；;！!？?\n]|然后|顺便|同时)\s*(?:请|麻烦你|帮我|你来)")
@@ -266,8 +267,8 @@ def options(body, previous=None):
     if count > result["max_calls"] and (previous is None or count != previous.get("group_count")):
         raise InvalidReference("讨论组数超过本轮调用预算，请调整组数或预算。")
     parallel = result["parallel"]
-    if type(parallel) is not int or not 0 <= parallel <= 6:
-        raise InvalidReference("开发并发数应为自动，或 1 到 6。")
+    if type(parallel) is not int or not 0 <= parallel <= MAX_DEVELOPMENT_PARALLEL:
+        raise InvalidReference(f"开发并发数应为自动，或 1 到 {MAX_DEVELOPMENT_PARALLEL}。")
     race_parallel = result["race_parallel"]
     if type(race_parallel) is not int or not 1 <= race_parallel <= 5:
         raise InvalidReference("出案并发数应为 1 到 5。")
@@ -4395,6 +4396,16 @@ class StewardPipeline:
                     settings["group_count"] = convert(count[1])
                 if parallel:
                     settings["parallel"] = convert(parallel[1])
+                    if row.get("execution_policy") == "outcome-v1" and row.get("run_id") and row["stage"] == "develop":
+                        from .outcome.operations import adjust_parallel
+                        with self.db.tx():
+                            rid = row["run_id"]
+                            version = self.db.snapshot(rid)["plan_ref"]["version"]
+                            updated = adjust_parallel(self, row["project_id"], rid,
+                                                      dict(version=version, max_parallel=settings["parallel"]))
+                            self._message(key, "user", message)
+                            self._message(key, "steward", f"本轮并行上限为 {updated['max_parallel']} 项，保留当前进度。")
+                        return self.public(key)
                 intent = "redo"
             gate_names = {"方案确认":"spec", "开工确认":"plan", "集成验收确认":"verification", "交付确认":"delivery"}
             matched = [value for label, value in gate_names.items() if label in message]

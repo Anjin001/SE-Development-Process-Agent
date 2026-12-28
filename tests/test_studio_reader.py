@@ -402,8 +402,10 @@ class InspectUI(unittest.TestCase):
                 release.wait(100)
 
         def respond(prompt, workdir=None, **kwargs):
-            if prompt.startswith("这是用户向当前节点的只读提问"):
+            if prompt.startswith("用户选择了问节点"):
                 asked.append(prompt)
+                return '{"ask_node":"请查看本分支，说明指定检查失败的原因。"}'
+            if prompt == "请查看本分支，说明指定检查失败的原因。":
                 return "读取分支副本确认记录 " + (workdir / "partial.py").read_text()
             return original(prompt, workdir=workdir, **kwargs)
 
@@ -519,7 +521,7 @@ class InspectUI(unittest.TestCase):
             case.locator('[data-mode="question"]').click()
             expect(intent).to_have_value("question")
             self.assertIn("不修改文件", text.input_value())
-            expect(p.locator("#chathint")).to_contain_text("消耗一次调用")
+            expect(p.locator("#chathint")).to_contain_text("共两次调用")
             self.assertNotIn("请保留这条手动补充", text.input_value())
             self.assertFalse(asked)
             self.assertFalse(board.pending(run, "T3"))

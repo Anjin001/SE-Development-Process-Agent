@@ -45,12 +45,12 @@ PLAN_GUIDE = """你是项目主理人。阅读已确认的需求和现有仓库�
 开放问题写清在哪项工作中验证，不用等待内部决定。
 为各任务挑选应随简报直接读的决定，decision_ids 写相关编号，顶层 shared_decision_ids 写全组要遵守的编号（无则 []）。考虑隐含依赖与跨模块约束。未分配和变更内容仍会保留，别的分支细节可查原文。不确定可省略。
 可用 requirement_ids、open_item_ids 关联需求和开放问题。
-用自然语言 brief 交代承接的成果和用户想得到的结果。高风险处可附 example 或 counterexample，用短句举例说明怎样观察差异。引用相关决定，跨分支的结果尽早一起核实。示例不增加验收要求。
+你为每个节点写的 brief 就是发给执行者的原话。讲清这次要做什么、沿用哪个成果、依据哪条决定或哪份资料、怎么判断完成。涉及上游时用编排中的 id 和成果名，版本由工作台按实际交接附上。只提与该任务有关的内容，可选的 example 和 counterexample 只作举例。
 沿用确认的原意，区分环境前置、可降级路径与未实测条件。无需复制整份企划、历史讨论或测试清单。
-有跨模块和交付注意事项时可分别写 integration_brief、acceptance_brief，避免把最终验收压给开发节点。
+用 integration_brief、acceptance_brief 分别交代本轮实际需要的集成与验收工作，沿用用户确认的交付范围。
 如果旧决定与后续决定同时出现，请核对新决定具体改变了哪些场景。可附 decision_updates 数组，每项用 earlier、later 引用原编号，scope 说明变更及保留部分。只解读已有承诺。
 补齐打包、使用说明和全产品操作验证可交由集成、验收承担。迭代时尽量复用既有实现，保留未改变的行为。
-返回简短对象 {"tasks":[{"id":"a","title":"具体功能","acceptance":"可观察结果","tests":"怎么验证","depends_on":[],
+返回简短对象 {"tasks":[{"id":"a","title":"具体功能","brief":"给此执行者的原话","acceptance":"可观察结果","tests":"怎么验证","depends_on":[],
 "subtasks":[{"title":"一个具体行为","acceptance":"成功和边界结果","tests":"最小验证方法"}]}],
 "entry":"真实用户从哪里进入，如何核验","browser":false}。网页需要浏览器实测时 browser 为 true。
 除标题外可省略无关字段。不在此处规定文件名、内部字段或测试框架。"""
@@ -345,10 +345,18 @@ def plan_job(pipeline, row, cli):
                                 capabilities=[s["title"] for s in visual["skills"] if "plan" in s["scope"]])
         if visual.get("primary_use"):
             inputs["design"]["primary_use"] = visual["primary_use"]
-        if visual.get("companions"):
-            inputs["design"]["supporting_views"] = [
-                dict(title=item["card"]["title"], use=item["use"] or item["card"]["summary"])
-                for item in visual["companions"]]
+        handoff = visual.get("handoff", {})
+        if handoff.get("images"):
+            inputs["design"]["primary_number"] = handoff["primary"]
+            inputs["design"]["reference_images"] = [
+                dict(number=item["number"], title=item["title"], use=item["use"]) for item in handoff["images"]]
+            inputs["design"]["handoff"] = "按任务需要分配图号、用途与实测方式。执行和复核时会在工作区提供图组索引。"
+        if handoff.get("issues"):
+            inputs["design"]["reference_issues"] = handoff["issues"]
+        descriptions = [dict(title=item["card"]["title"], use=item["use"] or item["card"]["summary"])
+                        for item in visual.get("companions", []) if not item["card"].get("image")]
+        if descriptions:
+            inputs["design"]["supporting_views"] = descriptions
         with store._lock:
             inputs["planning_skills"] = design._instructions(store.db, key, row["design"], "plan")
     if documents:
@@ -378,6 +386,7 @@ def plan_job(pipeline, row, cli):
                 progress(name)
                 prompt = reading.planning_prompt(guide, context, documents, review=review)
                 with (references.attached(reading.sources), toolchain.research(not review),
+                      task_models.steward(key if not review else None),
                       sourcing.session(store, key if not review else None, "plan")):
                     return invoke(cli, prompt, workdir=source, mode="ask")
 

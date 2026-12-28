@@ -1,6 +1,5 @@
 """Test scoped conversation and repair in the desktop frontend against real Git and SQLite."""
 
-import json
 import os
 import threading
 import unittest
@@ -44,9 +43,10 @@ class SubtaskUI(unittest.TestCase):
         seen, answers = [], []
 
         def respond(prompt, workdir=None, **kw):
-            if prompt.startswith("这是用户向当前节点的只读提问"):
-                body = json.loads(prompt.splitlines()[-1])
-                answers.append(body)
+            if prompt.startswith("用户选择了问节点"):
+                answers.append(prompt)
+                return '{"ask_node":"请解释这项整数计算如何保证精度。"}'
+            if prompt == "请解释这项整数计算如何保证精度。":
                 return "保留精度的整数 " + (workdir / "value.py").read_text()
             return run(prompt, workdir=workdir, **kw)
 
@@ -113,8 +113,9 @@ class SubtaskUI(unittest.TestCase):
         form.locator("textarea").fill("只解释这一项如何处理精度")
         form.locator("[type=submit]").click()
         page.locator(".transcript.response").filter(has_text="保留精度的整数").wait_for()
-        self.assertEqual("T1.1", answers[0]["subtask"]["id"])
-        self.assertEqual("numeric", answers[0]["recent"][0]["command"][1])
+        self.assertIn("T1.1", answers[0])
+        self.assertIn("numeric", answers[0])
+        self.assertNotIn("show.py", answers[0])
         self.assertFalse(go.is_set())
         form.locator("select").select_option("repair")
         form.locator("textarea").fill("仅用整数运算重写实现")

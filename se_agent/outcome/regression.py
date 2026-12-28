@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import defaultdict
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
 from shutil import copytree, disk_usage
@@ -64,6 +65,110 @@ def uses_outputs(spec, files):
                if isinstance(s, str) and s)
 
 
+def observed_outputs(receipts, source):
+    """Identify checks that previously produced the same complete log, never reuse a verdict."""
+    seen = {}
+    for item in receipts:
+        spec = item.get("spec") or {}
+        if spec.get("kind") != "test":
+            continue
+        key = digest(spec)
+        seen.pop(key, None)
+        files = item.get("files") or []
+        # output_truncated refers only to the UI excerpt. The runner fails
+        # over-limit logs and signs the entire output.log after redaction.
+        if (item.get("tool") != "workbench" or item.get("status") != "passed" or item.get("exit_code") != 0
+                or not item.get("commit_sha") or not item.get("batch") or "runtime_inputs" in item
+                or len(files) != 1 or files[0].get("name") != "output.log" or not files[0].get("size")
+                or not re.fullmatch("[a-f0-9]{64}", files[0].get("sha256") or "")):
+            continue
+        seen[key] = digest(source, item["commit_sha"], item["batch"], item.get("inputs"),
+                           item.get("workspace_mode"), item.get("test_inputs"), files[0]["sha256"])
+    return seen
+
+
+def group_outputs(manifest, protected, observed):
+    """Join only inherited literal checks. The current candidate must print every literal again."""
+    def command(s):
+        return digest({k: v for k, v in s.items() if k != "expect"})
+
+    explicit = {command(s) for s in protected}
+    groups = defaultdict(list)
+    boundary = 0
+    for pos, spec in enumerate(manifest):
+        if (spec["kind"] != "test" or not spec.get("argv") or spec.get("workspace") not in (None, "clean", "isolated")
+                or spec.keys() - {"kind", "argv", "cwd", "timeout_seconds", "workspace", "expect"}):
+            boundary += 1
+            continue
+        op = command(spec)
+        proof_id = observed.get(digest(spec))
+        values = spec.get("expect")
+        values = [values] if isinstance(values, str) else values
+        if (op in explicit or not proof_id or not isinstance(values, list) or not values
+                or not all(isinstance(v, str) and v for v in values)):
+            continue
+        groups[boundary, op, proof_id].append((pos, values))
+    combined, omit, origins = {}, set(), {}
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        first = rows[0][0]
+        literals = list(dict.fromkeys(v for _, values in rows for v in values))
+        merged = dict(manifest[first], expect=literals)
+        combined[first] = merged
+        omit.update(i for i, _ in rows[1:])
+        origins[digest(merged)] = [manifest[i] for i, _ in rows]
+    return [combined.get(i, s) for i, s in enumerate(manifest) if i not in omit], origins
+
+
+def group_views(manifest, protected, receipts):
+    """Fold adjacent historical extensions of one capture, never infer a test verdict."""
+    if not receipts or not any(s.get("screenshots") for s in manifest):
+        return manifest, {}
+    locked = {digest(s) for s in protected}
+    latest = {digest(row["spec"]): (pos, row) for pos, row in enumerate(receipts) if row.get("spec")}
+
+    def proof(spec):
+        key = digest(spec)
+        if key in locked or key not in latest or spec["kind"] != "test" or not spec.get("argv"):
+            return
+        paths = spec.get("screenshots")
+        if not (isinstance(paths, list) and paths and all(isinstance(p, str) and p for p in paths)):
+            return
+        pos, row = latest[key]
+        # Two independently carried declarations, not a sequence the author
+        # asked to run twice. Require the original neighbours and their order.
+        if (not row.get("carried_from") or not row.get("batch")
+                or not row.get("commit_sha") or row.get("tool") != "workbench"
+                or row.get("status") != "passed" or row.get("exit_code") != 0
+                or row.get("skipped_screenshots") or "runtime_inputs" in row
+                or spec.keys() - {"kind", "argv", "cwd", "timeout_seconds", "workspace",
+                                  "expect", "desktop", "screenshots"}):
+            return
+        files = {f["name"]: f["sha256"] for f in row.get("files", [])
+                 if f.get("size") and re.fullmatch("[a-f0-9]{64}", f.get("sha256") or "")}
+        if set(files) != {"output.log", *paths} or set(row.get("screenshots", [])) != set(paths):
+            return
+        capture = {k: v for k, v in spec.items() if k != "screenshots"}
+        identity = digest(capture, row["commit_sha"], row.get("plan_seq"), row["batch"],
+                          row.get("inputs"), row.get("test_inputs"), row.get("workspace_mode"))
+        return pos, identity, row["carried_from"], paths, files
+
+    kept, origins, prior = [], {}, None
+    for spec in manifest:
+        current = proof(spec)
+        if prior and current:
+            pos, identity, source, paths, files = prior
+            if (current[0] == pos + 1 and current[1] == identity and source != current[2]
+                    and len(current[3]) > len(paths) and current[3][:len(paths)] == paths
+                    and files.items() <= current[4].items()):
+                old = kept.pop()
+                origins[digest(spec)] = [*origins.pop(digest(old), [old]), spec]
+        kept.append(spec)
+        prior = current
+    return kept, origins
+
+
 def selection(manifest, requested, failed, *, allow_defer, changed=(), intermediate=False):
     """Run the agent's impact selection, failed checks, builds and their shared prerequisites."""
     if not allow_defer:
@@ -93,6 +198,11 @@ def selection(manifest, requested, failed, *, allow_defer, changed=(), intermedi
     defer_builds = focused and all(
         c["kind"] == "test" and not c.get("produces") and not consumes(c) for c in requested
     )
+    # An intermediate step can verify its own edited drivers first. A missing
+    # input, indirect reference or closing batch still requires the full set.
+    local_edit = intermediate and requested and all(
+        c in manifest and c["kind"] == "test" and not c.get("produces") for c in targets
+    ) and all(any(uses_outputs(c, {PurePosixPath(name)}) for c in targets) for name in changed)
     force = {
         digest(c)
         for c in manifest
@@ -102,7 +212,7 @@ def selection(manifest, requested, failed, *, allow_defer, changed=(), intermedi
         or linked(c)
         or c.get("workspace") == "shared"
         or c["kind"] in ("setup", "inspect")
-        or (changed and c["kind"] == "test" and not (defer_builds and c.get("produces")))
+        or (changed and not local_edit and c["kind"] == "test" and not (defer_builds and c.get("produces")))
     }
     # Commands sharing a tree can create undeclared fixtures. Preserve the original
     # prefix of such commands up to the last required consumer, skipping only isolated scenes.
@@ -136,6 +246,8 @@ def rationale(manifest, checks, requested, failed, pending, plan, *, intermediat
 
     chosen = {digest(c): i for i, c in enumerate(checks)}
     groups = [{digest(c) for c in group} for group in (failed, pending, requested)]
+    scope = plan.get("steward_selection") or {}
+    selected = dict(zip(scope.get("keys", ()), scope.get("selected", ())))
     rows = []
     for n, c in enumerate(manifest, 1):
         key = digest(c)
@@ -153,6 +265,10 @@ def rationale(manifest, checks, requested, failed, pending, plan, *, intermediat
                 reason = "上次中止前尚未执行"
             elif key in groups[2]:
                 reason = "执行者本次提出"
+            elif key[:16] in selected:
+                index = selected[key[:16]]
+                reason = ("随主理人所选检查提供必要输入或连续场景" if index in scope.get("dependencies", ())
+                          else f"主理人选择复测 · 原清单第 {index} 项")
             elif c["kind"] in ("setup", "inspect") or c.get("produces"):
                 reason = "保留准备步骤和本批产物"
             elif linked(c) or c.get("workspace") == "shared":

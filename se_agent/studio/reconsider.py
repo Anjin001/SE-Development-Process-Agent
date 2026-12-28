@@ -166,6 +166,7 @@ def _ask(pipeline, item, role, guide, context):
                 run,
                 task + ":design:" + role,
                 project_id=item["project"],
+                steward_job=policy.get("job") if role == "lead" else None,
                 remaining=policy["max_seconds"] - policy["seconds"],
             ),
         ):

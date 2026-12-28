@@ -13,7 +13,7 @@ from . import subtasks, task_models, toolchain
 from .branches import changed, git
 from .changes import impact, temporary_tasks
 from .evidence import verified_kinds
-from .operations import adjust_budget, dispatch, file_hash, identify, locate, manual
+from .operations import adjust_budget, adjust_parallel, dispatch, file_hash, identify, locate, manual, parallel_status
 from . import followup
 from .protocol import Blocked, project_path, redact
 from .reassignment import active_attempt, preview, withdraw
@@ -213,6 +213,7 @@ def overview(pipeline, pid, rid, owner, after=0):
             runs=versions,
             releases=releases,
             active=active,
+            **parallel_status(store, state, active=active),
             forecast=triage.forecast(store.db, rid, nodes) if active else {},
             budget_at_stop=budget_at_stop(store.db, rid) if active and job["status"] != "running" else {},
             parent=(policy or {}).get("base"),
@@ -516,6 +517,8 @@ def handle(handler):
                 result = withdraw(steward, pid, rid, body)
             elif intent == "budget":
                 result = adjust_budget(steward, pid, rid, body)
+            elif intent == "parallel":
+                result = adjust_parallel(steward, pid, rid, body)
             elif intent == "rebuild":
                 from .delivery import publish
 

@@ -49,7 +49,7 @@ def _deadlines(manifest, requested):
     return representatives, merged
 
 
-def _files(spec):
+def output_paths(spec):
     return {PurePosixPath(s.replace("\\", "/")) for s in spec.get("produces", ()) if isinstance(s, str) and s}
 
 
@@ -134,7 +134,7 @@ def plan_batch(manifest, requested, failed, pending, *, repairing, preserve=Fals
             if _id(spec) in explicit and spec.get("produces"):
                 prepared = True
         if spec.get("produces"):
-            producers[i] = _files(spec)
+            producers[i] = output_paths(spec)
     earlier.update(focus)
     for i in reversed(range(len(full))):
         if i in earlier and full[i].get("workspace") != "clean":

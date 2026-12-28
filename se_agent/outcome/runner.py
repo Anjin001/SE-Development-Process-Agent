@@ -71,6 +71,10 @@ def browser_dimensions(spec):
     return dict(viewport=dict(width=w, height=h), device_scale_factor=scale)
 
 
+def version_probe(argv):
+    return len(argv) == 2 and argv[1] in ("--version", "-V", "-v")
+
+
 def executable_check(spec):
     """Map command labels to the existing executor; never mutate an approved receipt."""
     browser_dimensions(spec)
@@ -567,7 +571,7 @@ def _command_clock(result, preparing, timeout):
 
 
 def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHECK_TIMEOUT, *,
-              git_repo=None, baseline=None, observation=None, accounting=None):
+              git_repo=None, baseline=None, observation=None, accounting=None, later_screenshots=()):
     """Run only a supplied action. Keep full redacted output outside the source tree."""
     if isinstance(spec, dict) and "alongside" in spec:
         from .concurrent_check import run
@@ -758,8 +762,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
             Path(str(argv[0])).stem.lower() in ("echo", "true", "pwd", "ls", "whoami")
             or len(argv) == 1
             and argv[0] in ("python", "node")
-            or len(argv) == 2
-            and argv[1] in ("--version", "-V", "-v")
+            or version_probe(argv)
         )
     ):
         result["status"] = "failed"
@@ -770,7 +773,7 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
         if hint:
             result["hint"] = hint
     log.write_text(output, "utf-8")
-    review_files.collect(root, folder, spec, images_before, result)
+    review_files.collect(root, folder, spec, images_before, result, later=later_screenshots)
     result.update(detail=output[-6000:] or "命令正常退出，无控制台输出", finished=time.time())
     if len(output) > len(result["detail"]):
         result["output_truncated"] = True

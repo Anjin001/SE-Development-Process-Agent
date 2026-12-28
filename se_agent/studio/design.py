@@ -55,7 +55,8 @@ def _clean(value, size=1200):
 
 
 def _prompt(cli, key, pid, tag, guide, values):
-    with cli_node("workflow", key, "confirm:" + tag, project_id=pid):
+    with cli_node("workflow", key, "confirm:" + tag, project_id=pid,
+                  steward_job=key if tag == "skills" else None):
         return invoke(cli, guide + "\n" + dump(redact(values)), mode="ask")
 
 
@@ -198,7 +199,7 @@ def snapshot(store, row, pinned=None):
         latest = (pinned or {}).get("interface")
         summary = _basis(candidate, latest, art) if latest else art["basis"]
         result.update(card=candidate, summary=summary)
-        from . import visual_sets
+        from . import visual_handoff, visual_sets
         group = visual_sets.matching(art, selected(art))
         if group:
             result["view_set"] = dict(visual_sets.summary(group), brief=group.get("brief", ""), keep=group.get("keep", ""))
@@ -207,6 +208,7 @@ def snapshot(store, row, pinned=None):
             result["primary_use"] = references[0].get("use","")
             result["companions"] = [dict(card=_card(art, ref["id"]), use=ref.get("use",""))
                                     for ref in references[1:]]
+        result["handoff"] = visual_handoff.freeze(store, result, art, pinned)
     return result
 
 
@@ -218,6 +220,17 @@ def selected(art):
     refs = art.get("adopted_set") or []
     if refs and refs[0].get("id") == winner:
         return deepcopy(refs)
+    # Older indexes can have the signed group id and cover without the expanded roles.
+    # Never infer a choice from an image's membership in one or more groups.
+    if not refs and art.get("adopted_view_set"):
+        from . import visual_sets
+        try:
+            group = visual_sets.find(art, art["adopted_view_set"])
+            restored = visual_sets.adoption(art, group)
+        except (InvalidReference, InvalidState):
+            restored = []
+        if restored and restored[0]["id"] == winner:
+            return restored
     return [dict(id=winner, use="")]
 
 

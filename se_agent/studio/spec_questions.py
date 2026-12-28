@@ -117,7 +117,7 @@ def ask(pipeline, key, message, confirmation, *, manage=False, settings=None):
             stage_context(pipeline, row, interaction=True),
             toolchain.research(True),
             references.attached(reading.sources),
-            cli_node("workflow", key, node, project_id=row["project_id"]),
+            cli_node("workflow", key, node, project_id=row["project_id"], steward_job=key),
         ):
             guide = OWNER if manage else GUIDE
             reply = invoke(cli, reading.guide(guide) + "\n" + dump(redact(data)), mode="ask")

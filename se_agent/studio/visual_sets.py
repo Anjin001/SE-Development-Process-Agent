@@ -70,14 +70,33 @@ def adoption(art, group):
     return brief.resolve(art, [dict(number=n, use=" · ".join(roles)[:480]) for n, roles in uses.items()])
 
 
+def supplement(art, group):
+    """Propose a new composition without changing the cover or silently adopting drawing inputs."""
+    current = design.selected(art)
+    if not current:
+        raise InvalidState("还没有已采用的主稿，可直接采用整组。")
+    by_id = {p["id"]: p for p in current}
+    for item in adoption(art, group):
+        entry = by_id.setdefault(item["id"], dict(id=item["id"], use=""))
+        usage = f"{group['title']} · {item['use']}"[:480]
+        before = entry.get("use") or ""
+        if usage not in before:
+            entry["use"] = (before + "；" + usage if before else usage)[:480]
+    return list(by_id.values())
+
+
 def matching(art, applied):
     """Selection is explicit. Two proposals may share all their images and still differ."""
     number = art.get("adopted_view_set")
     if not number or not applied:
         return None
     group = next((g for g in art.get("view_sets", []) if g["number"] == number), None)
-    if group and all(v.get("number") for v in group["views"]) and adoption(art, group) == applied:
-        return group
+    if group and all(v.get("number") for v in group["views"]):
+        try:
+            if adoption(art, group) == applied:
+                return group
+        except InvalidReference:
+            return None
     return None
 
 

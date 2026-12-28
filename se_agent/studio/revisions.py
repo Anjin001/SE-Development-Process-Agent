@@ -187,7 +187,7 @@ def revise(pipeline, row, cli, review):
     pipeline._event(key, "核对本轮要求，更新产品决定")
     with (
         references.attached(reading.sources),
-        cli_node("workflow", key, "decisions:revision", project_id=pid),
+        cli_node("workflow", key, "decisions:revision", project_id=pid, steward_job=key),
     ):
         reply = invoke(
             cli, reading.guide(DECIDE) + "\n" + dump(redact({**context, "assessment": opinion})), mode="ask"

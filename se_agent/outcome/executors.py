@@ -17,7 +17,8 @@ def factory(registry, dbpath, key):
     executable = discover(key, registry.state.get(key))
     if not executable:
         raise InvalidState("未找到所选执行器，请先核对本机配置。")
-    return client(key, event_paths(dbpath)[key], executable, registry.model(key), registry.effort(key))
+    return client(key, event_paths(dbpath)[key], executable, registry.model(key), registry.effort(key),
+                  steward_models=registry.state.get("steward_models"))
 
 
 def fallback_policy(value):

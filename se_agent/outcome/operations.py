@@ -147,6 +147,40 @@ def dispatch(pipeline, project, run, task, body, *, operator=True):
     return result
 
 
+def parallel_status(store, state, *, active):
+    from ..steward_pipeline import MAX_DEVELOPMENT_PARALLEL
+
+    ref = state["plan_ref"]
+    value = store.db.execute(
+        "SELECT max_parallel FROM plans WHERE project_id=? AND id=? AND version=?",
+        (state["project_id"], ref["id"], ref["version"]),
+    ).fetchone()[0]
+    return dict(max_parallel=value,
+                parallel_limit=MAX_DEVELOPMENT_PARALLEL if active and state["mode"] == "auto" else None)
+
+
+def adjust_parallel(pipeline, project, run, body):
+    """An explicit run-scoped change. No budget changes, restarts, or inherited defaults."""
+    from ..steward_pipeline import MAX_DEVELOPMENT_PARALLEL
+
+    count = body.get("max_parallel")
+    if type(count) is not int or not 1 <= count <= MAX_DEVELOPMENT_PARALLEL:
+        raise InvalidReference(f"请选择 1 到 {MAX_DEVELOPMENT_PARALLEL} 项。")
+    with pipeline.db.tx() as db:
+        state, info, job = identify(pipeline, project, run)
+        _active(state, info, job)
+        if state["mode"] != "auto":
+            raise InvalidState("仅自动派发的运行支持调整并行上限。")
+        version = body.get("version")
+        if type(version) is not int or version != state["plan_ref"]["version"]:
+            raise InvalidState("编排已更新，请刷新后再调整并行数。")
+        plan = pipeline.db.set_run_parallel(project, run, version, count)
+        if plan["version"] != version:
+            interventions.operator(db, job, "parallel", body.get("request_id"), origin="authorization")
+            pipeline._event(job["id"], f"本轮开发并行上限已调整为 {count} 项")
+        return dict(max_parallel=count, version=plan["version"])
+
+
 def adjust_budget(pipeline, project, run, body):
     with pipeline.db.tx() as db:
         state, info, job = identify(pipeline, project, run)
@@ -256,11 +290,43 @@ def inspect_candidate(folder):
         yield source
 
 
+def question_status(board, run, task, attempt, data):
+    """Keep a running repair distinct from the batch and review that preceded it."""
+    with board.store._lock:
+        latest = board.db.execute(
+            "SELECT seq,kind,json_extract(body,'$.action') FROM outcome_journal "
+            "WHERE run=? AND task=? AND attempt=? AND kind IN "
+            "('prompt','reply','change','check_plan','check','diagnosis','instructions_pending') "
+            "AND coalesce(json_extract(body,'$.action'),'') NOT IN ('question','steward_chat') "
+            "ORDER BY seq DESC LIMIT 1", (run, task, attempt),
+        ).fetchone()
+        plan = board.db.execute(
+            "SELECT seq,json_extract(body,'$.commit'),json_extract(body,'$.batch')"
+            " FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='check_plan'"
+            " ORDER BY seq DESC LIMIT 1", (run, task, attempt),
+        ).fetchone()
+        if plan:
+            counts = board.db.execute(
+                "SELECT json_extract(body,'$.status'),count(*) FROM outcome_journal "
+                "WHERE run=? AND task=? AND attempt=? AND kind='check' AND seq>? "
+                "AND json_extract(body,'$.plan_seq')=? GROUP BY 1", (run, task, attempt, plan[0], plan[0]),
+            ).fetchall()
+    status = dict(attempt=attempt, candidate=data.get("candidate"), current_subtask=data.get("current_subtask"),
+                  check_plan=data.get("check_plan"), last_review=data.get("review_feedback"),
+                  previous_problem=data.get("failure"))
+    if latest:
+        status["last_event"] = dict(seq=latest[0], kind=latest[1], action=latest[2])
+    if plan:
+        status["latest_batch"] = dict(commit=plan[1], batch=plan[2], counts=dict(counts))
+    return {k: v for k, v in status.items() if v}
+
+
 def _question(pipeline, project, run, task, attempt, folder, data, info, body):
     question = body.get("text")
     if not isinstance(question, str) or not question.strip():
         raise InvalidReference("请填写要问这个 Agent 的问题。")
     from .executors import for_run
+    from .steward import node_question_guide, node_request
 
     agent = for_run(pipeline, run)
     if getattr(agent, "execution_backend", None) != info["provider"]:
@@ -287,8 +353,10 @@ def _question(pipeline, project, run, task, attempt, folder, data, info, body):
                     )
     reading = Reading(agent, topic=question).bind(board, run, task)
     reading.repository(folder)
+    update = getattr(agent, "writer_update", None)
+    live_note = update(run, task, project, folder) if callable(update) else None
     prompt, metadata = reading.task_prompt(
-        "这是用户向当前节点的只读提问。请查看实际文件和进度，直接回答，不改动任何文件或任务。",
+        node_question_guide(reading.enabled),
         dict(
             action="question",
             question=question,
@@ -296,34 +364,60 @@ def _question(pipeline, project, run, task, attempt, folder, data, info, body):
             subtask=step,
             goal=info["goal"],
             progress=data.get("summary"),
+            live_note=live_note,
+            checkpoint=question_status(board, run, task, attempt, data),
         ),
         dict(recent=recent, board=board.shared(run)),
         {},
     )
-    with inspect_candidate(folder) as source:
-        board.reserve(run)
+
+    def ask(source, reader, text, meta, role, **origin):
+        routing = role == "steward"
+        if not board.reserve(run, leave_calls=int(routing)):
+            raise InvalidState("问节点需要主理人拟问、节点答复共两次调用。剩余额度不足，本次未发送。")
         seq = board.put(
             run,
             task,
             attempt,
             "prompt",
-            dict(action="question", text=prompt, question=question, **scene, **reading.trace(metadata)),
+            dict(action="question", role=role, text=text, question=question, handoff_required=True,
+                 **origin, **scene, **reader.trace(meta)),
         )
         # Inspecting a snapshot must neither replace nor compete for the active writer's CLI slot.
         usage = board.info(run)
         with (
-            reading.attached(seq),
+            reader.attached(seq),
             cli_node(
                 "task",
                 run,
-                task + ":question",
+                task + (":question:steward" if routing else ":question"),
                 project_id=project,
+                steward_job=usage.get("job") if routing else None,
                 remaining=usage["max_seconds"] - usage["seconds"],
             ),
         ):
-            result = agent.run(prompt, workdir=source, mode="ask")
-    board.put(run, task, attempt, "reply", dict(action="question", text=result, **scene))
-    return dict(text=redact(result))
+            result = agent.run(text, workdir=source, mode="ask")
+        board.put(run, task, attempt, "reply", dict(action="question", role=role, text=result, prompt_seq=seq,
+                                                     handoff_required=True, **scene))
+        return result, seq
+
+    with inspect_candidate(folder) as source:
+        result, seq = ask(source, reading, prompt, metadata, "steward")
+        handoff = node_request(result, reading.sources, question=question)
+        if not handoff:
+            raise InvalidState("主理人没有写出可转交的问题，节点还没收到。请在调用记录中查看原文。")
+        # Keep the same read-only snapshot. Never re-bind the project catalog here.
+        text, selected = handoff
+        reader = Reading(agent)
+        reader.authored = True
+        reader.board = board
+        reader.sources = selected
+        reader.versions = {k: v for k, v in reading.versions.items() if k in selected}
+        meta = dict(inline_chars=len(text), references={k: len(v) for k, v in selected.items()})
+        answer, _ = ask(source, reader, text, meta, "node", forwarded_by=seq)
+        if not isinstance(answer, str) or not answer.strip():
+            raise InvalidState("问题已转交，节点没有返回答复。")
+        return dict(text=redact(answer), answered_by="node")
 
 
 def manual(pipeline, project, run, task, body):

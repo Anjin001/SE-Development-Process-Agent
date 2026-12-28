@@ -186,6 +186,28 @@ class BuildDeclarations(unittest.TestCase):
         self.assertEqual(retired, [prepare, fixture, build, open_app])
         self.assertEqual(regression_checks([open_app, build], [build, open_app]), [open_app, build])
 
+    def test_rewritten_entry_pulls_in_omitted_build_from_end_of_history(self):
+        # A replacement build was appended to required in the previous batch.
+        # The new command has a different identity and names the artifact.
+        build = dict(kind="test", argv=["pack"], produces=["out/a.zip", "out/b.zip"], workspace="shared")
+        previous = dict(kind="entry", argv=["check", "b"])
+        other = dict(kind="test", argv=["other"], workspace="shared")
+        retry = dict(previous, argv=["check", "--archive", "out/b.zip"], workspace="shared")
+        history = [other, build]
+        for reader in (retry, dict(retry, cwd="out", argv=["check", "b.zip"]),
+                       dict(retry, package="out/b.zip", argv=["check"])):
+            with self.subTest(reader=reader):
+                self.assertEqual(regression_checks([reader], history, priority=[previous]),
+                                 [build, reader, other])
+        for independent in (dict(retry, workspace="clean"), dict(retry, argv=["check", "other/b.zip"])):
+            self.assertEqual(regression_checks([independent], history, priority=[previous]),
+                             [independent, *history])
+        # Don't rewrite an explicitly submitted order or guess between competing builds.
+        self.assertEqual(regression_checks([retry, build], history, priority=[previous]), [retry, build, other])
+        self.assertEqual(regression_checks([retry], [retry, build], priority=[retry]), [retry, build])
+        alt = dict(build, argv=["alternative"])
+        self.assertEqual(regression_checks([retry], [alt, build], priority=[previous]), [retry, alt, build])
+
     def test_repair_rebuilds_artifact_before_running_consumer_in_a_fresh_directory(self):
         build = dict(kind="test", argv=["python", "assemble.py"], produces=["release.txt"])
         launch = dict(kind="entry", argv=["python", "start.py"], expect="current release")

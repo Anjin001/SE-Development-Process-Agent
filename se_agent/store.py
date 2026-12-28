@@ -253,6 +253,41 @@ class Store:
             self._insert_plan(db, project_id, updated)
         return self.get_plan(project_id, plan_id, updated["version"])
 
+    def set_run_parallel(self, project_id, run_id, expected_version, max_parallel):
+        """Revise only the active run's slot count. Existing leases finish normally."""
+        if type(max_parallel) is not int or max_parallel < 1:
+            raise InvalidReference("同时开发的任务数必须为正整数", field="max_parallel")
+        with self.tx() as db:
+            run = db.execute("SELECT * FROM runs WHERE id=? AND project_id=?",
+                             (run_id, project_id)).fetchone()
+            if not run:
+                raise NotFound("运行不存在", run_id=run_id)
+            if run["state"] != "active":
+                raise InvalidState("本轮已结束", run_id=run_id)
+            plan_id, version = run["plan_id"], run["plan_version"]
+            if type(expected_version) is not int or version != expected_version:
+                raise VersionConflict(current_version=version)
+            old = self.get_plan(project_id, plan_id, version)["plan"]
+            if old["max_parallel"] == max_parallel:
+                return old
+            latest = self.latest_plan_version(project_id, plan_id)
+            if latest != version:
+                raise VersionConflict(current_version=latest)
+            # Keep the original task contracts intact, including branch outputs
+            # whose actual paths are determined by the worker at delivery time.
+            updated = dict(old, version=version + 1, max_parallel=max_parallel)
+            self._insert_plan(db, project_id, updated)
+            db.execute("INSERT INTO outcome_plans(project,plan,version,settings) "
+                       "SELECT project,plan,?,settings FROM outcome_plans "
+                       "WHERE project=? AND plan=? AND version=?",
+                       (updated["version"], project_id, plan_id, version))
+            db.execute("UPDATE runs SET plan_version=? WHERE id=?", (updated["version"], run_id))
+            self._emit(db, run_id, "run.parallel_changed", payload={
+                "before": old["max_parallel"], "max_parallel": max_parallel,
+                "plan_id": plan_id, "previous_version": version, "version": updated["version"]})
+            self._bump(db, run_id)
+            return updated
+
     def _plan_id(self, project_id):
         total = self.db.execute("SELECT COUNT(DISTINCT id) AS n FROM plans WHERE project_id=?",
                                 (project_id,)).fetchone()["n"]

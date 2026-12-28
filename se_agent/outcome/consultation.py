@@ -169,7 +169,8 @@ def confer(worker, request, fallback, sha, strategy):
         started = board.begin(worker.run)
         try:
             # Bind interruption to the requester, never to a peer's live call.
-            with reading.attached(seq), cli_node("task", worker.run, worker.tid, project_id=worker.project):
+            with reading.attached(seq), cli_node("task", worker.run, worker.tid, project_id=worker.project,
+                                                steward_job=worker.policy.get("job") if tid == "steward" else None):
                 reply = worker.cli.run(prompt, workdir=folder, mode="ask", progress=worker.progress)
         finally:
             board.charge(worker.run, started)

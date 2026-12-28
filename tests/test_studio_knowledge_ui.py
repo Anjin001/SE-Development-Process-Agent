@@ -1,5 +1,6 @@
 """Exercise desktop knowledge, handoff, prompt trace and opt-in lesson controls."""
 
+import json
 import types
 import os
 from pathlib import Path
@@ -25,6 +26,46 @@ class KnowledgeUI(unittest.TestCase):
     def shot(self, name):
         if os.environ.get("SE_STEPS_SHOTS"):
             self.page.screenshot(path=str(Path(os.environ["SE_STEPS_SHOTS"]) / (name + ".png")),animations="disabled")
+
+    def test_question_history_identifies_real_recipient_and_exact_handoff(self):
+        from playwright.sync_api import expect
+
+        p, board = self.page, self.fixture.store.board
+        key = self.fixture.begin()
+        self.fixture.wait(key, "completed")
+        run = self.fixture.pipeline.public(key)["run_id"]
+        owner = self.fixture.store.snapshot(run)["tasks"]["T1"]["attempts"][-1]["id"]
+        def sent(role, text, **fields):
+            return board.put(run, "T1", owner, "prompt", dict(
+                action="question", role=role, question="还差多少？", text=text, _materials={}, **fields))
+        def replied(seq, role, text):
+            board.put(run, "T1", owner, "reply", dict(action="question", role=role, text=text, prompt_seq=seq))
+        old = sent("steward", "按记录回答。")
+        replied(old, "steward", "正在检查。")
+        first = sent("steward", "给执行者拟问。", handoff_required=True)
+        draft = "你刚报告已经修正取整问题，请核对新用例，告诉用户还有哪些结果待确认。"
+        replied(first, "steward", json.dumps({"ask_node": draft}))
+        second = sent("node", draft, forwarded_by=first, handoff_required=True)
+        replied(second, "node", "只剩最后一次复核。")
+        before = len(self.team.calls)
+        self.visit("w/" + key + "/knowledge")
+        p.locator('[data-action=kTab][data-tab=calls]').click()
+        rows = p.locator("#k-list .k-row")
+        rows.filter(has_text="主理人转给节点").first.click()
+        expect(p.locator(".k-cap h2")).to_contain_text("主理人转给节点")
+        expect(p.locator(".k-facts")).to_contain_text(f"主理人拟问 #{first}")
+        expect(p.locator(".k-kv").filter(has_text="转交原文")).to_contain_text(draft)
+        self.shot("node-received")
+        rows.filter(has_text="主理人拟问").first.click()
+        expect(p.locator(".k-cap h2")).to_contain_text("主理人拟问")
+        expect(p.locator(".k-facts")).to_contain_text(f"发送记录 #{second}")
+        expect(p.locator(".k-kv").filter(has_text="转交原文")).to_contain_text(draft)
+        self.shot("steward-draft")
+        rows.filter(has_text="发给主理人").first.click()
+        expect(p.locator(".k-cap h2")).to_contain_text("发给主理人")
+        expect(p.get_by_text("这次由主理人直接回答，未转给节点。")).to_be_visible()
+        self.shot("previous-question")
+        self.assertEqual(before, len(self.team.calls))
 
     def test_failure_explanation_links_to_the_steward_and_pinned_evidence(self):
         p, team = self.page, self.team

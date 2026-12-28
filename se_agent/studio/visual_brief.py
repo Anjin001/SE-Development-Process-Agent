@@ -21,7 +21,7 @@ action 可选：
 reply 讨论或反问，不改变选择。inspect 需要看图才能回答时，refs 列出要对照的原图。
 select 只更新参考或入围，允许清空。draw 请求真正出图。resume 仅用于明确要求续画未完成的同一批，有多个未完成批次时提供 batch 批号。
 adopt 仅当用户明确要求正式采用并写入企划，refs 第一项为主稿，其余为用户要求一起采用的辅图。表示喜欢、作为参考均用 select。
-确认已有待采用组合时，adopt 省略 refs。取消待采用并继续讨论时用 withdraw。
+确认已有待采用组合时，adopt 省略 refs。用户明确要求保留现主稿并把整组追加为正式参考时，adopt 给 group 和 keep_primary=true，不逐张列 refs。取消待采用并继续讨论时用 withdraw。
 refs 用 [{"number":方案号,"use":"用途"}]，用绝对方案号，不要把第几张直接当作方案号。省略表示沿用当前选择，[] 表示明确不用。
 draw 时补充 count（用户要求的张数，单张默认 1），title（批名），brief（结合项目目标与用户反馈的具体画面），
 keep（综合之前要求和这次反馈后仍须保留的特征），views（按顺序给每张简短且有实质差别的提示，可以是字符串或带 title 和 prompt 的对象）。
@@ -221,7 +221,7 @@ def consult(pipeline, row, cli, art, material):
         guide += "\n这一条只提供文字目录。需要对照像素作评价时用 inspect，我会在下一步交给你原图。"
     else:
         guide += "\n当前只有文字说明，勿声称已看过图片。"
-    answer = _decode(art_images.ask(cli, row, task["node"], guide, base))
+    answer = _decode(art_images.ask(cli, row, task["node"], guide, base, steward=True))
     return interpret(pipeline, row, cli, art, task, answer, base["项目"])
 
 
@@ -238,7 +238,9 @@ def interpret(pipeline, row, cli, art, task, answer, goal):
     ):
         return "reply", message or "我没能判断你想做哪一步。想先对比图，还是按其中一张继续改？", picks, {}
     if answer.get("group") and action in ("inspect", "select", "adopt") and "refs" not in answer:
-        picks = visual_sets.adoption(art, visual_sets.find(art, answer["group"]))
+        group = visual_sets.find(art, answer["group"])
+        picks = (visual_sets.supplement(art, group) if action == "adopt" and answer.get("keep_primary") is True
+                 else visual_sets.adoption(art, group))
     elif "refs" in answer:
         # Bare numbers identify references, they should not erase a previously assigned role.
         previous = {p["id"]: p["use"] for p in picks}
@@ -261,7 +263,7 @@ def interpret(pipeline, row, cli, art, task, answer, goal):
             保留=art.get("keep", ""),
             项目=goal,
         )
-        reply = art_images.ask(cli, row, task["node"] + ":look", LOOK, facts, data)
+        reply = art_images.ask(cli, row, task["node"] + ":look", LOOK, facts, data, steward=True)
         return "reply", _text(reply, 4200) or "本次未收到对照意见，选择保持不变。", picks, {}
     return action, message, picks, answer
 

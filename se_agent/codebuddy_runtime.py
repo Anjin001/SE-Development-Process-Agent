@@ -168,12 +168,15 @@ def _cli_control_response(event):
 
 
 @contextmanager
-def cli_node(scope, owner, node, *, project_id=None, remaining=None):
+def cli_node(scope, owner, node, *, project_id=None, remaining=None, steward_job=None):
+    from .outcome import task_models
+
     token = _scope.set((scope, str(owner), str(node)))
     project_token = _project.set(project_id)
     limit = _call_deadline.set(monotonic() + max(0,remaining) if remaining is not None else _call_deadline.get())
     try:
-        yield
+        with task_models.steward(steward_job):
+            yield
     finally:
         _call_deadline.reset(limit)
         _project.reset(project_token)
@@ -202,6 +205,7 @@ class CodeBuddy:
     api_key = None
     supports_project_tools = True
     supports_repair_briefs = True
+    supports_check_selection = True
 
     @property
     def supports_references(self):
@@ -264,6 +268,14 @@ class CodeBuddy:
         with self.condition:
             state = self.active.get(target)
             return bool(project_id and state and state.get("project_id") == project_id)
+
+    def writer_update(self, run, task, project_id, workspace):
+        """Only the live writer for this project and checkout may supply a progress note."""
+        with self.condition:
+            state = self.active.get(("task", str(run), str(task)))
+            if (project_id and state and state.get("project_id") == project_id
+                    and state.get("workspace") == str(workspace) and not state["interrupted"].is_set()):
+                return state.get("writer_update")
 
     def interruptible(self, target, project_id):
         self._validate(target)
@@ -673,8 +685,21 @@ class CodeBuddy:
 
         def on_event(kind, data):
             if target:
+                note = None
+                if mode == "craft" and kind == "cli" and isinstance(data, dict):
+                    item = data.get("item") or {}
+                    if (data.get("type") == "item.completed" and isinstance(item, dict)
+                            and item.get("type") == "agent_message"):
+                        note = item.get("text")
+                    elif data.get("type") == "assistant":
+                        note = " ".join(p["text"] for p in message_blocks(data) if isinstance(p, dict)
+                                        and p.get("type") == "text" and isinstance(p.get("text"), str))
                 with self.condition:
                     state["last_activity"] = monotonic()
+                    if isinstance(note, str) and note.strip() and not note.lstrip().startswith(("{", "[", "```")):
+                        from .outcome.protocol import redact
+
+                        state["writer_update"] = redact(note.strip())
                 self._record(target, kind, data)
             if collect_sources and kind == "cli" and isinstance(data, dict) and (
                 data.get("type") in ("item.completed", "result") or
@@ -710,13 +735,16 @@ class CodeBuddy:
                         workdir or empty, empty, _call_deadline.get(), read_only=not project_tools,
                         catalog=catalog, access=access,
                     ))
-                    if access:
-                        initial += source_tools.guidance(access)
-                    if project_tools and target and target[0] == "task":
-                        initial += "\n\n" + HINT
-                    elif catalog:
-                        initial += ('\n可用 se_project 的 project_discover，传 commands 命令名数组，按需比较本机工具。'
-                                    '只返回发现状态，不等于实测。')
+                    # The authored dispatch already includes its technical envelope and was logged
+                    # before entering the CLI. Keep tool permissions, never append a second brief.
+                    if not references.authored():
+                        if access:
+                            initial += source_tools.guidance(access)
+                        if project_tools and target and target[0] == "task":
+                            initial += "\n\n" + HINT
+                        elif catalog:
+                            initial += ('\n可用 se_project 的 project_discover，传 commands 命令名数组，按需比较本机工具。'
+                                        '只返回发现状态，不等于实测。')
                 while True:
                     notes = self._notes(target) if target else []
                     prompt = initial

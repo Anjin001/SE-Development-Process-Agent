@@ -144,7 +144,7 @@ function operatorSummary(job){
   if(!data.complete)return '<p class="meterhint">缺少完整的介入记录，本轮自动执行程度未知。</p>';
   const names={takeover:'接管',write:'写入',delete:'删除',command:'终端操作',return:'交还',note:'补充指令',
     amend:'调整编排',repair:'定向修复',decision:'产品决定',requirements:'需求修改',confirm:'追加确认',
-    budget:'预算调整',evidence:'补充核验资料',pause:'暂停',resume:'继续',interrupt:'停止调用',provider:'执行器授权',revoke:'撤销授权',
+    budget:'预算调整',parallel:'调整并行数',evidence:'补充核验资料',pause:'暂停',resume:'继续',interrupt:'停止调用',provider:'执行器授权',revoke:'撤销授权',
     withdraw_repair:'撤回改派',gates:'确认点调整',location:'位置调整'};
   const lines=Object.entries(data.kinds).map(([key,count])=>`<div class="metricpair"><span>${e(names[key]||key)}</span><span>${count} 次</span></div>`).join('');
   return `<details class="op-ledger" data-fold="operator"><summary>企划确认后 · ${data.total?'人工介入 '+data.total+' 次':'暂无人工介入记录'}</summary>
@@ -172,6 +172,7 @@ function statusPanel(){
     ${nodes.length?`<div class="between"><b>${done} / ${nodes.length} 项完成</b>${jobLink('graph','查看画布','','btn small flat')}</div><progress max="${nodes.length}" value="${done}"></progress>
     ${active.map(n=>b('node','pulse',n.id+' · '+n.title,'active-task',`data-task="${e(n.id)}" title="${e(n.title)}"`)).join('')}`:''}
     ${u?`<hr><div class="between"><b>资源预算</b>${!['completed','cancelled'].includes(j.status)?b('budget','sliders','调整','small flat'):''}</div>
+       ${s.run?.active&&s.run?.max_parallel?`<div class="between"><span>并行任务　${active.length} / ${num(s.run.max_parallel)}</span>${s.run.parallel_limit?b('parallel','sliders','调整并行数','small flat'):''}</div>`:''}
        <div class="metricpair"><span>CLI 调用</span><span>${num(u.calls)} / ${num(u.max_calls)}</span></div>
        <div class="metricpair"><span title="并发任务耗时分别累计">累计执行</span><span id="liveTime" title="并发任务分别累计，上限 ${e(duration(u.max_seconds))}">${e(duration(u.seconds))}</span></div>
        <div id="liveCost" class="meterhint" ${usageText()?'':'hidden'}>${e(usageText())}</div>
@@ -502,6 +503,26 @@ F.undoRepair=async d=>{
   if(!d.token||d.token!==s.run?.repair_preview?.token)throw new Error('本轮已更新，请重新查看影响范围。');
   const r=await operate('withdraw_repair',{token:d.token});
   close();await refresh();toast(r.summary+'。'+r.detail);
+};
+A.parallel=()=>{
+  const r=s.run;
+  if(!r?.parallel_limit||r.id!==s.job.run_id)throw new Error('请回到当前运行再调整。');
+  const {active,nodes}=runSummary();
+  const opts=Array.from({length:r.parallel_limit},(_,i)=>i+1).map(n=>
+    `<option value="${n}" ${n===r.max_parallel?'selected':''}>${n} 项</option>`).join('');
+  panel('调整并行数',`<form data-form="parallel"><div class="diabody formgrid">
+    <input type="hidden" name="job" value="${e(s.jobId)}"><input type="hidden" name="run" value="${e(r.id)}"><input type="hidden" name="version" value="${e(r.plan_ref.version)}">
+    <p>正在执行 ${active.length} 项，另有 ${nodes.filter(n=>n.state==='ready').length} 项已就绪。</p>
+    <label>本轮同时执行的任务上限<select name="max_parallel">${opts}</select></label>
+    <small class="hint">调高后，有可派发的任务就会补位。调低时已启动的任务会继续。暂停中的项目仍保持暂停。</small>
+    <small class="hint">并行运行会增加内存占用，执行时间分别计入预算。仅本轮生效。</small>
+    </div>${foot('保存并行数')}</form>`,{symbol:'sliders',kind:'compact'});
+};
+F.parallel=async d=>{
+  if(!s.run?.active||d.job!==s.jobId||d.run!==s.run.id||d.run!==s.job.run_id||+d.version!==s.run.plan_ref.version)
+    throw new Error('当前编排已更新，请重新查看并行数。');
+  const result=await operate('parallel',{version:+d.version,max_parallel:+d.max_parallel});
+  close();await refresh();toast('本轮并行上限为 '+result.max_parallel+' 项。');
 };
 A.budget=()=>{
   const u=s.job.resource_usage||s.job.settings;

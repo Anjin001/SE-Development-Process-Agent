@@ -134,6 +134,13 @@ class LiveInstructions(unittest.TestCase):
             try:
                 self.assertEqual(2, len(received))
                 self.assertEqual(["核对登录后的预约入口"], received[1]["instructions"])
+                prior = received[1]["recent"][-1]
+                if stage == "check":
+                    self.assertEqual([c["command"] for c in prior["checks"]],
+                                     [["python", "accept" if node == "T4" else "flow.py"]])
+                    self.assertEqual(prior["checks"][0]["status"], "passed")
+                else:
+                    self.assertFalse(prior.get("checks"))
                 self.assertIn(["python", "extra.py"], [x.get("argv") for x in received[1]["regression"]])
                 sent = status()
                 self.assertEqual("queued", sent["state"])
@@ -197,11 +204,16 @@ class LiveInstructions(unittest.TestCase):
         original = wire._execute
 
         def respond(workdir, prompt, on_event, **kwargs):
-            if prompt.startswith("这是用户向当前节点的只读提问"):
+            if prompt.startswith("用户选择了问节点") or prompt == "请依据当前文件核实等待原因并答复。":
                 self.assertEqual("ask", kwargs["mode"])
                 self.assertNotEqual(workdir, writer[0])
                 self.assertEqual("preview", (workdir / "partial.py").read_text())
                 self.assertIn(("task", rid, "T3"), wire.active)
+                if prompt.startswith("用户选择了问节点"):
+                    self.assertIn(("task", rid, "T3:question:steward"), wire.active)
+                    draft = json.dumps({"ask_node": "请依据当前文件核实等待原因并答复。"})
+                    on_event("cli", dict(type="result", result=draft, usage={"input_tokens": 34, "output_tokens": 14}))
+                    return draft, None
                 self.assertIn(("task", rid, "T3:question"), wire.active)
                 on_event(
                     "cli",
@@ -234,10 +246,14 @@ class LiveInstructions(unittest.TestCase):
                     ),
                 )
 
-            self.assertEqual("已核实", ask()["text"])
+            result = ask()
+            self.assertEqual("已核实", result["text"])
+            self.assertEqual("node", result["answered_by"])
             self.assertTrue(ask()["duplicate"])
-            self.assertEqual(before + 1, f.store.board.info(rid)["calls"])
+            self.assertEqual(before + 2, f.store.board.info(rid)["calls"])
             calls = UsageIndex({"codebuddy": f.home / "offline.sqlite3"}).calls([("task", rid)])
+            drafting = [c for c in calls if c["node"] == "T3:question:steward"]
+            self.assertEqual([34], [c["reported"]["input"] for c in drafting])
             questions = [c for c in calls if c["node"] == "T3:question"]
             self.assertEqual(1, len(questions))
             self.assertEqual(57, questions[0]["reported"]["input"])

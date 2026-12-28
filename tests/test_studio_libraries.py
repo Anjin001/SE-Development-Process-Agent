@@ -27,6 +27,75 @@ class LibraryBookmarks(unittest.TestCase):
         self.catalog = Catalog(self.home, self.file)
         self.token = "d" * 64
 
+    def test_local_storage_preference_keeps_catalog_and_existing_bindings(self):
+        storage = self.root / "数据盘"
+        storage.mkdir()
+        existing = self.root / "外部项目库"
+        source = existing / self.file.name
+        with desktop_server(existing, self.token, worker=Worker()) as server:
+            self.assertEqual(existing / "Projects", server.steward.output_root)
+        self.home.mkdir(exist_ok=True)
+        (self.home / "workbench-storage.json").write_text(
+            json.dumps({"directory": str(storage)}), encoding="utf8"
+        )
+        options = dict(worker=Worker(), library_home=self.home)
+        with desktop_server(self.home, self.token, **options) as server:
+            self.assertEqual(self.file, server.catalog.default)
+            self.assertEqual(storage / identity(self.file) / "Projects", server.steward.output_root)
+            self.assertEqual(self.file, Path(server.steward.db.db.execute("PRAGMA database_list").fetchone()[2]))
+        with desktop_server(existing, self.token, db=source, protect=True, **options) as server:
+            group = storage / identity(source)
+            self.assertEqual(group / "Projects", server.steward.output_root)
+            self.assertEqual(group / "Backups", Path(server.backup_path).parent)
+            self.assertTrue((Path(server.backup_path) / source.name).is_file())
+            self.assertEqual(source, Path(server.steward.db.db.execute("PRAGMA database_list").fetchone()[2]))
+        self.assertFalse((existing / "Backups").exists())
+
+    def test_storage_preference_handles_unavailable_disk_and_scopes_temp(self):
+        import os
+        from se_agent.desktop import _desktop_temp, _storage_root
+
+        self.home.mkdir(exist_ok=True)
+        config = self.home / "workbench-storage.json"
+        for value in (None, "relative", str(self.root / "missing"), self.root.anchor, "//remote/path"):
+            with self.subTest(directory=value):
+                config.write_text(json.dumps({"directory": value}), encoding="utf8")
+                self.assertIsNone(_storage_root(self.home))
+        storage = self.root / "临时盘"
+        storage.mkdir()
+        config.write_text(json.dumps({"directory": str(storage)}), encoding="utf8")
+        with patch.dict(os.environ), patch.object(tempfile, "tempdir", tempfile.tempdir):
+            _desktop_temp(self.home)
+            for name in ("TEMP", "TMP", "TMPDIR"):
+                self.assertEqual(storage / "Temp", Path(os.environ[name]))
+            with tempfile.TemporaryDirectory() as temp:
+                self.assertEqual(storage / "Temp", Path(temp).parent)
+
+    def test_single_local_backup_is_scoped_to_the_selected_library(self):
+        import os
+        from se_agent.desktop import protect_library
+
+        library = self.root / "原库" / "workbench.sqlite3"
+        other = self.root / "other.sqlite3"
+        library.parent.mkdir()
+        for file in (library, other):
+            db = sqlite3.connect(file)
+            with db:
+                db.execute("CREATE TABLE steward_jobs (id TEXT PRIMARY KEY, payload TEXT)")
+                db.execute("INSERT INTO steward_jobs VALUES ('A', '正文')")
+            db.close()
+        with patch.dict(os.environ, {"SE_AGENT_LOCAL_BACKUP_ONCE": identity(library)}):
+            self.assertEqual(self.home / "Backups", protect_library(other, self.home).parent)
+            saved = protect_library(library, self.home)
+            self.assertEqual(library.parent / ".se-agent-recovery" / "Backups", saved.parent)
+            self.assertNotIn("SE_AGENT_LOCAL_BACKUP_ONCE", os.environ)
+            self.assertEqual(self.home / "Backups", protect_library(library, self.home).parent)
+        copy = sqlite3.connect((saved / library.name).as_uri() + "?mode=ro", uri=True)
+        try:
+            self.assertEqual(copy.execute("SELECT payload FROM steward_jobs").fetchone(), ("正文",))
+        finally:
+            copy.close()
+
     def test_one_reference_per_path_independent_windows_and_missing_files(self):
         paths = [self.root / f"项目 {n}" / "workbench.sqlite3" for n in range(5)]
         for f in paths:

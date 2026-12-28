@@ -4,14 +4,30 @@
 const {$,$$,esc:e,icon:i,button:b,ib,empty,num,state:s,actions:A,forms:F,views:V,get,post,
        date,markdown,colorize,pretty,close,panel,toast,jump,jobLink}=S;
 const tabs={docs:['document','项目资料'],calls:['panels','调用上下文'],handoff:['history','交接记录'],lessons:['focus','经验库'],strategy:['sliders','简报策略']};
-const verbs={review:'独立复核',repair:'修复问题',rebrief:'主理人调整简报',implement:'开发与自测',merge:'合并冲突',diagnosis:'主理人诊断',
-  design:'技术复议',question:'节点答疑',consultation:'协作讨论',source_review:'核实来源',confirm_review:'确认复核意见'};
+const verbs={review:'独立复核',repair:'修复问题',rebrief:'主理人调整简报',check_scope:'主理人选择复测',implement:'开发与自测',merge:'合并冲突',diagnosis:'主理人诊断',
+  design:'技术复议',question:'只读提问',consultation:'协作讨论',source_review:'核实来源',confirm_review:'确认复核意见'};
+function callTitle(c){
+  if(c.action==='question'){
+    if(c.role==='steward')return c.handoff_required?'主理人拟问':'发给主理人';
+    if(c.role==='node')return c.forwarded_by?'主理人转给节点':'发给节点';
+  }
+  return verbs[c.action]||c.action||'协作讨论';
+}
+function questionRoute(c){
+  if(c.action!=='question')return '';
+  const question=simple('你的问题',c.question);
+  if(c.role==='node')return question+simple('转交原文',c.prompt);
+  if(c.role!=='steward')return '';
+  if(c.forwarded_to)return question+simple('转交原文',c.draft);
+  if(c.answered_by==='steward')return question+note('这次由主理人直接回答，未转给节点。');
+  return question+note('当前还没有转给节点的发送记录。');
+}
 const events={verified:'提交复核',step:'子任务自测',blocked:'现场已保留',restored:'接续上次进度'};
 const states={active:'可推荐',candidate:'待核实',disabled:'已停用',conflict:'做法有分歧',superseded:'版本已替换',stale:'长期未复验'};
 const outcome={presented:'已送入提示词',approved:'所在尝试通过',interrupted:'所在尝试中断',recurred:'同一检查再次失败'};
 const reasons={literal:'原文匹配',terms:'关键词',related:'上下文关联',concept:'项目同义词'};
 const fields={symptom:'遇到的问题',cause:'原因分析',when:'适用条件',action:'处理办法',avoid:'试过的弯路',exception:'不适用的情况',tags:'检索词'};
-const sections={guide:'角色与操作说明',repository_index:'项目索引',working_memory:'工作记忆',decision_context:'决定变化',task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
+const sections={guide:'角色与操作说明',design_context:'视觉基准与参考图',repository_index:'项目索引',working_memory:'工作记忆',decision_context:'决定变化',task:'当前任务',implementation_plan:'技术规划',product_proposal:'产品企划',specification:'规格',confirmed:'用户确认',
   blackboard:'协作黑板',recent:'近期进展',previous:'之前的实测',previous_repair:'上一步修复线索',test_revisions:'验证变更',regression:'回归检查',inputs:'上游版本',
   subtasks:'子任务',checks:'实测记录',feedback:'诊断反馈',review_feedback:'上次独立复核意见',instructions:'本轮补充',previous_instructions:'过去的补充',lessons:'经验',recent_tools:'本轮工具记录',
   incident:'失败现场',assignment:'原任务简报',last_summary:'前次进展',goal:'当前目标',changed:'修改文件',change_locations:'修改行段',resolutions:'补充决定',
@@ -159,7 +175,7 @@ function list(){
       sub=r.reason?ell(r.title||r.text,65):num(r.characters)+' 字符';
       tag=r.reason?reasons[r.reason]:r.version?'v'+r.version:'';
     }else if(m.tab==='calls'){
-      icon=r.action==='repair'?'sliders':r.action==='review'?'shield':'send';head=r.task+' · '+(verbs[r.action]||r.action);
+      icon=r.action==='repair'?'sliders':r.action==='review'?'shield':'send';head=r.task+' · '+callTitle(r);
       sub=[r.steps?.join('、'),date(r.created),r.reads?'请求资料 '+r.reads+' 次':''].filter(Boolean).join(' · ');tag='#'+r.seq;
     }else if(m.tab==='handoff'){
       icon=r.event==='blocked'?'alert':'branch';head=(r.subtask_ids?.join('、')||r.task)+' · '+events[r.event];
@@ -306,7 +322,7 @@ const stageBrief=(st,call,registry)=>{
       const jump=repair.seq?b('kCall','next','查看主理人调用 #'+num(repair.seq),'flat small',`data-task="${e(brief.task)}" data-seq="${e(repair.seq)}"`):'';
       result+=wrap('这次为什么要修',
         (repair.text?'<div class="k-brief">'+simple('主理人建议',repair.text)+'</div>':note((explanation[repair.source]||'简报暂不可用')+'，已带上失败现场继续。'))+
-        incidentDetails(issue)+jump,
+        (issue&&!repo?.hints?.length?'<div class="k-hints">'+incidentDetails(issue)+'</div>':incidentDetails(issue))+jump,
         pill(repair.text?(repair.reused?'沿用同一现场的简报':'已按本次失败调整'):'直接交接证据'));
     }
     result+=wrap(repair?'原任务与补充要求':brief.origin==='task'?'本次任务':'主理人简报',
@@ -332,6 +348,10 @@ const stageBrief=(st,call,registry)=>{
     result+=wrap('上下文分配',`<div class="k-bar"><span>实际 / 目标</span><progress max="${Math.max(usage.target,usage.used)}" value="${usage.used}"></progress><small>${num(usage.used)} / ${num(usage.target)}</small></div>`+
       (detail.length?`<p class="k-muted">${e(detail.join('。'))}。</p>`:''),
       call.access==='lookup'?pill('可按需查阅','yes'):pill('直接附带'));
+  }else if(brief&&Number.isFinite(call.inline_chars)){
+    result+=wrap('上下文分配',
+      simple('随简报发送',num(call.inline_chars)+' 字符，不含后续查阅。')+
+      (call.access==='lookup'?simple('可按需查阅',num(registry.length)+' 份资料，实际查阅记录见下方。'):''));
   }
   if(Object.keys(evidence).length){
     const context=(evidence.changes||[]).map(r=>simple(r.earlier+' → '+r.later,r.scope)).join('')+
@@ -472,8 +492,9 @@ function call(row,data){
   }).join('');
   const results=(c.lessons||[]).map(l=>`<div class="k-lesson-link"><b>${e(l.symptom||'经验线索')}</b><p>${e(l.action)}</p>${simple('原因分析',l.cause)}${simple('曾经未奏效',l.avoid||l.previously_failed?.join('、'))}${simple('适用条件',l.when)}${simple('例外',l.exception)}${simple('再次发生',l.caution)}<small>${e(l.reason)}</small>${b('kRecall','next','查看经验','flat small',`data-id="${e(l.id)}"`)}</div>`).join('');
   return `<div class="k-cap">${group('send','调用 #'+row.seq+' · '+stamp(row.created))}
-    <div class="k-line"><h2>${e(row.task)} · ${e(verbs[c.action]||c.action||'协作讨论')}</h2>${toTask(row.task,row.steps?.[0])}</div>
-    <div class="k-facts">${e(titleFor(row.task))} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
+    <div class="k-line"><h2>${e(row.task)} · ${e(callTitle(c))}</h2>${toTask(row.task,row.steps?.[0])}</div>
+    <div class="k-facts">${e(titleFor(row.task))} ${c.forwarded_by?pill('主理人拟问 #'+c.forwarded_by):''}${c.forwarded_to?pill('发送记录 #'+c.forwarded_to):''} ${st.focus?pill(st.focus):''} ${v.workflow?pill('编排 v'+v.workflow):''}${v.specification?pill('规格 v'+v.specification):''}</div></div>
+    ${questionRoute(c)}
     ${S.promptSize(c)}
     ${explanation(st)}
     <div class="k-metrics">${card('可追溯资料',data.sources.length)}${card('资料请求次数',read.length)}${card('返回正文次数',content.length)}${card('引用经验',c.lessons?.length||0)}</div>

@@ -106,6 +106,43 @@ class InitialStateTest(StoreTestCase):
 
 
 class DispatchTest(StoreTestCase):
+    def test_parallel_changes_keep_attempts_and_only_use_new_slots(self):
+        tasks = make_tasks()
+        tasks[1]["depends_on"] = []
+        tasks[2]["depends_on"] = []
+        plan, run = self.start(tasks)
+        rid = run["id"]
+        first = self.store.claim(rid, "w1")
+        self.assertEqual([r["task"]["id"] for r in first], ["T1", "T2"])
+        before = self.store.snapshot(rid)
+        new = self.store.set_run_parallel(self.project, rid, 1, 3)
+        self.assertEqual(new, dict(plan, max_parallel=3, version=2))
+        self.assertEqual(self.store.get_plan(self.project, plan["id"], 1)["plan"], plan)
+        self.assertEqual(self.store.snapshot(rid)["tasks"], before["tasks"])
+        self.assertEqual(self.store.set_run_parallel(self.project, rid, 2, 3), new)
+        self.assertEqual(self.store.snapshot(rid)["revision"], before["revision"]+1)
+        self.assertEqual([r["task"]["id"] for r in self.store.claim(rid, "w1")], ["T3"])
+        self.store.set_run_parallel(self.project, rid, 2, 1)
+        self.assertEqual(self.store.claim(rid, "w1"), [])
+        self.assertEqual(len([t for t in self.store.snapshot(rid)["tasks"].values()
+                              if t["state"] == "running"]), 3)
+        self.succeed(rid, first[0])
+        self.assertEqual(self.store.snapshot(rid)["tasks"]["T1"]["state"], "done")
+
+    def test_parallel_change_cannot_resume_or_overwrite_another_version(self):
+        plan, run = self.start()
+        rid = run["id"]
+        self.store.set_dispatch(rid, paused=True)
+        for invalid in (0, -1, False, "3", 1.5):
+            with self.assertRaises(InvalidReference):
+                self.store.set_run_parallel(self.project, rid, 1, invalid)
+        self.store.set_run_parallel(self.project, rid, 1, 3)
+        with self.assertRaises(VersionConflict):
+            self.store.set_run_parallel(self.project, rid, 1, 4)
+        self.assertEqual(self.store.snapshot(rid)["dispatch"], "paused")
+        self.assertEqual(self.store.claim(rid, "w1"), [])
+        self.assertEqual(self.store.latest_plan_version(self.project, plan["id"]), 2)
+
     def test_claim_respects_concurrency_limit(self):
         _, run = self.start(max_parallel=1)
         self.assertEqual(len(self.store.claim(run["id"], "w1")), 1)

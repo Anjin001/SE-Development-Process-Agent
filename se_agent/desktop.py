@@ -241,10 +241,56 @@ def initial_executor(db):
     return "codebuddy" if discover("codebuddy", registry.state.get("codebuddy", "")) else None
 
 
+def _storage_root(home):
+    """An optional local data drive for new workspaces, recovery copies and scratch files."""
+    import json
+    from .contracts import InvalidState
+    from .studio.preview_cache import local_path
+
+    try:
+        settings = local_path(Path(home).resolve() / "workbench-storage.json")
+        directory = json.loads(settings.read_text("utf-8-sig"))["directory"]
+        root = local_path(Path(directory))
+        if root.is_dir() and root.parent != root:
+            return root
+    except (OSError, ValueError, TypeError, RuntimeError, KeyError, InvalidState):
+        pass
+    return None
+
+
+def _desktop_temp(home):
+    """Scope temporary files to the desktop process and its children."""
+    import tempfile
+    from .contracts import InvalidState
+    from .studio.preview_cache import local_path
+
+    root = _storage_root(home)
+    if root:
+        try:
+            folder = local_path(root / "Temp")
+            folder.mkdir(exist_ok=True)
+            with tempfile.TemporaryFile(dir=folder):
+                pass
+        except (OSError, RuntimeError, InvalidState):
+            return
+        tempfile.tempdir = str(folder)
+        os.environ.update(TMP=str(folder), TEMP=str(folder), TMPDIR=str(folder))
+
+
 def protect_library(database, profile):
     """Take consistent DB backups before schema migration or recovery on a user-picked library."""
     if not database.is_file() or database.drive.startswith("\\\\"):
         raise ValueError("请选择本机已有的工作台数据库。")
+    # A launcher may place this one recovery copy next to the chosen library.
+    # No path is accepted from the renderer or inherited by a task.
+    from .studio.libraries import identity
+
+    if os.environ.get("SE_AGENT_LOCAL_BACKUP_ONCE") == identity(database):
+        os.environ.pop("SE_AGENT_LOCAL_BACKUP_ONCE", None)
+        profile = database.parent / ".se-agent-recovery"
+        destination = profile / "Backups"
+        if destination.resolve() != destination:
+            raise ValueError("项目库旁的备份目录指向了其他位置，请检查后重试。")
     folder = (
         profile / "Backups" / (datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8])
     )
@@ -283,8 +329,18 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
         raise ValueError("请指定要打开的历史数据库。")
     if db.parent != profile and not db.is_file():
         raise ValueError("选定的历史数据库不存在。")
+    # Keep database identity and existing repository bindings independent of storage preferences.
+    data = profile
+    storage = _storage_root(library_home or profile)
+    if storage:
+        from .studio.libraries import identity
+        from .studio.preview_cache import local_path
+
+        data = local_path(storage / identity(db))
+        local_path(data / "Projects")
+        local_path(data / "Backups")
     with source_database_lock(str(db)):
-        backup = protect_library(db, profile) if protect else None
+        backup = protect_library(db, data) if protect else None
         provider = None if worker else initial_executor(db)
         server = make_server(0, str(db), worker=worker, codebuddy=provider == "codebuddy")
         try:
@@ -293,7 +349,7 @@ def desktop_server(profile, ticket, *, db=None, worker=None, protect=False, libr
             server.database_title = db.name if external else ""
             server.backup_path = str(backup) if backup else ""
             server.RequestHandlerClass = DesktopHandler
-            server.steward.output_root = profile / "Projects"
+            server.steward.output_root = data / "Projects"
             server.catalog = None
             server.hub = None
             if library_home:
@@ -400,6 +456,8 @@ def main(*, preview_index=None):
     parser.add_argument("--verify-runtime", action="store_true")
     parser.add_argument("--protect", action="store_true")
     args = parser.parse_args()
+    if not args.monitor:
+        _desktop_temp(args.library_home or args.profile)
     os.environ.setdefault("SE_AGENT_BROWSER", "msedge")
     os.environ.setdefault("SE_AGENT_CODEX_MODEL", "gpt-6.2-sol")
     os.environ.setdefault("SE_AGENT_CODEX_REASONING_EFFORT", "low")

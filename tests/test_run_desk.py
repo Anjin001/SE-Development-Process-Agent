@@ -178,7 +178,9 @@ class RunDesk(unittest.TestCase):
         original = self.team.run
 
         def describe(prompt, workdir=None, **kw):
-            if "这是用户向当前节点的只读提问" in prompt:
+            if prompt.startswith("用户选择了问节点"):
+                return '{"ask_node":"请核对工作副本，解释你保存了哪些改动。"}'
+            if prompt == "请核对工作副本，解释你保存了哪些改动。":
                 return "当前文件内容是 " + (workdir / "partial.py").read_text()
             return original(prompt, workdir=workdir, **kw)
 

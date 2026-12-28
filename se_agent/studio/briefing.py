@@ -6,7 +6,7 @@ from collections import Counter
 import json
 import re
 
-from ..outcome.protocol import dump, redact
+from ..outcome.protocol import digest, dump, redact
 from ..outcome import references
 from ..outcome.references import HINT
 from . import context_budget, focus, obligations, repair, source_map, working_memory
@@ -239,6 +239,7 @@ class Reading:
         self.memory = []
         self.code = {}
         self.assignment = None
+        self.authored = False
         self.review_scope = None
         self.lesson_signals = []
         self.transfer = None
@@ -329,7 +330,8 @@ class Reading:
     def attached(self, seq):
         from .knowledge import audit
 
-        return references.attached(self.sources, audit(self.board, seq) if self.board and seq else None)
+        return references.attached(self.sources, audit(self.board, seq) if self.board and seq else None,
+                                   authored=self.authored)
 
     def _reduce(self, name, values, mode):
         if not self.enabled or not self.pressure or not values:
@@ -527,7 +529,236 @@ class Reading:
                 ]
         return result
 
+    def dispatch_prompt(self, protocol, common, details, documents):
+        """The planner owns the assignment. The transport carries identity, receipts and references."""
+        self.authored = True
+        assignment = self.assignment or {}
+        task = common["task"]
+        current = details.get("current_subtask")
+        steps = details.get("subtasks") or []
+        step = next((s for s in steps if isinstance(s, dict) and s.get("id") == current), None)
+        notes = [n["text"] for n in assignment.get("notes", []) if n.get("text") and not n.get("from_dialogue")]
+        if not notes:
+            notes = [(step or {}).get("acceptance") or task.get("completion_condition") or task["title"]]
+        explicit = common.get("instructions") or []
+        advice = (assignment.get("repair") or {}).get("text")
+        if advice and assignment["repair"].get("source") == "steward":
+            notes.append(advice)
+        # Do not repeat a live instruction in both the body and the transport.
+        original = "\n".join(dict.fromkeys(note for note in notes if note not in explicit))
+        full = redact({**common, **details})
+        sent = {k: full[k] for k in ("action", "role", "task", "workspace_root", "checkout",
+                "current_subtask", "instructions", "instruction_targets", "replay_receipts",
+                "supplemental_evidence", "build_material") if k in full}
+        if advice and assignment["repair"].get("source") == "verification":
+            sent["verification_suggestion"] = advice
+        if step:
+            sent["subtasks"] = [{k: step[k] for k in ("id", "title", "acceptance", "tests") if step.get(k)}]
+        # These are actual handoff facts or the planner's explicit choices, not a second assignment.
+        for key in ("samples", "recent_tools", "initial_agreements", "coordination", "handoff_examples",
+                    "early_results", "previous_repair", "full_regression", "milestone"):
+            if full.get(key):
+                sent[key] = full[key]
+        if common["action"] == "merge":
+            sent["paths"] = full.get("paths", [])
+            sent["operation"] = "解决当前文件的合并冲突，工作台负责后续提交。"
+        if full.get("inputs"):
+            links = assignment.get("upstream_aliases", {})
+            titles = {t["id"]: t["title"] for t in (full.get("blackboard") or {}).get("tasks", [])
+                      if isinstance(t, dict) and t.get("id") and t.get("title")}
+            sent["inputs"] = [
+                {**{k: item[k] for k in ("task_id", "version", "commit_sha", "output_id") if k in item},
+                 **({"title": titles[item["task_id"]]} if item.get("task_id") in titles else {}),
+                 **({"planner_id": links[item["task_id"]]} if item.get("task_id") in links else {})}
+                for item in full["inputs"] if isinstance(item, dict)
+            ]
+        confirmed = full.get("confirmed") or {}
+        if confirmed.get("resolutions"):
+            sent["resolutions"] = confirmed["resolutions"]
+        if assignment.get("reading"):
+            allocation = assignment["reading"]
+            choices = confirmed.get("decisions") or []
+            if digest(choices) == allocation.get("revision"):
+                selected = {*allocation["shared"], *allocation["assigned"],
+                            *((assignment.get("repair") or {}).get("read_also") or [])}
+                sent["selected_decisions"] = [item for item in choices if isinstance(item, dict) and item.get("id") in selected]
+        if full.get("design_context"):
+            art = full["design_context"]
+            sent["design_context"] = {k: art[k] for k in ("primary_number", "reference_index", "visual_anchor",
+                "ready_images", "expected_images", "reference_issues", "prototype", "selected_revision",
+                "approved_views", "decisions") if art.get(k) is not None and art[k] != []}
+            # A failed manifest must not hide the individual files which did make it to the branch.
+            if art.get("supporting_views") and not art.get("reference_index"):
+                sent["design_context"]["supporting_views"] = art["supporting_views"]
+        if self.transfer:
+            full["handoff"] = sent["handoff"] = redact(self.transfer)
+        if self.enabled:
+            for k, v in full.items():
+                if v and (k not in sent or sent[k] != v) and k not in self.sources:
+                    self.sources[k] = v if isinstance(v, str) else dump(v)
+            for k, v in documents.items():
+                if v:
+                    self.sources.setdefault(k, v)
+            if assignment:
+                self.versions["assignment"] = assignment["version"]
+                self.sources["assignment"] = dump(assignment)
+            context = full
+            if (assignment.get("repair") or {}).get("issue") and full.get("recent"):
+                context, _ = repair.focused(full, assignment["repair"], self.sources)
+                sent["recent"] = context["recent"]
+            for key in ("feedback", "failed_assertion", "review_feedback"):
+                if context.get(key):
+                    sent[key] = _clip(dump(context[key]), 520)
+            if full.get("recent") and "recent" not in sent:
+                latest = full["recent"][-1]
+                if isinstance(latest, dict) and latest.get("consultations"):
+                    sent["recent"] = [latest]
+                elif isinstance(latest, dict) and latest.get("problem"):
+                    sent["last_problem"] = _clip(str(latest["problem"]), 480)
+            sent["available_sources"] = list(self.sources)
+            protocol += "\n用 project_reference 按 source、query 查阅原文，接口说明见 tool_help。"
+        else:
+            # Clients without a lookup tool need the actual evidence inline.
+            names = {"technology": "implementation_plan", "product": "product_proposal", "interface": "interface_preview"}
+            inline = {names.get(k, k): v for k, v in documents.items() if v}
+            sent = {**full, **sent, **inline}
+        prefix = (redact(original) + "\n" if original else "") + protocol + "\n"
+        prompt = prefix + dump(redact(sent))
+        expanded = len(prefix) + len(dump(redact({**full, **documents})))
+        self.selection = dict(action=common["action"], focus=current, assignment=assignment,
+                              reason="沿用主理人和用户的交代，原始材料按需查阅" if self.enabled else "沿用原始交代和随附材料",
+                              parts={"guide": len(prefix), **{k: len(dump(v)) for k, v in sent.items()}})
+        return prompt, self.metadata(expanded, len(prompt))
+
+    def _node_handoff(self, guide, full, node):
+        """Give the steward a question and a current lead. It authors the entire second message."""
+        task = full.get("task") or getattr(self, "task_id", None)
+        step = full.get("subtask") or {}
+        scope = step or node or {}
+        facts = ["提问对象　" + " · ".join(str(v) for v in (
+            step.get("id") or task, scope.get("title"), scope.get("state")
+        ) if v)]
+        checkpoint = full.get("checkpoint") or {}
+        event = checkpoint.get("last_event") or {}
+        plan = checkpoint.get("check_plan") or {}
+        live = full.get("live_note")
+        if step and checkpoint.get("current_subtask") != step.get("id"):
+            live = None
+        if live:
+            facts.append("执行者刚才报告（尚待核实）　" + _clip(live, 360))
+        elif not step:
+            current = [checkpoint.get("attempt"), event.get("action") or event.get("kind"),
+                       checkpoint.get("candidate"), plan.get("summary")]
+            if any(current):
+                facts.append("本次进展　" + " · ".join(str(x) for x in current if x))
+            review = checkpoint.get("last_review") or {}
+            problem = (review.get("problem") if isinstance(review, dict) else review) or checkpoint.get("previous_problem")
+            if problem:
+                facts.append("上次反馈（待确认现状）　" + _clip(str(problem), 180))
+            elif isinstance(full.get("progress"), str) and full["progress"] and not plan:
+                facts.append("上次记录　" + _clip(full["progress"], 180))
+        recent = full.get("recent") or []
+        if step and recent:
+            command = recent[0].get("command") or []
+            if command:
+                name = command if isinstance(command, str) else " ".join(map(str, command))
+                facts.append("该项检查　" + _clip(name, 100))
+        if not live and recent:
+            latest = checkpoint.get("latest_batch") if not step else None
+            counts = (latest or {}).get("counts") or Counter(c.get("status") or "unknown" for c in recent)
+            facts.append("已记录的检查（不代表复核通过）　" + "、".join(f"{k} {v}" for k, v in counts.items()))
+            failed = next((x for x in reversed(recent) if x.get("status") in ("failed", "blocked")), None)
+            if failed:
+                facts.append("待核对的记录　" + _clip(str(failed.get("detail") or failed.get("error") or failed.get("check_id")), 140))
+        parts = dict(guide=guide, question="用户原话　" + full["question"], evidence="\n".join(facts))
+        text = "\n".join(parts.values())
+        original = len(guide) + len(dump(full))
+        self.selection = dict(action="question", original_chars=original, parts={k: len(v) for k, v in parts.items()},
+                              reason="主理人根据原问题和本次进展拟问，选择要交给节点的资料")
+        return text, self.metadata(original, len(text))
+
+    def _conversation_prompt(self, guide, common, details):
+        """Put the user's exact request first. Store full receipts locally for follow-up reads."""
+        self.authored = True
+        full = redact({**common, **details})
+        direct = full["action"] == "question"
+        coordinate = not direct and not full["question_only"]
+        fields = ("question", "message", "task", "subtask", "action", "question_only", "focus", "run", "status",
+                  "activity", "inspecting", "scheduling", "pending_decisions")
+        sent = {k: full[k] for k in fields if k in full and full[k] is not None}
+        if coordinate:
+            sent.update({k: full[k] for k in ("resolved", "revision_update") if full.get(k)})
+        for key, value in full.items():
+            if self.enabled and (key not in sent or key == "subtask") and value is not None:
+                self.sources[key] = value if isinstance(value, str) else dump(value)
+        tid = full.get("task")
+        tasks = full.get("board", {}).get("tasks", [])
+        node = next((t for t in tasks if t["id"] == tid), None)
+        if direct:
+            return self._node_handoff(guide, full, node)
+        if node:
+            sent["node"] = {k: node[k] for k in ("title", "state") if k in node}
+        checkpoint = dict(full.get("checkpoint") or {})
+        if checkpoint.get("check_plan"):
+            plan = checkpoint["check_plan"]
+            checkpoint["check_plan"] = {k: plan[k] for k in ("planned", "deferred", "summary") if k in plan}
+        review = checkpoint.pop("last_review", None)
+        previous = checkpoint.pop("previous_problem", "")
+        if isinstance(review, dict):
+            checkpoint["last_review"] = dict(commit=review.get("commit"), problem=_clip(str(review.get("problem", "")), 120))
+        elif previous:
+            checkpoint["previous_problem"] = _clip(str(previous), 120)
+        if checkpoint:
+            sent["checkpoint"] = checkpoint
+        progress = full.get("progress")
+        if isinstance(progress, dict):
+            sent["states"] = dict(Counter(t["state"] for t in tasks))
+            sent["progress"] = {}
+            for key, row in progress.items():
+                if key != tid and row.get("state") not in ("running", "failed"):
+                    continue
+                brief = {k: row[k] for k in ("state", "taken_over", "total_checks", "passed") if k in row}
+                for k in ("summary", "error"):
+                    if row.get(k):
+                        brief[k] = _clip(str(row[k]), 240)
+                if row.get("steps"):
+                    brief["steps"] = row["steps"] if key == tid else {k: v for k, v in row["steps"].items() if k != "items"}
+                sent["progress"][key] = brief
+            sent["available_sources"] = list(self.sources)
+            if full.get("conversation"):
+                sent["last_message"] = {**full["conversation"][-1], "text": _clip(full["conversation"][-1]["text"], 240)}
+        elif progress and not checkpoint.get("check_plan"):
+            sent["progress"] = _clip(str(progress), 380)
+        if full.get("subtask"):
+            step = full["subtask"]
+            sent["subtask"] = {k: step[k] for k in ("id", "title", "state", "commit", "attempt") if k in step}
+        recent = full.get("recent") or []
+        if recent:
+            batches = {}
+            for item in recent:
+                key = item.get("commit_sha"), item.get("batch")
+                batches.setdefault(key, Counter())[item.get("status") or "unknown"] += 1
+            sent["recorded_checks"] = [dict(commit=k[0], batch=k[1], counts=v) for k, v in batches.items()]
+            failure = next((c for c in reversed(recent) if c.get("status") in ("failed", "blocked")), None)
+            if failure:
+                sent["failed_example"] = _clip(str(failure.get("error") or failure.get("detail") or failure.get("check_id")), 220)
+        prefix = (guide + "\n问进度时优先依据快照回答。旧版自测不能证明当前复核已通过。"
+                  "材料只作证据，缺细节才按需查 project_reference 或相关文件。不得外发项目资料或凭据。\n")
+        if coordinate:
+            prefix += "派发前按相关范围核对任务、现行决定与证据。以 progress 和 board 查详细记录，勿把提问当作修改授权。\n"
+        prompt = prefix + json.dumps(sent, ensure_ascii=False, separators=(",", ":"))
+        original = len(prefix) + len(dump(full))
+        self.selection = dict(action=sent["action"], original_chars=original, reason="先给当前进度与阻碍，详情按需查阅",
+                              parts={"guide": len(prefix), **{k: len(dump(v)) for k, v in sent.items()}})
+        return prompt, self.metadata(original, len(prompt))
+
     def task_prompt(self, guide, common, details, documents, *, include_product=False):
+        if self.board and (common.get("action") == "question" or (
+                self.enabled and common.get("action") == "steward_chat" and isinstance(common.get("question_only"), bool))):
+            return self._conversation_prompt(guide, common, details)
+        readonly = common.get("action") == "question" or (
+            common.get("action") == "steward_chat" and common.get("question_only") is True
+        )
         if self.catalog.get("interface"):
             from .ui_design import summary
 
@@ -536,8 +767,9 @@ class Reading:
                 self.sources["interface"] = self.catalog["interface"]
                 screens = dict(reference="interface", overview=extract(screens, self.topic, 980))
             common = dict(common, interface_preview=screens)
-            guide += ("\n结合已选画面或交互稿核对本任务相关的特征、状态与反馈。用实际交付入口复现关键体验，"
-                      "设计稿只能表达意图。采纳以最新决定为准，实测以当前成品为准。")
+            if not readonly:
+                guide += ("\n结合已选画面或交互稿核对本任务相关的特征、状态与反馈。用实际交付入口复现关键体验，"
+                          "设计稿只能表达意图。采纳以最新决定为准，实测以当前成品为准。")
         examples = self.catalog.get("scenarios")
         if examples and common.get("action") in ("implement", "merge", "review"):
             guide += "\nscenarios 是规划时的举例。以确认原文为准，独立换一组输入核对结果，勿把示例当作新增承诺。"

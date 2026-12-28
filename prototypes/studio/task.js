@@ -441,6 +441,44 @@ function browserFacts(r){
     ${x.blocked_origins?.length?`<p>拦截来源　${e(x.blocked_origins.join('、'))}</p>`:''}
     ${x.page_errors?.length?block('查看页面报错',x.page_errors,'page'+r.seq):''}</div>`;
 }
+// Only a later execution of this same declaration in this attempt can qualify a failed row.
+function checkFollowups(logs){
+  const open=new Map(),byCommit=new Map(),later=new Map();
+  for(const r of logs){
+    const c=r.body;
+    if(r.kind==='change'&&c.commit&&c.summary)byCommit.set(r.attempt+'/'+c.commit,c.summary);
+    if(r.kind!=='check'||!r.attempt||!c.spec||!c.commit_sha)continue;
+    // spec.cwd is the declared relative path. c.cwd is a different temporary root for each run.
+    const key=JSON.stringify([r.task,r.attempt,c.spec,c.workspace_mode]);
+    const earlier=open.get(key);
+    if(earlier&&r.seq>earlier.seq){
+      later.set(earlier.seq,{seq:r.seq,check:c,summary:byCommit.get(r.attempt+'/'+c.commit_sha)});
+      open.delete(key);
+    }
+    if(c.status==='failed'||c.status==='blocked')open.set(key,r);
+  }
+  return later;
+}
+function checkEvidence(c,next){
+  if(c.status!=='failed'&&c.status!=='blocked')return '';
+  const lines=String(c.detail||c.error||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const failures=lines.filter(s=>/^(?:\[?FAIL(?:ED|URE)?\b|AssertionError\b|断言失败|测试失败|输出未包含预期内容)/i.test(s));
+  const errors=lines.filter(s=>/^(?:[\w.]+Error\b|(?:SCRIPT )?ERROR\b|异常|错误)/i.test(s));
+  const notes=[...new Set(failures.length?failures:errors.length?errors:lines.slice(-3))];
+  const clipped=(s,n)=>s.length<=n?s:s.slice(0,n)+'…';
+  const items=notes.slice(0,4).map(line=>'<li>'+e(clipped(line,260))+'</li>').join('');
+  const follow=next?.check;
+  const proof=follow?(follow.batch?'第 '+num(follow.batch)+' 批':'后续记录')+' · #'+e(next.seq)+' · '+short(follow.commit_sha):'';
+  const result=follow?.status==='passed'?'同一检查在下一批次复测通过':follow?.status==='failed'?'同一检查下次复测仍未通过':'';
+  const expected=[c.spec?.expect].flat().filter(s=>typeof s==='string'&&s).join(' · ');
+  const facts=items?'<ul>'+items+'</ul>'+(notes.length>4?'<small>还有 '+num(notes.length-4)+' 条，见下方日志</small>':''):
+    '<p>本次没有记录具体报错，现有信息不足以判断原因。</p>';
+  return '<div class="warningbox">'+
+    '<b>'+(failures.length?'未通过的检查项':errors.length?'日志中的报错':'本次检查的输出')+'</b>'+facts+
+    (expected?'<p>预期输出　'+e(clipped(expected,240))+'</p>':'')+
+    (result?'<p><strong>'+result+'</strong>　'+proof+'</p>':'')+
+    (next?.summary?'<p>复测版本的改动说明　'+e(clipped(next.summary,300))+'</p>':'')+'</div>';
+}
 function checkNote(c){
   if(c.concurrent && c.status!=='passed'){
     if(c.execution==='not_started'||c.concurrent.peer?.execution==='not_started')return '有命令未启动。请先核对两条命令、路径和运行环境。';
@@ -451,9 +489,6 @@ function checkNote(c){
   if(c.spec?.desktop==='isolated'&&c.execution==='not_started')return '独立桌面未启动。请查看命令声明和当前 Windows 会话，确认隔离环境可用后再测。';
   if(c.hint)return c.hint;
   if(c.failure_stage==='declaration')return '检查未启动。工作台已退回命令，需由节点调整启动方式并按原要求复测。';
-  const found={expectation:'检查预期未满足。程序已正常退出，需对照实际输出、页面和原需求核实断言。',browser:'浏览器操作或页面检查未完成。请对照失败步骤、实测截图和启动日志。',command:'项目命令未完成。核对退出码、测试失败信息和执行环境。',artifact:'产物检查未通过。请核对构建输出和准备交付的文件。',environment:'运行环境缺少所需的程序或依赖。',evidence:'本次调用没有提供有效的功能验证。',log:'日志超过本次记录上限。'}[c.failure_stage];
-  if(found)return found;
-  if(c.status==='failed'&&c.exit_code===0&&c.detail?.includes('输出未包含预期内容'))return '历史检查的输出与断言不符。请核实实际页面、控制台输出和期望值。';
   return '';
 }
 function checkTime(c){
@@ -480,13 +515,14 @@ function checkPictures(r){
     ${missing.length?`<small>未能留存 ${num(missing.length)} 张图。请检查本次命令是否生成了新的项目内截图，并核对路径、格式和大小。</small>`:''}
   </div>`;
 }
-function checkCard(r){
+function checkCard(r,next){
   const c=r.body,cmd=Array.isArray(c.command)?c.command.join(' '):c.command||c.spec?.argv?.join(' ')||'';
   return `<article class="checkcard" data-check-seq="${r.seq}">
     ${c.network?.isolation==='windows-appcontainer'&&c.network.capabilities===0?'<p class="smallmeta">进程离线 · 工作台已核对 Windows 容器身份，未授予网络能力。主机网络保持原状。</p>':''}
     ${c.execution==='windows-isolated-desktop'?'<p class="smallmeta">独立后台桌面 · 实体键鼠与前台焦点需要另行实测。</p>':''}
     ${c.environment_note&&c.environment_note!==c.hint?`<p class="smallmeta">${e(c.environment_note)}</p>`:''}
-    <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${badge(c.status||'attempted')}</div>
+    <div class="between"><div class="row">${i('shield',16)}<b>${e(label(c.kind||c.action))}</b><small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${next?.check.status==='passed'?'<small>历史记录 · 当时未通过</small>':badge(c.status||'attempted')}</div>
+    ${checkEvidence(c,next)}
     ${c.batch?`<p class="smallmeta">本次尝试 · 第 ${num(c.batch)} 批实测　${c.carried_from?'检查来自'+e(c.carried_from)+(c.exit_code!=null?'，本批已重新执行':''):'本批提出'}</p>`:''}
     ${checkTime(c)}
     ${pairedResult(c)}
@@ -506,11 +542,11 @@ function checkCard(r){
 function fileButton(path,seq='',attempt='',size=null){
   return `<button class="filelink" data-action="nodeFile" data-path="${e(path)}" data-seq="${e(seq)}" data-attempt="${e(attempt)}">${i('document',15)}<span>${e(path)}</span><small>${bytes(size)}</small>${i('next',14)}</button>`;
 }
-function logRow(r){
+function logRow(r,next){
   const c=r.body;
   if(['prompt','reply','human'].includes(r.kind))return eventBlock(r,'journal');
   if(r.kind==='handoff')return `<article class="k-log"><strong>${e(r.task)} · 交接已保存</strong><p>${e(r.body.next)}</p>${b('knowledgeJump','history','查看交接','small',`data-task="${e(r.task)}" data-tab="handoff" data-seq="${r.seq}"`)}</article>`;
-  if(r.kind==='check'||r.kind==='manual'&&c.action==='command')return checkCard(r);
+  if(r.kind==='check'||r.kind==='manual'&&c.action==='command')return checkCard(r,next);
   const title=kinds[r.kind]||label(r.kind);
   return `<article class="logrow" data-log-seq="${r.seq}"><div class="between"><strong>${e(title)}${c.action?' · '+e(label(c.action)):''}</strong>
     <small>${e(attemptName(r.attempt))} · ${date(r.created,'full')}</small></div>${c.summary||c.text?`<p>${e(c.summary||c.text)}</p>`:''}${block('详细记录',c,'log'+r.seq)}</article>`;
@@ -579,7 +615,7 @@ function chatFoot(t){
   if(!editable(t))return `<div class="diafoot"><span class="grow muted">已留存本次对话，可在项目的下一轮继续。</span>${jobLink('versions','版本与迭代','branch')}</div>`;
   const done=t.detail.task.state==='done', request=S.pendingChoice?.(t.id);
   return `<form data-form="nodeChat" id="agentform">
-    <textarea name="text" rows="2" required placeholder="向当前 Agent 提问，或者说明希望它如何继续…" aria-label="给任务 Agent 的消息"></textarea>
+    <textarea name="text" rows="2" required placeholder="向节点提问，主理人整理后交给节点回答…" aria-label="给任务 Agent 的消息"></textarea>
     <div class="between"><div class="row"><select name="intent" aria-label="消息用途">${request?'<option value="discussion">前往产品讨论</option>':''}${t.detail.workspace?'<option value="question">只读提问</option>':''}
       ${done?'':'<option value="note">补充要求</option>'}<option value="steward">交给主理人</option><option value="repair">定向修复</option></select><small id="chathint"></small></div>
       <button class="btn primary" type="submit">${i('send',16)} 发送</button></div></form>`;
@@ -612,7 +648,7 @@ function drawFoot(t,reset){
       $('[type=submit]',foot).textContent=discussion?'带到讨论':'发送';
       const heldForDecision=S.pendingChoice?.(t.id)&&['note','repair'].includes(list.value);
       $('#chathint').textContent=heldForDecision?'会登记为执行指令，等产品讨论结束后处理':
-      ({discussion:'带着草稿讨论，不会直接发给执行节点',question:'只读答疑，消耗一次调用。问题不会变成开发指令',steward:'交给主理人核对现场、处理并复验',note:'不打断当前调用。收到后优先处理，保留原验收要求',
+      ({discussion:'带着草稿讨论，不会直接发给执行节点',question:'主理人拟问，节点答复。共两次调用，只读，不改任务',steward:'交给主理人核对现场、处理并复验',note:'不打断当前调用。收到后优先处理，保留原验收要求',
       repair:t.detail.task.state==='done'?'会重开这个节点并复验受影响的下游':'保留已有改动，交给 Agent 修复并复验', '':'节点状态有变化，请重新选择发送方式'})[list.value];
     };
     list.onchange();
@@ -683,7 +719,8 @@ async function renderTab(t,reset,force=false,older=false){
     if(showProblems)rows=problems;
     if(showScreens)rows=screens;
     const history=t.older?b('olderNode','down','加载更早记录','small historypage'):'';
-    body.innerHTML=lead+categories+`<div class="journalitems">${(chat?S.dialogue(t.logs,'journal',true,expanded):rows.reverse().map(logRow).join(''))||(link&&!showProblems?'':empty(chat?'chat':tab==='tests'?'shield':'history',showProblems?'当前页未发现异常':chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。'))}</div>`+
+    const followups=chat?null:checkFollowups(t.logs);
+    body.innerHTML=lead+categories+`<div class="journalitems">${(chat?S.dialogue(t.logs,'journal',true,expanded):rows.reverse().map(r=>logRow(r,followups.get(r.seq))).join(''))||(link&&!showProblems?'':empty(chat?'chat':tab==='tests'?'shield':'history',showProblems?'当前页未发现异常':chat?'还没有收到提示词':tab==='tests'?'暂无实测记录':'还没有过程记录','节点执行后会自动更新。'))}</div>`+
       history+(t.detail.more?b('reloadNode','down','加载更多','small'):'');
   }
   if(!reset){
@@ -740,7 +777,7 @@ F.nodeChat=async(data,form)=>{
     }
     return;
   }
-  await intervene(data.intent,{text:value},data.intent==='question'?'已收到回复':'已登记，操作状态可在对话中查看。');
+  await intervene(data.intent,{text:value},data.intent==='question'?'已收到节点答复':'已登记，操作状态可在对话中查看。');
   if(form.isConnected&&form.elements.text.value===data.text){
     form.elements.text.value='';
     delete s.inspector.drafts[s.inspector.step||'all'];

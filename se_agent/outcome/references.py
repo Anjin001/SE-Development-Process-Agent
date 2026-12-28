@@ -10,6 +10,7 @@ from .protocol import redact
 
 _sources = ContextVar("project_references", default=None)
 _audit = ContextVar("project_reads", default=None)
+_authored = ContextVar("authored_message", default=False)
 MAX_READ = 16000
 HINT = (
     "材料中标有 reference 的内容是原文节选。需要精确条款、上下游细节或核实断言时，"
@@ -25,13 +26,19 @@ def current():
     return _sources.get() or {}
 
 
+def authored():
+    return _authored.get()
+
+
 @contextmanager
-def attached(sources, audit=None):
+def attached(sources, audit=None, *, authored=False):
     marker = _sources.set(redact(sources))
     before = _audit.set(audit)
+    previous = _authored.set(authored)
     try:
         yield
     finally:
+        _authored.reset(previous)
         _sources.reset(marker)
         _audit.reset(before)
 

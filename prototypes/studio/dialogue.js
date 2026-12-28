@@ -3,7 +3,7 @@
 ((S)=>{
 const {esc:e,icon:i,label,num,date,pretty,markdown,button:b,ib}=S;
 const known={
-  implement:'开始实现',repair:'修复问题',rebrief:'主理人调整简报',review:'独立复核',diagnosis:'主理人诊断',clarify_review:'核实复核结论',
+  implement:'开始实现',repair:'修复问题',rebrief:'主理人调整简报',check_scope:'主理人选择复测',review:'独立复核',diagnosis:'主理人诊断',clarify_review:'核实复核结论',
   steward_chat:'主理人答疑',question:'只读提问',source_review:'检查交付范围',plan:'拆分任务',verify:'验收'
 };
 const clean=x=>typeof x==='string'?x.trim():'';
@@ -27,7 +27,8 @@ function promptInfo(text,meta={}){
   const step=p.current_subtask||p.subtask?.id||'';
   const unit=Array.isArray(p.subtasks)?p.subtasks.find(st=>st?.id===step):null;
   const action=meta.action||p.action||'';
-  const title=one([meta.question,p.question,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal]);
+  const forwarded=action==='question'&&meta.role==='node'&&meta.forwarded_by;
+  const title=forwarded?clean(text):one([meta.question,p.question,p.message,unit?.title,p.subtask?.title,p.task?.title,p.title,p.goal,p.requirement,p.confirmed?.goal]);
   const advice=meta.selection?.assignment?.repair;
   const note=one([Array.isArray(p.instructions)?p.instructions.at(-1):null,advice?.text,advice?.issue?.observation,p.incident?.problem,p.incident?.observation,p.feedback?.message,p.feedback?.problem,p.error,p.recent?.at?.(-1)?.problem]);
   const task=one([unit?.acceptance,p.subtask?.acceptance,p.task?.completion_condition,p.task?.goal,p.task?.description,p.task?.objective]);
@@ -62,6 +63,13 @@ function promptNotes(info,id){
   const lines=(items,fn)=>items.map(fn).filter(Boolean).join('\n');
   add('工作目标',one([p.goal,p.task?.completion_condition,info.task,info.title]));
   add('当前进展',one([p.summary,p.last_summary,p.handoff?.summary]));
+  const art=p.design_context;
+  if(Number.isSafeInteger(art?.expected_images)){
+    const main=art.primary_number?'主稿 #'+art.primary_number+'　':'';
+    add('参考图交接',main+'本次工作区已备妥 '+num(art.ready_images)+' / '+num(art.expected_images)+' 张。实际看图情况以工具记录为准。');
+    add('辅助视图',lines(array(art.supporting_views),v=>v?.number?'#'+v.number+'　'+one([v.use,v.title]):''));
+  }
+  add('参考图待核对',array(art?.reference_issues).join('\n'));
   add('主理人转述的意见，供独立复核',one([p.steward_context]));
   add('其他分支的实测',lines(array(p.peer_work),r=>{
     if(!r?.step||!r.checked_commit)return '';
@@ -95,7 +103,7 @@ function answerText(text){
   const pos=text.lastIndexOf('\n{');
   const data=decode(text)||decode(fenced?.[1])||(pos>=0?decode(text.slice(pos+1)):null);
   if(!data)return clean(text);
-  const primary=one([data.summary,data.answer,data.message,data.response,data.conclusion,data.recommendation,
+  const primary=one([data.ask_node,data.summary,data.answer,data.message,data.response,data.conclusion,data.recommendation,
     data.strategy,data.reason,data.analysis,data.result,data.description,data.title,data.content,data.markdown,data.text]);
   const items=['questions','tasks','subtasks','decisions','risks','suggestions','issues','options','steps','plans']
     .map(k=>data[k]).find(v=>Array.isArray(v)&&v.length);
@@ -124,12 +132,19 @@ function eventBlock(row,prefix='trace',info=null){
   const text=raw(row),sources=Object.keys(x?.references||{}).length;
   const call=send?(info||requestInfo(row)):null;
   const action=call?.action||x?.action;
-  const author=action==='rebrief'?(reply?'主理人修复建议':'提交给主理人的现场'):
+  const brief=x?.selection?.assignment;
+  const author=action==='question'&&x?.role==='steward'?(reply?(decode(text)?.ask_node?'主理人拟问':x.handoff_required?'主理人未完成转交':'主理人回复'):'发给主理人'):
+    action==='question'&&x?.role==='node'?(reply?'节点回复':'主理人转问节点'):
+    send&&brief&&['implement','repair','merge'].includes(action)?
+      (brief.repair?.source==='steward'?'主理人修复简报':brief.origin==='task'?'沿用任务原文':'主理人交代给节点'):
+    action==='check_scope'?(reply?'主理人的复测选择':'交给主理人核对的检查'):
+    action==='rebrief'?(reply?'主理人修复建议':'提交给主理人的现场'):
     send&&action==='review'?'交给独立复核员':row.title||(send?'工作台发出的任务':reply?'Agent 回复':human?'我的补充':label(kind));
   const title=one([row.node,action]);
   const stamp=[known[action]||(title?label(title):''),attemptName(row.attempt),send&&x?.versions?'#'+seq:''].filter(Boolean).join(' · ');
   const focus=call&&[call.title,call.note,call.task||(!call.title?call.lead:'')].filter(Boolean);
-  const body=send?[...new Set(focus)].filter(v=>v!==call.title||!call.task.startsWith(v)).map(v=>clip(v,220)).join('\n'):reply?answerText(text):tool?'':text;
+  const missing=reply&&action==='question'&&x?.role==='steward'&&x.handoff_required&&!decode(text)?.ask_node;
+  const body=missing?'没有收到可转交的提问，节点尚未答复。':send?[...new Set(focus)].filter(v=>v!==call.title||!call.task.startsWith(v)).map(v=>clip(v,220)).join('\n'):reply?answerText(text):tool?'':text;
   const caps=send?'实发原文':reply?'回复原文':tool?'工具输入与输出':human?'原始消息':'详细信息';
   return `<article class="transcript ${tag}"><div class="between"><span class="row">${i(send?'send':human?'user':tool?'terminal':'chip',15)}
     <b>${e(author)}</b><small>${e(stamp)}</small></span><small>${date(row.created||row.stamp,'full')}</small></div>
@@ -171,6 +186,8 @@ function collect(rows){
       const group=start();
       pending.set(call,group);
       if(['implement','repair','integrate','verify'].includes(group.info.action))executing.set(key,group);
+      // A saved candidate can resume with no new writer prompt in this attempt.
+      if(group.info.action==='check_scope'&&!executing.has(key))executing.set(key,group);
     }else if(kind==='human'){
       start();
     }else if(kind==='reply'||kind==='error'){
@@ -202,6 +219,11 @@ function collect(rows){
 function acceptanceInfo(plan,failed,complete){
   if(!plan)return '';
   const parts=[];
+  const scope=plan.steward_selection;
+  if(scope){
+    parts.push(`本批必要检查 ${num(scope.fixed)} 项，主理人另选 ${num(scope.selected?.length||0)} 项，历史留档 ${num(scope.omitted)} 项`);
+    if(scope.reason)parts.push(scope.reason);
+  }
   if(plan.order_reason)parts.push(plan.order_reason);
   if(plan.focused){
     const stage=failed?.acceptance_stage||plan.stage;
@@ -213,7 +235,9 @@ function acceptanceInfo(plan,failed,complete){
     const saved=plan.merged_deadlines.reduce((n,d)=>n+Math.max(0,(d?.original?.length||1)-1),0);
     if(saved)parts.push(`相同命令按较短时限执行，少跑 ${num(saved)} 次`);
   }
-  return parts.length?`<div><dt>验收安排</dt><dd>${e(parts.join('。'))}</dd></div>`:'';
+  const chosen=scope?.labels?.length?`<details><summary>查看本批补测项目</summary>${scope.labels.map((label,k)=>
+    `<div>#${num(scope.selected[k])} · ${e(label)}${scope.dependencies?.includes(scope.selected[k])?'（必要依赖）':''}</div>`).join('')}</details>`:'';
+  return parts.length?`<div><dt>验收安排</dt><dd>${e(parts.join('。'))}${chosen}</dd></div>`:'';
 }
 function revisionInfo(rows=[]){
   return rows.map(({seq,body:x})=>{

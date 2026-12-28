@@ -189,6 +189,21 @@ class Sets(unittest.TestCase):
 
     def test_only_the_adopted_set_is_exported(self):
         self.prepare()
+        original = self.fake.original
+        packets = []
+
+        def observe(workdir, prompt, on_event, **options):
+            # Read the actual branch files before the isolated checkout is released.
+            line = prompt.splitlines()[-1]
+            if '"design_context":' in line:
+                ctx = json.loads(line)["design_context"]
+                folder = Path(workdir)
+                index = json.loads((folder / ctx["reference_index"]).read_bytes())
+                images = [(v["number"], (folder / v["path"]).read_bytes()) for v in index["assets"]]
+                packets.append((ctx, index["primary"], images))
+            return original(workdir, prompt, on_event, **options)
+
+        self.fake.original = observe
         for i in range(1, 4):
             self.add(i)
         self.action(
@@ -207,6 +222,38 @@ class Sets(unittest.TestCase):
         self.assertEqual((release / "concept-reference.png").read_bytes(), visuals.fixture_png(3))
         self.assertEqual([c["card"]["number"] for c in audit["companions"]], [1])
         self.assertEqual((release / audit["companions"][0]["file"]).read_bytes(), visuals.fixture_png(1))
+        self.assertTrue(packets)
+        for ctx, primary, images in packets:
+            self.assertEqual(ctx["primary_number"], 3)
+            self.assertEqual((ctx["ready_images"], ctx["expected_images"]), (2, 2))
+            self.assertTrue(ctx["reference_index"].endswith("/manifest.json"))
+            self.assertEqual(primary, 3)
+            self.assertEqual(images, [(3, visuals.fixture_png(3)), (1, visuals.fixture_png(1))])
+            self.assertNotIn("reference_issues", ctx)
+        self.assertFalse(any(".se-local" in f.parts for f in release.rglob("*")))
+
+    def test_add_views_to_an_existing_choice_without_promoting_drafts_or_starting_development(self):
+        self.prepare()
+        for i in range(1, 6):
+            self.add(i)
+        self.action("make_views", draft=dict(title="资料详情", views=[
+            dict(title="空白页", number=5), dict(title="出错页", number=3)]), draws=0)
+        self.submit("采用 2，以 4 为辅助", dict(action="adopt", refs=[2,4]))
+        first = self.submit("确认", dict(action="adopt"))
+        self.action("open_visual", confirmation=first["confirmation"])
+        self.action("propose_views", group=1, keep_primary=True)
+        proposed = self.pipeline.public(self.key)["visual_chat"]
+        self.assertEqual([v["number"] for v in proposed["adopted"]], [2,4])
+        self.assertEqual([v["number"] for v in proposed["proposed"]], [2,4,5,3])
+        self.action("picks", refs=proposed["picks"])
+        self.assertFalse(self.art().get("proposed"))
+        self.submit("把整套详情附在原主稿后面", dict(action="adopt", group=1, keep_primary=True))
+        self.action("adopt_set",refs=self.pipeline.public(self.key)["visual_chat"]["proposed"])
+        signed = self.wait(self.key, "gate")
+        self.assertEqual(signed["gate"], "spec")
+        self.assertIsNone(signed["run_id"])
+        self.assertEqual([v["number"] for v in signed["visual_chat"]["adopted"]], [2,4,5,3])
+        self.assertFalse(self.fake.draws)
 
 
 @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "requires local Playwright")
@@ -271,4 +318,15 @@ class SetUI(unittest.TestCase):
         self.assertEqual(
             [v["number"] for v in row["visual_chat"]["view_sets"]["adopted"]["views"]], [1, 5, 3, 4]
         )
+        self.goto("atelier")
+        p.locator("[data-action=dsReselect]").click()
+        p.locator(".vs-group[data-group='1'] summary").click()
+        p.locator("[data-append=true]").click()
+        self.assertIn("保留主稿 #01", p.locator(".vs-confirm").inner_text())
+        p.locator("[data-action=vsAdopt]").click()
+        p.locator("[data-action=dsReselect]").wait_for(timeout=22000)
+        row = self.fixture.pipeline.public(self.job)
+        self.assertIsNone(row["run_id"])
+        self.assertEqual([v["number"] for v in row["visual_chat"]["adopted"]], [1, 5, 3, 4, 2])
+        self.assertEqual(len(self.fake.draws), 5)
         self.assertFalse(self.errors)

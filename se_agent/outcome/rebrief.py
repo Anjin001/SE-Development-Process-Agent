@@ -6,6 +6,7 @@ from ..agent_client import AgentError
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
 from ..studio import assignment, brief_strategy, decisions, repair, transfer, triage
 from ..studio.briefing import Reading
+from . import closeout
 from .protocol import Blocked, category, digest, dump, redact
 
 GUIDE = brief_strategy.GUIDES[brief_strategy.BASE]
@@ -113,7 +114,7 @@ def _request(worker, details, issue, direction, reading):
                                        dump([task["title"], step.get("title"), issue]))
     packet.update(hints)
     strategy = brief_strategy.resolve(worker.policy)
-    guide = guidance(issue, strategy) + note
+    guide = guidance(issue, strategy) + note + closeout.direction(closeout.active(worker.policy, worker.run))
     if peers:
         guide += "\n" + triage.PEER_NOTE
     if related:
@@ -162,6 +163,7 @@ def _draft(worker, details, issue, direction, docs):
         with (reading.attached(seq),
               sourcing.session(board.store, worker.policy.get("job"), "repair", task=worker.tid, run=run),
               cli_node("task", run, worker.tid, project_id=worker.project,
+                       steward_job=worker.policy.get("job"),
                        remaining=info["max_seconds"] - info["seconds"])):
             answer = worker.cli.run(prompt, mode="ask", progress=worker.progress)
     except (Blocked, CodeBuddyRecoveryRequired):

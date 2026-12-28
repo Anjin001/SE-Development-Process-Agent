@@ -77,7 +77,7 @@ function renderCase(x,n,tasks,canAct){
     `${primary}${action('leadAsk','问主理人原因')}
     <details class="direct-tools" data-fold="direct-${e(x.scope)}-${x.seq}"><summary>直接跟进节点</summary>
       <div class="row wrap">${action('question','只读问执行者')}${!done&&canNote?action('note','给执行者补充线索'):''}${done?'':action('repair','起草定向修复')}</div></details>`:'';
-  const tip=input?(done?'只读提问会消耗一次调用，不会重开任务。':'点击只生成草稿，发送后生效。只读提问会消耗一次调用。'):
+  const tip=input?(done?'只读提问不会重开任务。主理人如需转问，会多用一次调用。':'点击只生成草稿，发送后生效。只读提问由主理人先看，转问会多用一次调用。'):
     (!canAct&&!done?'在工作台可只读提问、交给主理人或参与产品讨论。':'');
   const context=ctx.actual||ctx.expected?`<div class="expectpair"><div><small>预期</small><p>${e(ctx.expected)}</p></div>
       <div><small>当时实际情况</small><p>${e(ctx.actual)}</p></div></div>`:'';

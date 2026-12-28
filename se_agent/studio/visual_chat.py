@@ -302,8 +302,11 @@ def _views(pipeline, row, db, art, body):
     art.pop("proposed_view_set", None)
     if operation == "propose_views":
         group = visual_sets.find(art, body.get("group"))
-        picks = visual_sets.adoption(art, group)
-        art.update(picks=picks, proposed=picks, proposed_view_set=group["number"])
+        if body.get("keep_primary") is True:
+            art["proposed"] = visual_sets.supplement(art, group)
+        else:
+            picks = visual_sets.adoption(art, group)
+            art.update(picks=picks, proposed=picks, proposed_view_set=group["number"])
         design._write(pipeline,row,art)
         return dict(updated=True,proposed=group["number"])
     draft = visual_sets.sketch(art, body.get("draft"))
@@ -484,7 +487,7 @@ def _decide(pipeline, row, cli, art, material):
             if not picks:
                 raise InvalidReference("请先告诉我希望用哪一份作为主稿。")
             group = None
-            if answer.get("group") and "refs" not in answer:
+            if answer.get("group") and "refs" not in answer and answer.get("keep_primary") is not True:
                 group = visual_sets.find(art, answer["group"])["number"]
             elif picks == art.get("proposed"):
                 group = art.get("proposed_view_set")

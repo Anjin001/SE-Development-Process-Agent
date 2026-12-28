@@ -558,6 +558,26 @@ class StudioUI(unittest.TestCase):
         p.get_by_text("我的预约平台", exact=True).first.wait_for()
         self.assertFalse(self.errors)
 
+    def test_change_parallel_count_in_place_without_resuming_or_rounding_budget(self):
+        f, p = self.fixture, self.page
+        job = f.wait(f.begin(max_calls=3, max_seconds=361), "failed")
+        rid = job["run_id"]
+        before = f.store.snapshot(rid)
+        self.visit("w/" + job["id"] + "/home")
+        self.tap("parallel")
+        field = p.locator('[data-form="parallel"] select')
+        self.assertEqual(field.input_value(), "2")
+        field.select_option("3")
+        p.locator('[data-form="parallel"] button[type="submit"]').click()
+        field.wait_for(state="detached")
+        p.reload()
+        self.tap("parallel")
+        self.assertEqual(field.input_value(), "3")
+        self.assertEqual(f.store.board.info(rid)["max_seconds"], 361)
+        self.assertEqual(f.store.snapshot(rid)["tasks"], before["tasks"])
+        self.assertEqual(f.pipeline.public(job["id"])["status"], "failed")
+        self.assertFalse(self.errors)
+
     def test_compact_graph_can_retract_a_temporary_task_and_view_the_record(self):
         from se_agent.outcome.changes import amend
 
@@ -669,7 +689,9 @@ class StudioUI(unittest.TestCase):
         old = self.team.run
 
         def ask(prompt, workdir=None, **kwargs):
-            if prompt.startswith("这是用户向当前节点的只读提问"):
+            if prompt.startswith("用户选择了问节点"):
+                return '{"ask_node":"请查阅副本并说明已写下的内容。"}'
+            if prompt == "请查阅副本并说明已写下的内容。":
                 return "当前文件 " + (workdir / "partial.py").read_text()
             return old(prompt, workdir=workdir, **kwargs)
 
@@ -721,7 +743,7 @@ class StudioUI(unittest.TestCase):
             self.button("进入 Agent 对话").click()
             p.fill("#agentform textarea", "当前文件如何？")
             p.locator("#agentform button[type=submit]").click()
-            p.locator(".transcript.response").filter(has_text="当前文件").first.wait_for()
+            p.locator(".transcript.response").filter(has_text="节点回复").filter(has_text="当前文件").first.wait_for()
             self.button("人工接管").click()
             self.tap("takeover")
             p.locator(".takeintro").filter(has_text="等待当前调用停稳").wait_for()

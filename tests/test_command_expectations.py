@@ -10,6 +10,33 @@ from se_agent.outcome.runner import run_check, verify_output
 
 
 class OutputExpectations(unittest.TestCase):
+    def test_version_probe_in_a_real_batch_keeps_its_assertion_without_functional_credit(self):
+        version = dict(kind="test", argv=["python", "--version"], expect="Python ")
+        launch = dict(kind="entry", argv=["python", "main.py"], expect="ready")
+        probe, check = normalize_checks({"checks": [version, launch]})
+        self.assertEqual(probe, dict(version, kind="inspect"))
+        self.assertEqual(check, launch)
+        self.assertEqual(version["kind"], "test")
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            root = base / "src"
+            root.mkdir()
+            (root / "main.py").write_text("print('ready')", encoding="utf8")
+            ok = run_check(root, probe, base / "version")
+            self.assertEqual(ok["status"], "passed", ok["detail"])
+            bad = run_check(root, dict(probe, expect="no-such-version"), base / "wrong")
+            self.assertEqual((bad["status"], bad["failure_stage"]), ("failed", "expectation"))
+            actual = run_check(root, check, base / "entry")
+            self.assertEqual(actual["status"], "passed", actual["detail"])
+
+    def test_version_queries_never_replace_launches_or_change_complex_checks(self):
+        version = dict(kind="test", argv=["tool", "--version"])
+        launch = dict(kind="entry", argv=["tool", "start"])
+        for item in (dict(version, kind="entry"), dict(version, kind="setup"),
+                     dict(version, workspace="shared"), dict(version, argv=["tool", "test", "--version"])):
+            self.assertEqual(normalize_checks({"checks": [item, launch]}), [item, launch])
+        self.assertEqual(normalize_checks({"checks": [version]}), [version])
+
     def test_all_literals_are_required_even_when_the_process_exits_successfully(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td).resolve()
@@ -85,6 +112,22 @@ class OutputExpectations(unittest.TestCase):
         more = dict(weak, expect=["done", "complete"])
         self.assertEqual([strict, more], regression_checks([strict], [weak, more]))
         self.assertEqual([weak, strict], regression_checks([weak], [strict]))
+
+    def test_single_terminal_run_must_contain_each_historical_literal(self):
+        from se_agent.outcome.protocol import digest
+
+        weak = dict(kind="test", argv=["python", "report.py"], expect="PASS report")
+        strict = dict(weak, expect="PASS report: 0 skipped")
+        other = dict(weak, expect="PASS signature")
+        self.assertEqual(regression_checks([strict], [weak, other]), [strict, other])
+        self.assertEqual(regression_checks([strict], [dict(weak, expect=["PASS", "report"])]), [strict])
+        for opts in (dict(preserve=True), dict(priority=[weak]), dict(unrun=[digest(weak)])):
+            self.assertEqual(regression_checks([strict], [weak], **opts), [strict, weak])
+        for spec in (dict(strict, expect=["PASS", "report"]), dict(strict, timeout_seconds=17),
+                     dict(strict, workspace="clean"), dict(strict, cwd="alternate")):
+            self.assertEqual(regression_checks([spec], [weak]), [spec, weak])
+        self.assertEqual(regression_checks([weak], [strict]), [weak, strict])
+        self.assertEqual(regression_checks([weak, strict], []), [weak, strict])
 
     def test_replay_collapses_equivalent_defaults_but_runs_the_actual_command(self):
         from se_agent.outcome.replay import operation, remember

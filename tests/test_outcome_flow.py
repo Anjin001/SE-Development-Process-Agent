@@ -141,6 +141,14 @@ class OfflineWire(CodeBuddy):
         self.prompts.append(prompt)
         if prompt.startswith("你是当前讨论小组"):
             reply = "只查看本人管理的设备能减少误操作。"
+        elif prompt.startswith("你是本项目主理人。请决定本批"):
+            if kwargs["mode"] != "ask":
+                raise AssertionError("补测选择必须只读")
+            menu = json.loads(prompt.splitlines()[-1])["checks"]
+            extras = [index for index, kind, *_ in menu if kind == "可选"]
+            if not extras:
+                raise AssertionError("没有额外检查时不应请求主理人决定")
+            reply = json.dumps(dict(keep=extras, reason="本例同时改动预约页面和服务，复测两条入口。"))
         elif prompt.startswith("各组方案已汇总"):
             reply = "保护用户已填信息，管理员只查看该设备的预约。"
         elif prompt.startswith("请主理人归纳"):
@@ -309,6 +317,40 @@ class RealFlow(unittest.TestCase):
             self.assertEqual("steward", handoff["source"])
             self.assertIn(handoff["text"], entry["prompt"])
             self.assertIn(handoff["seq"], [c["seq"] for c in calls if c["body"]["action"] == "rebrief"])
+
+    def test_failed_inherited_setup_is_a_receipt_not_a_pending_assertion(self):
+        # A preparation succeeds on the first checkout. The product fix
+        # invalidates that preparation, but the behavior still needs proof.
+        setup = dict(kind="setup", argv=["python", "-c", "import page; assert page.path=='/reserve'"])
+        test = dict(kind="test", argv=["python", "flow.py"], expect="booked")
+        packets = []
+
+        def implement(tid, root, packet):
+            if tid != "T3":
+                return
+            packets.append(packet)
+            if len(packets) == 1:
+                (root / "flow.py").write_text(
+                    "import page, service\nassert service.routes.get(page.path)=='ok'\nprint('booked')\n"
+                )
+                return dict(summary="验证预约服务", checks=[setup, test])
+            if len(packets) == 2:
+                (root / "page.py").write_text("path='/booking'\n")
+            return dict(summary="已对齐页面路径，复测原预约行为", checks=[test])
+
+        self.cli.fail = implement
+        job = self.wait(self.begin(), "completed")
+        self.assertEqual(len(packets), 3)
+        remaining = [spec["argv"] for spec in packets[-1]["regression"]]
+        self.assertNotIn(setup["argv"], remaining)
+        self.assertIn(test["argv"], remaining)
+        rows = self.store.board.journal(job["run_id"], "T3", limit=200)
+        failures = [r["body"] for r in rows if r["kind"] == "diagnosis" and r["body"].get("failed_check")]
+        failure = failures[-1]["problem"]
+        self.assertIn("已移出当前清单", failure)
+        self.assertNotIn("新增其他检查不会自动撤掉旧要求", failure)
+        self.assertTrue(any(r["kind"] == "check" and r["body"]["command"] == test["argv"]
+                            and r["body"]["status"] == "passed" for r in rows))
 
     def test_first_failed_check_can_trigger_live_coordination_and_continue_from_candidate(self):
         from se_agent.studio.knowledge import archived
@@ -843,6 +885,40 @@ class RealFlow(unittest.TestCase):
         )
         with self.assertRaises(HTTPError):
             req(dict(file, view="download", seq=check["seq"], path="sample.txt"))
+
+    def test_parallel_control_preserves_execution_policy_and_budget(self):
+        from urllib.error import HTTPError
+
+        job = self.wait(self.begin(max_calls=3), "failed")
+        rid, pid = job["run_id"], job["project_id"]
+        req = self.http()
+        query = dict(project=pid, run=rid, view="overview")
+        before = req(query)
+        self.assertEqual(before["max_parallel"], 2)
+        self.assertGreaterEqual(before["parallel_limit"], 3)
+        version = before["plan_ref"]["version"]
+        body = dict(project=pid, run=rid, intent="parallel", version=version, max_parallel=3)
+        for n in (0, None, False, before["parallel_limit"]+1):
+            with self.assertRaises(HTTPError):
+                req(body=dict(body, max_parallel=n))
+        policy = self.store.board.info(rid)
+        response = req(body=body)
+        self.assertEqual(response, dict(max_parallel=3, version=version+1))
+        with self.assertRaises(HTTPError):
+            req(body=dict(body, max_parallel=1))
+        self.assertEqual(req(query)["max_parallel"], 3)
+        self.assertEqual(self.store.board.info(rid), policy)
+        self.assertEqual(self.pipeline.public(job["id"])["status"], "failed")
+        settings = list(self.store.db.execute(
+            "SELECT settings FROM outcome_plans WHERE project=? ORDER BY version", (pid,)))
+        self.assertEqual(len(settings), 2)
+        self.assertEqual(settings[0][0], settings[1][0])
+        self.pipeline.chat(job["id"], "并发改为 2")
+        self.assertEqual(req(query)["max_parallel"], 2)
+        after = self.pipeline.public(job["id"])
+        self.assertEqual(after["run_id"], rid)
+        self.assertEqual(after["status"], "failed")
+        self.assertEqual(self.store.board.info(rid), policy)
 
     def test_retry_plan_edit_is_transactional(self):
         from se_agent.contracts import InvalidState

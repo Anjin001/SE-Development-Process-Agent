@@ -186,6 +186,30 @@ def archived(store, run, seq, project):
                 raise InvalidState("资料内容与当时的快照不符，无法作为本次调用的原文展示。") from exc
         body = json.loads(row["body"])
         extra = {}
+        if body.get("action") == "question":
+            extra.update({k: body[k] for k in ("question", "role", "forwarded_by", "handoff_required") if k in body})
+            if body.get("role") == "steward":
+                # Match only this call. Other user questions can interleave with a running repair.
+                linked = store.db.execute(
+                    "SELECT kind,seq,body FROM outcome_journal WHERE seq>? AND run=? AND task=? AND attempt IS ? "
+                    "AND kind IN ('prompt','reply') AND json_extract(body,'$.action')='question' AND "
+                    "((kind='prompt' AND json_extract(body,'$.forwarded_by')=?) OR "
+                    "(kind='reply' AND json_extract(body,'$.prompt_seq')=?)) ORDER BY seq LIMIT 2",
+                    (seq, run, row["task"], row["attempt"], seq, seq),
+                )
+                for event in linked:
+                    response = json.loads(event["body"])
+                    if event["kind"] == "prompt" and response.get("role") == "node":
+                        extra["forwarded_to"] = event["seq"]
+                        extra["draft"] = response.get("text")
+                    elif event["kind"] == "reply" and response.get("role") == "steward":
+                        try:
+                            packet = json.loads(response.get("text", ""))
+                        except (TypeError, ValueError):
+                            packet = None
+                        if (not body.get("handoff_required") and response.get("text")
+                                and not (isinstance(packet, dict) and "ask_node" in packet)):
+                            extra["answered_by"] = "steward"
         if body.get("action") in ("rebrief", "diagnosis"):
             # Referrals may survive a pause. Link by the original prompt.
             action = store.db.execute(
@@ -239,6 +263,8 @@ def history(store, run, task=None, before=None):
         data = json.loads(row["body"])
         entries.append(dict(
             seq=row["seq"], task=row["task"], created=row["created"], action=data.get("action") or row["kind"],
+            **{k: data[k] for k in ("role", "forwarded_by", "handoff_required")
+               if data.get("action") == "question" and k in data},
             steps=data.get("subtask_ids", []), reads=len(json.loads(row["reads"])),
             full_chars=data.get("full_chars"), inline_chars=data.get("inline_chars"),
             lessons=len(data.get("recalled", [])), versions=data.get("versions", {})

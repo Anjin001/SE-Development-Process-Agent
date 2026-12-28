@@ -38,7 +38,7 @@ def model_name(value):
     return value.strip()
 
 
-def client(key, database, binary, model="", effort=""):
+def client(key, database, binary, model="", effort="", *, steward_models=None):
     from .codebuddy_runtime import CodeBuddy
     from .codex_runtime import Codex
 
@@ -48,6 +48,9 @@ def client(key, database, binary, model="", effort=""):
     if key not in ("codebuddy", "codex"):
         raise ValueError("此执行器还没有可用的命令行适配器。")
     cli = (Codex if key == "codex" else CodeBuddy)(database, **({"executable": binary} if binary else {}))
+    if key == "codex" and isinstance(steward_models, dict):
+        # Local operator settings only. Neither a task prompt nor a model reply can select a profile.
+        cli.steward_models = dict(steward_models)
     if key == "codex" and effort:
         if effort not in Codex.effort_levels:
             raise ValueError("请从列表选择 Codex 思考强度。")

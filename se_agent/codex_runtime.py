@@ -57,7 +57,9 @@ class Codex(CodeBuddy):
             args.extend(["-c", f"tool_output_token_limit={limit}"])
         from .outcome import task_models
 
-        profile = task_models.arguments() if mode == "craft" else {}
+        profile = (task_models.arguments() if mode == "craft"
+                   else task_models.steward_arguments(getattr(self, "steward_models", {})) if mode == "ask"
+                   else {})
         effort = profile.get("effort") or self.reasoning_effort or os.getenv("SE_AGENT_CODEX_REASONING_EFFORT", "low")
         if effort in self.effort_levels:
             args.extend(["-c", f'model_reasoning_effort="{effort}"'])

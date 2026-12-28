@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from ..agent_client import AgentError
+from . import task_models
 from .protocol import Blocked, digest, dump, object_reply, redact
 
 _current = ContextVar("outcome_dialog", default=None)
@@ -254,7 +255,9 @@ def answer(cli, stage, context, guide, workdir):
             + feedback
             + dump(redact(context))
         )
-        raw = cli.run(prompt, workdir=workdir)
+        context_job = _current.get()
+        with task_models.steward(context_job[1] if context_job and stage in ("steward_groups", "synthesize") else None):
+            raw = cli.run(prompt, workdir=workdir)
         try:
             return normalize(stage, context, raw)
         except (ValueError, TypeError, AttributeError) as error:

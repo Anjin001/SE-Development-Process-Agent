@@ -71,10 +71,16 @@ def capture(proposal, tasks, decisions=None, *, samples=()):
     notes = [u.get("brief") if isinstance(u, dict) else None for u in units]
     notes.extend([proposal.get("integration_brief"), proposal.get("acceptance_brief")])
     scopes = _distribution(units, proposal.get("shared_decision_ids"), decisions)
+    # Use the very same ordering as normalize(). Never infer a dependency from prose.
+    aliases = {task["id"]: str(unit["id"]).strip() for task, unit in zip(tasks, units)
+               if isinstance(unit, dict) and unit.get("id") and str(unit["id"]).strip() != task["id"]}
     use_examples = any(isinstance(item, dict) and (item.get("example") or item.get("counterexample"))
                        for item in units)
     for i, (task, text) in enumerate(zip(tasks, notes)):
         saved = dict(scope=task_scope(task))
+        links = {dep: aliases[dep] for dep in task.get("depends_on", ()) if dep in aliases}
+        if links:
+            saved["upstream_aliases"] = links
         if isinstance(text, str) and text.strip():
             saved["text"] = redact(text.strip())
         if i in scopes and task.get("role") == "develop":
@@ -218,7 +224,8 @@ def prepare(policy, task, *, entries=(), step=None, resolutions=(), instructions
         task=task_id, focus=current, title=heading, origin=origin, notes=notes,
         step_goal=step.get("acceptance") if step and origin != "task" else None,
         resolutions=revisions, **({"reading": reading} if reading else {}),
-        version=digest(task_scope(task), notes, reading, step and {
+        **({"upstream_aliases": saved["upstream_aliases"]} if saved.get("upstream_aliases") else {}),
+        version=digest(task_scope(task), notes, reading, saved.get("upstream_aliases"), step and {
             k: step.get(k) for k in ("id", "title", "acceptance", "tests")
         }, list(resolutions), policy.get("documents"), list(instructions))[:12],
         message=caption + "\n" + "\n".join(body)

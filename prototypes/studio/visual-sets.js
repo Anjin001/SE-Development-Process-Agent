@@ -56,13 +56,13 @@ function adopted(v){
   return g?`<div class="vs-adopted"><b>${e(g.title)} · ${g.views.length} 个视图</b>
     ${b('vsOpen','panels','浏览整组','small',groupAttr(g.number))}</div>`:'';
 }
-function thumbnails(a,g,edit){
+function thumbnails(a,g,edit,primary=g.views[0]?.number){
   return `<div class="vs-thumbs">${g.views.map((v,n)=>{
     const c=source(a,v.number),target=groupAttr(g.number)+` data-view-slot="${n}"`;
     return `<div class="vs-thumb">
       <button type="button" ${c?'data-action="vsOpen"':'disabled'} ${target} aria-label="${e('查看'+v.title)}">
         ${c?`<span class="vs-pic" data-va-thumb="${e(c.id)}"></span>`:`<span class="vs-pic vs-wait">${i('clock',22)}待补画</span>`}
-        <b>${n===0?'<em>主</em>':''}${e(v.title)}</b>
+        <b>${v.number&&v.number===primary?'<em>主</em>':''}${e(v.title)}</b>
         <small>${c?num(c.number)+(v.replaced?' · 由 '+num(v.replaced)+' 修改':''):'等待完成'}</small>
       </button>
       ${edit&&c?b('vsReplace','edit','单张重画','small quiet',target):''}
@@ -73,6 +73,8 @@ function gallery(x){
   const a=x.design,groups=a.view_sets;
   if(!groups?.length)return '';
   const selected=current()?.view_sets?.adopted?.number;
+  const primary=current()?.adopted?.[0]?.number;
+  const included=new Set((current()?.adopted||[]).map(item=>item.number));
   const latest=groups.at(-1);
   const ordered=groups.slice().reverse();
   if(selected&&!ready())ordered.sort((left,right)=>Number(right.number===selected)-Number(left.number===selected));
@@ -89,6 +91,8 @@ function gallery(x){
       ${thumbnails(a,g,ready())}
       <div class="vs-actions">
        ${all&&ready()&&!active?b('vsPropose','check','采用整组','primary small',attrs):''}
+       ${all&&ready()&&primary&&!active&&g.views.some(v=>!included.has(v.number))?
+         b('vsPropose','add','附到主稿 '+num(primary),'small',attrs+' data-append="true"'):''}
        ${ready()?b('vsModify','edit','调整或补画','small',attrs):''}
        ${done?b('vsOpen','panels','浏览整组','small quiet',attrs):''}
        ${!all?'<small>可续画原批次，也可以另存一套。</small>':''}
@@ -172,15 +176,17 @@ A.vsSuggest=async()=>{
 A.vsPropose=async el=>{
   const x=await read(),g=index(x,el.dataset.group);
   if(!ready()||!g)throw Error('请核对当前设计。');
-  const result=await post('design',{op:'propose_views',token:x.token,group:g.number});
+  const append=el.dataset.append==='true';
+  const result=await post('design',{op:'propose_views',token:x.token,group:g.number,keep_primary:append});
   if(local()!==x.address||!result.updated)return;
   await S.refresh();
   if(local()!==x.address||!current()?.proposed?.length)return;
-  panel('确认整组采用',`<div class="diabody vs-confirm"><h2>${e(g.title)} · ${g.views.length} 个视图</h2>
-    <p>第一张为主视图，其余图片会连同各自用途一起写入方案。更新完企划后仍需确认开发。</p>
-    ${thumbnails(x.design,g,false)}
-    <ol>${g.views.map(v=>`<li><b>${num(v.number)} · ${e(v.title)}</b> ${e(v.prompt)}</li>`).join('')}</ol>
-    </div><div class="diafoot">${b('vsCancel','', '暂不采用','quiet',`data-token="${e(current().token)}"`)}${b('vsAdopt','check','确认采用整组','primary',`data-token="${e(current().token)}"`)}</div>`,{kind:'wide',symbol:'panels'});
+  const proposed=current().proposed;
+  panel(append?'确认追加参考图':'确认整组采用',`<div class="diabody vs-confirm"><h2>${e(g.title)} · ${g.views.length} 个视图</h2>
+    <p>${append?'保留主稿 '+num(proposed[0].number)+' 和原有辅助稿，合计 '+proposed.length+' 份。':'第一张为主视图，其余图片会连同各自用途一起写入方案。'}确认开发后，执行与评审节点都能按图号查阅原图。</p>
+    ${thumbnails(x.design,g,false,proposed[0].number)}
+    <ol>${(append?proposed:g.views).map(v=>`<li><b>${num(v.number)} · ${e(v.title)}</b> ${e(append?v.use:v.prompt)}</li>`).join('')}</ol>
+    </div><div class="diafoot">${b('vsCancel','', '暂不采用','quiet',`data-token="${e(current().token)}"`)}${b('vsAdopt','check',append?'确认追加':'确认采用整组','primary',`data-token="${e(current().token)}"`)}</div>`,{kind:'wide',symbol:'panels'});
   S.visualDesk.lazy($('#panel'),true);
 };
 A.vsCancel=async el=>{

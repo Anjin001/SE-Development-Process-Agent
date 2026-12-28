@@ -101,9 +101,10 @@ def instruction(guide, values):
     return guide + "\n" + dump(redact(values))
 
 
-def ask(cli, row, node, guide, values, pictures=()):
+def ask(cli, row, node, guide, values, pictures=(), *, steward=False):
     prompt = instruction(guide, values)
-    with cli_node("workflow", row["id"], node, project_id=row["project_id"]), attached(cli, pictures):
+    with cli_node("workflow", row["id"], node, project_id=row["project_id"],
+                  steward_job=row["id"] if steward else None), attached(cli, pictures):
         return invoke(cli, prompt, mode="ask")
 
 

@@ -203,7 +203,9 @@ def consult(pipeline, key, message, confirmation):
         "不要修改文件、派发任务、代表用户表态或宣称已执行。简短回答即可。\n"
     )
     try:
-        with stage_context(pipeline, row, interaction=True), cli_node("workflow", key, "discussion:steward:questions"):
+        with stage_context(pipeline, row, interaction=True), cli_node(
+            "workflow", key, "discussion:steward:questions", steward_job=key
+        ):
             reply = invoke(agent, prompt + dump(redact(context)), mode="ask")
     except (AgentError, ValueError, OSError) as exc:
         raise InvalidState("咨询未完成，问题和原稿已保留。" + redact(str(exc))[:420]) from exc

@@ -75,6 +75,18 @@ def previous_interruption(row, title):
     return None
 
 
+def _revision_reading(cli, row, title, materials, *, compact=False):
+    reading = Reading(cli, topic=dump([title, materials.get("iteration"), materials.get("decisions")]),
+                      compact=compact)
+    feedback = row.get("spec_return") or {}
+    notes = feedback.get("discussion_context")
+    # Preserve the same on-demand source used for the decision without inlining the full history.
+    if (reading.enabled and feedback.get("kind") == "revision" and isinstance(notes, str)
+            and notes.strip() and not row.get("revision_intake")):
+        reading.sources["prior_discussion"] = redact(notes)
+    return reading
+
+
 def draft(pipeline, row, cli, bound, kind, title, guide, materials):
     key, pid = row["id"], row["project_id"]
     progress = row.get("document_progress") or {}
@@ -82,13 +94,11 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
         issue = previous_interruption(row, title)
         if not issue:
             try:
-                reading = Reading(
-                    cli, topic=dump([title, materials.get("iteration"), materials.get("decisions")])
-                )
+                reading = _revision_reading(cli, row, title, materials)
                 contents = reading.chapters(materials, drawing=kind == "interface")
                 with (
                     references.attached(reading.sources),
-                    cli_node("workflow", key, "confirm:" + kind, project_id=pid),
+                    cli_node("workflow", key, "confirm:" + kind, project_id=pid, steward_job=key),
                 ):
                     return invoke(cli, reading.guide(guide) + "\n" + dump(redact(contents)), mode="ask")
             except AgentError as exc:
@@ -102,9 +112,7 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
         if not checkpoint(pipeline, row, progress):
             return None
         pipeline._event(key, title + "单次生成受阻，改为分段撰写并分别保存", issue)
-    reading = Reading(
-        cli, topic=dump([title, materials.get("iteration"), materials.get("decisions")]), compact=True
-    )
+    reading = _revision_reading(cli, row, title, materials, compact=True)
     contents = reading.chapters(materials, drawing=kind == "interface")
     context = redact(contents if reading.enabled else short_sources(contents))
     if not progress["topics"]:
@@ -120,7 +128,7 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
         )
         with (
             references.attached(reading.sources),
-            cli_node("workflow", key, "confirm:" + kind + ":outline", project_id=pid),
+            cli_node("workflow", key, "confirm:" + kind + ":outline", project_id=pid, steward_job=key),
         ):
             outline = invoke(cli, reading.guide(prompt), mode="ask")
         progress["topics"] = topics(outline)
@@ -152,7 +160,7 @@ def draft(pipeline, row, cli, bound, kind, title, guide, materials):
         pipeline._event(key, f"正在编写{title} · 第 {n + 1}/{len(plan)} 部分", plan[n][:200])
         with (
             references.attached(part.sources),
-            cli_node("workflow", key, f"confirm:{kind}:part:{n + 1}", project_id=pid),
+            cli_node("workflow", key, f"confirm:{kind}:part:{n + 1}", project_id=pid, steward_job=key),
         ):
             content = invoke(cli, prompt, mode="ask")
         if not isinstance(content, str) or not content.strip() or content.strip() in sections:

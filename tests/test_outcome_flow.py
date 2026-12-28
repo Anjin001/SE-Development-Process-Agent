@@ -1245,7 +1245,7 @@ class RealFlow(unittest.TestCase):
         calls = []
 
         def blocked(prompt, workdir=None, mode="ask", **kw):
-            if prompt.startswith("按确认需求处理以下 Git 冲突"):
+            if task_request(prompt).get("action") == "merge":
                 calls.append(workdir)
                 entered.set()
                 release.wait(22)

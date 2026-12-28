@@ -124,11 +124,22 @@ else:
                     received = cli.run(dispatch, mode="craft", workdir=root)
                     self.assertEqual(hashlib.sha256(dispatch.encode("utf8")).hexdigest(), received)
 
+    def test_sketch_is_available_on_demand_without_sending_the_markup(self):
+        self.docs["interface"] = '<section id="add" data-page="清单" data-note="填写用途">登记</section>'
+        text, sent = self.render()
+        self.assertNotIn("<section", text)
+        self.assertIn("interface", sent["available_sources"])
+        self.assertEqual(references.read(self.reader.sources, {"source": "interface"})["text"],
+                         self.docs["interface"])
+
     def test_no_lookup_preserves_the_current_document_names_and_contents(self):
         self.reader.enabled = False
+        self.docs["interface"] = '<section id="add" data-page="清单" data-note="填写用途">登记</section>'
         text, sent = self.render()
         self.assertEqual(sent["implementation_plan"], self.docs["technology"])
         self.assertEqual(sent["product_proposal"], self.docs["product"])
+        self.assertIn("填写用途", sent["interface_preview"])
+        self.assertNotIn("<section", text)
         self.assertNotIn("project_reference", text)
 
     def test_retest_suggestion_is_evidence_and_never_a_planner_instruction(self):

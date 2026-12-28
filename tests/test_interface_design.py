@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import test_studio_documents as docs
+from test_outcome_flow import task_request
 from se_agent.contracts import InvalidState
 from se_agent.studio import documents, ui_design
 from se_agent.studio.briefing import Reading
@@ -124,7 +125,12 @@ class InterfaceFlow(unittest.TestCase):
         design = (release / "interface-design.md").read_text("utf8")
         self.assertIn("color: navy", design)
         self.assertEqual((release / "interface-preview.html").read_bytes(), ui_design.standalone(design).encode())
-        self.assertTrue(any("独立分支" in p and "输入用途" in p and "<section" not in p for p in wire.prompts))
+        received = [p for p in wire.prompts if task_request(p).get("action") == "implement"]
+        self.assertTrue(received)
+        for prompt in received:
+            self.assertNotIn("<section", prompt)
+            self.assertIn("输入用途", prompt)
+            self.assertEqual(task_request(prompt)["interface_preview"], ui_design.summary(design))
         old = documents.listing(self.pipeline, job, confirm["documents"]["interface"])
         self.assertEqual(old["content"], SKETCH)
         self.assertFalse(result["gate"])

@@ -621,6 +621,10 @@ class Reading:
             # Clients without a lookup tool need the actual evidence inline.
             names = {"technology": "implementation_plan", "product": "product_proposal", "interface": "interface_preview"}
             inline = {names.get(k, k): v for k, v in documents.items() if v}
+            if "interface_preview" in inline:
+                from .ui_design import summary
+
+                inline["interface_preview"] = summary(inline["interface_preview"])
             sent = {**full, **sent, **inline}
         prefix = (redact(original) + "\n" if original else "") + protocol + "\n"
         prompt = prefix + dump(redact(sent))

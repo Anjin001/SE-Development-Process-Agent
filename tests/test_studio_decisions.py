@@ -43,7 +43,7 @@ class Decisions(unittest.TestCase):
                     question=self.need, impact="本人回看将受影响", options=["保留本人记录", "取消查询"],
                     recommendation="只保留本人的预约"
                 )), ensure_ascii=False)
-            if prompt.startswith("你负责当前独立分支"):
+            if flow.task_request(prompt).get("action") in ("implement", "repair"):
                 self.prompts.append(prompt)
             return orig(prompt, workdir=workdir, mode=mode, progress=progress)
         team.run = run

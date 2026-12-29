@@ -67,6 +67,13 @@ def observe(root, spec, cwd, result, resolve):
         folder = base if relative == "." else project_path(base, relative)
         path, mode = _entry(folder, kind, spec, resolve)
         if not path or path.relative_to(base).as_posix() not in members:
+            if path and mode == "page":
+                # A nested site is common. Report the archive entry as data,
+                # without guessing, opening it or falling back to the worktree.
+                matches = [name for name in members if Path(name).name == path.name]
+                if len(matches) == 1:
+                    raise ValueError(f"未找到包内实际入口。压缩包根目录下同名网页的相对路径为 {matches[0]!r}。"
+                                     "请核对 cwd 和 file，沿用原包验证即可。")
             raise ValueError("未找到包内实际入口。请用 ./ 指定程序、脚本相对路径，或用 file 指定本地网页。")
         observed = dict(product=archive.relative_to(root).as_posix(), sha256=sha,
                         entry=path.relative_to(base).as_posix(), entry_sha256=file_sha256(path),

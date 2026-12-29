@@ -230,8 +230,43 @@ def _review_manifest(plan, old, rows):
     return [by_key[x["key"]] for x in items]
 
 
-def _originals(worker, old):
-    """Re-use only a complete, unchanged batch after a review asked for a recorded image."""
+def _needs_clarification(worker, old):
+    """An older runner may have logged an ambiguous verdict as a repair.
+
+    Require the exact unclarified independent reply on the same candidate.
+    New commands, instructions or an actual repair invalidate this shortcut.
+    """
+    from .protocol import unclear_review
+
+    seq = old.get("pending_diagnosis")
+    feedback = old.get("review_feedback") or {}
+    if not seq or feedback.get("commit") != old.get("candidate"):
+        return False
+    with worker.board.store._lock:
+        db = worker.board.db
+        keys = (worker.run, worker.tid, old["attempt"])
+        row = db.execute(
+            "SELECT body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND seq=? AND kind='diagnosis'",
+            (*keys, seq)).fetchone()
+        prior = db.execute(
+            "SELECT body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND seq<? "
+            "AND kind='reply' ORDER BY seq DESC LIMIT 1", (*keys, seq)).fetchone()
+        later = db.execute(
+            "SELECT 1 FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND seq>? AND "
+            "(kind IN ('check_plan','check','change','diagnosis','verified') OR "
+            "(kind='prompt' AND json_extract(body,'$.action') IS NOT 'rebrief')) LIMIT 1", (*keys, seq)).fetchone()
+    if later or not row or not prior:
+        return False
+    finding, reply = json.loads(row[0]), json.loads(prior[0])
+    text = reply.get("text")
+    return (reply.get("action") == "review" and finding.get("review") is True
+            and finding.get("commit") == old["candidate"] and not finding.get("verify_next")
+            and isinstance(text, str) and finding.get("problem") == feedback.get("problem") == "独立复核反馈：" + text
+            and unclear_review(text))
+
+
+def _originals(worker, old, *, paused_review=False):
+    """Bind the complete batch to its journal, including every individual receipt."""
     run, task, attempt = worker.run, worker.tid, old["attempt"]
     sha = old["candidate"]
     rows = old["last_results"]
@@ -240,17 +275,19 @@ def _originals(worker, old):
         return False
     with worker.board.store._lock:
         db = worker.board.db
-        prior = db.execute(
-            "SELECT body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='diagnosis' AND seq=?",
-            (run, task, attempt, old["pending_diagnosis"]),
-        ).fetchone()
-        if not prior:
-            return False
-        issue = json.loads(prior[0])
-        note = issue.get("verify_next")
-        if not (issue.get("review") and issue.get("commit") == sha and isinstance(note, str)
-                and named_images(rows, note) and old["review_feedback"]["commit"] == sha):
-            return False
+        note = ""
+        if not paused_review:
+            prior = db.execute(
+                "SELECT body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='diagnosis' AND seq=?",
+                (run, task, attempt, old["pending_diagnosis"]),
+            ).fetchone()
+            if not prior:
+                return False
+            issue = json.loads(prior[0])
+            note = issue.get("verify_next")
+            if not (issue.get("review") and issue.get("commit") == sha and isinstance(note, str)
+                    and named_images(rows, note) and old["review_feedback"]["commit"] == sha):
+                return False
         batch = db.execute(
             "SELECT seq,body FROM outcome_journal WHERE run=? AND task=? AND attempt=? "
             "AND kind='check_plan' ORDER BY seq DESC LIMIT 1", (run, task, attempt),
@@ -260,6 +297,16 @@ def _originals(worker, old):
         plan = json.loads(batch[1])
         if plan.get("planned") != len(rows) or plan.get("commit") != sha:
             return False
+        if paused_review:
+            before = old.get("pending_diagnosis")
+            last = db.execute(
+                "SELECT json_extract(body,'$.action') FROM outcome_journal "
+                "WHERE run=? AND task=? AND attempt=? AND kind='prompt' AND seq>? "
+                "AND (? IS NULL OR seq<?) ORDER BY seq DESC LIMIT 1",
+                (run, task, attempt, batch[0], before, before),
+            ).fetchone()
+            if not last or last[0] not in ("review", "clarify_review"):
+                return False
         recorded = db.execute(
             "SELECT body FROM outcome_journal WHERE run=? AND task=? AND attempt=? AND kind='check' "
             "AND seq>? ORDER BY seq", (run, task, attempt, batch[0]),
@@ -282,6 +329,7 @@ def _originals(worker, old):
 
 def restored_batch(worker, old):
     """Restore evidence, never an approval. A new input, edit or failed hash requires normal execution."""
+    from . import closeout, continuation
     from .branches import changed, git
 
     if (not old or old.get("category") not in ("suspended", "reassign") or old.get("seed") or old.get("verified")
@@ -296,7 +344,14 @@ def restored_batch(worker, old):
                          and requests[0]["request_id"] == worker.resume.get("request_id")):
         return None
     try:
-        originals = _originals(worker, old)
+        decision = closeout.active(worker.policy, worker.run) or {}
+        again = (old.get("category") == "suspended" and not requests and not old.get("pending_diagnosis")
+                 and old.get("unfinished_checks") and old.get("attempt")
+                 and decision.get("review_again", {}).get(worker.tid) == old["attempt"])
+        clarify = (old.get("category") == "suspended" and not requests
+                   and old.get("check_plan", {}).get("delivery_focus") == decision.get("seq")
+                   and _needs_clarification(worker, old))
+        originals = _originals(worker, old, paused_review=again or clarify)
         if not originals:
             return None
         note, manifest = originals
@@ -304,6 +359,8 @@ def restored_batch(worker, old):
         sha = old["candidate"]
         if (not root or git(root, "rev-parse", "HEAD") != sha or changed(root, sha)
                 or git(root, "rev-parse", sha + "^{tree}") != old["tree"]):
+            return None
+        if again and not continuation.matches(worker, old["unfinished_checks"], root):
             return None
         # Carry over the signed checks without emitting fictitious "check" events.
         # Only the same approved inputs, verified files and original IDs may travel.
@@ -325,6 +382,8 @@ def restored_batch(worker, old):
                 return None
             dest.rename(worker.branch.home / "evidence")
         return dict(source=old["attempt"], commit=sha, note=note, manifest=manifest,
+                    **({"paused_review": True} if again or clarify else {}),
+                    **({"clarify_verdict": True} if clarify else {}),
                     requests=[r["request_id"] for r in requests],
                     receipts=[row["check_id"] for row in old["last_results"]])
     except (OSError, ValueError, KeyError, AttributeError, TypeError, SubprocessError):

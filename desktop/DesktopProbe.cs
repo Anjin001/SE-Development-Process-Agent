@@ -23,6 +23,37 @@ namespace SeAgent
 
         static string Code(Exception ex) { return "0x" + ex.HResult.ToString("X8"); }
 
+        // The offline profile can create a window yet fail during localised
+        // framework resource lookup or disposal. Exercise the entire lifecycle
+        // in an empty app. Do not change the user's culture or intercept errors
+        // in the project being tested.
+        internal static int OfflineForms(string nonce)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(nonce, @"\A[a-f0-9]{24}\z"))
+                return 2;
+            var resources = Observe(delegate {
+                var message = new ObjectDisposedException("probe").Message;
+                if (String.IsNullOrEmpty(message)) throw new InvalidOperationException();
+            });
+            var forms = Observe(delegate {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                Application.EnableVisualStyles();
+                bool closed = false;
+                using (var form = new Form {ShowInTaskbar=false}) {
+                    form.FormClosed += delegate { closed = true; };
+                    form.Shown += delegate { form.BeginInvoke(new Action(form.Close)); };
+                    form.ShowDialog();
+                }
+                if (!closed) throw new InvalidOperationException();
+            });
+            // Only the ASCII nonce and known result codes are emitted. The
+            // normal JSON serializer may itself need the missing resources.
+            using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
+                output.WriteLine("{\"marker\":\"" + nonce + "\",\"resources\":\"" + resources
+                                 + "\",\"forms\":\"" + forms + "\"}");
+            return 0;
+        }
+
         static async Task<string> Render(WebView2 view, string data, string nonce)
         {
             var env = await CoreWebView2Environment.CreateAsync(null, data);

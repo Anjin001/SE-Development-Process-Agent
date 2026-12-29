@@ -33,6 +33,19 @@ class CommandDeclarationError(ValueError):
     """The command was rejected before launch. Ask for a portable declaration."""
 
 
+def validate_browser_specs(checks):
+    """Reject the whole incompatible group before it becomes mandatory history."""
+    incompatible = []
+    for index, spec in enumerate(checks, 1):
+        if spec.get("kind") == "browser" and ("network" in spec or "desktop" in spec):
+            incompatible.append(str(index))
+    if incompatible:
+        raise CommandDeclarationError(
+            "第 " + "、".join(incompatible) + " 项 browser 不支持 network 或 desktop。"
+            "保留浏览器原步骤与断言，可用 expect_no_external 核对外部请求。"
+            "需断网时另验离线环境，Windows 命令可使用 network=offline。无外部请求不能证明断网。")
+
+
 def validate_artifacts(spec):
     """Check declared destinations, never infer outputs from command arguments."""
     outputs = spec.get("produces", [])
@@ -504,6 +517,29 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                 browser.close()
 
 
+def _browser_port(spec, port, trace):
+    """Bind expected loopback URLs to the server we started, never to page text."""
+    def bind(value):
+        if not isinstance(value, str):
+            return value
+        return re.sub(r"\A(http://(?:127\.0\.0\.1|localhost):)\{port\}(?=[/?#]|\Z)",
+                      lambda match: match[1] + str(port), value)
+
+    # Retain the original declaration for replay. Do not rewrite form inputs,
+    # selectors, paths or an arbitrary string containing a literal "{port}".
+    steps = spec.get("steps")
+    if isinstance(steps, list):
+        steps = [dict(step, value=bind(step["value"]))
+                 if isinstance(step, dict) and step.get("action") in ("value", "contains") and "value" in step
+                 else step for step in steps]
+    expected = output_literals(spec.get("expect"))
+    resolved = [bind(text) for text in expected]
+    if expected != resolved:
+        trace["resolved_expect"] = resolved
+        return dict(spec, steps=steps, expect=resolved)
+    return dict(spec, steps=steps)
+
+
 def browser_check(root, spec, env, folder, output, progress, trace):
     argv = spec.get("argv")
     if spec.get("file"):
@@ -519,6 +555,7 @@ def browser_check(root, spec, env, folder, output, progress, trace):
     if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
         raise ValueError("浏览器路径应从本机站点的 / 开始")
     argv = [s.replace("{port}", str(port)) for s in argv]
+    spec = _browser_port(spec, port, trace)
     with process(root, argv, dict(env, PORT=str(port), HOST="127.0.0.1"), output) as proc:
         until = time.monotonic() + 20
         while time.monotonic() < until:
@@ -637,11 +674,12 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
         }
         with log.open("wb") as output, launch_evidence.observe(root, spec, cwd, result, command) as cwd:
             remaining_window()
+            validate_browser_specs([spec])
             desktop = "desktop" in spec
-            if desktop and (spec["desktop"] != "isolated" or kind == "browser" or is_git_command(argv)):
+            if desktop and (spec["desktop"] != "isolated" or is_git_command(argv)):
                 raise CommandDeclarationError('desktop 仅支持普通命令使用 "isolated" 独立测试桌面。')
             offline = "network" in spec
-            if offline and (spec["network"] != "offline" or kind == "browser" or is_git_command(argv)):
+            if offline and (spec["network"] != "offline" or is_git_command(argv)):
                 raise CommandDeclarationError('network 仅支持 Windows 命令复测使用 "offline" 离线容器。')
             if kind == "inspect" and is_git_command(argv):
                 result["execution"] = "branch"
@@ -706,7 +744,8 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
         if offline:
             result["network"] = dict(mode="offline", isolation="windows-appcontainer", capabilities=0)
         phase = "expectation"
-        verify_output(log, spec.get("expect"), result.get("browser", {}).get("matched_text", []))
+        browser = result.get("browser", {})
+        verify_output(log, browser.get("resolved_expect", spec.get("expect")), browser.get("matched_text", []))
         phase = "artifact"
         for name in outputs:
             if kind == "browser" and name in result.get("downloads", []):

@@ -2,19 +2,29 @@
 
 import os
 import select
+import shutil
 import socket
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from se_agent.outcome.execution import normalize_checks, regression_checks
+from se_agent.outcome.execution import normalize_checks, proposed_checks, regression_checks
 from se_agent.outcome.project_tools import call
 from se_agent.outcome.replay import operation, remember
 from se_agent.outcome.runner import run_check
 
 
 class OfflineCommands(unittest.TestCase):
+    def test_incompatible_browser_checks_are_reported_together_before_dispatch(self):
+        scene = dict(kind="browser", steps=[dict(action="visible", selector="main")], expect_no_external=True)
+        command = dict(kind="test", network="offline", argv=["node", "test.js"])
+        with self.assertRaisesRegex(ValueError, "2、4.*expect_no_external"):
+            proposed_checks(dict(checks=[command, dict(scene, network="offline"), scene,
+                                         dict(scene, desktop="isolated")]), [])
+        _, checks = proposed_checks(dict(checks=[command, scene]), [])
+        self.assertEqual(checks, [command, dict(scene, argv=[])])
+
     def test_normalization_regression_and_replay_preserve_isolation(self):
         standard = dict(kind="entry", argv=["python", "check.py"], desktop="isolated")
         offline = dict(standard, network="offline")
@@ -47,6 +57,8 @@ class OfflineCommands(unittest.TestCase):
                     self.assertNotEqual(result["status"], "passed")
                     self.assertIsNone(result["exit_code"])
                     self.assertNotIn("network", result)
+                    if spec.get("kind") == "browser":
+                        self.assertIn("expect_no_external", result["detail"])
             with self.assertRaisesRegex(ValueError, "checks"):
                 call(root, root.parent, None, {"name": "project_command", "arguments": cases[-1]})
             launch.assert_not_called()
@@ -60,6 +72,35 @@ class OfflineCommands(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "800700B7"), profile():
                 self.fail("cannot reuse an existing container")
             delete.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt" and os.getenv("SE_AGENT_CLI_UI_TEST"), "Windows integration")
+    @unittest.skipUnless(shutil.which("node"), "needs Node")
+    def test_appcontainer_can_create_temp_files_inside_the_disposable_copy(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const local = path.resolve(".se-local");
+const temp = require("node:os").tmpdir();
+const rel = path.relative(local, temp);
+assert(!path.isAbsolute(rel) && !rel.startsWith(".."), temp);
+const dir = fs.mkdtempSync(path.join(temp, "probe-"));
+const file = path.join(dir, "check.txt");
+fs.writeFileSync(file, "works", {flag:"wx"});
+assert.equal(fs.readFileSync(file, "utf8"), "works");
+fs.unlinkSync(file);
+fs.rmdirSync(dir);
+console.log("private temp ok");
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "source"
+            root.mkdir()
+            (root / "temp.cjs").write_text(script, encoding="utf8")
+            spec = dict(kind="test", argv=["node", "temp.cjs"], network="offline", expect="private temp ok")
+            result = run_check(root, spec, root.parent / "receipt", timeout=30)
+            self.assertEqual(result["execution"], "windows-appcontainer")
+            self.assertEqual(result["status"], "passed", result["detail"])
+            self.assertEqual(result["network"]["capabilities"], 0)
 
     @unittest.skipUnless(os.name == "nt" and os.getenv("SE_AGENT_CLI_UI_TEST"), "Windows integration")
     def test_appcontainer_child_and_descendant_cannot_reach_private_host_listener(self):

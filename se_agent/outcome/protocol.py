@@ -63,6 +63,12 @@ def redact(text):
     return re.sub(r"\b(?:sk-[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{20,})\b", "[已隐藏]", text)
 
 
+_REJECTION = re.compile(
+    r"(?im)^\s*(?:[-*#> ]+)?(?:(?:结论|最终结论|verdict)\s*[：:]\s*)?"
+    r"(?:不通过|未通过|拒绝|需返工|尚有阻塞|reject(?:ed)?\b|fail(?:ed)?\b|blocked\b|no\b)"
+)
+
+
 def final_ok(reply):
     """A reviewer may put the explicit decision before or after its supporting notes."""
     if not isinstance(reply, str):
@@ -82,14 +88,7 @@ def final_ok(reply):
         return False
     if text.count("```") % 2:
         return False
-    if (
-        re.search(r"[?？]\s*$", text, re.M)
-        or re.search(
-            r"(?im)^\s*(?:[-*#> ]+)?(?:(?:结论|最终结论|verdict)\s*[：:]\s*)?"
-            r"(?:不通过|未通过|拒绝|需返工|尚有阻塞|reject(?:ed)?\b|fail(?:ed)?\b|blocked\b|no\b)",
-            text,
-        )
-    ):
+    if re.search(r"[?？]\s*$", text, re.M) or _REJECTION.search(text):
         return False
     try:
         data = object_reply(text)
@@ -131,11 +130,15 @@ def unclear_review(reply):
     # This hint only routes a reply back to the independent reviewer. Explicit
     # rejection, concrete change requests and quoted examples stay intact.
     plain = re.sub(r"```[\s\S]*?```", "", reply)
-    if re.search(
-        r"(?im)^\s*[-*# ]*(?:(?:最终)?结论\s*[：:]\s*)?(?:不通过|未通过|拒绝|需返工|尚有阻塞|reject\b|fail\b)",
-        plain,
-    ):
+    if _REJECTION.search(plain):
         return False
+    # A short result heading can include the name of the item inspected.
+    # This is only a request to re-confirm, never a positive verdict.
+    heading = plain.strip().split("\n", 1)[0].strip(" *#。.\t\r")
+    if (not heading.startswith((">", "-", "引用", "示例"))
+            and re.fullmatch(r"[^。！？：:\n]{0,64}(?<![未不])(?:核验|复核|评审|验收|审查)通过", heading)
+            and not re.search(r"不通过|未通过|拒绝|需返工|尚有阻塞|建议退回", plain)):
+        return True
     return bool(
         re.search(
             r"(?im)^\s*[*#` ]*(?:(?:复核|评审|最终)?结论\s*[：:]\s*)?(?:ok\b|approved\b|通过|可行|可以开工)",

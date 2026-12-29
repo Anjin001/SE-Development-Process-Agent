@@ -21,6 +21,33 @@ PIXEL = base64.b64decode(
 
 
 class ReviewFiles(unittest.TestCase):
+    def test_review_material_follows_the_actual_command_and_stays_isolated(self):
+        from se_agent.outcome import materials
+        from se_agent.outcome.protocol import Blocked
+
+        with TemporaryDirectory() as td:
+            repo = Path(td).resolve()
+            archive = repo / "provided.zip"
+            archive.write_bytes(b"original")
+            info = {"sha256": file_sha256(archive), "bytes": archive.stat().st_size}
+            materials.retain(repo, archive, info)
+            target = repo / "review"
+            target.mkdir()
+            path = target / materials.INPUT
+            materials.place_review(repo, target, info, [dict(spec=dict(argv=["sample"]))])
+            self.assertFalse(path.exists())
+            rows = [dict(spec=dict(argv=["inspect", materials.INPUT.replace("/", "\\")]))]
+            materials.place_review(repo, target, info, rows)
+            self.assertEqual(path.read_bytes(), b"original")
+            path.write_bytes(b"modified")
+            materials.place_review(repo, target, info, rows)
+            self.assertEqual(path.read_bytes(), b"original")
+            materials._location(repo, info).write_bytes(b"tampered")
+            path.unlink()
+            with self.assertRaises(Blocked):
+                materials.place_review(repo, target, info, rows)
+            self.assertFalse(path.exists())
+
     def test_more_views_of_one_inherited_run_do_not_add_another_command(self):
         from se_agent.outcome.execution import (
             combine_observations, complete_build_outputs, declare_shared, regression_checks,

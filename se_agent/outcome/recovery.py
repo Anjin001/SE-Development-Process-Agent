@@ -180,6 +180,8 @@ def resume(pipeline, row, run):
 
 
 def _diagnose(pipeline, cli, run, task, error):
+    from . import closeout, supplements
+
     store = pipeline.db
     board = store.board
     rid, tid = run["id"], task["task_id"]
@@ -269,8 +271,11 @@ def _diagnose(pipeline, cli, run, task, error):
             current=tid,
             candidate=candidate.get("candidate"),
         )
+    guide = DIAGNOSE + ("\n" + triage.PEER_NOTE if peers else "")
+    guide += closeout.direction(closeout.active(policy, rid), tid)
+    guide += supplements.describe(supplements.observations(policy, tid), reading, payload)
     prompt, metadata = reading.task_prompt(
-        DIAGNOSE + ("\n" + triage.PEER_NOTE if peers else ""),
+        guide,
         dict(action="diagnosis", confirmed={k: policy.get(k) for k in ("goal", "decisions", "answers", "clarification", "entry")}),
         payload, {k: v for k, v in reading.catalog.items() if k in ("product", "technology")}, include_product=True
     )
@@ -470,7 +475,7 @@ def advance(pipeline, row, cli, run, plan):
         code = error.get("code")
         attempt_id = attempt["id"]
         if kind == "closeout":
-            if can_progress():
+            if can_progress() and not (policy.get("delivery_focus") or {}).get("stop_on_repeat"):
                 continue
             raise Blocked(kind, error.get("message", kind))
         if kind in (

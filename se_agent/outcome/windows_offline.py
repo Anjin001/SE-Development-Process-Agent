@@ -47,7 +47,7 @@ def profile():
         text = W.LPWSTR()
         need(A.ConvertSidToStringSidW(sid, C.byref(text)))
         try:
-            yield text.value
+            yield text.value, name
         finally:
             K.LocalFree(text)
     finally:
@@ -64,6 +64,7 @@ def profile():
 
 @contextmanager
 def prepare(root, args):
+    from .protocol import project_path
     from .windows_child import grant, packaged_runtime
 
     # Only ephemeral source snapshots are eligible. Do not grant access to a
@@ -79,8 +80,14 @@ def prepare(root, args):
             args = [str(mirror / Path(args[0]).name), *args[1:]]
         else:
             mirror = None
-        sid = stack.enter_context(profile())
+        sid, name = stack.enter_context(profile())
         grant(root, "M", sid=sid)
+        # AppContainer rewrites TEMP/TMP below the child's LOCALAPPDATA.
+        # Windows created the real profile elsewhere; provision its redirected
+        # temp path in this disposable checkout, under the existing grant only.
+        package = project_path(root, f".se-local/Packages/{name.lower()}", allow_cache=True)
+        package.mkdir(parents=True)
+        (package / "AC" / "Temp").mkdir(parents=True)
         if mirror:
             # Inherit both grants on creation. Copy bytes, not source ACLs.
             grant(mirror, "RX", sid=sid)

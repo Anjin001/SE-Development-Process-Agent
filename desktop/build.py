@@ -176,6 +176,7 @@ def app_files(out):
     version = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     meta = {
         "source_commit": version,
+        "offline_forms_probe": True,
         "sdk": SDK,
         "sdk_sha256": PIN,
         "executable_sha256": filehash(out / HOST),

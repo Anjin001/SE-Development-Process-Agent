@@ -230,8 +230,32 @@ def _unique(items):
     return list({digest(item): item for item in items}.values())
 
 
+def _resume_checks(inherited, previous):
+    """Restore the checklist for the same inputs without reviving discarded setup commands."""
+    saved = previous.get("required", [])
+    retired = set(previous.get("retired_setups", ()))
+    # Older checkpoints only recorded the removal in required and the failed receipt.
+    for row in previous.get("last_results") or ():
+        spec = row.get("spec")
+        if (spec and spec.get("kind") == "setup" and row.get("status") == "failed"
+                and spec not in saved):
+            retired.add(digest(spec))
+    replaced = [
+        old
+        for change in previous.get("test_revisions", [])
+        if change.get("explanation_source") in ("test_change", "scene")
+        for old in change.get("previous", [])
+    ]
+    # A new explicit request can still run the exact same setup again.
+    carry = [s for s in inherited
+             if s not in replaced and not (s["kind"] == "setup" and digest(s) in retired)]
+    return _unique([*carry, *saved]), retired
+
+
 def proposed_checks(answer, proofs, failed=(), results=()):
     """Resolve all requested work before dispatch or pause, including nested replacements."""
+    from .runner import validate_browser_specs
+
     response = object_reply(answer)
     checks = normalize_checks(response, proofs)
     expanded = assertions.expand_replacement(response, failed, results)
@@ -239,6 +263,7 @@ def proposed_checks(answer, proofs, failed=(), results=()):
         # Additional regression checks must not silently displace the actual replacement.
         checks = _unique([*normalize_checks(expanded, proofs), *checks])
         expanded["checks"] = checks
+    validate_browser_specs(checks)
     return expanded, checks
 
 
@@ -408,7 +433,7 @@ def inherited_builds(manifest, requested):
     return plan, {key: plan[index] for key, index in positions.items()}
 
 
-def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=False):
+def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=False, current_order=False):
     """Avoid a second inherited command only when the requested run covers every assertion."""
 
     # Earlier releases may have sealed deferred builds with the original CLI label.
@@ -422,7 +447,7 @@ def regression_checks(requested, inherited, *, priority=(), unrun=(), preserve=F
     # of the first equivalent step rather than deleting it from the request.
     anchored = {}
     for index, spec in enumerate(inherited, 1):
-        if preserve or linked(spec):
+        if (preserve and not current_order) or linked(spec):
             anchored.setdefault(digest(assertions.normalized(spec)), index)
 
     def anchor(spec):
@@ -697,9 +722,13 @@ class Attempt:
         common.update(location)
         guide += hint
         if self.policy.get("build_material"):
-            from .materials import describe
+            from .materials import describe, place_review
 
             common["build_material"] = describe(self.policy["build_material"])
+            if folder and label in ("review", "clarify_review"):
+                # The disposable checkout does not include ignored inputs.
+                # Expose the same verified copy when the reviewed commands used it.
+                place_review(self.branch.repo, workdir, self.policy["build_material"], details.get("checks"))
             guide += "\n" + common["build_material"]["path"] + " " + common["build_material"]["usage"]
         guide += "\n优先按行号、符号或失败用例定位，成批读取相关片段。避免输出整批文件或重读同一段，缺少证据再扩大范围。"
         guide += ("\n企划已确认。按原承诺处理可逆细节，先查证再修复；内部争议带证据交给主理人协调。"
@@ -809,7 +838,9 @@ class Attempt:
         transfer.for_call(self, reading)
         if self.task["phase"] == "development" and self.task["role"] == "integrate":
             guide += "\n这是阶段联调。针对已合入的上游，尽早跑通关键链路、处理契约偏差并留下可复验入口，后续分支从此版本继续。"
-        handover = closeout.direction(closeout.active(self.policy, self.run))
+        handover = closeout.direction(closeout.active(self.policy, self.run), self.tid)
+        if write and details.get("priority_checks") and len(details.get("regression", ())) > 1:
+            handover += assertions.RELATED_GUIDE
         if authored:
             if supplemental:
                 common["supplemental_evidence"] = supplemental.strip()
@@ -901,6 +932,19 @@ class Attempt:
         except Blocked as stop:
             if stop.category == "suspended" and on_pause:
                 on_pause(reply)
+            elif (stop.category == "suspended" and label in ("review", "clarify_review")
+                  and str(reply).strip() and not accepted(reply) and not unclear_review(reply)):
+                # The guard ran after the reviewer answered, but before
+                # review_candidate could consume the answer. Preserve the
+                # finding, never an approval or a queued automatic repair.
+                prior = self.board.get(self.aid) or {}
+                if prior.get("candidate"):
+                    self.unfinished = None
+                    self.remember_failure(
+                        "独立复核反馈：" + str(reply), sha=prior["candidate"],
+                        strategy=prior.get("strategy", ""), records=prior.get("last_results"),
+                        review=True, verify_next=triage.evidence_request(reply),
+                    )
             raise
         return reply
 
@@ -1003,6 +1047,7 @@ class Attempt:
             k: old[k]
             for k in (
                 "required",
+                "retired_setups",
                 "test_inputs",
                 "test_revisions",
                 "last_results",
@@ -1115,6 +1160,9 @@ class Attempt:
             return self.run_order(tree, sha, specs, order, responsive=responsive)
 
     def run_order(self, tree, sha, specs, order, *, responsive=False):
+        from .supplements import RestoredFiles, stage_check
+
+        restored = RestoredFiles(specs)
         checks = []
         # Fingerprint the original candidate before executing any tool. An earlier
         # command can legitimately generate a fixture or report for a later one.
@@ -1144,8 +1192,8 @@ class Attempt:
                         from .materials import place
 
                         place(self.branch.repo, workspace, self.policy["build_material"], spec)
-                    from .supplements import stage_check
-
+                    shared_tree = workspace == tree
+                    incoming = restored.before(workspace, spec) if shared_tree else ()
                     stage_check(self.board, self.run, self.branch.repo, workspace, spec)
                     observed = test_inputs(workspace, spec)
                     item = run_check(
@@ -1158,6 +1206,9 @@ class Attempt:
                         **({"later_screenshots": later_screenshots[index]} if index in later_screenshots else {}),
                         **({"accounting": (self.board, self.run)} if "alongside" in spec else {}),
                     )
+                    if shared_tree and item["status"] == "passed":
+                        if bound := restored.after(workspace, incoming):
+                            item["restored_sha256"] = bound
                     if spec.get("workspace") == "clean":
                         item["workspace_mode"] = "clean"
                     elif linked(spec):
@@ -1184,7 +1235,7 @@ class Attempt:
             if plan:
                 item["acceptance_stage"] = "repair" if len(checks) < plan["focused"] else "remaining"
             runtime_notes.explain_isolation(item, checks)
-            desktop_support.explain(item, self.policy.get("environment"))
+            desktop_support.explain(item, self.policy.get("environment"), probe=True)
             fingerprint = digest(spec)
             if fingerprint not in self.requested:
                 item["carried_from"] = self.check_sources.get(fingerprint, "之前保留的验收清单")
@@ -1255,7 +1306,7 @@ class Attempt:
             pass
         return context
 
-    def fail(self, problem, *, sha=None, strategy="", records=None, review=False, verify_next=""):
+    def remember_failure(self, problem, *, sha, strategy, records, review, verify_next):
         reason = redact(str(problem))
         fault = stable_problem(reason)
         failed = next((c.get("check_id") for c in records or () if c.get("status") != "passed"), None)
@@ -1266,6 +1317,11 @@ class Attempt:
             issue = "review" if review else digest("diagnosis", fault)
             if bad and not review:
                 issue = digest("failed", bad.get("kind"), bad.get("argv"), bad.get("file"), bad.get("cwd"))
+            if decision.get("stop_on_repeat"):
+                # Different findings in a single suite are not the same blocker.
+                failed_row = next((c for c in records or () if c.get("status") != "passed"), {})
+                detail = failed_row.get("detail") if not review else None
+                issue = digest(issue, stable_problem(detail) if detail else fault)
             tag["closeout_issue"] = issue
         seq = self.log("diagnosis", dict(problem=reason, commit=sha, strategy=strategy,
                                          failed_check=failed, has_checks=bool(records),
@@ -1274,6 +1330,12 @@ class Attempt:
         if review:
             self.review_feedback = state["review_feedback"] = dict(commit=sha, problem=reason)
         self.record(**state)
+        return reason, fault, decision, tag.get("closeout_issue")
+
+    def fail(self, problem, *, sha=None, strategy="", records=None, review=False, verify_next=""):
+        reason, fault, decision, issue = self.remember_failure(
+            problem, sha=sha, strategy=strategy, records=records, review=review, verify_next=verify_next,
+        )
         failure = dict(problem=reason, commit=sha, strategy=strategy, checks=records)
         if verify_next:
             failure["verify_next"] = verify_next
@@ -1336,19 +1398,15 @@ class Attempt:
         previous = self.previous or {}
         unrun = previous.get("unrun_checks") or []
         self.test_inputs.update(previous.get("test_inputs") or {})
-        retired = [
-            old
-            for change in previous.get("test_revisions", [])
-            if change.get("explanation_source") in ("test_change", "scene")
-            for old in change.get("previous", [])
-        ]
-        required = _unique([*[s for s in inherited if s not in retired], *previous.get("required", [])])
+        required, retired_setups = _resume_checks(inherited, previous)
+        if retired_setups.difference(previous.get("retired_setups", ())):
+            self.record(retired_setups=sorted(retired_setups))
         last_failed = previous.get("failed_checks")
         if last_failed is None:
             last_failed = [
                 c["spec"]
                 for c in previous.get("last_results", [])
-                if c.get("spec") and c["status"] != "passed"
+                if c.get("spec") and c["spec"]["kind"] not in ("setup", "inspect") and c["status"] != "passed"
             ]
         repaired = [(s, executable_check(s)) for s in required if s.get("kind") in ("build", "command")]
         if repaired:
@@ -1388,7 +1446,9 @@ class Attempt:
                 )
                 if result:
                     return result
-        adjusted, reservation = continuation.read(self)
+        # A rejected relay must go to repair. Never run the suspended plan
+        # again after a reviewer has already evaluated its original receipts.
+        adjusted, reservation = (None, None) if self.review_relay else continuation.read(self)
         if self.revalidation and not adjusted:
             adjusted = handoffs.replay(self, self.revalidation, inherited)
             if adjusted:
@@ -1626,8 +1686,14 @@ class Attempt:
             )
             delegate = not exploring and bool(specs) and closeout.delegated(self)
             carry = closeout.select(required, specs, last_failed, unrun) if decision and not delegate else required
+            # On a focused, steward-selected replacement the current writer and
+            # its launch may both exist in history, in the opposite order. Keep
+            # the sequence that was just submitted, even in a shared batch.
+            current_order = bool(delegate and decision and decision.get("select_history")
+                                 and any(c.get("produces") for c in specs) and not any(map(linked, specs)))
             manifest = _unique(specs) if exploring else regression_checks(
                 specs, carry, priority=last_failed, unrun=unrun if can_defer else (), preserve=preserve,
+                current_order=current_order,
             )
             manifest.sort(key=lambda c: 0 if c["kind"] == "setup" else 1)
             focus = [] if exploring else last_failed
@@ -1665,6 +1731,8 @@ class Attempt:
                 manifest, scope_note = closeout.choose(
                     self, manifest, specs, focus, unrun, results, decision, sha, paths, summary,
                 )
+                if scope_note and decision and decision.get("select_history"):
+                    pending = [s for s in pending if s in manifest]
             acceptance_batch = self.acceptance_plan = None
             requested = specs
             if final_batch:
@@ -1770,8 +1838,10 @@ class Attempt:
             if (
                 not queued and not share
                 and reserved != key
-                and self.board.repeated(self.run, self.tid, key, stable_problem(strategy))
+                and closeout.duplicate_batch(self, key, stable_problem(strategy), decision)
             ):
+                if decision and decision.get("stop_on_repeat"):
+                    raise Blocked("closeout", "本次收尾已执行过同一份代码、输入与检查。保留上次结果，未重复运行。")
                 raise Blocked("stalled", "相同代码和输入已执行过这些检查，请改用新策略或补充诊断。")
             if not share:
                 continuation.prepare(self, response, specs, key)
@@ -1814,8 +1884,11 @@ class Attempt:
             setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] == "passed"]
             failed_setup = [c["spec"] for c in records if c["kind"] == "setup" and c["status"] != "passed"]
             required = _unique([s for s in [*setup, *required] if s not in failed_setup])
+            retired_setups.update(digest(c["spec"]) for c in records
+                                  if c["kind"] == "setup" and c["status"] == "failed")
+            retired_setups.difference_update(map(digest, setup))
             self.tool_history = runtime_notes.update(self.tool_history, self.tid, proofs, [] if share else records)
-            self.record(required=required, tool_history=self.tool_history)
+            self.record(required=required, retired_setups=sorted(retired_setups), tool_history=self.tool_history)
             if exploring:
                 evidence = digest([(c["spec"], c["status"], stable_problem(c["detail"])) for c in records])
                 self.record(diagnostic_evidence=evidence)
@@ -1889,6 +1962,8 @@ class Attempt:
                 detail = failed_check.get("detail", "")
                 if failed_check.get("hint"):
                     detail = failed_check["hint"] + "\n" + detail
+                if failed_check.get("environment_note") and failed_check["environment_note"] not in detail:
+                    detail = failed_check["environment_note"] + "\n" + detail
                 if failed_check.get("acceptance_stage") == "repair":
                     detail += (
                         f"\n修复复测在第 {len(records)} 项停下，其余 {len(all_checks) - len(records)} 项还未执行。"
@@ -1988,19 +2063,27 @@ class Attempt:
                 self.log("review_materials", dict(commit=sha, files=len(report["files"]),
                          omitted=report["omitted"], over_budget=report["over_budget"]))
             if relay:
+                paused_review = relay.get("paused_review")
                 match = review_files.locations(report, review_files.named_images(records, note))
-                if not match:
+                if not match and not paused_review:
                     return None
                 self.guard()
                 if [m["request_id"] for m in self.board.pending(self.run, self.tid)] != relay["requests"]:
                     return None
                 self.record(review_relay=relay, observed_requests=relay["requests"])
-                self.log("review_relay", dict(relay, summary="同一提交的原始附件已复验并补交，沿用原实测编号，未重跑命令"))
+                self.log("review_relay", dict(relay, summary=(
+                    "已核对暂停前的提交、完整实测及文件，直接重新独立复核，未重跑命令" if paused_review else
+                    "同一提交的原始附件已复验并补交，沿用原实测编号，未重跑命令")))
                 self.board.consume(self.session, self.tid, relay["requests"])
                 self.resume.pop("observe", None)
-                materials += ("\n这是原提交补交，优先打开以下校验过的原附件核实唯一待确认项。"
-                              "没有重新运行命令，沿用该提交的原回执。若仍不足，说明具体缺口。"
-                              "\n原复核请求：" + note + "\n附件：" + match)
+                if paused_review:
+                    materials += ("\n使用暂停前同一提交已核验的原始实测记录。没有重跑命令，"
+                                  "按当前节点范围重新独立核验，不沿用上次的结论。"
+                                  "若通过只答 OK，不附带标题或说明。未通过则列出具体阻塞与证据。")
+                else:
+                    materials += ("\n这是原提交补交，优先打开以下校验过的原附件核实唯一待确认项。"
+                                  "没有重新运行命令，沿用该提交的原回执。若仍不足，说明具体缺口。"
+                                  "\n原复核请求：" + note + "\n附件：" + match)
             verdict = self.ask(
                 REVIEW + ("\n" + FINAL_REVIEW if self.task["phase"] == "verification" else "")
                 + ("\n" + REVISION_REVIEW if revisions else "")

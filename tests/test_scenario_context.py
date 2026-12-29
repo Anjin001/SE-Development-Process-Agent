@@ -35,6 +35,46 @@ HTTPServer(("127.0.0.1",int(os.environ["PORT"])),Demo).serve_forever()
 
 
 class ScenarioContext(unittest.TestCase):
+    def test_port_only_binds_loopback_expectations_and_preserves_the_request(self):
+        from se_agent.outcome.runner import _browser_port
+
+        target = "http://127.0.0.1:{port}/post?token={port}"
+        other = ["https://example.invalid:{port}/", "http://localhost:{port}0",
+                 "http://127.0.0.1:{port}@example.invalid", "literal {port}"]
+        spec = dict(steps=[dict(action=a, selector="#{port}", value=target)
+                           for a in ("contains", "value", "fill", "press")],
+                    expect=[target, "http://localhost:{port}", *other])
+        before = json.dumps(spec)
+        trace = {}
+        actual = _browser_port(spec, 35247, trace)
+        self.assertEqual(json.dumps(spec), before)
+        self.assertEqual(actual["expect"], ["http://127.0.0.1:35247/post?token={port}",
+                                            "http://localhost:35247", *other])
+        self.assertEqual(trace["resolved_expect"], actual["expect"])
+        self.assertEqual([s["value"] for s in actual["steps"]], [actual["expect"][0]] * 2 + [target] * 2)
+        self.assertTrue(all(s["selector"] == "#{port}" for s in actual["steps"]))
+
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST") == "1", "real browser opt-in")
+    def test_dynamic_navigation_checks_actual_url_and_rejects_wrong_destination(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            root = base / "web"
+            root.mkdir()
+            (root / "index.html").write_text(
+                "<main></main><input><script>document.querySelector('main').textContent=location.href;"
+                "document.querySelector('input').value=location.href</script>", "utf8")
+            target = "http://127.0.0.1:{port}/?view=home"
+            spec = dict(kind="browser", path="/?view=home", expect_no_external=True, expect=target,
+                        steps=[dict(action="contains", selector="main", value=target),
+                               dict(action="value", selector="input", value=target)])
+            ok = run_check(root, spec, base / "hit")
+            self.assertEqual(ok["status"], "passed", ok["detail"])
+            self.assertRegex(ok["browser"]["matched_text"][0], r"^http://127\.0\.0\.1:\d+/\?view=home$")
+            bad = run_check(root, dict(spec, path="/?view=other"), base / "miss")
+            self.assertEqual(bad["status"], "failed")
+            self.assertIn("view=other", bad["detail"])
+            self.assertNotIn("{port}", bad["detail"])
+
     def test_starting_from_a_commit_never_changes_the_scene_or_a_second_check(self):
         spec = dict(kind="browser", argv=["run"], path="/read", expect_no_external=True,
                     steps=[dict(action="contains", selector="main", value="empty")])

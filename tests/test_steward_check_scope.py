@@ -99,6 +99,31 @@ class Safety(unittest.TestCase):
         self.assertEqual(selected, [a, b, self.requested])
         self.assertEqual(note["dependencies"], [1])
 
+    def test_focused_repair_excludes_stale_setup_and_unfinished_writer(self):
+        old = dict(kind="setup", argv=["build-all"])
+        restored = test_cmd("restore", produces=["dist/result.dat"], workspace="shared")
+        stale = test_cmd("rebuild", produces=["dist/result.dat"])
+        failed = test_cmd("open", package="dist/result.dat", workspace="shared")
+        extra = test_cmd("other", produces=["path"])
+        must = test_cmd("path")
+        checks = [old, stale, extra, restored, failed, must, self.old]
+        unrun = [digest(assertions.normalized(c)) for c in [old, stale, self.old]]
+        focus = dict(select_history=True)
+        selected, note = closeout.choose(self.w, checks, [restored, must], [failed], unrun, [], focus,
+                                         "sha", [], "同一版本原件")
+        self.assertEqual(selected, [extra, restored, failed, must])
+        self.assertEqual(note["omitted"], 3)
+        self.assertEqual(self.choose.call_args.args[1]["checks"][1][1], "旧批未执行")
+        self.choose.return_value.update(keep=[1, 7])
+        chosen, _ = closeout.choose(self.w, checks, [restored, must], [failed], unrun, [], focus, "sha", [], "")
+        self.assertEqual(chosen, [old, extra, restored, failed, must, self.old])
+
+    def test_producer_after_consumer_cannot_displace_prerequisite(self):
+        first = test_cmd("prepare", produces=["active.py"])
+        last = test_cmd("update", produces=["active.py"])
+        self.assertEqual(closeout._dependencies([first, self.requested, last], {2, 3}, prefer_current=True),
+                         {1, 2, 3})
+
     def test_bound_scope_reused_only_without_new_input(self):
         args = [self.old, self.requested]
         self.scope(args)
@@ -129,7 +154,8 @@ class Resume(unittest.TestCase):
         case.setUp()
         case.pause()
         store = case.f.store
-        closeout.authorize(store, case.pid, case.run_id, case.key, request="只验预约", scope="验证提交和查询")
+        closeout.authorize(store, case.pid, case.run_id, case.key, request="只验预约", scope="验证提交和查询",
+                           task_scopes={"T3":"预约页单独核对", "T4":"汇总页单独核对"})
         cli = case.f.cli
         cli.supports_check_selection = True
         cli.supports_references = True
@@ -141,6 +167,8 @@ class Resume(unittest.TestCase):
                 self.assertEqual(kwargs["mode"], "ask")
                 data = json.loads(prompt.splitlines()[-1])
                 plans.append((data["task"], data["commit"]))
+                self.assertEqual("预约页单独核对" in prompt, data["task"] == "T3")
+                self.assertEqual("汇总页单独核对" in prompt, data["task"] == "T4")
                 self.assertTrue(any(row[1]=="可选" for row in data["checks"]))
                 return json.dumps({"keep": [], "reason": "本次只影响预约入口，服务已在前序核对"})
             return original(prompt, *args, **kwargs)

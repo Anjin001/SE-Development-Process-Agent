@@ -6,7 +6,7 @@ from ..agent_client import AgentError
 from ..codebuddy_runtime import CodeBuddyRecoveryRequired, cli_node
 from ..studio import assignment, brief_strategy, decisions, repair, transfer, triage
 from ..studio.briefing import Reading
-from . import closeout
+from . import closeout, desktop_support
 from .protocol import Blocked, category, digest, dump, redact
 
 GUIDE = brief_strategy.GUIDES[brief_strategy.BASE]
@@ -22,7 +22,7 @@ def guidance(issue, strategy=brief_strategy.BASE):
     return guide
 
 
-def _interpret(answer):
+def _interpret(answer, *, repeat_candidates=()):
     """Ordinary prose is the default. Never execute embedded data as a directive."""
     raw = answer
     if isinstance(raw, str):
@@ -34,6 +34,10 @@ def _interpret(answer):
         except ValueError:
             pass
     if isinstance(raw, dict):
+        number = raw.get("repeat_of")
+        if (raw.keys() == {"repeat_of", "reason"} and type(number) is int and number in repeat_candidates
+                and isinstance(raw["reason"], str) and raw["reason"].strip()):
+            return dict(text=redact(raw["reason"].strip())[:480], repeat_of=number)
         reason = raw.get("coordinate")
         if isinstance(reason, str) and reason.strip():
             return dict(text=redact(reason.strip()), coordinate=True)
@@ -47,19 +51,27 @@ def _interpret(answer):
 
 
 def _direction(worker):
+    from . import supplements
+
     queued = worker.board.pending(worker.run, worker.tid)
     instructions = [m["payload"].get("text") for m in queued]
     resolutions = decisions.effective(worker.board.store, worker.run, worker.tid)
     brief = assignment.prepare(worker.policy, worker.task, entries=worker.board.entries(worker.run, worker.tid),
                                step=worker.current, resolutions=resolutions, instructions=instructions)
     notes = [n for n in brief["notes"] if n["origin"] in ("planner", "steward") and n["text"] not in instructions]
+    evidence = supplements.observations(worker.board.info(worker.run), worker.tid)
+    scope = closeout.active(worker.policy, worker.run)
     return dict(requests=[m["request_id"] for m in queued], instructions=instructions,
+                **({"observations": evidence} if evidence else {}),
+                **({"focus": scope["seq"]} if scope else {}),
                 directed=any(r.get("owner") == "steward" and r.get("intent") in ("repair", "amend")
                              for r in queued),
                 resolutions=resolutions, notes=notes, version=brief["version"])
 
 
 def _request(worker, details, issue, direction, reading):
+    from . import supplements
+
     task = worker.task
     step = worker.current or {}
     packet = dict(action="rebrief", task={"id": worker.tid, "title": task["title"]},
@@ -114,7 +126,10 @@ def _request(worker, details, issue, direction, reading):
                                        dump([task["title"], step.get("title"), issue]))
     packet.update(hints)
     strategy = brief_strategy.resolve(worker.policy)
-    guide = guidance(issue, strategy) + note + closeout.direction(closeout.active(worker.policy, worker.run))
+    scope = closeout.active(worker.policy, worker.run)
+    guide = guidance(issue, strategy) + note + closeout.direction(scope, worker.tid)
+    repeat_candidates = ()
+    guide += supplements.describe(direction.get("observations"), reading, packet)
     if peers:
         guide += "\n" + triage.PEER_NOTE
     if related:
@@ -126,6 +141,22 @@ def _request(worker, details, issue, direction, reading):
                   "需要统一解决一类问题，还是验收范围有分歧。若需协调，说明证据和分工，别逐例打补丁。")
         if "recent_failures" in reading.sources:
             guide += "近期原文可查 recent_failures。"
+    # The operator may have just authorized a fix for an existing diagnosis.
+    seq = checkpoint.get("pending_diagnosis")
+    if (scope and scope.get("stop_on_repeat") and not direction["requests"]
+            and type(seq) is int and seq > scope["seq"]):
+        if prior:
+            repeat_candidates = tuple(row["seq"] for row in prior["examples"])
+        elif match := desktop_support.prior_failure(
+                worker.board, worker.run, worker.tid, worker.aid, seq, details["recent"][-1].get("checks") or ()):
+            packet["prior_desktop_failure"] = match
+            repeat_candidates = (match["seq"],)
+            guide += ("\nprior_desktop_failure 是同轮同隔离模式的旧失败，错误码同时出现在本次命令和空白对照中。"
+                      "旧记录只作证据。仅错误码相同不足以归因，不得放宽隔离或据此判定项目通过。")
+        if repeat_candidates:
+            guide += ('\n用户要求同一阻点再现即暂停。仅当本次与 prior_returns.examples 或 prior_desktop_failure 中的'
+                      '记录有相同根因和实际影响时，单独回复 {"repeat_of":历史记录的seq整数,"reason":"两次具体证据"}。'
+                      '证据不足、仅命令或功能名称相同、新发现的另一故障都按正常简报处理。')
     if "run_budget" in packet:
         guide += "\nrun_budget 是发问前全项目共享的剩余调用和执行秒数，给后续复验留余量。"
     if reading.enabled:
@@ -142,13 +173,13 @@ def _request(worker, details, issue, direction, reading):
         k: len(dump(redact(v))) for k, v in packet.items()
     }})
     # Do not count unrelated available documents as hypothetical savings.
-    return prompt, reading.trace(reading.metadata(len(prompt), len(prompt)))
+    return prompt, reading.trace(reading.metadata(len(prompt), len(prompt))), repeat_candidates
 
 
 def _draft(worker, details, issue, direction, docs):
     board, run = worker.board, worker.run
     reading = Reading(worker.cli).bind(board, run, worker.tid, pinned=docs)
-    prompt, meta = _request(worker, details, issue, direction, reading)
+    prompt, meta, repeat_candidates = _request(worker, details, issue, direction, reading)
     worker.guard()
     remaining = triage.workload(details.get("blackboard"), worker.tid)
     if not board.reserve(run, leave_calls=remaining.get("baseline_calls", 2)):
@@ -177,7 +208,7 @@ def _draft(worker, details, issue, direction, docs):
         return dict(text=""), "unavailable", seq
     finally:
         board.charge(run, started)
-    result = _interpret(answer)
+    result = _interpret(answer, repeat_candidates=repeat_candidates)
     worker.log("reply", dict(role="steward", action="rebrief", prompt_seq=seq, **result))
     return result, "steward" if result["text"] else "empty", seq
 
@@ -231,6 +262,11 @@ def prepare(worker, details, docs):
             # New directions will be read by the actual writer immediately.
             note, source = dict(text=""), "superseded"
     result = dict(key=key, source=source, seq=seq, issue=issue, **note)
+    if source == "steward" and note.get("repeat_of"):
+        reason = f"主理人确认与记录 #{note['repeat_of']} 为同一阻点，已停止自动返工。" + note["text"]
+        worker.log("strategy", dict(summary=reason, source=source, brief_seq=seq, repeat_of=note["repeat_of"]))
+        worker.guard()
+        raise Blocked("closeout", reason)
     decision = {
         "verification": "已指出缺少的证据，保留候选先补测",
         "directed": "沿用主理人刚派发的处理办法",

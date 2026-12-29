@@ -57,6 +57,25 @@ class RecoveryDirection(unittest.TestCase):
     def ask(self):
         return rebrief.prepare(self.worker, self.details, {})
 
+    def test_task_observation_invalidates_only_the_receiving_brief(self):
+        self.ask()
+        entries = self.worker.board.info.return_value["evidence_inputs"] = []
+        entries.append(dict(task="T2", note="其他节点的观察", sha256="f"*64))
+        self.assertTrue(self.ask()["reused"])
+        for i in range(4):
+            entries.append(dict(task="T1", note=f"观察{i} password=private-value " + "甲"*180, sha256=str(i)*64))
+        self.ask()
+        self.assertEqual(self.worker.cli.run.call_count, 2)
+        prompt = self.worker.cli.run.call_args.args[0]
+        recent = json.loads(prompt.splitlines()[-1])["observations"]
+        self.assertEqual([r["path"] for r in recent],
+                         [".se-local/evidence/" + str(i)*24 + ".zip" for i in (1, 2, 3)])
+        self.assertIn("evidence_notes", prompt)
+        self.assertNotIn("其他节点", prompt)
+        self.assertNotIn("private-value", prompt)
+        self.assertNotIn("甲"*120, prompt)
+        self.assertTrue(self.ask()["reused"])
+
     def review_journal(self):
         db = self.worker.board.db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
@@ -131,6 +150,70 @@ class RecoveryDirection(unittest.TestCase):
         self.assertTrue(trail["limited"])
         self.assertEqual(trail["count"], 128)
         self.assertEqual(len(trail["examples"]), 1)
+
+    def test_opt_in_stop_uses_matched_review_numbers_without_a_second_call(self):
+        log = self.review_journal()
+        log(1, "退出后旧请求把草稿写回", review=True)
+        log(2, "相似标题", task="other", review=True)
+        latest = log(7, "切换登录状态后旧回复仍回填原文", review=True)
+        self.details["recent"] = [dict(latest, checks=[dict(status="passed", command="test")])]
+        self.state["pending_diagnosis"] = 7
+        self.worker.policy.update(job="job", delivery_focus=dict(
+            job="job", run="run", seq=4, scope="保留成果", stop_on_repeat=True))
+        self.worker.cli.run.return_value = '{"repeat_of":1,"reason":"两次都在会话结束后写回原稿"}'
+        with self.assertRaises(Blocked) as raised:
+            self.ask()
+        self.assertEqual(raised.exception.category, "closeout")
+        self.assertIn("#1", str(raised.exception))
+        self.worker.cli.run.assert_called_once()
+        self.assertIn("repeat_of", self.worker.cli.run.call_args.args[0])
+        self.assertNotIn("repair_brief", self.state)
+        self.worker.policy["delivery_focus"]["seq"] = 9
+        self.assertNotIn("repeat_of", self.ask())
+        self.assertNotIn("repeat_of", self.worker.cli.run.call_args.args[0])
+
+    def test_steward_can_stop_a_shared_desktop_fault_only_with_a_matching_control(self):
+        log = self.review_journal()
+        receipt = dict(tool="workbench", execution="windows-isolated-desktop", failure_stage="command",
+                       status="failed", detail="窗口加载失败 0x800700ab", spec=dict(kind="test", desktop="isolated"))
+        def check(seq, **fields):
+            return log(seq, "核对", kind="check", **dict(receipt, check_id=f"id{seq}", **fields))
+        check(1, task="other", attempt="other.1")
+        check(2, run="other")
+        check(3, task="other", spec=dict(receipt["spec"], network="offline"))
+        check(4, task="other", detail="无关记录 0x800700AB9")
+        check(5, task="other", failure_stage="expectation")
+        check(6, task="other", tool="model")
+        current = check(7, detail="窗口报告0x800700AB错误", environment_probed=True,
+                        environment_controls={"view": "0x800700AB"})
+        latest = log(8, "未打开", review=False, failed_check="id7")
+        self.details["recent"] = [dict(latest, checks=[current])]
+        self.state["pending_diagnosis"] = 8
+        self.worker.policy.update(job="job", delivery_focus=dict(
+            job="job", run="run", seq=5, scope="核对成品", stop_on_repeat=True))
+        self.worker.cli.run.return_value = '{"repeat_of":1,"reason":"两个窗口均在首次导航时失败"}'
+        with self.assertRaises(Blocked) as raised:
+            self.ask()
+        self.assertEqual(raised.exception.category, "closeout")
+        self.worker.cli.run.assert_called_once()
+        prompt = self.worker.cli.run.call_args.args[0]
+        match = json.loads(prompt.splitlines()[-1])["prior_desktop_failure"]
+        self.assertEqual((match["seq"], match["task"], match["component"]), (1, "other", "WebView2 页面"))
+        self.assertNotIn("无关记录", prompt)
+        self.worker.cli.run.return_value = '{"repeat_of":4,"reason":"不适用"}'
+        self.assertNotIn("repeat_of", self.ask())
+        self.state.pop("repair_brief")
+        current.pop("environment_probed")
+        self.assertNotIn("repeat_of", self.ask())
+        self.assertNotIn("prior_desktop_failure", self.worker.cli.run.call_args.args[0])
+
+    def test_repeat_needs_opt_in_explicit_reason_and_same_task_receipt(self):
+        answer = {"repeat_of": 7, "reason": "同一问题"}
+        self.assertNotIn("repeat_of", rebrief._interpret(answer))
+        for value in [dict(answer, repeat_of=3), dict(answer, repeat_of=True),
+                      dict(answer, reason=" "), dict(answer, brief="冲突"),
+                      "记录如下\n" + json.dumps(answer)]:
+            self.assertNotIn("repeat_of", rebrief._interpret(value, repeat_candidates=(1, 7)))
 
     def test_structured_advice_is_optional_and_only_a_whole_request_can_refer(self):
         text = '日志里写着 {"coordinate":"派工"}，先核对实际结果。'

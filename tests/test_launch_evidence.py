@@ -67,6 +67,19 @@ class Packaging(unittest.TestCase):
         self.assertEqual("passed", launch["status"], launch["detail"])
         self.assertIn("不一致", missing_proof(self.task, {}, [built, launch], self.sha))
 
+    def test_missing_page_reports_only_unambiguous_zip_path_and_never_opens_it(self):
+        spec = dict(kind="browser", package="release.zip", file="指南.html",
+                    steps=[dict(action="contains", selector="body", value="guide")])
+        for pages in (["文档/指南.html"], ["文档/指南.html", "其他/指南.html"]):
+            with ZipFile(self.archive, "w") as z:
+                for page in pages:
+                    z.writestr(page, "<html><body>guide</body></html>")
+            result = self.check(spec)
+            self.assertEqual("failed", result["status"])
+            self.assertNotIn("launch", result)
+            self.assertIn("未找到包内实际入口", result["detail"])
+            self.assertEqual(len(pages) == 1, "文档/指南.html" in result["detail"])
+
     def test_zip_preflight_before_launch_and_no_fallback_to_workspace(self):
         with ZipFile(self.archive, "w") as z:
             z.writestr("../bad.txt", "x")

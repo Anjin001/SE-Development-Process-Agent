@@ -7,12 +7,13 @@ from .diagnostics import coordination_key
 from .protocol import digest, file_sha256, redact
 
 
-def _scene(attempt):
+def _scene(attempt, source=None):
     """Bind a command to the same input versions, task, instructions and actual source bytes."""
     branch = attempt.branch
+    root = source or branch.path
     files = {}
-    for path in changed(branch.path, branch.checkout):
-        f = checked_file(branch.path, path)
+    for path in changed(root, branch.checkout):
+        f = checked_file(root, path)
         files[path] = [file_sha256(f), f.stat().st_mode] if f.exists() else None
     return digest(
         "check-continuation-v1",
@@ -28,7 +29,7 @@ def _scene(attempt):
             for key in ("documents", "goal", "decisions", "answers", "clarification", "entry", "browser")
         },
         coordination_key(attempt.board.entries(attempt.run, attempt.tid)),
-        git(branch.path, "rev-parse", branch.checkout + "^{tree}"),
+        git(root, "rev-parse", branch.checkout + "^{tree}"),
         files,
     )
 
@@ -63,6 +64,12 @@ def save(attempt):
         return None  # retain the original pause and recover the normal way
 
 
+def matches(attempt, receipt, source=None):
+    batch = dict(plan=receipt["plan"], reserved=receipt["reserved"])
+    scene = _scene(attempt, source) if source is not None else _scene(attempt)
+    return receipt["binding"] == digest(scene, batch)
+
+
 def read(attempt):
     old = attempt.previous or {}
     receipt = old.get("unfinished_checks")
@@ -76,7 +83,7 @@ def read(attempt):
     try:
         plan = receipt["plan"]
         reserved = receipt["reserved"]
-        if receipt["binding"] != digest(_scene(attempt), dict(plan=plan, reserved=reserved)):
+        if not matches(attempt, receipt):
             return None, None
     except (OSError, KeyError, TypeError, ValueError, SubprocessError):
         return None, None

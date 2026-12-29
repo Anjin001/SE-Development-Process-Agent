@@ -64,6 +64,8 @@ namespace SeAgent
         [STAThread]
         public static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--check-offline-forms")
+                return DesktopProbe.OfflineForms(args[1]);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (args.Length == 2 && args[0] == "--check-isolated-ui")

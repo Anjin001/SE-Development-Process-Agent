@@ -445,6 +445,26 @@ class Design(unittest.TestCase):
             self.assertEqual(plain, ask(plain))
         self.assertEqual(len(calls), 2)
 
+    def test_review_with_item_in_heading_requires_an_independent_answer(self):
+        from se_agent.outcome.execution import accepted, confirm_unclear_review
+        from se_agent.outcome.protocol import unclear_review
+
+        mixed = "**资料包核验通过。**\n\n保留未测试的条件。"
+        self.assertFalse(accepted(mixed))
+        self.assertTrue(unclear_review(mixed))
+        def clarify(guide, context, **options):
+            self.assertFalse(options["write"])
+            self.assertEqual(context["previous_review"], mixed)
+            return "未通过，账号切换后仍可见旧资料。"
+
+        result = confirm_unclear_review(clarify, mixed, sha="abc", checks=[], paths=[], folder="tree")
+        self.assertFalse(accepted(result))
+        for text in ("**资料包核验未通过**", "**导入核验通过。**\n整体不通过", "> 核验通过", "示例核验通过",
+                     "**尚未复核通过**", "界面验收通过\nVerdict: rejected", "甲项复核通过\n**FAIL**",
+                     "局部已通过，仍有阻塞", '标记 "核验通过"', '{"approved": false}'):
+            self.assertFalse(unclear_review(text), text)
+            self.assertEqual(confirm_unclear_review(clarify, text, sha="abc", checks=[], paths=[], folder="tree"), text)
+
     def test_unicode_filename_survives_real_branch_review_merge_and_delivery(self):
         from zipfile import ZipFile
 

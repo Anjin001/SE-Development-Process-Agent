@@ -42,13 +42,24 @@ def retain(repo, source, info):
         _copy(source, archive, info)
 
 
+def _requested(spec, relative):
+    return any(isinstance(arg, str) and relative in arg.replace("\\", "/") for arg in spec.get("argv") or ())
+
+
+def place_review(repo, root, info, checks):
+    """Give the isolated reviewer only inputs named in the actual batch."""
+    for check in checks or ():
+        spec = check.get("spec") if isinstance(check, dict) else None
+        if isinstance(spec, dict) and _requested(spec, INPUT):
+            place(repo, root, info, spec)
+            return
+
+
 def place(repo, root, info, spec=None, *, relative=INPUT):
     """Branches receive a copy. Clean test trees opt in by naming the input in argv."""
     if not info:
         return
-    if spec is not None and not any(
-        isinstance(arg, str) and relative in arg.replace("\\", "/") for arg in spec.get("argv") or ()
-    ):
+    if spec is not None and not _requested(spec, relative):
         return
     source = _location(repo, info)
     dest = project_path(root, relative, allow_cache=True)

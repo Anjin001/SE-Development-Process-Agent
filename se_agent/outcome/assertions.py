@@ -36,7 +36,7 @@ def replaced(required, selected):
 
 
 RELATED_GUIDE = """
-test_change 默认只替换刚失败的项。若同一改动还使其他旧检查失效，可读 regression 核对原文，在一次说明里按 change_id 指明，例如 {"test_change":{"reason":"共同原因和等效覆盖依据","also_replace":["旧项编号"]},"checks":[...]}。新检查须保留各项行为，交独立复核。临时探测可用 inspect，不加入长期回归。"""
+test_change 默认只替换刚失败项。还要替换关联旧项时，查 regression，回复单个对象 {"test_change":{"reason":"依据和等效覆盖","also_replace":["16位清单编号"]},"checks":[...]}。用 change_id 或 setup_id，勿用执行回执号。替换准备项须同时给出新准备或产物及实测，保留原行为并独立复核。"""
 
 
 def change_key(spec):
@@ -49,17 +49,34 @@ def change_choices(required, failed):
     if not failed or len(required) < 2:
         return required
     current = {change_key(spec) for spec in failed}
-    return [dict(s, change_id=change_key(s))
-            if s.get("kind") in ("entry", "test", "browser") and change_key(s) not in current else s
-            for s in required]
+    choices = []
+    for spec in required:
+        key = change_key(spec)
+        if key not in current:
+            if spec.get("kind") == "setup":
+                spec = dict(spec, setup_id=key)
+            elif spec.get("kind") in ("entry", "test", "browser"):
+                spec = dict(spec, change_id=key)
+        choices.append(spec)
+    return choices
 
 
 def change_targets(change, required, failed, checks, corrected):
     """Resolve explicit companion edits before retiring anything. Never infer equivalence."""
+    # Freeform explanations (including lists) are supported. An attempt to
+    # identify rows, however, must never be mistaken for explanation alone.
+    rows = change if isinstance(change, list) else [change]
+    if any(isinstance(row, dict) and (
+        {"change_id", "change_ids", "setup_id"} & row.keys()
+        or (isinstance(change, list) and "also_replace" in row)
+    ) for row in rows):
+        raise ValueError("没有替换任何检查。请将编号写入一个 test_change 对象的 also_replace 数组，"
+                         "用 regression 的 change_id 或 setup_id，不能用执行回执号。")
     if not isinstance(change, dict) or change.get("also_replace") in (None, []):
         return failed
     keys = change["also_replace"]
-    if not failed or corrected or not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+    if not failed or corrected or not isinstance(keys, list) or not all(
+            isinstance(k, str) and len(k) == 16 for k in keys):
         raise ValueError("also_replace 仅用于本次失败的整项替换。请列出 regression 中要一起更新的 change_id。")
     if not isinstance(change.get("reason"), str) or not change["reason"].strip() or not any(
             c.get("kind") in ("entry", "test", "browser") for c in checks):
@@ -69,10 +86,13 @@ def change_targets(change, required, failed, checks, corrected):
     for key in dict.fromkeys(keys):
         if key in known:
             continue
-        matches = [s for s in required if s.get("kind") in ("entry", "test", "browser")
+        matches = [s for s in required if s.get("kind") in ("entry", "test", "browser", "setup")
                    and change_key(s) == key]
         if len({digest(normalized(s)) for s in matches}) != 1:
             raise ValueError("未能唯一定位要一并修订的旧检查，清单已保留。请核对本次 regression 的 change_id。")
+        if matches[0]["kind"] == "setup" and not any(
+                c.get("kind") == "setup" or (c.get("kind") == "test" and c.get("produces")) for c in checks):
+            raise ValueError("替换准备步骤时还要提供新的 setup 或有明确产物的构建。原清单已保留。")
         selected.append(matches[0])
     return selected
 

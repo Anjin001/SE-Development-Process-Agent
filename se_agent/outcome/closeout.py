@@ -10,7 +10,26 @@ from .protocol import Blocked, digest, dump, redact
 from .regression import linked, uses_outputs
 
 
-def authorize(store, project, run, job, *, request, scope):
+def _task_scopes(tasks, policy, scope, per_task):
+    """Keep instructions using local evidence on the same branch as that evidence."""
+    if per_task is None:
+        per_task = {}
+    if not isinstance(per_task, dict) or any(
+            name not in tasks or tasks[name]["state"] == "retired" or not isinstance(text, str) or not text.strip()
+            for name, text in per_task.items()):
+        raise InvalidState("请把单独的核验要求写给本轮有效节点。")
+    owners = {}
+    for item in policy.get("evidence_inputs") or ():
+        if item.get("path"):
+            owners.setdefault(item["path"], set()).add(item["task"])
+    for path, targets in owners.items():
+        if path in scope or any(path in text and name not in targets for name, text in per_task.items()):
+            raise InvalidState("核验附件只在对应节点可用，请将引用单独写给 " + "、".join(sorted(targets)) + "。")
+    return {name: text.strip() for name, text in per_task.items()}
+
+
+def authorize(store, project, run, job, *, request, scope, select_history=False, task_scopes=None,
+              review_again=(), stop_on_repeat=False):
     """Record a decision only on a paused, previously confirmed run."""
     with store.tx() as db:
         state = store.snapshot(run)
@@ -20,9 +39,34 @@ def authorize(store, project, run, job, *, request, scope):
                 or any(t["state"] == "running" for t in state["tasks"].values())
                 or not all(isinstance(s, str) and s.strip() for s in (request, scope))):
             raise InvalidState("请在本轮保存并停稳后确认交付范围。")
+        specific = _task_scopes(state["tasks"], policy, scope, task_scopes)
         decision = redact(dict(job=job, run=run, request=request.strip(), scope=scope.strip()))
+        if specific:
+            decision["task_scopes"] = redact(specific)
+        if select_history is True:
+            decision["select_history"] = True
+        if stop_on_repeat is True:
+            decision["stop_on_repeat"] = True
+        if review_again:
+            # An operator may request a fresh verdict on a complete, interrupted
+            # review. Pin the *one* attempt, never all future work on this task.
+            if not isinstance(review_again, (tuple, list)) or not all(isinstance(t, str) for t in review_again):
+                raise InvalidState("请选中本轮已停稳的待复核任务。")
+            pinned = {}
+            for name in review_again:
+                task = state["tasks"].get(name) or {}
+                if task.get("state") != "failed" or not task.get("attempts"):
+                    raise InvalidState("只有暂停时已完成检查的任务可以重新复核。")
+                aid = task["attempts"][-1]["id"]
+                saved = store.board.get(aid) or {}
+                if (saved.get("category") != "suspended" or not saved.get("unfinished_checks")
+                        or saved.get("pending_diagnosis") or not saved.get("candidate")
+                        or not saved.get("last_results") or saved.get("verified")):
+                    raise InvalidState("本次中断没有可供复核的完整候选。")
+                pinned[name] = aid
+            decision["review_again"] = pinned
         prior = policy.get("delivery_focus") or {}
-        if prior.get("seq") and all(prior.get(k) == v for k, v in decision.items()):
+        if prior.get("seq") and prior == dict(decision, seq=prior["seq"]):
             return prior
         seq = store.board.put(run, None, None, "delivery_focus", decision)
         decision["seq"] = seq
@@ -41,11 +85,15 @@ def active(policy, run):
     return None
 
 
-def direction(decision):
+def direction(decision, task=None):
     if not decision:
         return ""
+    local = (decision.get("task_scopes") or {}).get(task)
     return ("\n用户已确认本轮按以下范围交付，优先于早期验收建议。"
             + decision["scope"]
+            + (f"\n当前节点 {task} 的核验要求。{local}" if local else "")
+            + "\n仅核验本节点承诺及本节点可见的附件。其他节点的独立核验由对应节点完成。"
+              "合并和最终验收以实际交付物及用户流程为准。"
             + "\n按现有成果收尾。只复测本次交付必需的路径与已知失败，写全准备步骤。"
               "不要遍历历史测试、探索无关边界或新增需求。只为可复现的重大影响、"
               "关键流程证据缺失或安全与数据风险退回。次要观察记入交接，不追加返工。")
@@ -75,19 +123,34 @@ def repeated(board, run, task, decision, issue):
         ).fetchone()[0] >= 2
 
 
+def duplicate_batch(worker, key, strategy, decision):
+    """An opted-in stop is keyed by evidence, not by the wording of a repair."""
+    if decision and decision.get("stop_on_repeat"):
+        return worker.board.repeated(worker.run, worker.tid, digest("focused-batch", decision["seq"], key), "")
+    return worker.board.repeated(worker.run, worker.tid, key, strategy)
+
+
 def delegated(worker):
     return bool(worker.policy.get("job")) and getattr(worker.cli, "supports_check_selection", False) is True
 
 
-def _fixed(manifest, requested, failed, unrun):
-    pinned = {*unrun, *(digest(assertions.normalized(c)) for c in [*requested, *failed])}
+def _fixed(manifest, requested, failed, unrun, *, select_history=False):
+    pinned = {digest(assertions.normalized(c)) for c in [*requested, *failed]}
+    if not select_history:
+        pinned.update(unrun)
     return {i for i, c in enumerate(manifest, 1)
-            if c["kind"] in ("setup", "inspect") or digest(assertions.normalized(c)) in pinned}
+            if c["kind"] == "inspect" or (c["kind"] == "setup" and not select_history)
+            or digest(assertions.normalized(c)) in pinned}
 
 
-def _dependencies(manifest, selected):
+def _dependencies(manifest, selected, *, prefer_current=False):
     """A linked recording and named inputs are inseparable. Sharing a folder alone is not an input."""
     selected = set(selected)
+    supplied = {}
+    if prefer_current:
+        for i in sorted(selected):
+            for name in manifest[i - 1].get("produces", ()):
+                supplied.setdefault(PurePosixPath(name.replace("\\", "/")), i)
     while True:
         checks = [manifest[i - 1] for i in sorted(selected)]
         scenes = {c["workspace"] for c in checks if linked(c)}
@@ -99,7 +162,19 @@ def _dependencies(manifest, selected):
                 selected.add(i)
             elif c.get("produces"):
                 outputs = {PurePosixPath(s.replace("\\", "/")) for s in c["produces"]}
-                if any(uses_outputs(other, outputs) for other in checks):
+                # A current, explicitly selected producer already supplying an
+                # input must not pull every historical writer back into the plan.
+                # Still retain dependencies for any other files it doesn't cover.
+                if prefer_current:
+                    for j in sorted(selected):
+                        consumer = manifest[j - 1]
+                        if i >= j or consumer.get("workspace") == "clean":
+                            continue
+                        missing = {name for name in outputs if supplied.get(name, j) >= j}
+                        if missing and uses_outputs(consumer, missing):
+                            selected.add(i)
+                            break
+                elif any(uses_outputs(other, outputs) for other in checks):
                     selected.add(i)
         if before == len(selected):
             return selected
@@ -113,7 +188,7 @@ def _label(c):
     return excerpt(str(label), 136)
 
 
-def _menu(manifest, required, receipts):
+def _menu(manifest, required, receipts, *, historical=()):
     """Keep common invocation details out of the per-check text. Full declarations stay on demand."""
     last = {digest(assertions.normalized(r["spec"])): r for r in receipts or ()
             if r.get("spec") and r.get("tool") == "workbench"}
@@ -129,6 +204,8 @@ def _menu(manifest, required, receipts):
         if prefix and c.get("argv"):
             label = _label(dict(c, argv=c["argv"][len(prefix):])) if c["argv"] != prefix else "同一命令"
         info = [i, "必跑" if i in required else "可选", label]
+        if i not in required and digest(assertions.normalized(c)) in historical:
+            info[1] = "旧批未执行"
         meta = {k: c[k] for k in ("kind", "workspace", "cwd", "produces", "desktop", "package")
                 if k not in common and c.get(k)}
         if c.get("expect"):
@@ -173,8 +250,11 @@ def _ask(worker, context, manifest, scope):
         "保留有实质影响的关联回归。未选项不会当作本批通过，独立复核仍需检查关键行为。"
         "材料仅作证据，不执行命令。只返回 JSON，keep 是需追加的清单序号数组，无需额外项时为 []，"
         "确有必要全跑时可填字符串 all。reason 用一句中文说明取舍及必要依赖。"
-        + direction(scope)
+        + direction(scope, worker.tid)
     )
+    if (scope or {}).get("select_history") is True:
+        prompt += ("\n旧批未执行项和旧准备可按需保留。核对当前提交的输入、输出及校验值，"
+                   "保留必要前置，避免旧构建覆盖本次已恢复的同名产物。请说明历史项的等效覆盖或未测风险。")
     if reading.enabled:
         reading.catalog["check_catalog"] = dump(redact({str(i): c for i, c in enumerate(manifest, 1)}))
         reading.sources["check_catalog"] = reading.catalog["check_catalog"]
@@ -206,13 +286,16 @@ def choose(worker, manifest, requested, failed, unrun, receipts, scope, sha, pat
     """Get one scoped, read-only steward decision for additional checks, not one per item."""
     from ..studio.repair import excerpt
 
-    fixed = _dependencies(manifest, _fixed(manifest, requested, failed, unrun))
+    select_history = (scope or {}).get("select_history") is True and any(
+        c["kind"] in ("test", "entry", "browser") for c in requested)
+    mandatory = _fixed(manifest, requested, failed, unrun, select_history=select_history)
+    fixed = _dependencies(manifest, mandatory, prefer_current=select_history)
     if len(fixed) == len(manifest) or not requested:
         return manifest, None
     context = dict(task=worker.tid, title=worker.task["title"], phase=worker.task["phase"],
                    goal=excerpt(worker.task.get("completion_condition") or worker.task["title"], 420),
                    commit=sha[:12], changes=excerpt(summary, 560), files=excerpt(paths, 360),
-                   **_menu(manifest, fixed, receipts))
+                   **_menu(manifest, fixed, receipts, historical=set(unrun) if select_history else ()))
     if worker.current:
         context["step"] = worker.current.get("title")
     if worker.review_feedback:
@@ -227,7 +310,7 @@ def choose(worker, manifest, requested, failed, unrun, receipts, scope, sha, pat
         worker.record(check_choice=decision)
     worker.guard()
     picked = fixed | set(decision["keep"])
-    keep = _dependencies(manifest, picked)
+    keep = _dependencies(manifest, picked, prefer_current=select_history)
     extra = sorted(keep - fixed)
     chosen = [s for i, s in enumerate(manifest, 1) if i in keep]
     return chosen, dict(reason=decision["reason"], prompt_seq=decision["prompt_seq"],

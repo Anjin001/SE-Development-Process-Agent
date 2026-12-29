@@ -45,8 +45,8 @@ Windows 的 checks 命令可加 "network":"offline" 与桌面隔离组合。工�
 workspace:"isolated" 单独复制，workspace:"clean" 从当前提交重新导出，不带本批生成的依赖、构建结果和运行数据。
 中间子任务可只选当前需要的检查。确实不依赖准备步骤时可用 workspace:"clean" 单独验证，节点收尾和交付验收仍保留原有检查。
 ## 浏览器实测
-浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click","selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口由 PORT 或 {port} 传入。
-可加 viewport 指定 width、height 和可选的 device_scale_factor，按 selector 用 in_viewport 检查完整入屏、no_horizontal_scroll 检查横向溢出。仅代表浏览器模拟。
+浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click","selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口由 PORT 或 {port} 传入。核对本机地址可在 contains、value 和 expect 中写 http://127.0.0.1:{port}/路径。
+可加 viewport 指定 width、height 和可选的 device_scale_factor。in_viewport 检查完整入屏，no_horizontal_scroll 检查横向溢出，都需 selector，检查整页用 html。仅代表浏览器模拟。
 静态站省略 argv。双击本地网页用 file 指定相对路径，省略 argv 和 path。可用 expect_no_external 检查外部请求。
 可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as，按键用 press 和 value。
 下载自动进入附件。根据实际协议、拦截记录和截图核对结果，不能用测试脚本写死成功标记代替操作。
@@ -60,7 +60,8 @@ workspace:"isolated" 单独复制，workspace:"clean" 从当前提交重新导�
 TOOL_HELP = COMMANDS + "\n" + TOOL_DETAILS
 WINDOWS_CHECKS = ('Windows 命令复测按需选 "desktop":"isolated" 显示后台窗口，'
                   '"network":"offline" 用零网络能力的 AppContainer 隔离进程。'
-                  '两者可合用。主机网卡状态不代表进程联网权限。')
+                  '两者可合用。browser 不支持这两个字段，可用 expect_no_external 核对外部请求。'
+                  '无外部请求不能证明断网，主机网卡状态不代表进程联网权限。')
 
 
 def terminal_context(cli, folder, *, write):

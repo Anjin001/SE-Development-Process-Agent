@@ -90,6 +90,39 @@ class DraftInputs(unittest.TestCase):
         self.worker.request["spec_ref"]["version"] += 1
         self.assertIsNone(handoffs._draft(self.worker))
 
+    def test_repair_ignores_superseded_failure_and_rechecks_both_input_boundaries(self):
+        board = self.worker.board
+        db = board.db
+        original = board.repair_source("run", "front", "front")
+        self.assertEqual("prior", original["seed"]["attempt"])
+        db.execute("INSERT INTO events(run_id,type,payload) VALUES('run','plan.adjusted',?)",
+                   (json.dumps(dict(new_task="old-fix", repair_seed=original["seed"])),))
+        db.execute("INSERT INTO attempts VALUES('integrated','run','front',2,'succeeded')")
+        final = dict(checkout="base", candidate="combined", verified="combined")
+        db.execute("INSERT INTO outcome_attempts VALUES('integrated','run','front','inputs',?)",
+                   (json.dumps(final),))
+        self.assertIsNone(board.repair_source("run", "front", "front"))
+        self.assertIsNone(board.repair_seed("run", "old-fix", db.execute(
+            "SELECT stamp FROM outcome_attempts WHERE attempt='prior'").fetchone()[0]))
+        db.execute("INSERT INTO attempts VALUES('draft','run','verify',1,'failed')")
+        draft = dict(checkout="combined", candidate="new", inputs=[dict(task_id="front", commit_sha="combined")])
+        db.execute("INSERT INTO outcome_attempts VALUES('draft','run','verify','final-input',?)",
+                   (json.dumps(draft),))
+        source = board.repair_source("run", "verify", "front")
+        db.execute("INSERT INTO events(run_id,type,payload) VALUES('run','plan.adjusted',?)",
+                   (json.dumps(dict(new_task="fix", repair_seed=source["seed"])),))
+        self.assertEqual("new", board.repair_seed("run", "fix", "inputs")["candidate"])
+        self.assertIsNone(board.repair_seed("run", "fix", "different-inputs"))
+        for changes in (dict(checkout="old"), dict(inputs=[]), dict(candidate="other"),
+                        dict(inputs=[dict(task_id="other", commit_sha="combined")])):
+            db.execute("UPDATE outcome_attempts SET data=? WHERE attempt='draft'",
+                       (json.dumps(dict(draft, **changes)),))
+            self.assertIsNone(board.repair_seed("run", "fix", "inputs"))
+        db.execute("UPDATE outcome_attempts SET data=? WHERE attempt='draft'", (json.dumps(draft),))
+        db.execute("INSERT INTO events(run_id,type,payload) VALUES('run','repair.withdrawn',?)",
+                   (json.dumps(dict(parked=["draft"])),))
+        self.assertIsNone(board.repair_seed("run", "fix", "inputs"))
+
     def test_dirty_or_withdrawn_attempt_does_not_supply_a_draft(self):
         (self.old.path / "style").write_bytes(b"new local work")
         self.assertIsNone(handoffs.prepare(self.worker))

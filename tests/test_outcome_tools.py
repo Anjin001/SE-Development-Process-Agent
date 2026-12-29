@@ -160,6 +160,34 @@ class ToolChecks(unittest.TestCase):
         with self.assertRaises(Blocked):
             run_check(self.src, dict(cwd="../", argv=["python", "test.py"]), self.root / "bad")
 
+    def test_repair_can_save_a_staged_directory_deletion_and_further_edits(self):
+        from se_agent.outcome.branches import Branch, changed, git
+
+        git(self.src, "init", "-q")
+        (self.src / "removed").mkdir()
+        for name in ("removed/one", "removed/two", "recreated", "extra", "app"):
+            (self.src / name).write_bytes(b"before")
+        git(self.src, "add", "-A")
+        git(self.src, "commit", "-qm", "base")
+        branch = Branch(self.src, dict(base_commit=git(self.src, "rev-parse", "HEAD"), run_id="run",
+                                      task={"id": "later"}, attempt_id="later.1", inputs=[]))
+        branch.init()
+        branch.merge(None)
+        root = branch.path
+        for name in ("removed/one", "removed/two", "recreated"):
+            (root / name).unlink()
+        git(root, "add", "-A", "--", "removed", "recreated")
+        (root / "recreated").write_bytes(b"restored")
+        (root / "extra").unlink()
+        (root / "app").write_bytes(b"after")
+        (root / "new").write_bytes(b"added")
+        sha, paths = branch.save("save repaired candidate")
+        self.assertEqual(["app", "extra", "new", "recreated", "removed/one", "removed/two"], paths)
+        self.assertEqual("restored", git(root, "show", sha + ":recreated"))
+        self.assertEqual("after", git(root, "show", sha + ":app"))
+        self.assertEqual([], changed(root, sha))
+        self.assertTrue((self.src / "removed" / "one").is_file())
+
     def test_historical_base_is_not_replaced_by_current_tip(self):
         from se_agent.outcome.branches import Branch, git
 

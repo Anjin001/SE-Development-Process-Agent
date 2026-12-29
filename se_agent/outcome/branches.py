@@ -363,7 +363,11 @@ class Branch:
         sha = previous["seed"]["sha"]
         if not old or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
             raise Blocked("isolation", "找不到原任务的候选快照。")
-        for base, tip in ((previous["checkout"], sha), (sha, "HEAD")):
+        chain = [previous["checkout"]]
+        if anchor := previous["seed"].get("integration"):
+            chain.append(anchor["sha"])
+        chain.extend([sha, "HEAD"])
+        for base, tip in zip(chain, chain[1:]):
             if git(old, "merge-base", "--is-ancestor", base, tip, check=False).returncode:
                 raise Blocked("isolation", "原候选已脱离本轮分支基线。")
         if self.checkout != previous["checkout"]:
@@ -414,8 +418,11 @@ class Branch:
 
     def save(self, message):
         files = changed(self.path, "HEAD")
-        for name in files:
-            checked_file(self.path, name)
+        # Restoring a repair with --staged can already have removed a path from
+        # both index and disk. Its deletion is in the commit without a second
+        # git add. Still check and stage a file recreated at that same name.
+        removed = names(self.path, "diff", "--cached", "--no-renames", "--diff-filter=D", "--name-only")
+        files = [name for name in files if checked_file(self.path, name).exists() or name not in removed]
         for pos in range(0, len(files), 100):
             git(self.path, "add", "-A", "--", *files[pos : pos + 100])
         if git(self.path, "diff", "--cached", "--quiet", check=False).returncode:

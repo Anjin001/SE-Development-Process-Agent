@@ -221,15 +221,9 @@ def amend(
         # commits. Pin it as untrusted work in progress, never as approved output.
         seed = None
         if repair and extra["depends_on"] == original_deps[consumer["id"]]:
-            row = db.execute(
-                "SELECT b.attempt,json_extract(b.data,'$.candidate') AS sha "
-                "FROM outcome_attempts b JOIN attempts a ON a.id=b.attempt "
-                "WHERE b.run=? AND b.task=? AND a.state='failed' "
-                "ORDER BY a.number DESC LIMIT 1",
-                (run, consumer["id"]),
-            ).fetchone()
-            if row and row["sha"]:
-                seed = dict(task=consumer["id"], attempt=row["attempt"], sha=row["sha"])
+            source = store.board.repair_source(run, task, consumer["id"])
+            if source:
+                seed = source["seed"]
         scope = reopen(store, run, consumer["id"], reason, also=also)
         old = plan["version"]
         plan["version"] = store._next_plan_version(pid, plan["id"])

@@ -194,6 +194,31 @@ class Design(unittest.TestCase):
         self.assertNotEqual(seed["sha"], result["delivery"]["git_commit"])
         self.assertEqual(1, len(self.store.snapshot(run)["tasks"]["T2"]["attempts"]))
 
+    def test_delegating_acceptance_uses_its_draft_on_top_of_verified_integration(self):
+        starts = []
+
+        def handoff(tid, folder, payload):
+            draft = folder / "acceptance-case"
+            if tid == "T4" and not starts:
+                draft.write_text("import flow\nprint('accepted')\n")
+                return {"repair": {"reason": "联调后发现验收页面需要一起修复"}}
+            if tid == "T5":
+                starts.append((draft.exists(), (folder / "flow.py").exists()))
+                if starts[-1] == (True, True):
+                    (folder / "fixed").write_text("ready")
+                    return dict(summary="保留联调和验收用例", checks=[["python", "acceptance-case"]])
+                return {"blocked": "没有收到联调和验收用例"}
+
+        self.cli.fail = handoff
+        self.cli.diagnosis = lambda p: dict(target="T4", repair="修复主流程", strategy="在已核实的联调结果上修复")
+        result = self.wait(self.begin(), "completed", "failed")
+        self.assertEqual([(True, True)], starts)
+        self.assertEqual("completed", result["status"])
+        run = result["run_id"]
+        seed = next(r["body"] for r in self.store.board.journal(run, "T5") if r["kind"] == "repair_seed")
+        self.assertEqual(("T4", "T3"), (seed["task"], seed["integration"]["task"]))
+        self.assertNotEqual(seed["sha"], result["delivery"]["git_commit"])
+
     def test_preview_is_read_only_graph_changes_preserve_an_unaffected_branch(self):
         job = self.wait(self.begin(max_calls=3), "failed")
         key, pid, run = job["id"], job["project_id"], job["run_id"]

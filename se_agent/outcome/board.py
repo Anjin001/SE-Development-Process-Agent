@@ -265,6 +265,53 @@ class Board:
             row = next((r for r in rows if r["attempt"] not in parked), None)
             return {**json.loads(row["data"]), "attempt": row["attempt"]} if row else None
 
+    def repair_source(self, run, task, consumer, stamp=None):
+        """Pin only the latest failed draft, never an older superseded failure.
+
+        A repair requested at acceptance is inserted *before* integration.
+        Its incoming dependencies must therefore match the integration stamp,
+        and the acceptance checkout must be that exact verified integration.
+        """
+        with self.store._lock:
+            parked = self.parked(run)
+
+            def latest(tid, state):
+                row = self.db.execute(
+                    "SELECT a.id,a.state,b.stamp,b.data FROM attempts a LEFT JOIN outcome_attempts b "
+                    "ON b.attempt=a.id AND b.run=a.run_id AND b.task=a.task_id "
+                    "WHERE a.run_id=? AND a.task_id=? ORDER BY a.number DESC LIMIT 1",
+                    (run, tid),
+                ).fetchone()
+                if not row or row["state"] != state or row["id"] in parked or not row["data"]:
+                    return None
+                if tid == consumer and stamp is not None and row["stamp"] != stamp:
+                    return None
+                data = json.loads(row["data"])
+                if not data.get("candidate") or not data.get("checkout"):
+                    return None
+                return dict(data, attempt=row["id"])
+
+            draft = latest(task, "failed")
+            if not draft:
+                return None
+            seed = dict(task=task, attempt=draft["attempt"], sha=draft["candidate"])
+            if task != consumer:
+                integrated = latest(consumer, "succeeded")
+                inputs = draft.get("inputs") or []
+                if (not integrated or integrated.get("verified") != integrated["candidate"]
+                        or draft["checkout"] != integrated["candidate"]
+                        or draft.get("base") != integrated.get("base")
+                        or draft.get("spec_ref") != integrated.get("spec_ref")
+                        or len(inputs) != 1 or inputs[0].get("task_id") != consumer
+                        or inputs[0].get("commit_sha") != draft["checkout"]):
+                    return None
+                seed["integration"] = dict(task=consumer, attempt=integrated["attempt"], sha=integrated["candidate"])
+                # Keep the actual incoming merge as the repair's baseline.
+                # Both integration edits and acceptance edits must show up in
+                # the new diff and go through checks, not become trusted input.
+                draft["checkout"] = integrated["checkout"]
+            return dict(draft, seed=seed)
+
     def repair_seed(self, run, task, stamp):
         with self.store._lock:
             item = self.db.execute(
@@ -275,16 +322,8 @@ class Board:
             if not item or not item[0]:
                 return None
             seed = json.loads(item[0])
-            row = self.db.execute(
-                "SELECT data FROM outcome_attempts WHERE run=? AND task=? AND attempt=? AND stamp=?",
-                (run, seed["task"], seed["attempt"], stamp),
-            ).fetchone()
-            if not row:
-                return None
-            candidate = json.loads(row[0])
-            if candidate.get("candidate") != seed["sha"] or not candidate.get("checkout"):
-                return None
-            return dict(candidate, attempt=seed["attempt"], seed=seed)
+            source = self.repair_source(run, seed["task"], seed.get("integration", seed)["task"], stamp)
+            return source if source and source["seed"] == seed else None
 
     def seen(self, run, task, fingerprint, solution):
         with self.store._lock:

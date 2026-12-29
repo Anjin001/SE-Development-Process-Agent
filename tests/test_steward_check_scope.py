@@ -87,6 +87,16 @@ class Safety(unittest.TestCase):
         self.assertEqual(closeout.entry_hint(task, policy, [{"kind":"browser"}]), "")
         self.assertEqual(closeout.entry_hint(dict(phase="development"), policy), "")
 
+    def test_web_server_is_started_by_the_browser_check_not_a_separate_test(self):
+        task = dict(phase="development")
+        for references in (True, False):
+            guide = instructions.work(task, repairing=True, references=references, browser=True)
+            self.assertIn("browser 的 argv", guide)
+            self.assertIn("test 不展开 {port}", guide)
+            self.assertEqual(1, guide.count("test 不展开 {port}"))
+        short = instructions.work(task, repairing=True, references=True, browser=False)
+        self.assertNotIn("test 不展开 {port}", short)
+
     def test_only_final_batches_require_an_entry_and_the_receipt_policy_matches(self):
         rows = [{"kind": k, "commit_sha":"abcd", "exit_code":0, "status":"passed",
                  "check_id": k, "tool":"workbench"} for k in ("entry", "browser", "test")]

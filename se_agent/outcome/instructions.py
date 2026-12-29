@@ -38,6 +38,9 @@ OBSERVATION_COMMANDS = _CHECK_FORMAT + """
 BROWSER_LIMITS = ("browser 不支持 network 或 desktop。expect_no_external 只核对外部请求，"
                   "不能证明断网。需验断网时另列离线命令检查。")
 
+BROWSER_SERVER = ("服务启动命令直接写进 browser 的 argv，工作台分配端口并负责启停。"
+                  "服务可读 PORT 或用 {port}。普通 test 不展开 {port}。")
+
 TOOL_DETAILS = """## 命令与工作区
 指定协作节点可回复 {"consult":{"target":"节点编号","question":"问题"}}。
 argv 是程序和参数组成的非空数组。cwd 为项目内目录，timeout_seconds 表示本条命令的超时。构建用 test 并用 produces 声明交付文件，再核验产物。
@@ -54,7 +57,7 @@ Windows 的 checks 命令可加 "network":"offline" 与桌面隔离组合。工�
 workspace:"isolated" 单独复制，workspace:"clean" 从当前提交重新导出，不带本批生成的依赖、构建结果和运行数据。
 中间子任务可只选当前需要的检查。确实不依赖准备步骤时可用 workspace:"clean" 单独验证，节点收尾和交付验收仍保留原有检查。
 ## 浏览器实测
-浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click","selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。端口由 PORT 或 {port} 传入。核对本机地址可在 contains、value 和 expect 中写 http://127.0.0.1:{port}/路径。
+浏览器用 {"kind":"browser","argv":["启动工具","参数","{port}"],"path":"/","steps":[{"action":"click","selector":"CSS"},{"action":"contains","selector":"CSS","value":"实际预期"}]}。""" + BROWSER_SERVER + """核对本机地址可在 contains、value 和 expect 中写 http://127.0.0.1:{port}/路径。
 可加 viewport 指定 width、height 和可选的 device_scale_factor。in_viewport 检查完整入屏，no_horizontal_scroll 检查横向溢出，都需 selector，检查整页用 html。仅代表浏览器模拟。
 静态站省略 argv。双击本地网页用 file 指定相对路径，省略 argv 和 path。
 """ + BROWSER_LIMITS + """
@@ -108,5 +111,5 @@ def work(task, *, repairing, references, browser):
         if sys.platform == "win32":
             notes.append(WINDOWS_CHECKS)
         if browser:
-            notes.append('网页检查用 browser，动态服务通过 PORT 或 {port} 传入端口。双击本地页面用 file，按实际交互设置 steps。')
+            notes.append(BROWSER_SERVER + '双击本地页面用 file，按实际交互设置 steps。')
     return "\n".join(notes)

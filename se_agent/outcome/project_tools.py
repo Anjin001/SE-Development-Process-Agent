@@ -55,11 +55,15 @@ _STEPS = {
         "properties": {
             "action": {
                 "type": "string",
-                "description": "visible, contains, value, click, press, fill, select, check, uncheck, hidden, reload, download, in_viewport or no_horizontal_scroll",
+                "description": "visible, contains, value, click, press, fill, select, check, uncheck, hidden, reload, download, upload, in_viewport or no_horizontal_scroll",
             },
             "selector": {"type": "string"},
             "value": {"type": "string"},
             "save_as": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "string"},
+                      "description": "Upload only. Project sample paths relative to cwd, present before launch, under 50 MiB total."},
+            "dialog": {"type": "string", "enum": ["accept", "dismiss"],
+                       "description": "Optional expected web confirm dialog for this upload."},
         },
         "required": ["action"],
     },

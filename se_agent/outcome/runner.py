@@ -4,6 +4,8 @@ Run trusted projects with argument arrays, a clean environment and a Windows res
 child for tool commands. Network isolation is opt-in for Windows verification snapshots.
 """
 
+import hashlib
+import mimetypes
 import os
 import re
 import shutil
@@ -33,12 +35,25 @@ class CommandDeclarationError(ValueError):
     """The command was rejected before launch. Ask for a portable declaration."""
 
 
+def _upload_names(step):
+    names = step.get("files")
+    if (not isinstance(names, list) or not names or not isinstance(step.get("selector"), str)
+            or not step["selector"].strip() or step.get("dialog") not in (None, "accept", "dismiss")):
+        raise CommandDeclarationError("upload 需要文件输入框 selector 和非空的 files 相对路径列表。"
+                                      "dialog 仅可用于网页确认框，填 accept 或 dismiss。")
+    return [project_name(name) for name in names]
+
+
 def validate_browser_specs(checks):
     """Reject the whole incompatible group before it becomes mandatory history."""
     incompatible = []
     for index, spec in enumerate(checks, 1):
         if spec.get("kind") == "browser" and ("network" in spec or "desktop" in spec):
             incompatible.append(str(index))
+        if spec.get("kind") == "browser" and isinstance(spec.get("steps"), list):
+            for step in spec["steps"]:
+                if isinstance(step, dict) and step.get("action") == "upload":
+                    _upload_names(step)
     if incompatible:
         raise CommandDeclarationError(
             "第 " + "、".join(incompatible) + " 项 browser 不支持 network 或 desktop。"
@@ -346,7 +361,57 @@ def observed_steps(steps):
     )
 
 
-def _browse(spec, url, folder, progress, trace, file_root=None):
+def _upload_samples(root, steps):
+    """Read approved project files before starting the server. Never give the browser host paths."""
+    # Playwright's in-memory file transfer limit. Do not fall back to reading
+    # from a mutable path while the program under test is running.
+    remaining = 50 * 1024 * 1024
+    samples = {}
+    for step in steps if isinstance(steps, list) else ():
+        if not isinstance(step, dict) or step.get("action") != "upload":
+            continue
+        for name in _upload_names(step):
+            path = project_path(root, name)
+            if not path.is_file():
+                raise ValueError("未找到上传样本，请在本批准备步骤中生成普通文件：" + name)
+            size = path.stat().st_size
+            if size >= remaining:
+                raise ValueError("本场景的上传样本合计须小于 50 MiB。")
+            remaining -= size
+            if name in samples:
+                continue
+            with path.open("rb") as f:
+                opened = os.fstat(f.fileno())
+                if opened.st_nlink != 1 or not os.path.samestat(opened, project_path(root, name).stat()):
+                    raise Blocked("isolation", "上传样本已变化，停止读取。")
+                data = f.read(size + 1)
+            if len(data) != size:
+                raise ValueError("上传样本在读取时发生变化：" + name)
+            mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            samples[name] = dict(name=path.name, mimeType=mime, buffer=data)
+    return samples
+
+
+def _upload(page, loc, step, samples):
+    payload = [samples[name] for name in step["files"]]
+    if not step.get("dialog"):
+        loc.set_input_files(payload)
+        return
+
+    def confirm(dialog):
+        if dialog.type == "confirm" and step["dialog"] == "accept":
+            dialog.accept()
+        else:
+            dialog.dismiss()
+
+    page.once("dialog", confirm)
+    with page.expect_event("dialog") as event:
+        loc.set_input_files(payload)
+    if event.value.type != "confirm":
+        raise ValueError("上传时未出现预期的网页确认框。")
+
+
+def _browse(spec, url, folder, progress, trace, file_root=None, *, samples=None):
     from playwright.sync_api import sync_playwright
 
     steps = spec.get("steps")
@@ -461,6 +526,14 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
                     (loc or page.keyboard).press(value)
                 elif action == "fill":
                     loc.fill(value)
+                elif action == "upload":
+                    _upload(page, loc, step, samples)
+                    trace.setdefault("uploads", []).append(dict(
+                        step=trace["steps_done"] + 1,
+                        files=[dict(name=name, size=len(samples[name]["buffer"]),
+                                    sha256=hashlib.sha256(samples[name]["buffer"]).hexdigest())
+                               for name in step["files"]],
+                    ))
                 elif action == "select":
                     loc.select_option(value)
                 elif action in ("contains", "value"):
@@ -553,11 +626,12 @@ def _browser_port(spec, port, trace):
 
 def browser_check(root, spec, env, folder, output, progress, trace):
     argv = spec.get("argv")
+    samples = _upload_samples(root, spec.get("steps"))
     if spec.get("file"):
         entry = project_path(root, spec["file"])
         if argv or not entry.is_file():
             raise ValueError("离线浏览器检查需要项目内已有文件，不能同时启动服务。")
-        return _browse(spec, entry.as_uri(), folder, progress, trace, file_root=root)
+        return _browse(spec, entry.as_uri(), folder, progress, trace, file_root=root, samples=samples)
     if not argv:
         # A static site also gets an isolated loopback origin.
         argv = ["python", "-m", "http.server", "{port}", "--bind", "127.0.0.1"]
@@ -580,7 +654,7 @@ def browser_check(root, spec, env, folder, output, progress, trace):
                 time.sleep(0.12)
         else:
             raise TimeoutError("本次服务启动超时")
-        result = _browse(spec, f"http://127.0.0.1:{port}" + path, folder, progress, trace)
+        result = _browse(spec, f"http://127.0.0.1:{port}" + path, folder, progress, trace, samples=samples)
         if proc.poll() is not None:
             raise ValueError("本次服务提前退出")
         return result

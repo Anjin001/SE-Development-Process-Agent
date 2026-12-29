@@ -49,6 +49,7 @@ workspace:"isolated" 单独复制，workspace:"clean" 从当前提交重新导�
 可加 viewport 指定 width、height 和可选的 device_scale_factor。in_viewport 检查完整入屏，no_horizontal_scroll 检查横向溢出，都需 selector，检查整页用 html。仅代表浏览器模拟。
 静态站省略 argv。双击本地网页用 file 指定相对路径，省略 argv 和 path。可用 expect_no_external 检查外部请求。
 可用 fill/select/check/uncheck/visible/hidden/reload/value/download，下载可指定 save_as，按键用 press 和 value。
+选文件用 {"action":"upload","selector":"input[type=file]","files":["fixtures/sample.png"]}，限启动前项目工作目录内的普通样本文件，合计小于 50 MiB。选文件时如有网页确认框，可加 dialog 为 accept 或 dismiss。另断言页面结果。
 下载自动进入附件。根据实际协议、拦截记录和截图核对结果，不能用测试脚本写死成功标记代替操作。
 ## 协作
 可用 consult 数组同时向多个节点咨询。只把答复当作建议。增派修复或重排依赖时可用 repair 对象给出 target、reason 和处理策略。

@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from se_agent.outcome import assertions, closeout, evidence, regression
+from se_agent.outcome import assertions, closeout, evidence, instructions, regression
 from se_agent.outcome.protocol import digest
 import test_outcome_continuation as flow
 import test_outcome_flow as integration
@@ -73,6 +73,19 @@ class Safety(unittest.TestCase):
         self.assertFalse(closeout.entry_hint(self.w.task, self.w.policy, planned))
         self.scope(history, failed=[web])
         self.assertNotIn("entry_requirement", self.choose.call_args.args[1])
+
+    def test_browser_only_handoff_and_tool_lookup_explain_the_same_limits(self):
+        task = dict(phase="verification")
+        policy = dict(browser=True)
+        hint = closeout.entry_hint(task, policy)
+        for text in (hint, instructions.TOOL_HELP, instructions.OBSERVATION_HELP,
+                     instructions.WINDOWS_CHECKS):
+            self.assertIn("browser 不支持 network 或 desktop", text)
+            self.assertIn("expect_no_external", text)
+            self.assertIn("不能证明断网", text)
+        self.assertNotIn("expect_no_external", closeout.entry_hint(task, dict(browser=False)))
+        self.assertEqual(closeout.entry_hint(task, policy, [{"kind":"browser"}]), "")
+        self.assertEqual(closeout.entry_hint(dict(phase="development"), policy), "")
 
     def test_only_final_batches_require_an_entry_and_the_receipt_policy_matches(self):
         rows = [{"kind": k, "commit_sha":"abcd", "exit_code":0, "status":"passed",

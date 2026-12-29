@@ -5,7 +5,7 @@ from os.path import commonprefix
 from pathlib import PurePosixPath
 
 from ..contracts import InvalidState
-from . import assertions
+from . import assertions, instructions
 from .evidence import entry_kinds
 from .protocol import Blocked, digest, dump, redact
 from .regression import linked, uses_outputs
@@ -224,7 +224,8 @@ def entry_hint(task, policy, checks=()):
     kinds = entry_kinds(task, policy)
     if not kinds or any(c.get("kind") in kinds for c in checks):
         return ""
-    return "本轮最终验收需在当前候选的同一批 checks 中实跑至少一项 " + " 或 ".join(kinds) + " 入口。"
+    hint = "本轮最终验收需在当前候选的同一批 checks 中实跑至少一项 " + " 或 ".join(kinds) + " 入口。"
+    return hint + instructions.BROWSER_LIMITS if kinds == ("browser",) else hint
 
 
 def _answer(raw, total):

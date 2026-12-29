@@ -7,9 +7,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from se_agent.outcome import assertions, closeout, regression
+from se_agent.outcome import assertions, closeout, evidence, regression
 from se_agent.outcome.protocol import digest
 import test_outcome_continuation as flow
+import test_outcome_flow as integration
 
 
 def test_cmd(name, **kwargs):
@@ -53,6 +54,40 @@ class Safety(unittest.TestCase):
         all_items = [prep, failed, pending, self.requested]
         self.assertEqual(self.scope(all_items, failed=[failed], pending=[pending]), (all_items, None))
         self.choose.assert_not_called()
+
+    def test_final_selection_explains_the_entry_without_choosing_for_the_steward(self):
+        self.w.task["phase"] = "verification"
+        self.w.policy["browser"] = True
+        desktop = dict(kind="entry", argv=["open"])
+        web = dict(kind="browser", path="/home")
+        history = [self.old, desktop, web, self.requested]
+        self.choose.return_value.update(keep=[2])
+        planned, _ = self.scope(history)
+        prompt = self.choose.call_args.args[1]
+        self.assertIn("browser", prompt["entry_requirement"])
+        self.assertEqual(planned, [desktop, self.requested])
+        self.assertTrue(closeout.entry_hint(self.w.task, self.w.policy, planned))
+        self.choose.return_value.update(keep=[3])
+        planned, _ = self.scope(history)
+        self.assertEqual(planned, [web, self.requested])
+        self.assertFalse(closeout.entry_hint(self.w.task, self.w.policy, planned))
+        self.scope(history, failed=[web])
+        self.assertNotIn("entry_requirement", self.choose.call_args.args[1])
+
+    def test_only_final_batches_require_an_entry_and_the_receipt_policy_matches(self):
+        rows = [{"kind": k, "commit_sha":"abcd", "exit_code":0, "status":"passed",
+                 "check_id": k, "tool":"workbench"} for k in ("entry", "browser", "test")]
+        for phase in ("development", "verification"):
+            for browser in (False, True):
+                for row in rows:
+                    with self.subTest(phase=phase, browser=browser, kind=row["kind"]):
+                        task, policy = dict(phase=phase), dict(browser=browser)
+                        expected = phase == "verification" and (
+                            row["kind"] == "test" or (browser and row["kind"] == "entry"))
+                        self.assertEqual(bool(closeout.entry_hint(task, policy, [row])), expected)
+                        self.assertEqual(bool(evidence.missing_proof(task, policy, [row], "abcd")), expected)
+        self.scope([self.old, self.requested])
+        self.assertNotIn("entry_requirement", self.choose.call_args.args[1])
 
     def test_shared_directory_does_not_force_all_preceding_tests(self):
         other = [test_cmd(f"step_{i}.py", workspace="shared") for i in range(35)]
@@ -148,6 +183,52 @@ class Safety(unittest.TestCase):
 
 
 class Resume(unittest.TestCase):
+    def test_missing_entry_is_corrected_before_running_new_or_scoped_batches(self):
+        case = integration.RealFlow()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        cli = case.cli
+        cli.supports_check_selection = True
+        original = cli.run
+        writes = []
+        reviews = []
+
+        def incomplete(tid, root, request):
+            if tid != "T4":
+                return
+            writes.append(request["action"])
+            if len(writes) in (1, 3):
+                # First, no entry exists. After the first review, a usable
+                # historical entry exists but the steward forgets to select it.
+                return dict(summary="只列普通检查", checks=[test_cmd("unnecessary.py")])
+            if len(writes) == 4:
+                with (root / "accept").open("a") as file:
+                    file.write("\nassert Path('sample.txt').read_text() == 'booked'\n")
+                return dict(summary="补回入口并核对读回结果", checks=[
+                    dict(kind="entry", argv=["python", "accept"], expect="booked", produces=["sample.txt"])])
+
+        def respond(prompt, *args, **kwargs):
+            if prompt.startswith("你是本项目主理人。请决定本批"):
+                return json.dumps(dict(keep=[], reason="保留本次提交的检查"))
+            request = integration.task_request(prompt)
+            if request.get("task", {}).get("id") == "T4" and request["action"] == "review":
+                reviews.append(request)
+                if len(reviews) == 1:
+                    return "不通过。请在用户入口补充读回核对。"
+            return original(prompt, *args, **kwargs)
+
+        cli.fail = incomplete
+        with patch.object(cli, "run", respond):
+            job = case.wait(case.begin(), "completed")
+        rows = case.store.board.journal(job["run_id"], "T4", limit=100)
+        reasons = [r["body"]["problem"] for r in rows if r["kind"] == "diagnosis"]
+        self.assertTrue(any("历史清单中均无" in text for text in reasons))
+        self.assertTrue(any("复测清单缺少" in text for text in reasons))
+        self.assertEqual(len(reviews), 2)
+        checks = [r["body"] for r in rows if r["kind"] == "check"]
+        self.assertNotIn("unnecessary.py", str(checks))
+        self.assertEqual([row["kind"] for row in checks if row["status"] == "passed"], ["entry", "entry"])
+
     def test_real_workbench_consults_once_for_history_and_reviews_after_resume(self):
         case = flow.ResumeCandidate()
         self.addCleanup(case.doCleanups)

@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 
 from ..contracts import InvalidState
 from . import assertions
+from .evidence import entry_kinds
 from .protocol import Blocked, digest, dump, redact
 from .regression import linked, uses_outputs
 
@@ -218,6 +219,14 @@ def _menu(manifest, required, receipts, *, historical=()):
     return dict(checks=menu, common=common) if common else dict(checks=menu)
 
 
+def entry_hint(task, policy, checks=()):
+    """Describe the proof contract without choosing or adding any checks."""
+    kinds = entry_kinds(task, policy)
+    if not kinds or any(c.get("kind") in kinds for c in checks):
+        return ""
+    return "本轮最终验收需在当前候选的同一批 checks 中实跑至少一项 " + " 或 ".join(kinds) + " 入口。"
+
+
 def _answer(raw, total):
     """A selection can only name existing rows. Never run commands supplied by this call."""
     if isinstance(raw, str):
@@ -252,6 +261,8 @@ def _ask(worker, context, manifest, scope):
         "确有必要全跑时可填字符串 all。reason 用一句中文说明取舍及必要依赖。"
         + direction(scope, worker.tid)
     )
+    if context.get("entry_requirement"):
+        prompt += "\n必跑项尚缺真实入口。请按 entry_requirement 选择可用的入口和必需准备。若没有可用项，在 reason 说明缺口。"
     if (scope or {}).get("select_history") is True:
         prompt += ("\n旧批未执行项和旧准备可按需保留。核对当前提交的输入、输出及校验值，"
                    "保留必要前置，避免旧构建覆盖本次已恢复的同名产物。请说明历史项的等效覆盖或未测风险。")
@@ -296,6 +307,8 @@ def choose(worker, manifest, requested, failed, unrun, receipts, scope, sha, pat
                    goal=excerpt(worker.task.get("completion_condition") or worker.task["title"], 420),
                    commit=sha[:12], changes=excerpt(summary, 560), files=excerpt(paths, 360),
                    **_menu(manifest, fixed, receipts, historical=set(unrun) if select_history else ()))
+    if hint := entry_hint(worker.task, worker.policy, (manifest[i - 1] for i in fixed)):
+        context["entry_requirement"] = hint
     if worker.current:
         context["step"] = worker.current.get("title")
     if worker.review_feedback:

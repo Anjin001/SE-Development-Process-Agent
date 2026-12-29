@@ -98,6 +98,13 @@ def verified_kinds(records, sha):
     }
 
 
+def entry_kinds(task, settings):
+    """The same entry requirement applies when planning and checking final evidence."""
+    if task.get("phase") != "verification":
+        return ()
+    return ("browser",) if settings.get("browser") else ("entry", "browser")
+
+
 def missing_proof(task, settings, records, sha):
     if not records or any(c.get("status") != "passed" or c.get("commit_sha") != sha for c in records):
         return "本次候选还有未通过或未绑定的检查"
@@ -121,11 +128,11 @@ def missing_proof(task, settings, records, sha):
     kinds = verified_kinds(records, sha)
     if not kinds.intersection({"test", "entry", "browser"}):
         return "需要至少一条实际执行的功能检查"
-    if task["phase"] == "verification":
-        if not kinds.intersection({"entry", "browser"}):
+    if required := entry_kinds(task, settings):
+        if not kinds.intersection(required):
+            if "entry" in kinds:
+                return "尚未完成所选浏览器场景"
             return "本次验收尚未运行真实入口"
-        if settings.get("browser") and "browser" not in kinds:
-            return "尚未完成所选浏览器场景"
         _, mismatch = launch_evidence.index(records, sha)
         if mismatch:
             return mismatch

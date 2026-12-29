@@ -839,6 +839,8 @@ class Attempt:
         if self.task["phase"] == "development" and self.task["role"] == "integrate":
             guide += "\n这是阶段联调。针对已合入的上游，尽早跑通关键链路、处理契约偏差并留下可复验入口，后续分支从此版本继续。"
         handover = closeout.direction(closeout.active(self.policy, self.run), self.tid)
+        if write and not trial and (hint := closeout.entry_hint(self.task, self.policy)):
+            handover += "\n" + hint
         if write and details.get("priority_checks") and len(details.get("regression", ())) > 1:
             handover += assertions.RELATED_GUIDE
         if authored:
@@ -1733,9 +1735,18 @@ class Attempt:
                     self.check_sources[key] = f"本次合并核对 {len(members)} 条同命令输出要求"
             scope_note = None
             if delegate:
+                if final_batch and (hint := closeout.entry_hint(self.task, self.policy, manifest)):
+                    self.fail(hint + "本批及历史清单中均无所需入口，尚未执行。请补上可用入口及必要准备。",
+                              sha=sha, strategy="补全最终验收入口")
+                    continue
                 manifest, scope_note = closeout.choose(
                     self, manifest, specs, focus, unrun, results, decision, sha, paths, summary,
                 )
+                if final_batch and scope_note and (hint := closeout.entry_hint(self.task, self.policy, manifest)):
+                    self.fail(hint + "复测清单缺少该入口，本批尚未执行。请在 checks 补上可用入口及必要准备。"
+                              + "主理人选项说明为“" + scope_note["reason"][:320] + "”。",
+                              sha=sha, strategy="补全最终验收入口")
+                    continue
                 if scope_note and decision and decision.get("select_history"):
                     pending = [s for s in pending if s in manifest]
             acceptance_batch = self.acceptance_plan = None

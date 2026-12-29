@@ -290,7 +290,10 @@ def _record_span(path, process, resumed):
         receipt.write(f"{resumed} {stamps[1].value}")
 
 
-def run(base, command, private_runtime=None, *, desktop=False, container=None, measure=None):
+def run(base, command, private_runtime=None, *, desktop=False, container=None, measure=None,
+        offline_desktop_compat=False):
+    if offline_desktop_compat and not (desktop and container):
+        raise ValueError("兼容读取必须保留独立桌面和离线容器。")
     root = Path(base).resolve(strict=True)
     cwd = Path.cwd().resolve(strict=True)
     if root == Path(root.anchor) or not cwd.is_relative_to(root) or not (root / ".se-local").is_dir():
@@ -320,7 +323,12 @@ def run(base, command, private_runtime=None, *, desktop=False, container=None, m
             need(A.ConvertStringSidToSidW(name, C.byref(ptr)))
             table[idx].value = ptr
         need(A.OpenProcessToken(K.GetCurrentProcess(), 0x0002 | 0x0008 | 0x0001 | 0x0080, C.byref(token)))
-        need(A.CreateRestrictedToken(token, 1, 0, None, 0, None, len(table), table, C.byref(child)))
+        # With explicit host consent only, rely on AppContainer access checks
+        # for reads of shared Windows resources. The extra SID restriction
+        # still applies to writes, including those made by child processes.
+        DISABLE_MAX_PRIVILEGE, WRITE_RESTRICTED = 0x1, 0x8
+        restrictions = DISABLE_MAX_PRIVILEGE | (WRITE_RESTRICTED if offline_desktop_compat else 0)
+        need(A.CreateRestrictedToken(token, restrictions, 0, None, 0, None, len(table), table, C.byref(child)))
         private_dacl(child, table[0].value)
         startup = Start(size=C.sizeof(Start), flags=0x100)
         if desktop or container:
@@ -349,7 +357,8 @@ def run(base, command, private_runtime=None, *, desktop=False, container=None, m
         try:
             need(K.AssignProcessToJobObject(job, handles.process))
             if container:
-                offline.attest(K, A, handles.process, package_sid, need)
+                offline.attest(K, A, handles.process, package_sid, need,
+                               write_scope=table[0].value if offline_desktop_compat else None)
             need(K.ResumeThread(handles.thread) != -1)
             if measure:
                 resumed = _resume_stamp()
@@ -400,13 +409,16 @@ if __name__ == "__main__":
     container = None
     if options[0] == "--offline":
         _, container, *options = options
+    offline_desktop_compat = options[0] == "--offline-desktop-compat"
+    if offline_desktop_compat:
+        options.pop(0)
     measure = None
     if options[0] == "--measure":
         _, measure, *options = options
     root, *command = options
     try:
         raise SystemExit(run(root, command, packaged_runtime(), desktop=desktop, container=container,
-                             measure=measure))
+                             measure=measure, offline_desktop_compat=offline_desktop_compat))
     except (ValueError, OSError) as error:
         reason = "无法启动独立测试桌面。" if desktop else "无法启动隔离的项目命令。"
         if container:

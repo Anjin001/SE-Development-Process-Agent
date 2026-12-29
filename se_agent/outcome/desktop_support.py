@@ -84,11 +84,45 @@ def _probe(offline):
         return measure(tmp, offline=offline)
 
 
+def _component_failure(item, controls, offline):
+    """Require both an observed component failure and a matching native code.
+
+    A timeout, a generic access error or an old host probe is not a match.
+    This can stop a retry but can never grant a verification or change ACLs.
+    """
+    if (item.get("tool") != "workbench" or not item.get("check_id")
+            or item["spec"].get("desktop") != "isolated" or not item.get("exit_code")
+            or item["spec"].get("kind") not in ("entry", "test")):
+        return None
+    detail = item.get("detail") or ""
+    if offline:
+        key, component = "forms", r"System\.Windows\.Forms\b|System\.Resources\.ResourceManager\b"
+        if controls.get("resources") != controls.get(key):
+            return None
+    else:
+        key, component = "view", r"\b(?:Core)?WebView2\b"
+        if controls.get("controls") != "ok" or controls.get("path") != "ok":
+            return None
+    code = controls.get(key)
+    if not isinstance(code, str) or not re.fullmatch(r"0x[89A-F][0-9A-F]{7}", code):
+        return None
+    for match in re.finditer(r"(?ai)\b" + code + r"\b", detail):
+        # The application error and a driver exception can be several
+        # lines apart. Do not search hints or the blank control's own log.
+        nearby = detail[max(0, match.start() - 1024):match.end() + 1024]
+        for line in nearby.splitlines():
+            if not re.search(component, line, re.I | re.ASCII):
+                continue
+            if code.lower() in line.lower() or re.search(r"error|exception|missing|fail|失败|异常|无法", line, re.I):
+                return dict(component=(_OFFLINE if offline else _LABELS)[key], code=code)
+    return None
+
+
 def explain(item, environment, *, probe=False):
     """Show a comparison only on a failed app command in the matching environment."""
     spec = item.get("spec") or {}
     if (item.get("status") != "failed" or item.get("execution") != "windows-isolated-desktop"
-            or item.get("failure_stage") != "command" or spec.get("alongside")):
+            or item.get("failure_stage") != "command" or spec.get("alongside") or item.get("desktop_compat")):
         return
     offline = spec.get("network") == "offline"
     record = (environment or {}).get("offline_desktop_runtime" if offline else "desktop_runtime") or {}
@@ -102,10 +136,19 @@ def explain(item, environment, *, probe=False):
     if record.get("results") and record.get("detail") and not record.get("ok"):
         note = ("离线隔离窗口自检　" if offline else "独立桌面自检　") + record["detail"]
         note += "。这是空白对照，不能判定应用通过。核对失败环节，保留原要求，避免原样重试。"
-        item["environment_note"] = note
         item["environment_controls"] = record["results"]
         if fresh:
             item["environment_probed"] = True
+            conflict = _component_failure(item, fresh["results"], offline)
+            if conflict:
+                item["desktop_conflict"] = conflict
+                note = (
+                    f"本次命令和同条件空白自检均出现 {conflict['code']}，涉及{conflict['component']}。"
+                    "该项未通过，已停止自动返工。请保留原件，核对隔离环境后再复测。" + record["detail"]
+                )
+            if offline:
+                note += " 离线桌面支持单次手动兼容读取，工作台不会自动放宽权限。"
+        item["environment_note"] = note
         if not item.get("hint"):
             item["hint"] = note
 
@@ -137,6 +180,7 @@ def prior_failure(board, run, task, attempt, diagnosis, checks):
         spec = item.get("spec") or {}
         if (item.get("tool") != "workbench" or item.get("failure_stage") != "command"
                 or not item.get("check_id") or not isinstance(spec, dict) or spec.get("alongside")
+                or item.get("desktop_compat")
                 or not isinstance(item.get("detail"), str)):
             continue
         detail = item["detail"]

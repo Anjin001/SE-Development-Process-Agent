@@ -111,8 +111,13 @@ def failure_hint(output, argv=None):
 
 
 def locator_hint(trace):
-    """Only the match count is transferable. Page content and entered values stay out of the hint."""
+    """Only structural observations transfer. Do not include page content or input values."""
     count = trace.get("matches_on_failure") if isinstance(trace, dict) else None
+    if type(count) is int and count == 1 and trace.get("hidden_input_on_failure") is True:
+        return (
+            "定位到了一个隐藏表单字段，当前步骤要求它可见。请检查用户看得到的选中项或操作结果。"
+            "如需核对隐藏值，可用包含该条件的表单定位可见控件，保留原业务断言。"
+        )
     if type(count) is int and count > 1:
         return (
             f"浏览器操作失败后复查，定位条件匹配了 {count} 个元素。"

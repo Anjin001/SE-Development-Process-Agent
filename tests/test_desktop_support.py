@@ -3,12 +3,13 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from se_agent.agent_client import inspection_snapshot
-from se_agent.outcome import desktop_support, regression
+from se_agent.outcome import desktop_support, recovery, regression
 from se_agent.outcome.branches import git
-from se_agent.outcome.execution import check_tree
+from se_agent.outcome.execution import Attempt, check_tree
+from se_agent.outcome.protocol import Blocked
 from se_agent.outcome.runner import run_check
 
 
@@ -76,6 +77,78 @@ class ProjectScratch(unittest.TestCase):
 
 
 class NativeSupport(unittest.TestCase):
+    def test_only_current_correlated_component_failure_can_stop_repair(self):
+        probe = dict(ok=False, detail="same host", results=dict(
+            controls="ok", view="0x800700AA", path="ok", mutex="0x80070005"))
+        failed = dict(status="failed", execution="windows-isolated-desktop", failure_stage="command",
+                      spec={"kind": "entry", "desktop": "isolated"}, exit_code=1, check_id="check",
+                      tool="workbench", detail="HRESULT:0x800700aa\nAssertionError: Missing WebView2 window")
+        cached = dict(desktop_runtime=probe)
+        with patch.object(desktop_support.sys, "platform", "win32"), \
+                patch.object(desktop_support, "_probe", return_value=probe) as measure:
+            item = failed.copy()
+            desktop_support.explain(item, cached)
+            measure.assert_not_called()
+            self.assertNotIn("desktop_conflict", item)
+            for change in (
+                dict(exit_code=None), dict(tool="agent"), dict(status="passed"), dict(failure_stage="expectation"),
+                dict(detail="WebView2 error 0x800700AAB"), dict(detail="unknown error 0x800700AA"),
+                dict(detail="WebView2 loaded\nFile error 0x800700AA"), dict(detail="WebView2 error 0x80070005"),
+                dict(spec=dict(failed["spec"], kind="inspect")), dict(spec=dict(failed["spec"], alongside=[{}])),
+                dict(desktop_compat="offline-shared-read"), dict(detail="WebView2 timeout"),
+            ):
+                item = dict(failed, **change)
+                desktop_support.explain(item, cached, probe=True)
+                self.assertNotIn("desktop_conflict", item, change)
+            measure.return_value = None
+            item = failed.copy()
+            desktop_support.explain(item, cached, probe=True)
+            self.assertNotIn("desktop_conflict", item)
+            measure.return_value = probe
+            item = failed.copy()
+            desktop_support.explain(item, {}, probe=True)
+            self.assertEqual(item["desktop_conflict"], dict(component="WebView2 页面", code="0x800700AA"))
+            self.assertEqual((item["status"], item["exit_code"], item["detail"]), ("failed", 1, failed["detail"]))
+            measure.return_value = dict(ok=False, detail="blank", results=dict(
+                forms="0x8007000E", resources="0x8007000E"))
+            offline = dict(failed, spec=dict(failed["spec"], network="offline"),
+                           detail="System.Windows.Forms.Control.Dispose: HRESULT 0x8007000E")
+            desktop_support.explain(offline, {}, probe=True)
+            measure.assert_called_with(True)
+            self.assertEqual(offline["desktop_conflict"]["code"], "0x8007000E")
+            self.assertIn("手动", offline["environment_note"])
+
+    def test_desktop_conflict_saves_checkpoint_and_blocks_only_this_automatic_retry(self):
+        note = "WebView2 页面 0x800700AA"
+        receipt = dict(status="failed", check_id="bad", environment_probed=True, environment_note=note,
+                       desktop_conflict=dict(component="WebView2 页面", code="0x800700AA"))
+        attempt = Mock(scope=[], history=[])
+        attempt.remember_failure.return_value = ("original", "fault", None, None)
+        with self.assertRaises(Blocked) as stop:
+            Attempt.fail(attempt, "original", sha="version", records=[receipt])
+        self.assertEqual(stop.exception.category, "desktop_runtime")
+        attempt.remember_failure.assert_called_once()
+        self.assertEqual(attempt.history[0]["checks"], [receipt])
+        attempt.board.repeated.assert_not_called()
+        pipeline = Mock()
+        pipeline.db.board.info.return_value = dict(provider="test", stop_reason="")
+        pipeline.db.board.ready.return_value = True
+        pipeline._current_status.return_value = "running"
+        error = dict(details={"category": "desktop_runtime"}, message=note)
+        task = dict(task_id="A", state="failed", attempts=[dict(id="A.1", error=error)])
+        run = dict(state="active", id="run", mode="auto", dispatch="ready", tasks={"A": task})
+        with patch("se_agent.outcome.executors.for_run", return_value=Mock(execution_backend="test")), \
+                patch.object(recovery, "_diagnose") as diagnose, \
+                patch.object(recovery.decisions, "pause_if_waiting"):
+            run["tasks"]["B"] = dict(task_id="B", state="running")
+            self.assertFalse(recovery.advance(pipeline, {"id": "job"}, None, run, {}))
+            run["tasks"]["B"]["state"] = "done"
+            with self.assertRaisesRegex(Blocked, "A .*WebView2") as stop:
+                recovery.advance(pipeline, {"id": "job"}, None, run, {})
+            self.assertEqual(stop.exception.category, "desktop_runtime")
+            pipeline.db.retry.assert_not_called()
+            diagnose.assert_not_called()
+
     def test_receipt_binds_marker_and_does_not_substitute_for_a_verdict(self):
         raw = dict(marker="a", controls="ok", view="0x800700AA", path="ok", mutex="0x80070005")
         report = desktop_support.describe(json.dumps(raw), "a")

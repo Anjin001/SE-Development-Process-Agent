@@ -97,6 +97,29 @@ class ToolChecks(unittest.TestCase):
         self.assertEqual(cleared["status"], "passed")
         self.assertFalse(runtime_notes.update(notes, "T2", [], [cleared]))
 
+    @unittest.skipUnless(os.getenv("SE_AGENT_CLI_UI_TEST"), "local browser")
+    def test_hidden_form_value_does_not_become_visible_or_leak_into_repair_notes(self):
+        from se_agent.outcome import runtime_notes
+
+        (self.src / "index.html").write_text(
+            '<form><input type="hidden" value="private-data"><button>Ready</button></form>', encoding="utf8"
+        )
+        spec = dict(kind="browser", file="index.html", steps=[
+            dict(action="visible", selector="form input"),
+        ])
+        result = run_check(self.src, spec, self.root / "hidden")
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["browser"]["steps_done"], 0)
+        self.assertIn("隐藏表单字段", result["hint"])
+        brief = str(runtime_notes.briefing(runtime_notes.update([], "T1", [result], [])))
+        self.assertIn("隐藏表单字段", brief)
+        self.assertNotIn("private-data", brief)
+        self.assertNotIn("form input", brief)
+        spec["steps"] = [dict(action="visible", selector="form:has(input[value='private-data']) button")]
+        fixed = run_check(self.src, spec, self.root / "visible")
+        self.assertEqual(fixed["status"], "passed", fixed["detail"])
+        self.assertNotIn("hidden_input_on_failure", fixed["browser"])
+
     def test_empty_tests_and_timeouts_are_not_passes(self):
         for i, code in enumerate(["print('Ran 0 tests in 0.01s')", "import time; time.sleep(12)"]):
             (self.src / "program").write_text(code)

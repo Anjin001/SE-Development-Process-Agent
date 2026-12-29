@@ -69,6 +69,10 @@ def guidance(kind, in_run=True):
         "closeout": ("交付复测仍有阻塞，已停止自动返工", "请核对本次失败原因与实测记录，处理后从检查点继续。"),
         "capability": ("执行环境需要检查", "请核对 CLI 配置与能力自检记录，解决问题后继续。"),
         "isolation": ("工作区边界需要检查", "请确认文件位置和分支归属，保留当前改动再继续。"),
+        "desktop_runtime": (
+            "独立桌面组件自检和应用实测同时失败",
+            "已停止该项自动返工。请查看实测记录中的组件和错误码，核对环境后从检查点继续。",
+        ),
         "environment": ("项目运行环境需要检查", "查看命令和输出，核对依赖、路径和本地服务。"),
     }
     if kind in docs:
@@ -140,6 +144,8 @@ def stage_failure(pipeline, row, error):
             reply = (
                 (help_text["title"] + "，进度已保留。" + help_text["guidance"]) if help_text else text[:900]
             )
+            if kind == "desktop_runtime":
+                reply = text[:900]
             pipeline._message(key, "steward", reply)
     if retry:
         sleep(2)
@@ -474,6 +480,10 @@ def advance(pipeline, row, cli, run, plan):
         kind = (error.get("details") or {}).get("category") or category(error.get("message", ""))
         code = error.get("code")
         attempt_id = attempt["id"]
+        if kind == "desktop_runtime":
+            if can_progress():
+                continue
+            raise Blocked(kind, tid + " · " + error.get("message", kind))
         if kind == "closeout":
             if can_progress() and not (policy.get("delivery_focus") or {}).get("stop_on_repeat"):
                 continue

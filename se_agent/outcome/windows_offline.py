@@ -125,7 +125,7 @@ def attributes(kernel, start, sid, need):
         kernel.DeleteProcThreadAttributeList(block)
 
 
-def attest(kernel, api, process, expected_sid, need):
+def attest(kernel, api, process, expected_sid, need, *, write_scope=None):
     """Verify TokenIsAppContainer, TokenCapabilities and TokenAppContainerSid."""
     token = P()
     need(api.OpenProcessToken(process, 8, C.byref(token)))
@@ -143,5 +143,16 @@ def attest(kernel, api, process, expected_sid, need):
         actual = P.from_buffer(data)
         if not actual.value or not api.EqualSid(expected_sid, actual):
             raise OSError("离线容器身份不匹配。")
+        if write_scope is not None:
+            # TokenRestrictedSids is a TOKEN_GROUPS with an aligned, variable
+            # length SID_AND_ATTRIBUTES array. Fail closed before ResumeThread.
+            class Group(C.Structure):
+                _fields_ = [("sid", P), ("flags", W.DWORD)]
+
+            restricted = read(11)
+            count = W.DWORD.from_buffer(restricted).value
+            groups = (Group * count).from_buffer(restricted, C.alignment(Group))
+            if not any(g.sid and api.EqualSid(write_scope, g.sid) for g in groups):
+                raise OSError("离线兼容读取缺少本次副本的写入限制。")
     finally:
         kernel.CloseHandle(token)

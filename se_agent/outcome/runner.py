@@ -268,14 +268,18 @@ def stop_child(proc):
 
 
 @contextmanager
-def process(root, argv, env, output, *, desktop=False, offline=False, observation=None):
+def process(root, argv, env, output, *, desktop=False, offline=False, observation=None,
+            offline_desktop_compat=False):
+    if offline_desktop_compat and not (desktop and offline):
+        raise CommandDeclarationError("兼容读取仅适用于断网的独立桌面。")
     if (desktop or offline) and os.name != "nt":
         raise CommandDeclarationError("此环境不支持请求的 Windows 隔离方式，未运行该命令。")
     args = command(root, argv)
     if offline:
         from .windows_offline import prepare
         with prepare(Path(env["HOME"]).parent, args) as (sid, launch):
-            with _process(root, launch, env, output, desktop, sid, observation) as proc:
+            with _process(root, launch, env, output, desktop, sid, observation,
+                          offline_desktop_compat=offline_desktop_compat) as proc:
                 yield proc
         return
     with _process(root, args, env, output, desktop, observation=observation) as proc:
@@ -283,7 +287,7 @@ def process(root, argv, env, output, *, desktop=False, offline=False, observatio
 
 
 @contextmanager
-def _process(root, args, env, output, desktop, sid=None, observation=None):
+def _process(root, args, env, output, desktop, sid=None, observation=None, *, offline_desktop_compat=False):
     receipt = None
     if os.name == "nt":
         package = Path(__file__).resolve().with_name("windows_child.py")
@@ -300,6 +304,8 @@ def _process(root, args, env, output, desktop, sid=None, observation=None):
         flags = ["--isolated-desktop"] if desktop else []
         if sid:
             flags.extend(["--offline", sid])
+        if offline_desktop_compat:
+            flags.append("--offline-desktop-compat")
         if observation:
             receipt = observation.directory / (uuid4().hex + ".span")
             flags.extend(["--measure", str(receipt)])
@@ -503,6 +509,11 @@ def _browse(spec, url, folder, progress, trace, file_root=None):
             if active_locator is not None:
                 with suppress(Exception):
                     trace["matches_on_failure"] = active_locator.count()
+                    if (trace["matches_on_failure"] == 1 and action in ("visible", "contains", "value", "in_viewport")
+                            and active_locator.evaluate_all(
+                                "els => els.length === 1 && els[0].matches('input[type=hidden i]')"
+                            ) is True):
+                        trace["hidden_input_on_failure"] = True
             raise
         finally:
             try:
@@ -608,8 +619,19 @@ def _command_clock(result, preparing, timeout):
 
 
 def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHECK_TIMEOUT, *,
-              git_repo=None, baseline=None, observation=None, accounting=None, later_screenshots=()):
+              git_repo=None, baseline=None, observation=None, accounting=None, later_screenshots=(),
+              offline_desktop_compat=False):
     """Run only a supplied action. Keep full redacted output outside the source tree."""
+    # A one-command host decision. It must never come from a project, a
+    # stored check, a replay, a process-wide environment variable or a retry.
+    if isinstance(spec, dict) and "offline_desktop_compat" in spec:
+        raise CommandDeclarationError("检查声明不能更改桌面隔离权限。")
+    if offline_desktop_compat is not False and not (
+        offline_desktop_compat is True and isinstance(spec, dict) and "alongside" not in spec
+        and spec.get("desktop") == "isolated" and spec.get("network") == "offline"
+        and spec.get("kind") != "browser"
+    ):
+        raise CommandDeclarationError("兼容读取只支持单条断网的独立桌面命令。")
     if isinstance(spec, dict) and "alongside" in spec:
         from .concurrent_check import run
 
@@ -693,6 +715,10 @@ def run_check(root, spec, folder, progress=lambda *_: None, timeout=DEFAULT_CHEC
                 result.update(exit_code=0, downloads=names)
             else:
                 options = {"offline": True} if offline else {}
+                if offline_desktop_compat:
+                    options["offline_desktop_compat"] = True
+                    result["desktop_compat"] = "offline-shared-read"
+                    progress("本次手动启用离线兼容读取 · 可读 Windows 明确共享给所有应用的文件")
                 if observation:
                     options["observation"] = observation
                 if offline or (desktop and os.name == "nt"):

@@ -1342,6 +1342,11 @@ class Attempt:
         if self.scope:
             failure["subtask_ids"] = self.scope[:]
         self.history.append(failure)
+        # Keep the failed receipt and the resumable checkpoint, but don't
+        # ask an implementation agent to fix the host's desktop component.
+        failed = next((c for c in records or () if c.get("status") != "passed"), {})
+        if not review and failed.get("desktop_conflict") and failed.get("environment_probed"):
+            raise Blocked("desktop_runtime", failed["environment_note"])
         if decision and closeout.repeated(self.board, self.run, self.tid, decision, issue):
             raise Blocked("closeout", "本轮交付复测仍有阻塞，已保留当前改动，停止自动返工。" + reason[:1200])
         # Different evidence or a genuinely different strategy may proceed. Time,
@@ -1952,7 +1957,7 @@ class Attempt:
                 transfer.record(self, "step", problem or None)
                 if not problem:
                     step_base = sha
-            if asking:
+            if asking and not any(c.get("desktop_conflict") for c in records):
                 self.history.append(dict(problem=problem, checks=records, commit=sha, strategy=strategy))
                 self.consult(response, sha, strategy)
                 continue

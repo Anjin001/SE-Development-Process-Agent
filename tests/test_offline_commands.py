@@ -16,6 +16,18 @@ from se_agent.outcome.runner import run_check
 
 
 class OfflineCommands(unittest.TestCase):
+    def test_shared_reads_need_a_host_decision_for_one_offline_desktop(self):
+        spec = dict(kind="entry", argv=["python", "check.py"], desktop="isolated", network="offline")
+        with tempfile.TemporaryDirectory() as temp, patch("subprocess.Popen") as launch:
+            root = Path(temp) / "root"
+            root.mkdir()
+            with self.assertRaisesRegex(ValueError, "检查声明"):
+                run_check(root, dict(spec, offline_desktop_compat=True), root.parent / "untrusted")
+            for change in (dict(network=None), dict(desktop=None), dict(kind="browser"), dict(alongside=[])):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "单条"):
+                    run_check(root, dict(spec, **change), root.parent / "wrong", offline_desktop_compat=True)
+            launch.assert_not_called()
+
     def test_incompatible_browser_checks_are_reported_together_before_dispatch(self):
         scene = dict(kind="browser", steps=[dict(action="visible", selector="main")], expect_no_external=True)
         command = dict(kind="test", network="offline", argv=["node", "test.js"])
@@ -104,7 +116,8 @@ console.log("private temp ok");
 
     @unittest.skipUnless(os.name == "nt" and os.getenv("SE_AGENT_CLI_UI_TEST"), "Windows integration")
     def test_appcontainer_child_and_descendant_cannot_reach_private_host_listener(self):
-        from se_agent.outcome.windows_child import packaged_runtime
+        from se_agent.outcome.windows_child import grant, packaged_runtime
+        from se_agent.outcome.windows_offline import profile
 
         if not packaged_runtime():
             self.skipTest("needs the bundled Python runtime")
@@ -121,6 +134,8 @@ kernel = c.WinDLL("kernel32", use_last_error=True)
 token = w.HANDLE()
 size = w.DWORD()
 kernel.GetCurrentProcess.restype = w.HANDLE
+mask = w.DWORD()
+assert kernel.QueryInformationJobObject(None, 4, c.byref(mask), 4, None) and mask.value == 255
 assert api.OpenProcessToken(w.HANDLE(kernel.GetCurrentProcess()), 8, c.byref(token))
 try:
     for kind, expected in [(29, 1), (30, 0)]:
@@ -129,6 +144,15 @@ try:
         assert w.DWORD.from_buffer(buf).value == expected
 finally:
     kernel.CloseHandle(token)
+for folder in ("private", "other-project", "shared"):
+    target = Path.cwd().parent / folder / "fixture"
+    for mode in ("rb", "ab"):
+        try:
+            with target.open(mode):
+                allowed = True
+        except PermissionError:
+            allowed = False
+        assert allowed == (folder == "shared" and mode == "rb" and sys.argv[2] == "compat"), (folder, mode)
 with socket.socket() as client:
     client.settimeout(2)
     try:
@@ -137,29 +161,41 @@ with socket.socket() as client:
         pass
     else:
         raise AssertionError("host connection escaped the container")
-if len(sys.argv) == 2:
-    subprocess.run([sys.executable, "-I", __file__, sys.argv[1], "child"], check=True)
+if len(sys.argv) == 3:
+    subprocess.run([sys.executable, "-I", __file__, *sys.argv[1:], "child"], check=True)
     assert Path("child.txt").read_text() == "checked"
     print("both processes offline")
 else:
     Path("child.txt").write_text("checked")
 """
-        with tempfile.TemporaryDirectory() as temp, socket.socket() as host:
+        with tempfile.TemporaryDirectory() as temp, socket.socket() as host, profile() as (other, _):
             host.bind(("127.0.0.1", 0))
             host.listen(1)
             address = host.getsockname()
-            root = Path(temp) / "source"
-            root.mkdir()
-            (root / "check.py").write_text(script, encoding="utf8")
-            spec = dict(kind="entry", argv=["python", "check.py", str(address[1])], desktop="isolated",
-                        network="offline", expect="both processes offline")
+            for name in ("private", "other-project", "shared"):
+                folder = Path(temp) / name
+                folder.mkdir()
+                (folder / "fixture").write_bytes(b"untouched")
+            grant(Path(temp) / "other-project", "M")
+            grant(Path(temp) / "other-project", "M", sid=other)
+            grant(Path(temp) / "shared", "RX", sid="S-1-15-2-1")  # ALL APPLICATION PACKAGES
             with socket.create_connection(address, timeout=3):
                 host.accept()[0].close()
-            result = run_check(root, spec, root.parent / "receipt", timeout=45)
-            self.assertFalse(select.select([host], [], [], .2)[0])
+            for mode in ("compat", "strict"):
+                with self.subTest(mode=mode), patch.dict(os.environ, SE_AGENT_OFFLINE_DESKTOP_COMPAT="1"):
+                    root = Path(temp) / mode
+                    root.mkdir()
+                    (root / "check.py").write_text(script, encoding="utf8")
+                    spec = dict(kind="entry", argv=["python", "check.py", str(address[1]), mode],
+                                desktop="isolated", network="offline", expect="both processes offline")
+                    options = {"offline_desktop_compat": True} if mode == "compat" else {}
+                    result = run_check(root, spec, root.parent / ("receipt-" + mode), timeout=45, **options)
+                    self.assertFalse(select.select([host], [], [], .2)[0])
+                    self.assertEqual(result["status"], "passed", result["detail"])
+                    self.assertEqual(result["network"], dict(mode="offline", isolation="windows-appcontainer",
+                                                             capabilities=0))
+                    self.assertEqual(result["execution"], "windows-isolated-desktop")
+                    self.assertEqual(result.get("desktop_compat"), "offline-shared-read" if options else None)
+                    self.assertNotIn("offline_desktop_compat", result["spec"])
             with socket.create_connection(address, timeout=3):
                 host.accept()[0].close()
-            self.assertEqual(result["status"], "passed", result["detail"])
-            self.assertEqual(result["network"], dict(mode="offline", isolation="windows-appcontainer",
-                                                     capabilities=0))
-            self.assertEqual(result["execution"], "windows-isolated-desktop")

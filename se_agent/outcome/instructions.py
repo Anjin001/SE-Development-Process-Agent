@@ -23,11 +23,17 @@ REPAIR = """保留已通过的工作。用反例核实简报中的推测，查�
 一条命令覆盖多个场景时，可先单独复现出错的一段。局部排查用 strategy 说明，保留原检查。先最小自测，完整清单交工作台独立执行。换技术方案说明影响。
 有可复用的教训才写 lesson，说明原因 cause、无效尝试 avoid、改法 action、适用条件 when 或例外 exception。未知可省略，别抄项目简介。"""
 
-COMMANDS = """工作台保存提交并在独立副本实测。回复简短 JSON，如 {"summary":"实际结果","checks":[{"kind":"test","argv":["工具","参数"]}]}。
+_CHECK_FORMAT = """回复简短 JSON，如 {"summary":"实际结果","checks":[{"kind":"test","argv":["工具","参数"]}]}。
 所有 setup 在其他检查前执行，只放准备步骤，临时副本由工作台清理。按依赖排列 test 测试或构建、entry 入口或 browser 网页检查。inspect 仅诊断。CLI 受限时交工作台实测，勿反复提权。
-argv 用工具名或项目相对路径，勿套 Shell。produces 列新交付文件，screenshots 列实测截图。两者都写到项目普通目录，缓存（如 .se-local）不会采集。expect 可核对稳定的行为证据，避免绑定随开发变化的测试总数等值，用户明确要求的除外。
+argv 用工具名或项目相对路径，勿套 Shell。produces 列新交付文件，screenshots 列实测截图。两者都写到项目普通目录，缓存（如 .se-local）不会采集。expect 可核对稳定的行为证据，避免绑定随开发变化的测试总数等值，用户明确要求的除外。"""
+
+COMMANDS = "工作台保存提交并在独立副本实测。" + _CHECK_FORMAT + """
 旧检查以当前清单为准。改测试要解释依据。用 test_change 替换上次失败项时，先核对它仍在清单中，保留等效覆盖。勿提交临时文件或启动常驻服务。
 可单独答 {"consult":"给主理人的问题"} 请求协调，用 repair 建议派工，decision_request 说明产品取舍。"""
+
+OBSERVATION_COMMANDS = _CHECK_FORMAT + """
+本次只补充证据，保留原检查，不返回 test_change。即使旧简报建议替换测试，也只在 checks 中列出补测及必要准备。
+要在原流程增加断言，可提交含原步骤和新断言的完整检查。若原检查有误，在 summary 中说明证据，勿修改源码或测试。"""
 
 TOOL_DETAILS = """## 命令与工作区
 指定协作节点可回复 {"consult":{"target":"节点编号","question":"问题"}}。
@@ -59,6 +65,7 @@ workspace:"isolated" 单独复制，workspace:"clean" 从当前提交重新导�
 # A lookup by a protocol term must also find the short instructions the worker
 # saw. Keep one canonical source without repeating it in the inline prompt.
 TOOL_HELP = COMMANDS + "\n" + TOOL_DETAILS
+OBSERVATION_HELP = OBSERVATION_COMMANDS + "\n" + TOOL_DETAILS
 WINDOWS_CHECKS = ('Windows 命令复测按需选 "desktop":"isolated" 显示后台窗口，'
                   '"network":"offline" 用零网络能力的 AppContainer 隔离进程。'
                   '两者可合用。browser 不支持这两个字段，可用 expect_no_external 核对外部请求。'

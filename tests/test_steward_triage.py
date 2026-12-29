@@ -5,11 +5,19 @@ from threading import RLock
 from types import SimpleNamespace
 
 import test_outcome_flow as flow
+from se_agent.outcome import instructions
 from se_agent.studio import triage
 from se_agent.studio.trace import listing
 
 
 class Triage(unittest.TestCase):
+    def test_observation_help_preserves_checks_without_offering_replacement(self):
+        self.assertIn("用 test_change 替换", instructions.TOOL_HELP)
+        self.assertNotIn("用 test_change 替换", instructions.OBSERVATION_HELP)
+        self.assertIn("不返回 test_change", instructions.OBSERVATION_HELP)
+        for term in ("checks", "setup", "argv", "browser", "workspace", "screenshots"):
+            self.assertIn(term, instructions.OBSERVATION_HELP)
+
     def test_independent_peers_share_only_measured_file_overlap(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
@@ -98,6 +106,9 @@ class TriageRun(unittest.TestCase):
             if tid=="T1" and req.get("action")=="repair":
                 self.assertEqual(kw["mode"], "ask")
                 self.assertNotEqual(kw["workdir"], f.cli.roots["T1"])
+                self.assertIn("不返回 test_change", prompt)
+                self.assertNotIn("用 test_change 替换", prompt)
+                self.assertNotIn("also_replace", prompt)
                 (kw["workdir"] / "page.py").write_text("raise AssertionError('must not be adopted')")
                 return json.dumps(dict(summary="补做观察",checks=[["python","-c",
                       "import page; print('observed',page.path); assert page.path.startswith('/')"]]))

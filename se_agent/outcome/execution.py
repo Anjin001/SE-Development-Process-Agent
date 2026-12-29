@@ -832,7 +832,7 @@ class Attempt:
                 guide += ("\n有资源记录可查 resource_history。核对当前提交、实际引用、使用条件与随包署名。"
                           "对照目标或已选参考，用真实加载、渲染或实测画面判断。登记和示意图不能证明达标。")
         if reading.enabled:
-            reading.sources["tool_help"] = instructions.TOOL_HELP
+            reading.sources["tool_help"] = instructions.OBSERVATION_HELP if observation else instructions.TOOL_HELP
             if label == "review" and self.review_feedback and self.attach_entry_changes(reading, details):
                 guide += "\n可查 entry_changes 核对自上次退回后入口命令直接引用的文件变化。节选仅供定位。"
         transfer.for_call(self, reading)
@@ -841,7 +841,11 @@ class Attempt:
         handover = closeout.direction(closeout.active(self.policy, self.run), self.tid)
         if write and not trial and (hint := closeout.entry_hint(self.task, self.policy)):
             handover += "\n" + hint
-        if write and details.get("priority_checks") and len(details.get("regression", ())) > 1:
+        if observation:
+            # Scope notes can refer to an earlier edit. The current read-only
+            # turn may only add evidence, even when a repair is still on file.
+            handover += "\n" + instructions.OBSERVATION_COMMANDS
+        elif write and details.get("priority_checks") and len(details.get("regression", ())) > 1:
             handover += assertions.RELATED_GUIDE
         if authored:
             if supplemental:
@@ -1512,8 +1516,6 @@ class Attempt:
                         if receipts:
                             context["replay_receipts"] = receipts
                         with resume.implementation_call(self, context, "") as (guide, context, options):
-                            if options.get("observation"):
-                                guide += instructions.COMMANDS
                             answer = self.ask(
                                 guide, context, **options,
                                 label="repair" if self.history or last_failed else "implement",

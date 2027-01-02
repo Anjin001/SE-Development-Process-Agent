@@ -1,0 +1,6 @@
+# Preserve byte-for-byte delivery checksums on every platform.
+* -text
+*.md diff
+*.json diff
+*.py diff
+*.sql diff

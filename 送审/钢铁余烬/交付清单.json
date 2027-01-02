@@ -1,0 +1,574 @@
+{
+  "project": "钢铁余烬",
+  "id": "9911ae7016434676bb72db1f3070339a",
+  "releases": [
+    {
+      "folder": "第01轮",
+      "run": "RUN-01",
+      "release": "3b05da4cdd5c1412",
+      "commit": "4ea2bd9a20e9f1efe2e5c427aac152eb043cfd50",
+      "commit_text": "tree ef07424b1b88da085d34140c85e99c34f9b04486\nparent fe72ed1999acf3c4ec41d3ea771c23080a183338\nauthor SE Agent <agent@localhost> 1798380747 +0800\ncommitter SE Agent <agent@localhost> 1798380747 +0800\n\nT20 合并机体、战场和战斗，交付可运行的 Godot 工程\n",
+      "source_files": 382,
+      "files": {
+        "concept-reference.png": {
+          "sha256": "38c5c7ec0b955ba8fe9c23e98ecd3aaec87061692adf633179890119d23412b5",
+          "size": 2485924,
+          "parts": [
+            "concept-reference.png"
+          ]
+        },
+        "design-record.json": {
+          "sha256": "21d8a53cd6f0d40cf2bd4b8b9ee9aaac4bd674c452b1fd381383890dbf90863a",
+          "size": 1972,
+          "parts": [
+            "design-record.json"
+          ]
+        },
+        "early-validation.json": {
+          "sha256": "08b773df14cf8010814fdf7135ef3f80b6444fcea073695130ec092167aacdf2",
+          "size": 12926,
+          "parts": [
+            "early-validation.json"
+          ]
+        },
+        "implementation-plan.md": {
+          "sha256": "2b0532ce7b42b1fedf3fcfb986edb5ea97765260a538f9acd49572716b557259",
+          "size": 83233,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "interface-design.md": {
+          "sha256": "bee0a876349205340db4b9d4cf5a0bdf034c579fbbefb07d621a1cf2db3224eb",
+          "size": 259,
+          "parts": [
+            "interface-design.md"
+          ]
+        },
+        "interface-preview.html": {
+          "sha256": "9f1d62b74a26ad96563218f944c39518ba9afecb2f7414a1437d04cfd6c90abc",
+          "size": 13364,
+          "parts": [
+            "interface-preview.html"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "f53f9e79030431d75ac5a5e4bc1e9e86c04eecfc57c1985237baad8a697440e7",
+          "size": 55655,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-3b05da4cdd5c1412.json": {
+          "sha256": "3b4a8efdd2ee9887f43e265bb6745356afb6be4d66fc3380ffda82958f5cc985",
+          "size": 59259,
+          "parts": [
+            "release-3b05da4cdd5c1412.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "5deacbeab5eb6bf74b3847a0c701b6baa1704e74a5ac44fc2c0799cb973e4977",
+          "size": 2413,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "resources.json": {
+          "sha256": "92a23c43a0739cc0be1ec8ba9f05ebbb8d9733986db5f8a143ef2e1b896db829",
+          "size": 98919,
+          "parts": [
+            "resources.json"
+          ]
+        },
+        "result-16-1-defeat.png": {
+          "sha256": "292c3e372b063924acf7ba0417a1a5fbf4d9c35513b506344f12c8e6c301d5fa",
+          "size": 445869,
+          "parts": [
+            "result-16-1-defeat.png"
+          ]
+        },
+        "result-16-2-details.png": {
+          "sha256": "c1973de19f918e7a905eaf9fe64bce3efbebd81e86b9ead1b2f9eb78674e924c",
+          "size": 461751,
+          "parts": [
+            "result-16-2-details.png"
+          ]
+        },
+        "result-16-3-rear.png": {
+          "sha256": "8735d1c4986cb3f92cb1a88d95ff55cb04331c8b92814db42d8d31009295f154",
+          "size": 1343089,
+          "parts": [
+            "result-16-3-rear.png"
+          ]
+        },
+        "result-16-4-title.png": {
+          "sha256": "53d6e8b0cb17ee6c0e395c32de56ca01ef4c2780bbacb7e9474099a5054781da",
+          "size": 957187,
+          "parts": [
+            "result-16-4-title.png"
+          ]
+        },
+        "result-19-10-result.png": {
+          "sha256": "090c0d19388508593bf1f6ca503443ebd3279bf32877f9f4e2db527c62e05e45",
+          "size": 445023,
+          "parts": [
+            "result-19-10-result.png"
+          ]
+        },
+        "result-19-11-salvo.png": {
+          "sha256": "bec47b5e9c4c1ef0badc8598c2f6009d1a841b2a6b8dedc201d1f711e1ec7d52",
+          "size": 1372500,
+          "parts": [
+            "result-19-11-salvo.png"
+          ]
+        },
+        "result-19-12-title.png": {
+          "sha256": "53d6e8b0cb17ee6c0e395c32de56ca01ef4c2780bbacb7e9474099a5054781da",
+          "size": 957187,
+          "parts": [
+            "result-19-12-title.png"
+          ]
+        },
+        "result-19-5-defeat.png": {
+          "sha256": "292c3e372b063924acf7ba0417a1a5fbf4d9c35513b506344f12c8e6c301d5fa",
+          "size": 445869,
+          "parts": [
+            "result-19-5-defeat.png"
+          ]
+        },
+        "result-19-6-details.png": {
+          "sha256": "c1973de19f918e7a905eaf9fe64bce3efbebd81e86b9ead1b2f9eb78674e924c",
+          "size": 461751,
+          "parts": [
+            "result-19-6-details.png"
+          ]
+        },
+        "result-19-7-incoming.png": {
+          "sha256": "eb8ada17a2bcb34da2fbc36115d309d23846fbbfeba993572abed2f07a9a7536",
+          "size": 1353561,
+          "parts": [
+            "result-19-7-incoming.png"
+          ]
+        },
+        "result-19-8-rear.png": {
+          "sha256": "8735d1c4986cb3f92cb1a88d95ff55cb04331c8b92814db42d8d31009295f154",
+          "size": 1343089,
+          "parts": [
+            "result-19-8-rear.png"
+          ]
+        },
+        "result-19-9-reload.png": {
+          "sha256": "00a62783947b426a86b5940bc58fdbaf14e2ff75ac171497d7f47e2a25c7ccf7",
+          "size": 1317231,
+          "parts": [
+            "result-19-9-reload.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "5bc0baec4ebb0846703121facde05dd907b4a5b90a71481b20185854cbda12be",
+          "size": 79843081,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "9771599839114d5677f64c44b1cad4ea05cfc31f5eea89b729193bcf044b902e",
+          "size": 45227,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "fee09a309a610f43afd88dcc8e42900b22c7eb1e570c74655dd3a65f53ee14a2",
+          "size": 12182,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "00488bbe1d868596dda2ae260d6d3e33a9ef08917dfc2f082acb95a8c958de29",
+          "size": 17855,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    },
+    {
+      "folder": "第02轮",
+      "run": "RUN-02",
+      "release": "d681340ec5e3d313",
+      "commit": "61fc97d3e79ab7fc20871fbabf627003519eb514",
+      "commit_text": "tree 7e2701a85d0c5d8434058cd80403a4978ccd116a\nparent 44ec2b7a335bbb1465001750bc4b8d411fcb2a70\nauthor SE Agent <agent@localhost> 1798493367 +0800\ncommitter SE Agent <agent@localhost> 1798493367 +0800\n\nT20 从用户入口验收\n",
+      "source_files": 537,
+      "files": {
+        "concept-reference.png": {
+          "sha256": "38c5c7ec0b955ba8fe9c23e98ecd3aaec87061692adf633179890119d23412b5",
+          "size": 2485924,
+          "parts": [
+            "concept-reference.png"
+          ]
+        },
+        "design-record.json": {
+          "sha256": "21d8a53cd6f0d40cf2bd4b8b9ee9aaac4bd674c452b1fd381383890dbf90863a",
+          "size": 1972,
+          "parts": [
+            "design-record.json"
+          ]
+        },
+        "early-validation.json": {
+          "sha256": "549f86d356181e6dc15e7fce4a07c26db88438f48a1a4f47b963f54fccc940a3",
+          "size": 8980,
+          "parts": [
+            "early-validation.json"
+          ]
+        },
+        "implementation-plan.md": {
+          "sha256": "0f0d1d9e32c4226831c62628ac5ac364187b28f6fd672d7fcf223562314d5637",
+          "size": 167015,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "interface-design.md": {
+          "sha256": "bee0a876349205340db4b9d4cf5a0bdf034c579fbbefb07d621a1cf2db3224eb",
+          "size": 259,
+          "parts": [
+            "interface-design.md"
+          ]
+        },
+        "interface-preview.html": {
+          "sha256": "9f1d62b74a26ad96563218f944c39518ba9afecb2f7414a1437d04cfd6c90abc",
+          "size": 13364,
+          "parts": [
+            "interface-preview.html"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "6c7f6822761977aee01fc53b81a5a5da3187b1d7202160a60a6c9bbb5bdff5ff",
+          "size": 250383,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-d681340ec5e3d313.json": {
+          "sha256": "3fa230e684d3155db592b47c93abb4fdbcdc91e77624984b6e7d0b051459a824",
+          "size": 82215,
+          "parts": [
+            "release-d681340ec5e3d313.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "5deacbeab5eb6bf74b3847a0c701b6baa1704e74a5ac44fc2c0799cb973e4977",
+          "size": 2413,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "resources.json": {
+          "sha256": "f56ba65cb6c065fb4c8b41f0e6892d5c041e34d8404428619913ab551802d42a",
+          "size": 98458,
+          "parts": [
+            "resources.json"
+          ]
+        },
+        "result-27-1-dash-air-glide.png": {
+          "sha256": "eb5e1563a28a34009fab2c8a156fea9c13d0b6d8198d8108866a5d5d38aea4c2",
+          "size": 1309832,
+          "parts": [
+            "result-27-1-dash-air-glide.png"
+          ]
+        },
+        "result-27-10-dash-forward-early.png": {
+          "sha256": "a6aca987147cb4bfd9b0c086dd19394591a0276353bb588f9cb22dde6d7059b8",
+          "size": 1237112,
+          "parts": [
+            "result-27-10-dash-forward-early.png"
+          ]
+        },
+        "result-27-11-dash-forward-glide.png": {
+          "sha256": "66d95109779b9d18f05409eaf1cc49a1e8002b0ae6e84b5cd92097afaf7c6e95",
+          "size": 1226722,
+          "parts": [
+            "result-27-11-dash-forward-glide.png"
+          ]
+        },
+        "result-27-12-dash-forward-peak-base.png": {
+          "sha256": "e39f288c3bf88ab56401292a19d980ae12f21bd4c67a49acb4df78201e452e24",
+          "size": 1239068,
+          "parts": [
+            "result-27-12-dash-forward-peak-base.png"
+          ]
+        },
+        "result-27-13-dash-forward-peak.png": {
+          "sha256": "776f12df58bd28cbd1c9fd048ffeaf5fa613b646a4929da935183a96cb81612a",
+          "size": 1237313,
+          "parts": [
+            "result-27-13-dash-forward-peak.png"
+          ]
+        },
+        "result-27-14-dash-forward-start-base.png": {
+          "sha256": "4899f389f43f6e4d9d5310c0dc963f10ef4a1f5af9aef8a11c1a99ad42856675",
+          "size": 1244248,
+          "parts": [
+            "result-27-14-dash-forward-start-base.png"
+          ]
+        },
+        "result-27-15-dash-forward-start.png": {
+          "sha256": "416f850bd2451d6643c2ea3451f6accaf36d543c408c31cecfd64b4fc5548a3d",
+          "size": 1242019,
+          "parts": [
+            "result-27-15-dash-forward-start.png"
+          ]
+        },
+        "result-27-16-dash-side-glide.png": {
+          "sha256": "3baaa9d10225bc2eb75f9f2fc52d37df86cbf03a4b1c8b3a1b126028818a1d34",
+          "size": 1241328,
+          "parts": [
+            "result-27-16-dash-side-glide.png"
+          ]
+        },
+        "result-27-17-dash-side-peak-base.png": {
+          "sha256": "19eab525a49bad940e4a1ccd6c6eec3a39b9288036e4e535a30dbe2c5f0342eb",
+          "size": 1250227,
+          "parts": [
+            "result-27-17-dash-side-peak-base.png"
+          ]
+        },
+        "result-27-18-dash-side-peak.png": {
+          "sha256": "d1332764c6da9339deca97ce600d8c37bce9c9e4c6da444502ca8387830f64b1",
+          "size": 1249590,
+          "parts": [
+            "result-27-18-dash-side-peak.png"
+          ]
+        },
+        "result-27-19-dash-side-start.png": {
+          "sha256": "fa5924d2c567a6827f46bfeabbe637effa0acf27fa2a1e49aa84ceec12362c08",
+          "size": 1246623,
+          "parts": [
+            "result-27-19-dash-side-start.png"
+          ]
+        },
+        "result-27-2-dash-air-start-base.png": {
+          "sha256": "5f9673df6d4269e5d9a0f5c3bda5512644e22530140fcf6961097cf1b5742043",
+          "size": 1336235,
+          "parts": [
+            "result-27-2-dash-air-start-base.png"
+          ]
+        },
+        "result-27-3-dash-air-start.png": {
+          "sha256": "24ab18dd521252f0d99e21bb6f36895450162cff0697f7017a71ac5881dfdee1",
+          "size": 1335899,
+          "parts": [
+            "result-27-3-dash-air-start.png"
+          ]
+        },
+        "result-27-4-dash-back-early.png": {
+          "sha256": "36af1e614492e13b395dd2b473c3183fc7f83d7738409adebafda471813898cf",
+          "size": 1276409,
+          "parts": [
+            "result-27-4-dash-back-early.png"
+          ]
+        },
+        "result-27-5-dash-back-glide.png": {
+          "sha256": "8ae85403338bc50dd6c8a918d333efbb74031fbee6fa695e2dfc3d5164f5ca73",
+          "size": 1266918,
+          "parts": [
+            "result-27-5-dash-back-glide.png"
+          ]
+        },
+        "result-27-6-dash-back-peak-base.png": {
+          "sha256": "ff407524d9730381fa4e82c3509bdd7e65044fe0778810a6c54a6809affb779c",
+          "size": 1258868,
+          "parts": [
+            "result-27-6-dash-back-peak-base.png"
+          ]
+        },
+        "result-27-7-dash-back-peak.png": {
+          "sha256": "7c0b41dc65a1d76510802f1372511ce28c8a86185c1a94f1faad738cf2650e7a",
+          "size": 1258906,
+          "parts": [
+            "result-27-7-dash-back-peak.png"
+          ]
+        },
+        "result-27-8-dash-back-start-base.png": {
+          "sha256": "811d5a1b6bbadf7b923417c533a4ac5a07fb319c88d8a0f66a9f9491b19c7483",
+          "size": 1250590,
+          "parts": [
+            "result-27-8-dash-back-start-base.png"
+          ]
+        },
+        "result-27-9-dash-back-start.png": {
+          "sha256": "81477eaaca2c166b00d3146f602a3b5c8867c32f38d5704de9ae7e739b9028b6",
+          "size": 1250650,
+          "parts": [
+            "result-27-9-dash-back-start.png"
+          ]
+        },
+        "result-28-20-dash-air-glide.png": {
+          "sha256": "eb5e1563a28a34009fab2c8a156fea9c13d0b6d8198d8108866a5d5d38aea4c2",
+          "size": 1309832,
+          "parts": [
+            "result-28-20-dash-air-glide.png"
+          ]
+        },
+        "result-28-21-dash-air-start-base.png": {
+          "sha256": "5f9673df6d4269e5d9a0f5c3bda5512644e22530140fcf6961097cf1b5742043",
+          "size": 1336235,
+          "parts": [
+            "result-28-21-dash-air-start-base.png"
+          ]
+        },
+        "result-28-22-dash-air-start.png": {
+          "sha256": "24ab18dd521252f0d99e21bb6f36895450162cff0697f7017a71ac5881dfdee1",
+          "size": 1335899,
+          "parts": [
+            "result-28-22-dash-air-start.png"
+          ]
+        },
+        "result-28-23-dash-back-early.png": {
+          "sha256": "36af1e614492e13b395dd2b473c3183fc7f83d7738409adebafda471813898cf",
+          "size": 1276409,
+          "parts": [
+            "result-28-23-dash-back-early.png"
+          ]
+        },
+        "result-28-24-dash-back-glide.png": {
+          "sha256": "8ae85403338bc50dd6c8a918d333efbb74031fbee6fa695e2dfc3d5164f5ca73",
+          "size": 1266918,
+          "parts": [
+            "result-28-24-dash-back-glide.png"
+          ]
+        },
+        "result-28-25-dash-back-peak-base.png": {
+          "sha256": "ff407524d9730381fa4e82c3509bdd7e65044fe0778810a6c54a6809affb779c",
+          "size": 1258868,
+          "parts": [
+            "result-28-25-dash-back-peak-base.png"
+          ]
+        },
+        "result-28-26-dash-back-peak.png": {
+          "sha256": "7c0b41dc65a1d76510802f1372511ce28c8a86185c1a94f1faad738cf2650e7a",
+          "size": 1258906,
+          "parts": [
+            "result-28-26-dash-back-peak.png"
+          ]
+        },
+        "result-28-27-dash-back-start-base.png": {
+          "sha256": "811d5a1b6bbadf7b923417c533a4ac5a07fb319c88d8a0f66a9f9491b19c7483",
+          "size": 1250590,
+          "parts": [
+            "result-28-27-dash-back-start-base.png"
+          ]
+        },
+        "result-28-28-dash-back-start.png": {
+          "sha256": "81477eaaca2c166b00d3146f602a3b5c8867c32f38d5704de9ae7e739b9028b6",
+          "size": 1250650,
+          "parts": [
+            "result-28-28-dash-back-start.png"
+          ]
+        },
+        "result-28-29-dash-forward-early.png": {
+          "sha256": "a6aca987147cb4bfd9b0c086dd19394591a0276353bb588f9cb22dde6d7059b8",
+          "size": 1237112,
+          "parts": [
+            "result-28-29-dash-forward-early.png"
+          ]
+        },
+        "result-28-30-dash-forward-glide.png": {
+          "sha256": "66d95109779b9d18f05409eaf1cc49a1e8002b0ae6e84b5cd92097afaf7c6e95",
+          "size": 1226722,
+          "parts": [
+            "result-28-30-dash-forward-glide.png"
+          ]
+        },
+        "result-28-31-dash-forward-peak-base.png": {
+          "sha256": "e39f288c3bf88ab56401292a19d980ae12f21bd4c67a49acb4df78201e452e24",
+          "size": 1239068,
+          "parts": [
+            "result-28-31-dash-forward-peak-base.png"
+          ]
+        },
+        "result-28-32-dash-forward-peak.png": {
+          "sha256": "776f12df58bd28cbd1c9fd048ffeaf5fa613b646a4929da935183a96cb81612a",
+          "size": 1237313,
+          "parts": [
+            "result-28-32-dash-forward-peak.png"
+          ]
+        },
+        "result-28-33-dash-forward-start-base.png": {
+          "sha256": "4899f389f43f6e4d9d5310c0dc963f10ef4a1f5af9aef8a11c1a99ad42856675",
+          "size": 1244248,
+          "parts": [
+            "result-28-33-dash-forward-start-base.png"
+          ]
+        },
+        "result-28-34-dash-forward-start.png": {
+          "sha256": "416f850bd2451d6643c2ea3451f6accaf36d543c408c31cecfd64b4fc5548a3d",
+          "size": 1242019,
+          "parts": [
+            "result-28-34-dash-forward-start.png"
+          ]
+        },
+        "result-28-35-dash-side-glide.png": {
+          "sha256": "3baaa9d10225bc2eb75f9f2fc52d37df86cbf03a4b1c8b3a1b126028818a1d34",
+          "size": 1241328,
+          "parts": [
+            "result-28-35-dash-side-glide.png"
+          ]
+        },
+        "result-28-36-dash-side-peak-base.png": {
+          "sha256": "19eab525a49bad940e4a1ccd6c6eec3a39b9288036e4e535a30dbe2c5f0342eb",
+          "size": 1250227,
+          "parts": [
+            "result-28-36-dash-side-peak-base.png"
+          ]
+        },
+        "result-28-37-dash-side-peak.png": {
+          "sha256": "d1332764c6da9339deca97ce600d8c37bce9c9e4c6da444502ca8387830f64b1",
+          "size": 1249590,
+          "parts": [
+            "result-28-37-dash-side-peak.png"
+          ]
+        },
+        "result-28-38-dash-side-start.png": {
+          "sha256": "fa5924d2c567a6827f46bfeabbe637effa0acf27fa2a1e49aa84ceec12362c08",
+          "size": 1246623,
+          "parts": [
+            "result-28-38-dash-side-start.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "8c931f6edffa7e953b6faffab522054928c1fd0fa2423d9e287f6d1a5184dca4",
+          "size": 107763663,
+          "parts": [
+            "source.zip.001",
+            "source.zip.002",
+            "source.zip.003"
+          ]
+        },
+        "specification.md": {
+          "sha256": "eef3a261ed707d45f15d47f46107defce56fd3ed9898f688bf930fcf7f669251",
+          "size": 70289,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "e1782f6d445ef0f7a02418f31a0badb8e8df489ad690a5d7e9d6d79305eb3da2",
+          "size": 10127,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "0a5e005dd9e5ee4ec4ebea9036eadbcb25ecf93b60569ed9c1ce4a96607a24df",
+          "size": 15098,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    }
+  ]
+}

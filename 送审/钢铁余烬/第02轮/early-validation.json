@@ -1,0 +1,166 @@
+{
+  "milestones": {
+    "T1": {
+      "kind": "custom",
+      "label": "M1 正式入口",
+      "objective": "尽早排除引擎、正式资产和主场景无法运行的风险，提供共同复现起点。",
+      "scope": "5ca6fbb7b4b6fa6741a0b96dc9aca2d25f51573559c2e8c2c2176e4a709a3d50",
+      "title": "从标题驾驶抢修机进入正式战场"
+    },
+    "T13": {
+      "kind": "custom",
+      "label": "M3 首次连续试玩",
+      "objective": "从标题进入同一正式战场，实际验证高速位移、可见性、机械射击、声画与借势反击能共同成立。",
+      "scope": "6e2ec49c3d13464b9e5a89ad7a62915f7e5f942ce5e53a5f1396ac6c7bc34a08",
+      "title": "从走路反打一路打到空中突入和落地反击"
+    },
+    "T15": {
+      "kind": "custom",
+      "label": "M4 重装反馈",
+      "objective": "在同一条实战路线中看清推力、余速、重力、触地和武器接触的先后。",
+      "scope": "de235632e35285a158e85bf6af39b7c16166d1166fff560f55d9972d8559a06a",
+      "title": "看清反推和落地承重，听出推力变化"
+    },
+    "T7": {
+      "kind": "custom",
+      "label": "M2 空地机动",
+      "objective": "在正式碰撞环境确认新操作真实改变轨迹，费用、预测和中断使用相同模拟时刻。",
+      "scope": "1350f598b80370c33305a1a830ebe1ddf9ce19f1499eba42325663f2966335bf",
+      "title": "在正式战场连起地面冲滑和空中机动"
+    }
+  },
+  "programs": [
+    {
+      "command": "blender",
+      "purpose": "",
+      "source": "unavailable"
+    },
+    {
+      "command": "godot",
+      "purpose": "",
+      "source": "unavailable"
+    },
+    {
+      "command": "steam",
+      "purpose": "",
+      "source": "unavailable"
+    },
+    {
+      "command": "godot_v4.7.2-stable_win64",
+      "purpose": "",
+      "source": "unavailable"
+    }
+  ],
+  "verified": [
+    {
+      "kind": "custom",
+      "label": "M1 正式入口",
+      "objective": "尽早排除引擎、正式资产和主场景无法运行的风险，提供共同复现起点。",
+      "scope": "5ca6fbb7b4b6fa6741a0b96dc9aca2d25f51573559c2e8c2c2176e4a709a3d50",
+      "title": "从标题驾驶抢修机进入正式战场",
+      "task": "T1",
+      "commit": "1b015b4ebe8dcfb7c733fc04583d0f0ae31375ef",
+      "summary": "当前清单共 7 项，旧混音项仍在，且是唯一未绑定的直调项。候选 521859d1 第 7 批其余 6 项均退出 0，逐项核对命令、环境、断言和附件要求一致。已补齐 tests/opening.md 的 RUN-02 运行交接，保留历批证据和第 7 批日志中的 WASAPI、证书库及 GL 纹理泄漏记录。仅提交一次混音替换，合并后预期共 6 项，覆盖版本、导入、两项窗口启动、实窗开战重试及混音。请工作台整套复验并回传实际清单和替换回执。合并结果及本次复验待确认。",
+      "checks": [
+        {
+          "id": "a625979d3ae040288b2646ea2e8fd989",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "79f14ca28bc247318b6b5f5d543d1fc0",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "afbce62ee864479da0d836827e56a2a3",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "2cac694051394a4d9899a6256db6f20a",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "1f404452e2434a0892a5e61be0c626ba",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "13c8e727210b4cdd95fba995782ced1b",
+          "kind": "test",
+          "tool": null,
+          "screenshots": [
+            "qa/title.png",
+            "qa/opening.png",
+            "qa/shot.png"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "custom",
+      "label": "M3 首次连续试玩",
+      "objective": "从标题进入同一正式战场，实际验证高速位移、可见性、机械射击、声画与借势反击能共同成立。",
+      "scope": "6e2ec49c3d13464b9e5a89ad7a62915f7e5f942ce5e53a5f1396ac6c7bc34a08",
+      "title": "从走路反打一路打到空中突入和落地反击",
+      "task": "T13",
+      "commit": "7daf067859d0edce2ad2694a353f02721fa5ca3e",
+      "summary": "T13.1 转身、反打和起落可以一气呵成 · 已修复 T13.1，仅修改 tests/side_fire.gd 的测试布置和诊断输出，保留全部原断言及正式战斗逻辑。当前分支无法直接读取 83e0ab5767fa，已对照 T9 交接记录和 c50c165。原布置实测复现四项失败，确认相机局部坐标受 CameraBoom 偏移，机体距西墙 20.05 米。改用世界机位并按实际碰撞边界恢复 5 厘米间距。Godot 4.7.2 复测输出 PASS C17 C38 side fire，退出码 0，52 发首碰全部吻合。git diff --check 通过。其他已过检查沿用原证据，整套复验交工作台独立完成。\nT13.2 移动中能看准、打中并分辨受阻侧 · T13.2、T13.3 定向复验通过。Godot 4.7.2 下，原贴墙失败已消除，52 发首碰吻合。六组正式侧滑共 12 发命中，偏准星齐射、受阻侧保弹、换位重按、定向装填及落地弱点伤害 16 均正确。暂停恢复、胜负复盘和重试通过。强化反击于 1.156 秒确认，1.1667 秒可接管，同刻出膛保留炮弹。沿用 T13.1 连续试玩记录及 README 准备步骤。本次无头复测未另验实体键鼠和真人听感。无需新增源码改动，工作区干净，保留工作台独立复核。\nT13.3 实战区分闪避成功和抢断成功 · T13.2、T13.3 定向复验通过。Godot 4.7.2 下，原贴墙失败已消除，52 发首碰吻合。六组正式侧滑共 12 发命中，偏准星齐射、受阻侧保弹、换位重按、定向装填及落地弱点伤害 16 均正确。",
+      "checks": [
+        {
+          "id": "c0c7eb29a1eb4f10ba3148a3fbe807e4",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "f7ad91c04cae4b548c090c3042b750d6",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "8d6239a19fa145c1aa22d617d583b465",
+          "kind": "entry",
+          "tool": null,
+          "screenshots": [
+            "qa/m3-reverse.png",
+            "qa/m3-air.png",
+            "qa/m3-landing.png",
+            "qa/m3-narrow.png"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "custom",
+      "label": "M4 重装反馈",
+      "objective": "在同一条实战路线中看清推力、余速、重力、触地和武器接触的先后。",
+      "scope": "de235632e35285a158e85bf6af39b7c16166d1166fff560f55d9972d8559a06a",
+      "title": "看清反推和落地承重，听出推力变化",
+      "task": "T15",
+      "commit": "edf2a6adde35dc7693329c90a6d6e0f81185911c",
+      "summary": "T15.1 反喷换侧，弯道留下两条真实短迹 · T15.1、T15.2 定向修复完成。Godot 4.7.2 干净副本导入及指定检查均退出 0。复现原 62.49324 米偏差，连续追瞄 34 步后双手偏差均低于 0.012 毫米，未发现姿态残留。修复机械限位移动时的转角超支，保留原射界。13,440 组全部完成，最小前向距离 0.590805 米。8,306 次可达单手采样最大偏差 0.107 毫米，18,574 次受限采样最大原始偏差 1.968 米，扣除机械限位必然偏差后的最大残差 0.373 毫米。活塞联动通过。保留 #24、反喷换侧、起落承重、双足擦痕、14 个原创音效及已有试玩证据。git diff --check 通过。临时副本清理请求被拒，两个副本留在已忽略的 .se-local 内，不进入交付。整套复验及独立复核交工作台。\nT15.2 爆喷、滑擦和着地各有声音 · T15.1、T15.2 定向修复完成。Godot 4.7.2 干净副本导入及指定检查均退出 0。复现原 62.49324 米偏差，连续追瞄 34 步后双手偏差均低于 0.012 毫米，未发现姿态残留。修复机械限位移动时的转角超支，保留原射界。13,440 组全部完成，最小前向距离 0.590805 米。8,306 次可达单手采样最大偏差 0.107 毫米，18,574 次受限采样最大原始偏差 1.968 米，扣除机械限位必然偏差后的最大残差 0.373 毫米。活塞联动通过。保留 #24、反喷换侧、起落承重、双足擦痕、14 个原创音效及已有试玩证据。git di",
+      "checks": [
+        {
+          "id": "2748b378787843b9825ab383b17424dd",
+          "kind": "entry",
+          "tool": null,
+          "screenshots": [
+            "qa/m3-reverse.png",
+            "qa/m3-air.png",
+            "qa/m3-landing.png",
+            "qa/m3-narrow.png"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "commit": "793585690834b13d6c44371e2e17b3ab596d8463",
+  "files": [],
+  "unmatched": [
+    {
+      "path": "dist/t7-stage-711-probe/桥湾报修台-1.1.0-Windows-x64.zip",
+      "sha256": "fdb17e4ea15812d7f85a9a7188aec9a33d6020e866c15cc0a2e6f00f48bfdbf2",
+      "status": "absent"
+    }
+  ],
+  "scope": "仅核对登记文件与交付源码的路径和摘要。使用条件由登记者说明，未自动验证授权、成品内引用或视觉效果。"
+}

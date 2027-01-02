@@ -1,0 +1,302 @@
+{
+  "milestones": {
+    "T1": {
+      "kind": "probe",
+      "objective": "",
+      "scope": "66bd4fc763bbfbea8b21eb4a3ba50f9fa11b2a578baba2d0f529be137c90287a",
+      "title": "玩家能在柱边试射左右肩炮"
+    },
+    "T17": {
+      "kind": "custom",
+      "label": "首次交锋",
+      "objective": "用实际弹道、击退和接触时序验证右闪齐射后能否赶上下一炮",
+      "scope": "06373bdce706c3e8ba698d8e49d90e2f68da3608b9cf2ea2dc547b2c8545d030",
+      "title": "玩家能右闪齐射后判断能否抢断"
+    },
+    "T18": {
+      "kind": "slice",
+      "objective": "",
+      "scope": "a9280364b562f6d69e2667c471574371d9d998d093067486feb1ec303bc131a6",
+      "title": "玩家能打出胜负并从复盘改变打法"
+    },
+    "T4": {
+      "kind": "custom",
+      "label": "离线首验",
+      "objective": "在目标笔记本验证真实资产、键鼠、单肩发射和重启能否一起成立",
+      "scope": "e289ff6141de077809f35af1ab4705224968e49bcd3e2a08b670c2ab2b9de3e5",
+      "title": "玩家能断网双击启动并试射"
+    }
+  },
+  "programs": [
+    {
+      "command": "blender",
+      "file": "blender.exe",
+      "id": "e1c55dfbac55f12136bc698c2ae9833bd417ae50e2c07affb251fe17459a4eaf",
+      "purpose": "",
+      "sha": "ec3f3c8b219a91de7bd6afe48d2e5dd46ce2b4e39d057b9ce6a39ba6a2df6820",
+      "source": "project"
+    },
+    {
+      "command": "godot",
+      "file": "Godot_v4.7.2-stable_win64.exe",
+      "id": "15d91fcd6638da6e516fdac2f21a2cc79d4d8c56b4730d12c98e50872cab3670",
+      "purpose": "",
+      "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424",
+      "source": "project"
+    },
+    {
+      "command": "steam",
+      "purpose": "",
+      "source": "unavailable"
+    }
+  ],
+  "verified": [
+    {
+      "kind": "probe",
+      "objective": "",
+      "scope": "66bd4fc763bbfbea8b21eb4a3ba50f9fa11b2a578baba2d0f529be137c90287a",
+      "title": "玩家能在柱边试射左右肩炮",
+      "task": "T1",
+      "commit": "1e865220a098fa1ffaed6dd4ce6d28d90e4b39dc",
+      "summary": "T1.1 玩家能移动试件并看见反推 · T1.1、T1.2 已实现并通过 Godot 4.7.2 无头场景测试。WASD 移动，鼠标转镜，Shift 短冲，1/2/3/4 调整薄柱，Q/E 独立试射。反向首步右移 0.5 米、喷流朝左。左挡齐射时左肩保留 2 发，右肩从实际炮口发射并余 1 发。右挡、双通、途中撞柱、贴柱拒冲及装填到时同刻开火均通过。下游可替换 rig.tscn，沿用四槽挂点和 shoulders.gd 的 fire 入口。试件采用几何灰模、预置导引就绪及直飞弹道。实体键鼠、画面渲染、追踪导引和 Windows 离线包未测。\nT1.2 左肩受阻时右肩仍能发射 · T1.1、T1.2 已实现并通过 Godot 4.7.2 无头场景测试。WASD 移动，鼠标转镜，Shift 短冲，1/2/3/4 调整薄柱，Q/E 独立试射。反向首步右移 0.5 米、喷流朝左。左挡齐射时左肩保留 2 发，右肩从实际炮口发射并余 1 发。右挡、双通、途中撞柱、贴柱拒冲及装填到时同刻开火均通过。下游可替换 rig.tscn，沿用四槽挂点和 shoulders.gd 的 fire 入口。试件采用几何灰模、预置导引就绪及直飞弹道。实体键鼠、画面渲染、追踪导引和 Windows 离线包未测。\n保留八个文件及原依赖。当前清单仅含版本检查和同一场景的两条 PASS 断言，991ba27 与 963be8f 两项旧 setup 均已移除。玩家可用 1/2/3 移柱、Q/E 试射，下游可读 arena.events 并逐侧设置 shoulders.ready。",
+      "checks": [
+        {
+          "id": "d5e70eda3b2448e7b0e25a1b48875024",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "234d58117a7044ee8278304005c12bbd",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        }
+      ]
+    },
+    {
+      "kind": "slice",
+      "objective": "",
+      "scope": "a9280364b562f6d69e2667c471574371d9d998d093067486feb1ec303bc131a6",
+      "title": "玩家能打出胜负并从复盘改变打法",
+      "task": "T18",
+      "commit": "ec4d55c9b44f70513b96ed54d16383621727090c",
+      "summary": "T18.1 三种打法能从同一开局成立 · T18.1 换弹入口复验通过。场景首发在第 1 刻，137.8 刻打空，281.8 刻先补满再发第 21 发，跨过第 282 刻仍保留弹体。玩家可按住右键连续射击，提前松键或按 R 会停射，补弹照常完成。R 第 20 刻松开取消，第 21 刻双手各装填一次。临时延迟一刻和颠倒顺序均触发断言失败。下游可按首发时间和事件序号复核。整套独立回归、实体键鼠、正式渲染和离线包待测。\nT18.2 玩家能从失利中看出留能和修复的差别 · T18.2 无头实测通过。标题开战后，固定炮序第三击硬直至 11.45 秒。多冲一次再按 F，末次短冲因零气被拒，20.52 秒左后方命中，AP 25→0，唯一结算。详情显示回气倒计时，重试清空旧局。硬直结束按 G，12.10 秒修复成功，第四击后 AP 25、剩 2 次。省去额外短冲，F 后剩 20，回气至约 26.58 后右闪超过 4 米，避开后炮。固定炮序采用脚本布置守卫位置，正式守卫另跑胜负对局。已修复碰撞取时、受击方向和重试节点泄漏。下游可按弹体编号比对碰撞、伤害和结算。实体键鼠、正式渲染、离线包及全量回归待测。\nT18.3 玩家能在暂停后继续完成交锋 · T18.3 无头实测通过。标题开战后，左冲升空接右闪，偏瞄齐射，落地微调命中弱点扣 16。贴柱仅 E 出膛，移开重按双肩后右肩自动装填，目标越顶离屏时 Q 在宽限内发射。固定炮序复验了留能躲后炮与修复对照。暂停冻结装填、强化和失衡，继续后按原时刻恢复，旧连射与长按清除。正式守卫局暂停后取胜，详情可查，重试回画面 A",
+      "checks": [
+        {
+          "id": "85b8478c957f4bf6a0218d8596814dca",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "d37e96fd765e4fa3a3150ee0a9c05c10",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "341dfb0ba3bc41f2965a8834cb8aabb3",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "c4380fcea6404f0087f63ac8b6db8765",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "bf45189ada574538afbcd9186e6e21cc",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "04ab83c86e4e46328a5ab5c03ede8274",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "537d7a244c334016a8b3e92fd7763f6d",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "b94f5cfea06f4ddba75fff65825b1947",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "b091709a75934c3ea832a34a685dbd25",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "4ff40899956c4ee3b169fff5750a99bd",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "077483f0c81b48afad5d46011f399270",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "6b4f123bee45419186e3fbc7a5db6070",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "9c5ff50b13e2428e95ee09a0ebe6ddaf",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "80dc22082f5049cebc00deeda7f42e8a",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "0d7c984dbe6d460285ccc5843dc14891",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "884a4da0b95445a5849738cd007acd3e",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "bf3b9ed47cb144629be88662ff925e7b",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "355cd5170972432eabba4604bdaa96c2",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "d23fd37fd6da4b19a0b5fd471d4804f5",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "8ebaf613d888456dbd12f0e6288b84fe",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "9be324d899934617a7d4055c8298013d",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "97895d148cae4de5bd6b047f31dd53dc",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        },
+        {
+          "id": "1c1eb3b395f8456baa7ce34fa17045ef",
+          "kind": "test",
+          "tool": {
+            "command": "godot",
+            "sha": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+          },
+          "screenshots": []
+        }
+      ]
+    }
+  ]
+}

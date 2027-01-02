@@ -1,0 +1,465 @@
+{
+  "project_id": "737e58a306904ee6911321c5ab88dda2",
+  "run_id": "RUN-03",
+  "plan_ref": {
+    "id": "PLAN-03",
+    "version": 1
+  },
+  "spec_ref": {
+    "id": "SPEC-737e58a3",
+    "version": 4
+  },
+  "baseline": "3827c8926b23ce94214b7e7aca47d6ed580b28a6",
+  "parent_release": "6ee4b36541ff0ea4",
+  "changed_paths": [
+    ".gitattributes",
+    ".gitignore",
+    "README.md",
+    "package.json",
+    "public/app.css",
+    "public/app.js",
+    "public/media.js",
+    "src/app.js",
+    "src/assets/alley-sun.png",
+    "src/assets/bridge.mp4",
+    "src/assets/ferry-trip.png",
+    "src/assets/he.jpg",
+    "src/assets/he.png",
+    "src/assets/lan.jpg",
+    "src/assets/lan.png",
+    "src/assets/pier.jpg",
+    "src/assets/pier.png",
+    "src/assets/sketchbook.png",
+    "src/assets/viewer.jpg",
+    "src/assets/viewer.png",
+    "src/assets/wake.jpg",
+    "src/assets/wake.png",
+    "src/config.js",
+    "src/db.js",
+    "src/demo.js",
+    "src/launch-runtime.mjs",
+    "src/lib/http.js",
+    "src/routes/auth.js",
+    "src/routes/interactions.js",
+    "src/routes/media.js",
+    "src/routes/pages.js",
+    "src/server.js",
+    "src/services/auth.js",
+    "src/services/discovery.js",
+    "src/services/media.js",
+    "src/start-addr.js",
+    "src/views/feed.js",
+    "src/views/layout.js",
+    "src/views/login.js",
+    "src/views/notifications.js",
+    "src/views/pages.js",
+    "src/views/social.js",
+    "start-demo.bat",
+    "test/demo.test.js",
+    "test/discovery.test.js",
+    "test/integration.test.js",
+    "test/layout.test.js",
+    "test/response.test.js",
+    "test/startup.test.js",
+    "testlib/check-edge-desktop.ps1",
+    "testlib/demo-hardlinks.mjs",
+    "testlib/fixtures/discovery/README.md",
+    "testlib/fixtures/discovery/empty.html",
+    "testlib/fixtures/discovery/ferry.jpg",
+    "testlib/fixtures/discovery/ferry.png",
+    "testlib/fixtures/discovery/home.html",
+    "testlib/fixtures/discovery/login.mjs",
+    "testlib/fixtures/discovery/long.html",
+    "testlib/fixtures/discovery/measure.js",
+    "testlib/fixtures/discovery/preview.mjs",
+    "testlib/identity-browser.mjs",
+    "testlib/media-browser.mjs",
+    "testlib/media-probe.js",
+    "testlib/message-browser.mjs",
+    "testlib/notification-withdraw.mjs",
+    "testlib/run-tests.mjs",
+    "testlib/startup-recovery.mjs",
+    "testlib/t10.mjs",
+    "testlib/t4-checks.js",
+    "testlib/trace-demo-jpeg.mjs",
+    "testlib/trace-profile-upload.mjs",
+    "testlib/verify-edge.mjs",
+    "testlib/verify-post-media.mjs",
+    "testlib/verify-start-bat.mjs",
+    "testlib/verify-v1.mjs"
+  ],
+  "integrated_commit": "7f73ac5f1cfa9f176a09e2e7e99223057e15482b",
+  "approved_outputs": [
+    {
+      "task": "T1",
+      "commit": "f58ed7792bcfcefd0a478a710d0d2c87f21f61cf",
+      "paths": [
+        ".gitattributes",
+        ".gitignore",
+        "README.md",
+        "public/app.css",
+        "public/app.js",
+        "src/app.js",
+        "src/assets/alley-sun.png",
+        "src/assets/bridge.mp4",
+        "src/assets/ferry-trip.png",
+        "src/assets/he.jpg",
+        "src/assets/he.png",
+        "src/assets/lan.jpg",
+        "src/assets/lan.png",
+        "src/assets/pier.jpg",
+        "src/assets/pier.png",
+        "src/assets/sketchbook.png",
+        "src/assets/viewer.jpg",
+        "src/assets/viewer.png",
+        "src/assets/wake.jpg",
+        "src/assets/wake.png",
+        "src/config.js",
+        "src/db.js",
+        "src/demo.js",
+        "src/launch-runtime.mjs",
+        "src/lib/http.js",
+        "src/routes/auth.js",
+        "src/routes/media.js",
+        "src/server.js",
+        "src/services/auth.js",
+        "src/services/media.js",
+        "src/start-addr.js",
+        "start-demo.bat",
+        "test/demo.test.js",
+        "test/startup.test.js",
+        "testlib/demo-hardlinks.mjs",
+        "testlib/identity-browser.mjs",
+        "testlib/run-tests.mjs",
+        "testlib/startup-recovery.mjs",
+        "testlib/trace-demo-jpeg.mjs",
+        "testlib/trace-profile-upload.mjs",
+        "testlib/verify-edge.mjs",
+        "testlib/verify-start-bat.mjs",
+        "testlib/verify-v1.mjs"
+      ]
+    },
+    {
+      "task": "T2",
+      "commit": "7926d7ece4f9a73bc48174fffb9da3563ddbbd6a",
+      "paths": [
+        "public/app.css",
+        "public/app.js",
+        "src/routes/pages.js",
+        "src/services/discovery.js",
+        "src/views/feed.js",
+        "src/views/social.js",
+        "test/discovery.test.js",
+        "testlib/fixtures/discovery/login.mjs",
+        "testlib/fixtures/discovery/measure.js"
+      ]
+    },
+    {
+      "task": "T3",
+      "commit": "e70d84852df5d7f68412d94040142bdef2529a42",
+      "paths": [
+        "public/app.css",
+        "public/app.js",
+        "public/media.js",
+        "src/views/feed.js",
+        "src/views/notifications.js",
+        "src/views/social.js",
+        "test/discovery.test.js",
+        "testlib/check-edge-desktop.ps1",
+        "testlib/media-probe.js",
+        "testlib/verify-edge.mjs",
+        "testlib/verify-post-media.mjs"
+      ]
+    },
+    {
+      "task": "T4",
+      "commit": "9182845ff0aac60e77d7bf251f13976b23abd79f",
+      "paths": [
+        "README.md",
+        "public/app.css",
+        "public/app.js",
+        "src/app.js",
+        "src/lib/http.js",
+        "src/server.js",
+        "src/views/feed.js",
+        "src/views/layout.js",
+        "src/views/login.js",
+        "src/views/pages.js",
+        "src/views/social.js",
+        "test/discovery.test.js",
+        "test/layout.test.js",
+        "testlib/fixtures/discovery/README.md",
+        "testlib/fixtures/discovery/empty.html",
+        "testlib/fixtures/discovery/ferry.jpg",
+        "testlib/fixtures/discovery/ferry.png",
+        "testlib/fixtures/discovery/home.html",
+        "testlib/fixtures/discovery/login.mjs",
+        "testlib/fixtures/discovery/long.html",
+        "testlib/fixtures/discovery/preview.mjs",
+        "testlib/message-browser.mjs",
+        "testlib/t10.mjs",
+        "testlib/t4-checks.js"
+      ]
+    },
+    {
+      "task": "T5",
+      "commit": "6e88cb3a3c6a712f73b16a366fc63caecc8d5319",
+      "paths": [
+        "package.json",
+        "public/app.css",
+        "public/app.js",
+        "src/demo.js",
+        "test/integration.test.js",
+        "test/layout.test.js",
+        "test/response.test.js",
+        "testlib/media-browser.mjs",
+        "testlib/startup-recovery.mjs",
+        "testlib/t10.mjs",
+        "testlib/verify-edge.mjs",
+        "testlib/verify-post-media.mjs",
+        "testlib/verify-start-bat.mjs"
+      ]
+    },
+    {
+      "task": "T6",
+      "commit": "7f73ac5f1cfa9f176a09e2e7e99223057e15482b",
+      "paths": [
+        ".gitignore",
+        "public/app.js",
+        "src/routes/interactions.js",
+        "testlib/notification-withdraw.mjs"
+      ]
+    }
+  ],
+  "verification": {
+    "task_id": "T6",
+    "attempt_id": "RUN-03.T6.4",
+    "commit": "7f73ac5f1cfa9f176a09e2e7e99223057e15482b",
+    "input_refs": [
+      {
+        "commit_sha": "6e88cb3a3c6a712f73b16a366fc63caecc8d5319",
+        "id": "ART-RUN-03-T5-OUT-05",
+        "output_id": "OUT-05",
+        "task_id": "T5",
+        "version": 1
+      }
+    ],
+    "checks": [
+      {
+        "id": "c04d1a9f3f5042fd99755a8c7414887d",
+        "kind": "browser",
+        "command": [
+          "node",
+          "testlib/notification-withdraw.mjs",
+          "{port}",
+          "read-first",
+          "zero"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6c9a3105302b8284cdd9ad5ca0e1a0b256ab93ac9a0d8b06d0d677afa29f15e4",
+            "size": 14672
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a844bbe0d68925f625c58f2a991c1a1485afa94f5118125c539503e01a18483d",
+            "size": 39292
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/notifications",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 27,
+          "steps_total": 27,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 800,
+            "width": 360
+          }
+        }
+      },
+      {
+        "id": "669ecb513d254670b5731559bce2eba9",
+        "kind": "browser",
+        "command": [
+          "node",
+          "testlib/notification-withdraw.mjs",
+          "{port}",
+          "del-first",
+          "zero"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8ec83e6bd770a2b992b4e29651862d7cba7ffc83d4d2f62f7aad0e9618668add",
+            "size": 14699
+          },
+          {
+            "name": "screen.png",
+            "sha256": "68cf171bc0d443996fc2a12f4df7b88e9bcab1265aa635959a884ef231c00ea1",
+            "size": 40086
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/notifications",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 27,
+          "steps_total": 27,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 844,
+            "width": 390
+          }
+        }
+      },
+      {
+        "id": "e6fbb8debb0842cc9a097ef1ad1b9b3d",
+        "kind": "browser",
+        "command": [
+          "node",
+          "testlib/notification-withdraw.mjs",
+          "{port}",
+          "read-first"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f6bd6f00475e9cfbcea23b9988b803286c4f0c146db12da9a1479ba70aaa1bec",
+            "size": 14598
+          },
+          {
+            "name": "screen.png",
+            "sha256": "7796014e9947ca8f480698e51728739aa35118c8a832c76710081bb88626a1f0",
+            "size": 63944
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/notifications",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 23,
+          "steps_total": 23,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 800,
+            "width": 1280
+          }
+        }
+      },
+      {
+        "id": "19ec26786f3a401ebe394f9411474781",
+        "kind": "browser",
+        "command": [
+          "node",
+          "testlib/notification-withdraw.mjs",
+          "{port}",
+          "del-first"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "98a4d4e68716d369ca04af4a7d0efc461d2351b8fb5b681a7068fce84f55dac9",
+            "size": 14556
+          },
+          {
+            "name": "screen.png",
+            "sha256": "fc9c7f483b37899db9a312ad1a19ba9cd6b0e361dd6f0f05dd1560796c7a67c1",
+            "size": 66262
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/notifications",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 23,
+          "steps_total": 23,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 900,
+            "width": 1440
+          }
+        }
+      }
+    ]
+  },
+  "source_archive": "source.zip",
+  "build_material": {
+    "bytes": 10526567,
+    "sha256": "f7c7daaefcfdd53a06f91bd9e30ca378e39d40bf3626cec151f72398ae683d2f"
+  },
+  "documents": {
+    "binding": "29663aee3ce424c61925f0d6bb4aefecb49490021d4473995d36da488dd6c753",
+    "revisions": {
+      "interface": 4,
+      "product": 7,
+      "technology": 9
+    }
+  },
+  "products": {
+    "result-1-1-screen.png": "screen.png",
+    "result-2-2-screen.png": "screen.png",
+    "result-3-3-screen.png": "screen.png",
+    "result-4-4-screen.png": "screen.png"
+  },
+  "result_meta": {
+    "result-1-1-screen.png": {
+      "kind": "evidence",
+      "check": 1,
+      "size": 39292,
+      "sha256": "a844bbe0d68925f625c58f2a991c1a1485afa94f5118125c539503e01a18483d"
+    },
+    "result-2-2-screen.png": {
+      "kind": "evidence",
+      "check": 2,
+      "size": 40086,
+      "sha256": "68cf171bc0d443996fc2a12f4df7b88e9bcab1265aa635959a884ef231c00ea1"
+    },
+    "result-3-3-screen.png": {
+      "kind": "evidence",
+      "check": 3,
+      "size": 63944,
+      "sha256": "7796014e9947ca8f480698e51728739aa35118c8a832c76710081bb88626a1f0"
+    },
+    "result-4-4-screen.png": {
+      "kind": "evidence",
+      "check": 4,
+      "size": 66262,
+      "sha256": "fc9c7f483b37899db9a312ad1a19ba9cd6b0e361dd6f0f05dd1560796c7a67c1"
+    }
+  }
+}

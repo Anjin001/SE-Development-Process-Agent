@@ -1,0 +1,179 @@
+{
+  "milestones": {
+    "T1": {
+      "kind": "custom",
+      "label": "双入口首次试用",
+      "objective": "先用基线页面从两个入口实际登录，验证路径、会话和媒体隔离，再扩展演示内容。",
+      "scope": "ddb8b627e74abdb8302d133e3a3801cff4c874c37e42d7b78269391d5899c650",
+      "title": "组织者能安全启动两套环境，成员能注册和换号"
+    },
+    "T2": {
+      "kind": "custom",
+      "label": "从发现到私信",
+      "objective": "用现有发现夹具和基线留言入口先跑通两人回关、收发、停发及续聊，验证第三人隔离。",
+      "scope": "0e50312a343b219c752c464f2b0b238cbe28fc75ccd967fb0db637fcb373a809",
+      "title": "成员能发现同好、互相关注并续聊"
+    },
+    "T3": {
+      "kind": "custom",
+      "label": "窄屏发布与播放",
+      "objective": "先在 Edge 手机宽度下从首屏选取本地视频，验证预览、失败重试、发布和持久播放。",
+      "scope": "5a33cdc351202715b5ab119a27c5902cebd0dba07c4dd8335f988d9126ad3a03",
+      "title": "成员能发布图文视频、互动和处理通知"
+    }
+  },
+  "programs": [
+    {
+      "command": "node",
+      "file": "node.EXE",
+      "purpose": "",
+      "source": "PATH"
+    }
+  ],
+  "verified": [
+    {
+      "kind": "custom",
+      "label": "双入口首次试用",
+      "objective": "先用基线页面从两个入口实际登录，验证路径、会话和媒体隔离，再扩展演示内容。",
+      "scope": "ddb8b627e74abdb8302d133e3a3801cff4c874c37e42d7b78269391d5899c650",
+      "title": "组织者能安全启动两套环境，成员能注册和换号",
+      "task": "T1",
+      "commit": "f58ed7792bcfcefd0a478a710d0d2c87f21f61cf",
+      "summary": "T1.1 组织者能辨认当前环境和数据位置 · 已核对工作区为候选 1160990a1746242905fc18a1b231ae829f26f905，工作树干净。src/db.js 第 373 行仍用 realpathSync.native(dir) 检查目录链接。硬链接检查待核验。上次 Node 测试运行器启动子进程时出现 spawn EPERM，尚未执行断言。本次只提交单进程复验，保留源码、资源、夹具、断言、诊断脚本和失败日志。请主理人核对并复用同一候选的工作台主套件、日常旧库定向用例和双环境身份检查通过记录。\nT1.2 老成员能继续使用原来的资料和帖子 · T1.2 已修正旧库与演示夹具。两套副本现在放在 test 下的独立临时目录，创建、执行或断言失败时均由 finally 清理。Node 24.19.0 本地旧库定向检查 1/1 通过，双入口字节检查通过，临时目录均已清理。src/db.js 保留 realpathSync.native(dir) 目录链接比对及文件硬链接检查。两套旧夹具与当前 69 个运行文件逐项哈希一致，运行文件集合 SHA-256 为 632879c31e37ad706ffd8dbe1cc9c8998da24e85d6c60ad12f3cd150c7b3057d。请主理人据此核对复用 1160990a1746 的旧库、硬链接、身份隔离及普通 Windows 账户双入口实测记录。自动审批拒绝物理删除旧库 与演示-NKFpJZ，理由为 approval request failed。该目录的 139 个文件仍在本",
+      "checks": [
+        {
+          "id": "375864adc084492e91a6f5ddc032ffc7",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "05be3a83042749b9b80a8210fe600561",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "eee8e342177343208b6b0931d2a99e3a",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        }
+      ]
+    },
+    {
+      "kind": "custom",
+      "label": "从发现到私信",
+      "objective": "用现有发现夹具和基线留言入口先跑通两人回关、收发、停发及续聊，验证第三人隔离。",
+      "scope": "0e50312a343b219c752c464f2b0b238cbe28fc75ccd967fb0db637fcb373a809",
+      "title": "成员能发现同好、互相关注并续聊",
+      "task": "T2",
+      "commit": "7926d7ece4f9a73bc48174fffb9da3563ddbbd6a",
+      "summary": "T2.1 成员能比较作者并回到原阅读位置 · T2.1 已实现。发现页按宽度切换三列、双列和单列，时间线与关注流采用单列阅读布局。详情返回时按成员、会话和动态标识恢复筛选及位置，原帖被删时优先定位下一条有效动态。沿用基线卡片、身份核验和导航，待合并 c、a、d 的改动。全套自测 53/53 通过，关系、消息及停发续聊专项通过。独立作者删帖后，已通过 HTTP 验证筛选结果、相邻动态和旧链接 410。浏览器排布与实际滚动位置待工作台复测。\nT2.2 成员能按共同兴趣找人和按关键词搜索 · 已修复成员目录重复的“搜索成员”入口。页首保留搜索，空态保留说明和“调整兴趣”，发现页保留原有两个去向。两条依赖旧顺序的单测已改为核对入口位置和唯一性。单进程直跑 7 项全通过，退出码 0。请工作台按顺序独立复验并保留旧上传失败、#3358 派生进程失败及第 25 步重复命中日志。修复候选的浏览器结果待回传。\nT2.3 成员能管理关注并查看自己的名单 · 仅修复 testlib/fixtures/discovery/login.mjs。候选 91f0326 的失败栈定位到夹具处理 GET /discover。甲首次登录时，夹具用样本中缺失的 common 覆盖了甲的投影数组，findPeers 因甲是本人而跳过读取。乙登录后，甲成为候选同好，第 38 行读取 undefined.length，服务退出，第 46 步无法核对“阿和”。正常页面直接使用 createFeedProjection，按兴趣交集生成数组，零关注也走同一路径。夹具现按当前登录者的样本兴",
+      "checks": [
+        {
+          "id": "7d81620df2c14b8f89ee61e0b85e4819",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "dc40562924584f518939ae8c4edbf48a",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "777bfa69d68e4f8abc5c12bf8caf08e2",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "20a28aa5ffc64126a02a8d44d956e842",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "fc810960ef664bfe8219578b9f6c61ef",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "ecf3ba16fd2046b5af2f533b643a0977",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "a529cde2620942b3af477cdffec29a7e",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "94f1144d5272416aa9ef5d1a9a7c0975",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "80fedcb2e086427292b41c39b75817d0",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        }
+      ]
+    },
+    {
+      "kind": "custom",
+      "label": "窄屏发布与播放",
+      "objective": "先在 Edge 手机宽度下从首屏选取本地视频，验证预览、失败重试、发布和持久播放。",
+      "scope": "5a33cdc351202715b5ab119a27c5902cebd0dba07c4dd8335f988d9126ad3a03",
+      "title": "成员能发布图文视频、互动和处理通知",
+      "task": "T3",
+      "commit": "e70d84852df5d7f68412d94040142bdef2529a42",
+      "summary": "T3.1 成员能从首屏上传并预览动态 · 仅修改 testlib/verify-post-media.mjs 的 servePublish，监听前设置 maxRequestsPerSocket = 1，从登录起每条连接限一次请求。Node 24.19.0 直跑准备通过，临时库零帖、三名预置成员，源视频 SHA-256 与清单一致。两份脚本语法检查和 git diff --check 通过。保留 0e3cad6c 的 clipHash 修复、全部哈希断言及原 51 步。工作台原生浏览器实测待执行，尚未确认新连接能否阻止透明重发。\nT3.2 成员能在首页和主页看图、播放和回复 · 当前分支已包含 clipHash 作用域修复和发布测试服务的单连接单请求限制，保留全部哈希断言。T3.2 复用现有动态卡片及媒体服务，新增测试探针核对首页和主页大图的实际解码尺寸、原比例、可见范围及切图顺序。本地 Node 24.19.0 选测 17 项全部通过，媒体专项、脚本语法和差异检查通过。工作台仍需实测两次断流能否分别触发可见错误，以及重启后的播放、回复和切图。发布流程保留原 51 步并增加刷新前同帖和主题核对。请在同一共享副本中执行发布查库项，即使浏览器中途失败也保留日志并查库。普通桌面 Edge 专项由操作者用正式候选另测回传。\nT3.3 作者能修改动态并保留原有互动 · 候选 574baa26 的第 29 步在点击前因两个链接同时匹配而停止。原流程从普通动态详情进入通知列表，已改用导航栏“通知”，点击前核对徽标为 1 和名称“未读通知 1 条”。保留原",
+      "checks": [
+        {
+          "id": "ae2299fcbc1a4a6886ed4d1c810e536b",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "2610e5d0e97342d7b49b6d15347cb916",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "d67569497f344d1dbbf63807494ec461",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "df055b6a5cac472db868df60bbe47d89",
+          "kind": "test",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "0816e09b911547d2b5cb26d92f185dfb",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        },
+        {
+          "id": "89b9b1a06199426eb55d91368632a883",
+          "kind": "browser",
+          "tool": null,
+          "screenshots": []
+        }
+      ]
+    }
+  ]
+}

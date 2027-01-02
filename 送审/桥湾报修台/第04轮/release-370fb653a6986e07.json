@@ -1,0 +1,527 @@
+{
+  "project_id": "9183021445064d57b5306226a400bb5a",
+  "run_id": "RUN-04",
+  "plan_ref": {
+    "id": "PLAN-04",
+    "version": 6
+  },
+  "spec_ref": {
+    "id": "SPEC-91830214",
+    "version": 4
+  },
+  "baseline": "9057639f46d7d6f30bb204ff7b1b96b05c225078",
+  "parent_release": "cbf12e6935997313",
+  "changed_paths": [
+    ".gitignore",
+    "README.md",
+    "professional/README.md",
+    "professional/archive.js",
+    "professional/desktop/App.manifest",
+    "professional/desktop/CareForm.cs",
+    "professional/desktop/DeskSession.cs",
+    "professional/desktop/Program.cs",
+    "professional/desktop/SiteChooser.cs",
+    "professional/desktop/Starter.cs",
+    "professional/desktop/StationLease.cs",
+    "professional/desktop/build.py",
+    "professional/desktop/compact_browser.js",
+    "professional/desktop/compact_database.js",
+    "professional/desktop/compact_native.js",
+    "professional/desktop/compact_receipts.js",
+    "professional/desktop/compact_window.js",
+    "professional/desktop/compact_window.ps1",
+    "professional/desktop/distribute.py",
+    "professional/desktop/edge_probe.py",
+    "professional/desktop/material_build.py",
+    "professional/desktop/package_check.py",
+    "professional/desktop/portable.py",
+    "professional/desktop/window_smoke.ps1",
+    "professional/docs/guide.html",
+    "professional/docs/开始使用.txt",
+    "professional/docs/第三方说明.txt",
+    "professional/docs/运维指南.md",
+    "professional/http.js",
+    "professional/manage.js",
+    "professional/preflight.js",
+    "professional/queries.js",
+    "professional/server.js",
+    "professional/store.js",
+    "professional/test/build_evidence.py",
+    "professional/test/chooser-check.cs",
+    "professional/test/chooser-check.py",
+    "professional/test/desktop-entry-check.py",
+    "professional/test/desktop-login-uia.ps1",
+    "professional/test/desktop-observation-check.py",
+    "professional/test/desktop-repeat.py",
+    "professional/test/desktop-role-evidence.py",
+    "professional/test/desktop-roles.js",
+    "professional/test/fixtures.js",
+    "professional/test/liststate.test.js",
+    "professional/test/portable-startup.py",
+    "professional/test/preflight.test.js",
+    "professional/test/queries.test.js",
+    "professional/test/restore-portable.py",
+    "professional/test/service-coverage-reporter.js",
+    "professional/test/service.test.js",
+    "professional/test/site-checks.js",
+    "professional/test/site-entry.test.js",
+    "professional/test/stage-desktop.ps1",
+    "professional/test/stage-uia.ps1",
+    "professional/test/station-file-probe.py",
+    "professional/test/station-lease.py",
+    "professional/test/t7-evidence.py",
+    "professional/test/t7-stage.py",
+    "professional/test/tickets.test.js",
+    "professional/test/transfer.test.js",
+    "professional/test/webview-probe.cs",
+    "professional/test/webview-probe.py",
+    "professional/tickets.js",
+    "professional/web/admin.js",
+    "professional/web/auth.js",
+    "professional/web/base.css",
+    "professional/web/frame.js",
+    "professional/web/main.js",
+    "professional/web/orders.js",
+    "professional/web/receipt.js",
+    "professional/web/ui.js",
+    "professional/web/visits.js",
+    "public/app.js",
+    "qa/reporter.png",
+    "qa/supervisor.png",
+    "qa/tech.png",
+    "src/claim-credential.js",
+    "src/db.js",
+    "src/policy.js",
+    "src/server.js",
+    "stop.ps1",
+    "test/api.test.js",
+    "test/claim-credential.test.js",
+    "test/claim-request.js",
+    "test/create.test.js",
+    "test/export-snapshot.js",
+    "test/mine.test.js",
+    "test/rework-history.test.js",
+    "test/t3-category-manage.test.js",
+    "test/t3-complete.test.js",
+    "test/t3-filter-export.test.js",
+    "test/t3-race.test.js",
+    "test/t3-worklog.test.js",
+    "test/t3.test.js",
+    "test/t4-conflict.test.js",
+    "test/t4-delivery.test.js",
+    "test/t4-mainchain.test.js",
+    "test/t4-persist.test.js",
+    "test/t4-return.test.js",
+    "test/t4-stop-manual.test.js",
+    "test/t4-stop-script.test.js",
+    "test/t4-two-shapes.test.js",
+    "test/t5-fresh-mainline.test.js",
+    "test/t5-history-export.test.js",
+    "test/t5-open-defaults.test.js",
+    "test/t5-regression.test.js",
+    "test/t5-sessions.test.js",
+    "test/t5-stop-restart.test.js",
+    "test/t6-export.test.js",
+    "test/t7-boundary.test.js",
+    "test/t7-reassign.test.js",
+    "test/t7-search-export.test.js",
+    "test/t8-acceptance-matrix.test.js",
+    "test/unit.test.js"
+  ],
+  "integrated_commit": "793585690834b13d6c44371e2e17b3ab596d8463",
+  "approved_outputs": [
+    {
+      "task": "T1",
+      "commit": "10b520e16fceaff82ba6c24b5926618e0e7ef694",
+      "paths": []
+    },
+    {
+      "task": "T10",
+      "commit": "793585690834b13d6c44371e2e17b3ab596d8463",
+      "paths": [
+        "professional/test/desktop-roles.js"
+      ]
+    },
+    {
+      "task": "T11",
+      "commit": "10b520e16fceaff82ba6c24b5926618e0e7ef694",
+      "paths": [
+        "professional/archive.js",
+        "professional/desktop/CareForm.cs",
+        "professional/desktop/DeskSession.cs",
+        "professional/desktop/Program.cs",
+        "professional/manage.js",
+        "professional/preflight.js",
+        "professional/server.js",
+        "professional/store.js",
+        "professional/test/desktop-entry-check.py",
+        "professional/test/fixtures.js",
+        "professional/test/preflight.test.js",
+        "professional/test/site-checks.js",
+        "professional/test/site-entry.test.js",
+        "professional/test/transfer.test.js",
+        "src/db.js"
+      ]
+    },
+    {
+      "task": "T2",
+      "commit": "7ebb7c1fce36780d7063e324ffe31b41598046e2",
+      "paths": [
+        "professional/desktop/CareForm.cs",
+        "professional/desktop/DeskSession.cs",
+        "professional/desktop/Program.cs",
+        "professional/desktop/SiteChooser.cs",
+        "professional/desktop/StationLease.cs",
+        "professional/desktop/build.py",
+        "professional/manage.js",
+        "professional/server.js",
+        "professional/test/chooser-check.cs",
+        "professional/test/chooser-check.py",
+        "professional/test/station-file-probe.py"
+      ]
+    },
+    {
+      "task": "T3",
+      "commit": "e7ab8f12a3110ac2c011e63f0f24f45ab8567c35",
+      "paths": [
+        "professional/desktop/DeskSession.cs",
+        "professional/desktop/Program.cs",
+        "professional/desktop/StationLease.cs",
+        "professional/desktop/build.py",
+        "professional/server.js",
+        "professional/test/desktop-repeat.py",
+        "professional/test/desktop-roles.js",
+        "professional/test/service.test.js",
+        "professional/test/station-lease.py"
+      ]
+    },
+    {
+      "task": "T4",
+      "commit": "fc22e408ede8d068317ff8b7eeb83cbb7df5d511",
+      "paths": [
+        "professional/desktop/compact_browser.js",
+        "professional/desktop/compact_database.js",
+        "professional/desktop/compact_native.js",
+        "professional/desktop/compact_receipts.js",
+        "professional/desktop/compact_window.js",
+        "professional/desktop/compact_window.ps1",
+        "professional/desktop/package_check.py",
+        "professional/docs/开始使用.txt",
+        "professional/http.js",
+        "professional/test/service.test.js",
+        "professional/web/admin.js",
+        "professional/web/auth.js",
+        "professional/web/base.css",
+        "professional/web/frame.js",
+        "professional/web/main.js",
+        "professional/web/orders.js",
+        "professional/web/receipt.js",
+        "professional/web/ui.js",
+        "professional/web/visits.js"
+      ]
+    },
+    {
+      "task": "T5",
+      "commit": "432cc08b37ec5b3b5a0f0014cfdbd0fc2a54cba3",
+      "paths": [
+        ".gitignore",
+        "professional/README.md",
+        "professional/desktop/build.py",
+        "professional/desktop/distribute.py",
+        "professional/desktop/edge_probe.py",
+        "professional/desktop/material_build.py",
+        "professional/desktop/package_check.py",
+        "professional/desktop/window_smoke.ps1",
+        "professional/docs/第三方说明.txt"
+      ]
+    },
+    {
+      "task": "T6",
+      "commit": "1d79712c49f0b5296ba5816fe4b09e6479838cf2",
+      "paths": [
+        "README.md",
+        "professional/desktop/build.py",
+        "professional/http.js",
+        "professional/queries.js",
+        "professional/test/liststate.test.js",
+        "professional/test/queries.test.js",
+        "professional/test/service.test.js",
+        "professional/test/tickets.test.js",
+        "professional/tickets.js",
+        "professional/web/orders.js",
+        "public/app.js",
+        "src/claim-credential.js",
+        "src/policy.js",
+        "src/server.js",
+        "stop.ps1",
+        "test/api.test.js",
+        "test/claim-credential.test.js",
+        "test/claim-request.js",
+        "test/create.test.js",
+        "test/export-snapshot.js",
+        "test/mine.test.js",
+        "test/rework-history.test.js",
+        "test/t3-category-manage.test.js",
+        "test/t3-complete.test.js",
+        "test/t3-filter-export.test.js",
+        "test/t3-race.test.js",
+        "test/t3-worklog.test.js",
+        "test/t3.test.js",
+        "test/t4-conflict.test.js",
+        "test/t4-delivery.test.js",
+        "test/t4-mainchain.test.js",
+        "test/t4-persist.test.js",
+        "test/t4-return.test.js",
+        "test/t4-stop-manual.test.js",
+        "test/t4-stop-script.test.js",
+        "test/t4-two-shapes.test.js",
+        "test/t5-fresh-mainline.test.js",
+        "test/t5-history-export.test.js",
+        "test/t5-open-defaults.test.js",
+        "test/t5-regression.test.js",
+        "test/t5-sessions.test.js",
+        "test/t5-stop-restart.test.js",
+        "test/t6-export.test.js",
+        "test/t7-boundary.test.js",
+        "test/t7-reassign.test.js",
+        "test/t7-search-export.test.js",
+        "test/t8-acceptance-matrix.test.js",
+        "test/unit.test.js"
+      ]
+    },
+    {
+      "task": "T7",
+      "commit": "3d5e4bb497297cf23619fc710386dfb929883c8b",
+      "paths": [
+        "professional/desktop/DeskSession.cs",
+        "professional/desktop/Program.cs",
+        "professional/desktop/SiteChooser.cs",
+        "professional/desktop/package_check.py",
+        "professional/test/build_evidence.py",
+        "professional/test/chooser-check.cs",
+        "professional/test/chooser-check.py",
+        "professional/test/desktop-entry-check.py",
+        "professional/test/desktop-login-uia.ps1",
+        "professional/test/desktop-observation-check.py",
+        "professional/test/desktop-repeat.py",
+        "professional/test/desktop-role-evidence.py",
+        "professional/test/desktop-roles.js",
+        "professional/test/service-coverage-reporter.js",
+        "professional/test/site-checks.js",
+        "professional/test/stage-desktop.ps1",
+        "professional/test/stage-uia.ps1",
+        "professional/test/station-lease.py",
+        "professional/test/t7-evidence.py",
+        "professional/test/t7-stage.py",
+        "professional/test/webview-probe.cs",
+        "professional/test/webview-probe.py",
+        "professional/web/auth.js"
+      ]
+    },
+    {
+      "task": "T8",
+      "commit": "25856ef21476f8dd97900c700e97e149bb556238",
+      "paths": [
+        "professional/desktop/App.manifest",
+        "professional/desktop/CareForm.cs",
+        "professional/desktop/SiteChooser.cs",
+        "professional/desktop/Starter.cs",
+        "professional/desktop/portable.py",
+        "professional/docs/guide.html",
+        "professional/docs/运维指南.md",
+        "professional/test/chooser-check.cs",
+        "professional/test/desktop-entry-check.py",
+        "professional/test/desktop-repeat.py",
+        "professional/test/desktop-roles.js",
+        "professional/test/portable-startup.py",
+        "professional/test/restore-portable.py",
+        "professional/test/station-lease.py",
+        "qa/reporter.png",
+        "qa/supervisor.png",
+        "qa/tech.png"
+      ]
+    },
+    {
+      "task": "T9",
+      "commit": "8d229549bb90e4ea37e23cebda97c7f115fde4f9",
+      "paths": [
+        "professional/test/desktop-repeat.py",
+        "professional/test/portable-startup.py",
+        "professional/test/stage-desktop.ps1"
+      ]
+    }
+  ],
+  "verification": {
+    "task_id": "T10",
+    "attempt_id": "T10.4",
+    "commit": "793585690834b13d6c44371e2e17b3ab596d8463",
+    "input_refs": [
+      {
+        "commit_sha": "8d229549bb90e4ea37e23cebda97c7f115fde4f9",
+        "id": "ART-RUN-04-T9-OUT-09",
+        "output_id": "OUT-09",
+        "task_id": "T9",
+        "version": 1
+      }
+    ],
+    "checks": [
+      {
+        "id": "e959894c56c44b58b1c831ebb5c1fd74",
+        "kind": "test",
+        "command": [
+          "python",
+          "-B",
+          "-c",
+          "from pathlib import Path\nfrom zipfile import ZipFile\nfrom hashlib import sha256\nimport sys\nsrc=Path(sys.argv[1])\nassert sha256(src.read_bytes()).hexdigest()=='197e31870a1415e9687b21ae339764425cee606200fb03d8e6b15a762c4bc2b4'\nfiles={'桥湾报修台-1.2.0-Windows-x64.zip':'7b3af4cae3ecdbaf678107c950240249c2abac58b466aa0eb562d822383d2f79','桥湾报修台-1.2.0-快速开始.exe':'c0e77fbc5dbee90ce9cd0e64566fcd52a8b7842dc79080d55a595ced50f2e5c2'}\nwith ZipFile(src) as z:\n    assert sorted(z.namelist())==sorted(files)\n    data={name:z.read(name) for name in files}\nassert all(sha256(data[n]).hexdigest()==h for n,h in files.items())\nout=Path('dist/t9')\nout.mkdir(parents=True,exist_ok=True)\nassert not any(out.iterdir())\nfor name,blob in data.items():\n    with (out/name).open('xb') as f:\n        f.write(blob)\n    assert sha256((out/name).read_bytes()).hexdigest()==files[name]\nprint('Verified #9794 pair')",
+          ".se-local/evidence/197e31870a1415e9687b21ae.zip"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e28e04f9c18ddcf4483d43b21c518f0574e4d3a6c36e9b920239387d77481b88",
+            "size": 19
+          },
+          {
+            "name": "dist/t9/桥湾报修台-1.2.0-Windows-x64.zip",
+            "sha256": "7b3af4cae3ecdbaf678107c950240249c2abac58b466aa0eb562d822383d2f79",
+            "size": 37083712
+          },
+          {
+            "name": "dist/t9/桥湾报修台-1.2.0-快速开始.exe",
+            "sha256": "c0e77fbc5dbee90ce9cd0e64566fcd52a8b7842dc79080d55a595ced50f2e5c2",
+            "size": 37172736
+          }
+        ]
+      },
+      {
+        "id": "d802df45a41f4ab48205a5f5ba3f4347",
+        "kind": "test",
+        "command": [
+          "python",
+          "-B",
+          "professional/test/portable-startup.py",
+          "merged-tests",
+          ".se-local/inputs/material.zip",
+          "dist/t9/桥湾报修台-1.2.0-Windows-x64.zip",
+          "--offline"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f1915d509f8fbc899a15fb605a0b42dbf58360f2f1e0f5f3580525e12953449b",
+            "size": 5393
+          }
+        ]
+      },
+      {
+        "id": "22c32cfef204469eb749655f7217a521",
+        "kind": "test",
+        "command": [
+          "python",
+          "-B",
+          "-c",
+          "import sys,json,hashlib,zipfile,io\nfrom pathlib import Path\nsha=lambda b:hashlib.sha256(b).hexdigest()\np,o,d,w=[zipfile.ZipFile(n) for n in sys.argv[1:]]\nfor z in (p,o,d,w):\n assert sha(Path(z.filename).read_bytes()).startswith(Path(z.filename).stem)\nread=lambda z,n:json.loads(z.read(n).decode('utf-8-sig'))\nr=read(o,'offline-receipt.json')\nassert r['status']=='passed' and r['spec']['network']=='offline' and sha(o.read('offline-output.txt'))==r['files'][0]['sha256']\nidx=read(d,'index.json')\npkg=p.read('桥湾报修台-1.2.0-Windows-x64.zip')\nassert sha(pkg)==idx['zip_sha256']=='7b3af4cae3ecdbaf678107c950240249c2abac58b466aa0eb562d822383d2f79'\nassert sha(p.read('桥湾报修台-1.2.0-快速开始.exe'))=='c0e77fbc5dbee90ce9cd0e64566fcd52a8b7842dc79080d55a595ced50f2e5c2'\nassert zipfile.ZipFile(io.BytesIO(pkg)).read('桥湾报修台/professional/web/orders.js')==Path('professional/web/orders.js').read_bytes()\nassert d.read('formal-recheck/observed-driver.js.txt')==Path('professional/test/desktop-roles.js').read_bytes()\nfor z,base,name in [(o,'','manifest.json'),(d,'demo-first/','result.json'),(d,'formal-recheck/','result.json'),(w,'','result.json')]:\n r=read(z,base+name)\n for n,v in r['files'].items():\n  if n!='service.log':assert sha(z.read(base+n))==v\n if base:assert sha(z.read(base+'trial.log'))==r['trial_sha256'] and r['candidate']==idx['commit']\nassert r['commit']==idx['commit'] and r['service_command']==['node','src/server.js','{port}']\nassert r['independent_contexts']==3 and r['port_closed'] and not r['errors'] and not r['external_blocked']\nassert all(sha(Path(n).read_bytes())==v for n,v in r['source_sha256'].items())\nassert [(s['phase'],s['role']) for s in r['stages']]==[('simultaneous','reporter'),('simultaneous','tech'),('simultaneous','supervisor'),('logout','tech'),('retained','reporter'),('retained','supervisor')]\nfor s in r['stages']:\n if s['phase']=='logout':assert s['me']==s['todo']==401\n else:assert s['allowed'][1]==200 and s['forbidden'][1]==403\nfor path,key in [('demo-first/ticket/','ticket'),('formal-recheck/handoff/','handoff')]:\n rows=[json.loads(x) for x in d.read(path+'steps.jsonl').splitlines()]\n assert len(rows)==idx['paths'][key]['steps']\n assert all(x['integrity']=='ok' for x in rows if x['step']=='database')\n assert all(x['exited'] and x['remaining']==0 for x in rows if x['step']=='service-observation')\n assert rows[-1]['number']==idx['paths'][key]['number']\n if key=='ticket':assert [x['number'] for x in rows if x['step'] in ('created','reopened')]==[rows[-1]['number']]*2\n else:assert [x['action'] for x in rows if x['step']=='transition']==['claim','worklog','complete','accept']\nprint('T10 evidence verified')",
+          ".se-local/evidence/197e31870a1415e9687b21ae.zip",
+          ".se-local/evidence/c853e60bbf94b2df38af0f39.zip",
+          ".se-local/evidence/fbd693d96e5368f61f246963.zip",
+          ".se-local/evidence/15c117e7045f6cfdb92479db.zip"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "287ad70d3001b15891c1552d7bcd1a658299023bc65c6210310b321278884272",
+            "size": 21
+          }
+        ]
+      },
+      {
+        "id": "dadd76aba3a04124a4d56790b1c3f352",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a167b6ccaf6f3825779e8f78a7a86772c1ef15725c06941977da428bc71a7472",
+            "size": 368
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+            "size": 26967
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 10,
+          "steps_total": 10
+        }
+      }
+    ]
+  },
+  "source_archive": "source.zip",
+  "source_update": {
+    "commit": "9057639f46d7d6f30bb204ff7b1b96b05c225078",
+    "commits": 54,
+    "files": 138,
+    "parent": "b9c2f6f281d716d02e2421328f657ab17fc85b39",
+    "sha256": "bce87a87db407bdc005aa041152e9260b6441a58d6a50f690ca3a29c6e9e812a"
+  },
+  "build_material": {
+    "bytes": 37042587,
+    "sha256": "5942b90ebfb482a57a209a8c987112fc0970d546787229854bb15decb90a20f9"
+  },
+  "documents": {
+    "binding": "8a549115a18852cc242ec015fb5b1b108840babdb8e72dec89259510bf54fa7f",
+    "revisions": {
+      "product": 1,
+      "technology": 13
+    }
+  },
+  "products": {
+    "result-1-1-_____-1.2.0-Windows-x64.zip": "dist/t9/桥湾报修台-1.2.0-Windows-x64.zip",
+    "result-1-2-_____-1.2.0-____.exe": "dist/t9/桥湾报修台-1.2.0-快速开始.exe",
+    "result-4-3-screen.png": "screen.png"
+  },
+  "result_meta": {
+    "result-1-1-_____-1.2.0-Windows-x64.zip": {
+      "kind": "product",
+      "check": 1,
+      "size": 37083712,
+      "sha256": "7b3af4cae3ecdbaf678107c950240249c2abac58b466aa0eb562d822383d2f79"
+    },
+    "result-1-2-_____-1.2.0-____.exe": {
+      "kind": "product",
+      "check": 1,
+      "size": 37172736,
+      "sha256": "c0e77fbc5dbee90ce9cd0e64566fcd52a8b7842dc79080d55a595ced50f2e5c2"
+    },
+    "result-4-3-screen.png": {
+      "kind": "evidence",
+      "check": 4,
+      "size": 26967,
+      "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2"
+    }
+  },
+  "product_archive": "deliverables.zip",
+  "bundle_entries": {
+    "result-1-1-_____-1.2.0-Windows-x64.zip": "桥湾报修台-1.2.0-Windows-x64.zip",
+    "result-1-2-_____-1.2.0-____.exe": "桥湾报修台-1.2.0-快速开始.exe"
+  }
+}

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; frame-src &#x27;self&#x27; about:; script-src &#x27;sha256-LiAdnqjDlEPD78XP//NN5HLY9QTEIMYpOP/BldMwSaM=&#x27;; style-src &#x27;unsafe-inline&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;; object-src &#x27;none&#x27;"><title>界面试用 · 企划附件</title><style>body{margin:0;background:#f5f8fe}.ui-offline{width:min(1600px,100%);margin:auto;padding:clamp(8px,2vw,28px);box-sizing:border-box}
+.uid-shell{--active:#1858ce;--line:#d9e5f6;--ink:#172f52;background:white;border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px rgba(22,64,128,.055);color:var(--ink);overflow:hidden;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;max-width:100%;min-width:0}
+.uid-shell *{box-sizing:border-box}
+.uid-shell [hidden]{display:none!important}
+.uid-strap,.uid-controls,.uid-strip,.uid-states,.uid-select,.uid-ops{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.uid-strap,.uid-controls,.uid-strip,.uid-notes,.uid-warnings{padding:13px 18px}
+.uid-strap{background:linear-gradient(98deg,#f6faff,#fff);border-bottom:1px solid var(--line)}
+.uid-symbol{display:grid;place-items:center;width:34px;height:34px;font-size:27px;line-height:1;color:#fff;background:linear-gradient(130deg,#1c73f3,#143ec4);border-radius:10px}
+.uid-strap strong{font-size:17px;letter-spacing:.01em}
+.uid-caption{font-size:13px;margin-left:12px;color:#577092}
+.uid-fp{font-size:12px;margin-left:auto;color:#4d6886}
+.uid-warnings{background:#fffaec;border-bottom:1px solid #f3ddb4;color:#8e5203}
+.uid-shell summary{cursor:pointer;font-size:14px;overflow-wrap:anywhere}
+.uid-select{font-weight:600;font-size:14px}
+.uid-shell select,.uid-shell button{margin:0;box-shadow:none;display:inline-flex;font:inherit;color:#294665;background:white;align-items:center;border-radius:8px;min-height:36px;padding:6px 10px;border:1px solid var(--line);cursor:pointer;max-width:100%;width:auto;white-space:normal}
+.uid-shell button:enabled:hover,.uid-shell select:hover{border-color:#80abff;color:var(--active)}
+.uid-shell button:disabled{cursor:default;color:#8c9fbd;background:#f7f8fa}
+.uid-select select{min-width:155px;max-width:min(50vw,340px);font-weight:550}
+.uid-states{display:flex;gap:3px;background:#eef3fa;padding:3px;border-radius:10px;max-width:100%}
+.uid-states label{display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-width:100%;padding-left:9px;color:#425981}
+.uid-states select{max-width:min(100%,26em);min-width:0;border-radius:7px;color:var(--active);background:white;border:1px solid #cad9ec;font-weight:600;padding:4px 10px;font-size:inherit}
+.uid-states button{border-color:transparent;background:transparent;color:#536884;padding:4px 11px;min-height:30px}
+.uid-states [aria-pressed=true]{background:white;box-shadow:0 1px 4px #183a7421;color:var(--active);font-weight:650}
+.uid-ops{margin-left:auto;gap:6px}
+.uid-strip{padding-top:0;gap:8px;font-size:13px;color:#526b91}
+.uid-note{flex:1 1 218px;overflow-wrap:anywhere}
+.uid-strip select{min-height:30px;padding:3px 7px;font-size:13px}
+.uid-stage{padding:10px;display:block;overflow:auto;max-width:100%;background:#edf3fc;background-image:radial-gradient(#d3e1f6 1px,transparent 1px);background-size:12px 12px;border-block:1px solid #dbe6f6}
+.uid-stage iframe{display:block;max-width:none;width:100%;height:clamp(440px,65vh,960px);margin:auto;background:white;border:1px solid #d0deef;box-shadow:0 3px 10px #19305b0b;border-radius:7px}
+.ui-offline .uid-stage iframe,.uid-full .uid-stage iframe{height:clamp(450px,calc(100vh - 230px),1240px)}
+.uid-notes>div{padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.85}
+.uid-notes summary{color:var(--active)}
+.uid-shell :focus-visible{outline:3px solid #719efa;outline-offset:2px}
+.doclayout.ui-layout{display:block;max-width:none;width:100%}
+.ui-layout .sheet{padding:0;border:none;background:none;box-shadow:none;max-width:none}
+.uid-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:6px 0 16px;font-size:13px;color:#536b8e}
+.uid-meta strong{color:#193b72;font-size:15px}
+.uid-full{position:fixed;inset:0;z-index:2300;padding:16px;overflow:auto;background:#f4f8ff}
+.uid-full .uid-meta{padding-right:8px}
+.uid-full .uid-zoom{margin-left:auto}
+@media(max-width:780px){
+  .uid-caption{margin-left:0;display:block;font-size:12px}
+  .uid-fp{margin-left:0}
+  .uid-strap,.uid-controls,.uid-strip,.uid-notes,.uid-warnings{padding:10px 12px}
+  .uid-strip{padding-top:0}
+  .uid-ops{margin-left:0}
+  .uid-stage{padding:6px}
+  .uid-full{padding:6px}
+}
+</style></head><body><main class="ui-offline" id="player"></main><script id="design" type="application/json">{"pages":[],"styles":"","warnings":["当前版本尚无可试用页面。可以请主理人补全，也可保留为设计说明。"],"notes":"# 沿途遇见·日常发现\n\n工作台主理人核对 07、08、09 后提供补图说明，Codex 内置绘图精修 07。日常发现页保留阿和的渡轮竖图、回关和林岚的桥上视频。右下是老许的纯文字约骑帖，可直接回复。时间、兴趣和关系随数据变化。好友才显示发消息。\n\n## 已确认的视觉依据\n已确认图组 2《沿途遇见 · 日常发现》\n沿用第五稿的蓝橙配色、橙旗和左侧导航。三张视图属于同一套桌面界面。发现页展示回关前的状态，个人主页和详情展示回关成功后的状态。用户从照片或短视频找到同好，回关成为好友后才可私聊。组图、短视频、无图动态和长文都要自然排版。真实数据来自本机，图中人物、数据和沿江骑行故事只用于预览。 日常版保留纯文字帖的阅读空间，图片按原比例限高。回关成功后在原位更新好友和发消息。个人主页要让不同动态可见，详情页用剩余评论数提供展开入口。\n统一特征 全套保持「巷口同好会」橘色小旗、深蓝线形导航和操作、淡橘发布、冷白底、紧靠各自图片的作者和互动。左侧导航及登录者头像固定，主区按阅读任务调整。窄屏不强塞桌面双栏。时间和关系由真实数据驱动。\n- 主稿 #10 沿途遇见·日常发现 · 日常发现页 · 日常发现页保留阿和的渡轮竖图、回关和林岚的桥上视频。右下是老许的纯文字约骑帖，可直接回复。时间、兴趣和关系随数据变化。好友才显示发消息。\n- 辅助参考 #8 沿途遇见·阿和的个人主页 · 阿和的个人主页 · 从发现页回关后，显示共同兴趣、好友状态和发消息。一组主次分明的渡轮照片，下接江边骑行视频。\n- 辅助参考 #9 沿途遇见·渡轮帖详情 · 渡轮帖详情 · 同一人的组图和话题，保留好友与私信入口，展开评论、作者回应和输入框。明示共 18 条评论，画面只示意头两条。","index":{},"fingerprint":"349462e47648e5633f8eb1cdd09e78599d5557c205cdb309d32d85f312856df8"}</script><script>/* Shared by the desktop and the offline plan. Model data is never executable markup. */
+const SEInterface=(()=>{
+  const framePolicy=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none';object-src 'none'">
+    <style>
+    *{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#162b46}
+    button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:default}
+    [data-go]{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #1561d6;outline-offset:2px}
+    </style></head><body></body></html>`;
+  function mount(host,model){
+    const pages=model.pages,byId=new Map(pages.map(p=>[p.id,p]));
+    const first=pages[0],inputs=new Map(),history=[];
+    let current=first,ready=false;
+    host.innerHTML=`<div class="uid-shell">
+      <header class="uid-strap"><span class="uid-symbol" aria-hidden="true">◇</span>
+        <div><strong>界面试用</strong><span class="uid-caption">使用示例数据，操作只在本次试用中生效</span></div>
+        <code class="uid-fp" title="界面文档的 SHA-256"></code></header>
+      <details class="uid-warnings" hidden><summary></summary><ul></ul></details>
+      <div class="uid-content">
+        <div class="uid-controls"><label class="uid-select">页面<select aria-label="试用页面"></select></label>
+          <div class="uid-states" role="group" aria-label="页面状态"></div>
+          <div class="uid-ops"><button type="button" data-mode="back" title="回到上一步">← 返回</button>
+            <button type="button" data-mode="reset">重新试用</button></div></div>
+        <div class="uid-strip"><span class="uid-note" role="status"></span>
+          <select aria-label="试用窗口宽度"><option value="">适应宽度</option><option value="1280">1280 px</option><option value="820">820 px</option><option value="390">390 px</option></select></div>
+        <div class="uid-stage"><iframe title="可交互的界面稿" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe></div>
+      </div>
+      <details class="uid-notes"><summary>查看设计说明</summary><div></div></details>
+    </div>`;
+    const $=target=>host.querySelector(target);
+    $('.uid-fp').textContent='稿件 '+model.fingerprint.slice(0,12);
+    $('.uid-fp').title=model.fingerprint;
+    $('.uid-notes div').textContent=model.notes;
+    $('.uid-notes').hidden=!model.notes;
+    if(model.warnings.length){
+      $('.uid-warnings').hidden=false;
+      $('.uid-warnings summary').textContent=`有 ${model.warnings.length} 项待核对 · ${model.warnings[0]}`;
+      for(const text of model.warnings){const li=document.createElement('li');li.textContent=text;$('.uid-warnings ul').append(li);}
+    }
+    if(!first){
+      $('.uid-content').hidden=true;
+      $('.uid-notes').open=true;
+      return;
+    }
+    const pageSelector=$('.uid-select select'),ops=$('.uid-ops'),stateBar=$('.uid-states');
+    const frame=$('iframe'),back=ops.querySelector('[data-mode=back]'),note=$('.uid-note');
+    for(const name of new Set(pages.map(x=>x.page)))pageSelector.add(new Option(name,name));
+    function draw(){
+      if(!ready)return;
+      const doc=frame.contentDocument;
+      if(!doc)return;
+      const build=node=>{
+        if(typeof node==='string')return doc.createTextNode(node);
+        const el=doc.createElement(node.tag);
+        for(const [k,v] of Object.entries(node.attrs))el.setAttribute(k,v);
+        for(const child of node.children)el.append(build(child));
+        if(el.hasAttribute('data-go')){
+          if(!byId.has(el.dataset.go)){el.setAttribute('aria-disabled','true');el.setAttribute('disabled','');el.title='当前稿件缺少目标场景';}
+          else if(el.tagName!=='BUTTON'){el.setAttribute('role','button');el.tabIndex=0;}
+        }else if(el.tagName==='BUTTON'&&!el.hasAttribute('data-clear')){
+          el.disabled=true;
+          if(!el.title)el.title='本次原型未演示此操作';
+        }
+        if(el.matches('input,select,textarea')){
+          el.autocomplete='off';
+          if(el.name&&inputs.has(el.name)){
+            const val=inputs.get(el.name);
+            if(el.type==='checkbox')el.checked=val;
+            else if(el.type==='radio')el.checked=val===el.value;
+            else el.value=val;
+          }
+        }
+        return el;
+      };
+      const tree=build(current.root);
+      doc.body.replaceChildren(tree);
+      fill(doc);
+      pageSelector.value=current.page;
+      stateBar.replaceChildren();
+      const states=pages.filter(v=>v.page===current.page);
+      if(states.length>6){
+        const label=document.createElement('label'),select=document.createElement('select');
+        label.textContent='试用状态 · '+states.length+' 种';
+        for(const x of states)select.add(new Option(x.state,x.id));
+        select.value=current.id;
+        select.onchange=()=>{go(byId.get(select.value));stateBar.querySelector('select')?.focus({preventScroll:true});};
+        label.append(select);stateBar.append(label);
+      }else for(const x of states){
+        const b=document.createElement('button');
+        b.type='button';b.textContent=x.state;b.dataset.uid=x.id;
+        b.setAttribute('aria-pressed',String(x===current));
+        b.onclick=()=>go(x);stateBar.append(b);
+      }
+      back.disabled=!history.length;
+      note.textContent=current.note||`正在试用 ${current.page} · ${current.state}`;
+      frame.contentWindow.scrollTo(0,0);
+    }
+    function fill(doc){
+      for(const el of doc.querySelectorAll('[data-show]')){
+        if(!el.hasAttribute('data-original-text'))el.dataset.originalText=el.textContent;
+        el.textContent=inputs.get(el.dataset.show)??el.dataset.originalText;
+      }
+    }
+    function go(scene,remember=true){
+      if(!scene)return;
+      if(scene!==current&&remember)history.push(current);
+      current=scene;draw();
+    }
+    pageSelector.onchange=()=>go(pages.find(x=>x.page===pageSelector.value));
+    back.onclick=()=>go(history.pop(),false);
+    ops.querySelector('[data-mode=reset]').onclick=()=>{history.length=0;inputs.clear();go(first,false);};
+    $('.uid-strip select').onchange=ev=>{frame.style.width=ev.target.value?ev.target.value+'px':'100%';};
+    frame.onload=()=>{
+      const doc=frame.contentDocument;
+      if(!doc||!doc.body||!doc.querySelector('meta[http-equiv]'))return;
+      const style=doc.createElement('style');
+      style.textContent=model.styles;
+      doc.head.append(style);
+      const retain=ev=>{
+        const el=ev.target;
+        if(!el.matches('input,select,textarea')||!el.name)return;
+        if(el.type==='radio'&&!el.checked)return;
+        inputs.set(el.name,el.type==='checkbox'?el.checked:el.value);
+        fill(doc);
+      };
+      doc.addEventListener('input',retain);
+      doc.addEventListener('change',retain);
+      doc.addEventListener('keydown',ev=>{
+        if(ev.key==='Escape'&&frame.closest('dialog[open]')){
+          ev.preventDefault();
+          frame.closest('dialog').querySelector('[data-action="close"]')?.click();
+          return;
+        }
+        if(['Enter',' '].includes(ev.key)&&ev.target.matches('[data-go]:not(button,input,select,textarea)')){
+          ev.preventDefault();ev.target.click();
+        }
+      });
+      doc.addEventListener('click',ev=>{
+        const el=ev.target.closest('[data-go],[data-clear]');
+        if(!el||el.hasAttribute('disabled')||el.getAttribute('aria-disabled')==='true')return;
+        ev.preventDefault();
+        if(el.hasAttribute('data-clear'))inputs.clear();
+        go(byId.get(el.dataset.go)||current);
+      });
+      ready=true;draw();
+    };
+    frame.srcdoc=framePolicy;
+  }
+  return {mount};
+})();
+
+SEInterface.mount(document.getElementById("player"),JSON.parse(document.getElementById("design").textContent));</script></body></html>

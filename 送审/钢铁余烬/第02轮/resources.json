@@ -1,0 +1,2022 @@
+{
+  "commit": "61fc97d3e79ab7fc20871fbabf627003519eb514",
+  "files": [
+    {
+      "path": "actors/repair/sfx/salvo.wav",
+      "method": "T15 v2 · 双肩同刻离架，左右各自的机械共振并留出混音余量。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "55e3fa95cdb5c9b81f62892402f4fcfc85f17d7a577b5c34d5ded4e33a2ddf1f",
+      "bytes": 61740,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/salvo_r.wav",
+      "method": "T15 v2 · 右肩单独离架，独立偏高的金属谐振，双声道偏右。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "012d06cbd72b44d6da4dff89e9268d8f9e2619facb845c3cdb4bbd338874da9c",
+      "bytes": 61740,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/salvo_l.wav",
+      "method": "T15 v2 · 左肩单独离架，双声道偏左。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "00160fce65e88e88a486619fb89267aa7b77514c1c76097cb623fec7915b9103",
+      "bytes": 61740,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/cannon.wav",
+      "method": "T15 v2 · 双手火炮出膛，主炮和连射分别调速。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "b3d99bac12280362fc9b1e2c90ceb7286b4cbc9ea98d0fc0649520ad6ad4a66b",
+      "bytes": 18668,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/restart.wav",
+      "method": "T15 v2 · 推进空窗结束的上行泄压及阀锁。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "b47d14dc10276d5530d1649b33b5d07ba039d9c5c9f993814984be8d7a69def4",
+      "bytes": 17708,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/touchdown.wav",
+      "method": "T15 v2 · 落地承重，低频压缩加二段金属回响。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "14b3a666b0327e2c99dde7b10b4326e92b37790a96804ea602b81d49da266a53",
+      "bytes": 27116,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/liftoff.wav",
+      "method": "T15 v2 · 蹬地离地的短促释压。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "7357365faca70e59e6d2ecc4c15e653d9675e60143b34c04a4e7803cb6b5bcb5",
+      "bytes": 16300,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/step.wav",
+      "method": "T15 v2 · 支撑脚换重，液压和钢板双击。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "391f1eb59af1f3f8c7163010d45eab8ea2b40f5a7be5cad86e7c7c6e87568356",
+      "bytes": 13100,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/valve_r.wav",
+      "method": "T15 v2 · 姿控阀反推短击，偏右声道。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "d709b217daf3087833b2122206b9ca4dad8170a084af247f285a80f76f157359",
+      "bytes": 18220,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/valve_l.wav",
+      "method": "T15 v2 · 姿控阀反推短击，偏左声道。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "000b03befc5f68248e0c5125f755a29b22f0e0f75491458533b80d7cca7f8770",
+      "bytes": 18220,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/scrape.wav",
+      "method": "T15 v2 · 金属滑擦和颗粒碰撞，循环按足底接触及侧滑变化。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "0c92497882d8addffd440106a7d8e04be7184881dea4bd9f38690dc8f7438596",
+      "bytes": 81324,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/slipstream.wav",
+      "method": "T15 v2 · 速度风压，低频气流循环。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "8e2b248c0cd1bfe08bdb9d42e0400ac9755f3c7c00b2f5aa9c19497116b94de4",
+      "bytes": 89644,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/thrust.wav",
+      "method": "T15 v2 · 持续喷流及机械底音，交叉淡化循环。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "11b11d188e270f943f7d723333b109b618d6bb6224cfd8134c6b5420f10a8044",
+      "bytes": 74284,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/sfx/flight.wav",
+      "method": "T15 v2 · 在途气流，按实际弹体距离调节音量和音高，首尾交叉淡化。用 Python 标准库在 art/guard/forge_sfx.py --motion 中本地合成，32000 Hz、16 位 PCM。--check-motion 逐帧核验。",
+      "license": "本工程自制音效。仅使用确定性噪声、振荡器和包络，无录音或外部素材。",
+      "credit": "《钢铁余烬》第二轮 T15，沿用本项目原有机械音效生成器。",
+      "kind": "file",
+      "sha256": "845e1739d766942c0f2ac187b5e0b4d05fec7ec13c008fe521365837081b07d4",
+      "bytes": 48684,
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/tests/plates.gd",
+      "method": "按机位和第 6～8 帧的顺序比对两次真实截图及项目选片，单独核对 6 米近距证据，保留原有步态与背视比对。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "05cdf8aaa9641bbf18f948a5f5670c016083b9dbcd6f6268a522464407d20b4f",
+      "bytes": 7062,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/tests/clearance.py",
+      "method": "核对双路径骨骼、运动参数与加载皮肤相交记录，用交付三角面独立复算控制与正式姿态，输出逐帧表，检查归档交面部件、次序与高度。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "278ad8ce001af3f0d74103eb788333cec13a5c4c6f564f04c83ca80d356b63a2",
+      "bytes": 9471,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/tests/geometry.py",
+      "method": "用 Blender 的交付 GLB 分件三角面及 Godot 的 70 骨实测矩阵复算。补足低瞄、连续换向、越胸射路和喷流体积检查，验证驱动与实际资源摘要。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "89f567d319fc061e0b7dd19f4ec6144984b6f17a7b90d716b9e1b24afeb5d705",
+      "bytes": 27484,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/tests/foot_surfaces.gd",
+      "method": "从 Godot 加载的网格读取索引、权重和逆绑定，按刚性分件用三角边双向求交。保留原承重脚与离地检查。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "62f22fad176552b6baf21719a2b47a6b4426181bf8b88360641d155ac4bb98dd",
+      "bytes": 4481,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/shoot.gd",
+      "method": "在原检视台内逐帧驱动正式机体，通过实际镜头读回两套近景对照。保留短走、全身、逐口关喷和回退检查。输出模型及驱动摘要。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "524d40445fa263b04bcc7efb6bd18c249d8bd611f637f6b656faf1372f087881",
+      "bytes": 24474,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/clearance.csv",
+      "method": "用两条实际 Godot 皮肤交面记录、逐骨变换和 Blender 重新导入的交付 GLB 导出。480 行含第 1～10 帧左右手、前臂、撞头相交、分离下界和肘腕高度。review/t23/tests/clearance.py 独立重算并核对存档。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "c82f03949367747c37a2b7a333f08a9d2989838e21baff60b5249edef36d5f1f",
+      "bytes": 45173,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/plates/close.jpg",
+      "method": "Godot 4.7.2 重新导入正式机体，6 米目标第 8 帧。四列看 30° 俯瞄、35° 俯瞄、关垂直推力和右前斜冲。相同机位上排关闭让位，下排正式姿态。与直读实拍逐格比对。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "32f1089e5e7cfb44268f939df8f8d9863740ce80f10a40fc68bf6b02e7941793",
+      "bytes": 853251,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/plates/clearance.jpg",
+      "method": "Godot 4.7.2 Vulkan 实拍，固定悬停右闪下俯 35°，左右三列依次为第 6、7、8 帧。上排测试子类关闭肘腕让位，下排交付驱动。重置后逐拍求解，核对每列镜头和膝轴，双路径实渲逐格复核。",
+      "license": "本项目自制代码、刚性皮肤网格与 Godot 本机实渲。用户照片及选稿仅作本地形体参考，未嵌入交付。",
+      "credit": "《钢铁余烬》T23 机体与动作检视，沿用本项目 T15 接口和 T23 原创可动模型。",
+      "kind": "file",
+      "sha256": "dbcff9c6ebe9e640b9b5ab40fca3bb0f636c34f72442e77acc1a0e6afff3b765",
+      "bytes": 1032232,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/plates/cuff.jpg",
+      "method": "同一交付机体悬停右闪的侧后八帧，60 Hz，从起冲首拍到完全侧倾。由 review/t23/shoot.gd 的 cuff 机位直接渲染并按顺序拼版，review/t23/tests/plates.gd 核对两条路径的逐帧原图和选片。",
+      "license": "本项目自制代码、网格与实渲。外部图片仅供本机造型核对，未用作贴图或嵌入交付。",
+      "credit": "《钢铁余烬》项目 T23 动作与检视台，沿用 T15、T23 原创可动机体。",
+      "kind": "file",
+      "sha256": "37a75b3729627d63c61c9456430480bbc1c062a6f315986371abb5419a84702b",
+      "bytes": 665697,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/plates/dive.jpg",
+      "method": "Godot 4.7.2 Forward+ Vulkan 重新导入 machine.tscn，调用 review/t23/shoot.gd 的 dive 机位拍摄。悬停右闪第 8 帧向右偏 15°，下俯 35°，目标距瞄准中心 10 m。整机和右臂取景区域与 GLB 直读实拍比对。",
+      "license": "本项目自制代码、网格与实渲。外部图片仅供本机造型核对，未用作贴图或嵌入交付。",
+      "credit": "《钢铁余烬》项目 T23 动作与检视台，沿用 T15、T23 原创可动机体。",
+      "kind": "file",
+      "sha256": "7fa4ba83fd87f513f7673830d0eb4b117f06ed0ac36e388f70e6a129ec55cc8c",
+      "bytes": 246486,
+      "preview": {
+        "path": "review/t23/plates/dive.jpg",
+        "sha256": "7fa4ba83fd87f513f7673830d0eb4b117f06ed0ac36e388f70e6a129ec55cc8c",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/before-cuff.jpg",
+      "method": "修前对照。隔离副本使用 4c183672 的原驱动与交付 GLB d7304d12a9b1，按本次 take.gd 的 dive 动作和 studio.gd 的 cuff 机位拍摄。Godot 4.7.2 Vulkan Forward+ 侧后八帧，不作当前选片。",
+      "license": "本项目自制代码、网格与实渲。外部图片仅供本机造型核对，未用作贴图或嵌入交付。",
+      "credit": "《钢铁余烬》项目 T23 动作与检视台，沿用 T15、T23 原创可动机体。",
+      "kind": "file",
+      "sha256": "0c03771724b0fb4335da1389335d2e4a5edf5fbac9339db0f5ca3d276d0991e9",
+      "bytes": 660434,
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/title/bay.webp",
+      "method": "同一 T15 标题机位按新肩管、膝缸、双喷口重算地面阴影。重新导入后实渲和交付 WebP 按字节相同。火星层沿用。",
+      "license": "项目自制，外部图片仅用于本机核对造型，未作贴图或嵌入。",
+      "credit": "《钢铁余烬》项目原创，T15 与 T23 可动机体。",
+      "kind": "file",
+      "sha256": "ceec57faad090f802aa4bf97b8bc309fbb5a2c6f240736ed20388528456b92d9",
+      "bytes": 206916,
+      "preview": {
+        "path": "review/t23/plates/title-720.jpg",
+        "sha256": "26524deaa21942199e4db7eb22eb5ec682bcec7a00b70ef22e4c07141ab7c7e5",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/title/machine.webp",
+      "method": "用新可动机体在 T15 导入副本执行 show.gd -- --bake-title --imported 重拍透明机体层，重新导入后核对标题分层及合成。",
+      "license": "项目自制，外部图片仅用于本机核对造型，未作贴图或嵌入。",
+      "credit": "《钢铁余烬》项目原创，T15 与 T23 可动机体。",
+      "kind": "file",
+      "sha256": "5d15cb4910a7e351f0baad6c07c1f0eceff8f8a64faa72371d2b7c5c99625dcc",
+      "bytes": 386872,
+      "preview": {
+        "path": "review/t23/plates/title-720.jpg",
+        "sha256": "26524deaa21942199e4db7eb22eb5ec682bcec7a00b70ef22e4c07141ab7c7e5",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/plates/flank-dash.jpg",
+      "method": "同机体由 review/t23/shoot.gd --capture 复拍，向左高速后右闪的第一拍，固定侧后视角，检查转动喷口、背甲与软管。",
+      "license": "项目自制，外部图片仅用于本机核对造型，未作贴图或嵌入。",
+      "credit": "《钢铁余烬》项目原创，T15 与 T23 可动机体。",
+      "kind": "file",
+      "sha256": "bb02f8a7d9f6948d38022c421fbc14423d1df8fbd3294bd970d0692d2b13322d",
+      "bytes": 234594,
+      "preview": {
+        "path": "review/t23/plates/flank-dash.jpg",
+        "sha256": "bb02f8a7d9f6948d38022c421fbc14423d1df8fbd3294bd970d0692d2b13322d",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/plates/rear-held.jpg",
+      "method": "Godot 4.7.2 Forward+，review/t23/shoot.gd --capture 手持瞄准短走八轮后第 64 帧，取导入版本，直读版本对照管间隙和轮廓。",
+      "license": "项目自制，外部图片仅用于本机核对造型，未作贴图或嵌入。",
+      "credit": "《钢铁余烬》项目原创，T15 与 T23 可动机体。",
+      "kind": "file",
+      "sha256": "2ced272f0127f151de6f612743a74a218c0311935843b9017328008e70f5561b",
+      "bytes": 215585,
+      "preview": {
+        "path": "review/t23/plates/rear-held.jpg",
+        "sha256": "2ced272f0127f151de6f612743a74a218c0311935843b9017328008e70f5561b",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/mounts.json",
+      "method": "同版运动源 motion.py 随 GLB 导出。双侧背喷转轴、口沿与膝缸两端移位，沿用原接口、四槽和帧序。逐点复核喷轴和光晕。",
+      "license": "项目自制，外部图片仅用于本机核对造型，未作贴图或嵌入。",
+      "credit": "《钢铁余烬》项目原创，T15 与 T23 可动机体。",
+      "kind": "file",
+      "sha256": "2c138e4236541e20842f792dff0b8ffd6cabe99a4c1c435d0c595694de9fb648",
+      "bytes": 118419,
+      "preview": {
+        "path": "review/t23/plates/flank-dash.jpg",
+        "sha256": "bb02f8a7d9f6948d38022c421fbc14423d1df8fbd3294bd970d0692d2b13322d",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/formal/source/repair.blend",
+      "method": "由同目录 build.py 重建的可编辑整机、材质、70 骨及 11 个动作。重开 Blender 检查活动件、挂点、近战和喷流。",
+      "license": "项目自制，外部图片仅用于本机核对造型，未作贴图或嵌入。",
+      "credit": "《钢铁余烬》项目原创，T15 与 T23 可动机体。",
+      "kind": "file",
+      "sha256": "97d083d5d78a948f0af61f5a0efd0c8f1602a3fa3e87eb95a12fad889c6c9a29",
+      "bytes": 3241019,
+      "preview": {
+        "path": "review/t23/plates/flank-held.jpg",
+        "sha256": "82f14df5562616d56af3552c99f36d5c88ea6c2f28c1969a0a601cd1d64abda5",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/repair.glb",
+      "method": "沿用 #24 和 T15 关节，由 review/t15/formal/source/build.py 在 Blender 生成。各肩三股弯垂管、薄型内收膝缸和背甲下沿的转动喷口，已用 Godot 双路径实渲与 Blender 重新导入检查。",
+      "license": "项目自制，外部图片仅用于本机核对造型，未作贴图或嵌入。",
+      "credit": "《钢铁余烬》项目原创，T15 与 T23 可动机体。",
+      "kind": "file",
+      "sha256": "d7304d12a9b197a154aea979c8313620c1041e5235baa99e1ff4014e18410a0e",
+      "bytes": 11524136,
+      "preview": {
+        "path": "review/t23/plates/rear-held.jpg",
+        "sha256": "2ced272f0127f151de6f612743a74a218c0311935843b9017328008e70f5561b",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t23/first-pass/carry.jpg",
+      "method": "短走修正后、动态屈肘调整前的 Godot 对照。使用同一 GLB、瞄点、脚位和机位，保留初拍以复核投影缩短。",
+      "license": "本项目自制代码、网格与实渲。外部图片只在本机核对造型，未用于贴图、嵌入或转发。",
+      "credit": "《钢铁余烬》项目 T23 机体动作与检视台，沿用 T15、T23 原创可动机体。",
+      "kind": "file",
+      "sha256": "3571cf175dbe83587b779ca653474a4748bfc96bb5f135b5809a43c41dc853cd",
+      "bytes": 383361,
+      "preview": {
+        "path": "review/t23/first-pass/carry.jpg",
+        "sha256": "3571cf175dbe83587b779ca653474a4748bfc96bb5f135b5809a43c41dc853cd",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/title/embers.webp",
+      "method": "同版 Godot 机库火星透明叠层，show.gd -- --bake-title 重拍并核对标题微粒与裁切。",
+      "license": "项目自制，沿用本项目已验收资产。外部照片仅限本机造型核对，未作为贴图或模型输入。",
+      "credit": "《钢铁余烬》项目 T15、T23 机体制作",
+      "kind": "file",
+      "sha256": "bb6f7067164347e38e3efeaec7e0436bfbd7e4aa64030fa12b09ddefdf4b3d63",
+      "bytes": 4064,
+      "preview": {
+        "path": "review/t23/plates/title-720.jpg",
+        "sha256": "a3a79ad94710f611dc6d31369123108cde6d4bac7ee59dc45701cd8d7ad877b5",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/formal/source/orm.png",
+      "method": "finish.py 程序绘制表面属性，非彩色数据，绿色通道驱动粗糙度，蓝色驱动金属度。GLB 内嵌，核对 Godot 左臂、腕甲、肘缸实渲。",
+      "license": "项目自制，沿用本项目已验收资产。外部照片仅限本机造型核对，未作为贴图或模型输入。",
+      "credit": "《钢铁余烬》项目 T15、T23 机体制作",
+      "kind": "file",
+      "sha256": "b11b1c5fbea64e0b6f208483b00de335dd28f97f2f376e5ae9f8d2d043405924",
+      "bytes": 368230,
+      "preview": {
+        "path": "review/t23/plates/arm_l.jpg",
+        "sha256": "fa0962be01a55b069bfb72d946aa86da795b8e70fb09c9c06a110e54a0d7f105",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/formal/source/coating.png",
+      "method": "finish.py 合成深色钢甲、金色涂装、金属磨边和分组镜片亮度色块，按折面投影 UV。GLB 内嵌，Godot 头部近景与远景可见性检查通过。",
+      "license": "项目自制，沿用本项目已验收资产。外部照片仅限本机造型核对，未作为贴图或模型输入。",
+      "credit": "《钢铁余烬》项目 T15、T23 机体制作",
+      "kind": "file",
+      "sha256": "b8022d50f56efdab2dde1113aa70a35b3ea6f9a78d52c9b6e1c50e07f65d2f87",
+      "bytes": 502137,
+      "preview": {
+        "path": "review/t23/plates/head.jpg",
+        "sha256": "144c58c01883a7e510770326104ff942609e2eb274b89a7622bd1c08791db77c",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "range.tscn",
+      "method": "沿用项目机动试验场，按 42% 高度的准星求初始俯角，使用实际输入和碰撞核对四槽及守卫炮序。",
+      "credit": "《钢铁余烬》项目既有原创灰模与机动试验场",
+      "kind": "file",
+      "sha256": "058953c77f94a6c71ef3a19a3a082eca8adeb26c8fda6208e8ecef5544157b0b",
+      "bytes": 1612,
+      "task": "T18",
+      "inherited": false
+    },
+    {
+      "path": "rig.tscn",
+      "method": "复用项目灰模与机体本地挂点，按实际炮口世界变换发射。通过四槽同按、反向短冲及悬停核对炮口与推进表现。",
+      "credit": "《钢铁余烬》项目既有原创灰模与机动试验场",
+      "kind": "file",
+      "sha256": "b8acf77ddf53a00c567b2c8b7860e192f16fcc8a78cb6f037de003d0ed54e73a",
+      "bytes": 1126,
+      "task": "T18",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/hit_zones.gd",
+      "method": "按实型调整头罩、肩甲、胫甲与足部查询盒。保留层掩码与独立撞头，随动同步已复测。",
+      "license": "项目自制几何、程序材质、动作与本机实渲，可按本作交付范围使用。用户提供的照片和局部对照仅供本机核形，未嵌入、贴图或转发。",
+      "credit": "《钢铁余烬》T15 机体组原创，T23 在 68fbc08 基础上精修制作与实测。",
+      "kind": "file",
+      "sha256": "10a15d9240f811b97bd73c0fc2a353281ccb00ba47fb0789f631a9fca4bed6d7",
+      "bytes": 2033,
+      "preview": {
+        "path": "review/t23/plates/profile.jpg",
+        "sha256": "6b8710ac95d7aa287b55b40fd18aac07a79afbb32e33a722ddcac7acb3c545c7",
+        "mime": "image/jpeg"
+      },
+      "task": "T23",
+      "inherited": false
+    },
+    {
+      "path": "mech/post.glb",
+      "method": "沿用 T2 Blender 原创试件和挂点，Godot 导入后在 range.tscn 实例化并核对逐肩弹体及柱碰撞",
+      "license": "本项目原创资产，按 T2 交接用于试验场",
+      "credit": "钢铁余烬 T2",
+      "kind": "file",
+      "sha256": "f29f44bd3975417cc76f90340450917c9b7c590632c7541ebbaacdb01a793e70",
+      "bytes": 259360,
+      "task": "T4",
+      "inherited": false
+    },
+    {
+      "path": "mech/sockets.json",
+      "method": "沿用 T2 Blender 原创试件和挂点，Godot 导入后在 range.tscn 实例化并核对逐肩弹体及柱碰撞",
+      "license": "本项目原创资产，按 T2 交接用于试验场",
+      "credit": "钢铁余烬 T2",
+      "kind": "file",
+      "sha256": "bab28a8962f206f4c83ca79cf2161f30ccefc338e3e3f76168bfb1504271aa8e",
+      "bytes": 28006,
+      "task": "T4",
+      "inherited": false
+    },
+    {
+      "path": "mech/ember.glb",
+      "method": "沿用 T2 Blender 原创试件和挂点，Godot 导入后在 range.tscn 实例化并核对逐肩弹体及柱碰撞",
+      "license": "本项目原创资产，按 T2 交接用于试验场",
+      "credit": "钢铁余烬 T2",
+      "kind": "file",
+      "sha256": "7fbffd93420f8de8537c6cd2245c1245b568aabfdbed13cf292905ce42b3698f",
+      "bytes": 12531264,
+      "task": "T4",
+      "inherited": false
+    },
+    {
+      "path": "art/t2/README.md",
+      "method": "记录 v5 选稿复核、T15 只读样本核对、23 个共用挂点及升降滑座和液压缸差异，附取样和试柱的注意事项。原资产和开火入口未变。",
+      "license": "供本项目制作、集成和交付。组内原图及 T15 阶段文件只读对照，未复制进本分支或运行包。",
+      "credit": "《钢铁余烬》项目 · T2 原创试件与导入验证。挂点用途参照组内 T15 试装样本。",
+      "kind": "file",
+      "sha256": "7da88ad10d7e81b28b15dee57b607845a288db0f150ec1031e49f91170aa186f",
+      "bytes": 12852,
+      "preview": {
+        "path": "art/t2/review/rear.jpg",
+        "sha256": "28f9e65b6cacf099a3efca78f5b816020336f1a5aa1d2c002ab74b0ca279cc93",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "art/t2/bench/checks.gd",
+      "method": "原检查上新增旋转平移后的四槽及关节取样、错轴、缺挂点、缺段和采样率错配、逐帧喷流和薄柱射线对照。干净副本测直读及工程导入，故意互换肩口别名能拦截。",
+      "license": "供本项目制作、集成和交付。组内原图及 T15 阶段文件只读对照，未复制进本分支或运行包。",
+      "credit": "《钢铁余烬》项目 · T2 原创试件与导入验证。挂点用途参照组内 T15 试装样本。",
+      "kind": "file",
+      "sha256": "5552292b97dd0593900843a92ee1f82433609dbcdfbabd125b491a741a6236e6",
+      "bytes": 11849,
+      "preview": {
+        "path": "art/t2/review/post.jpg",
+        "sha256": "257070f0b96dca48ee9cb06dcd7002617415998b4e3c1aee625a5182436df986",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "art/t2/bench/bench.gd",
+      "method": "Godot 检视场使用共用排气口名和同一份动作顺序。按 5 后用方向键走过 17/18 帧，按 P、3、4 检查分侧阻挡与抬肩。预览为既有试件 GLB 的 Blender 实渲。",
+      "license": "供本项目制作、集成和交付。组内原图及 T15 阶段文件只读对照，未复制进本分支或运行包。",
+      "credit": "《钢铁余烬》项目 · T2 原创试件与导入验证。挂点用途参照组内 T15 试装样本。",
+      "kind": "file",
+      "sha256": "0f269032424fd53a6a02343dff66f8715c6cc7f0d55d9013996995a17d7b7902",
+      "bytes": 13870,
+      "preview": {
+        "path": "art/t2/review/combat.jpg",
+        "sha256": "a50a3fdc2c9eb3a353ed772539c07e61af2699acfc17adb929cc592021cbe0ce",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "mech/rig_pose.gd",
+      "method": "保留原骨骼、槽序和实时世界变换。按 T15 挂点用途增加 23 个共用名，核对轴向、骨架、连续分段及 GLB 时长后才替换绑定。Godot 直读和工程导入实测。",
+      "license": "供本项目制作、集成和交付。组内原图及 T15 阶段文件只读对照，未复制进本分支或运行包。",
+      "credit": "《钢铁余烬》项目 · T2 原创试件与导入验证。挂点用途参照组内 T15 试装样本。",
+      "kind": "file",
+      "sha256": "068d9ad7438b6cd0427e49792f9bfda51a29fdeac85c4fc38804bad638512789",
+      "bytes": 5249,
+      "preview": {
+        "path": "art/t2/review/shoulder.jpg",
+        "sha256": "129cb4d57851988bb7ecf3671757476ae2ffc6d7bbc1a653692533b79b5f2245",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "art/t2/render.py",
+      "method": "将导出的 GLB 重新读入 Blender，以 Cycles 、程序化背景与暖色轮廓光批量生成 review/ 摄影棚实渲。对应 #47 的构图测量使用 combat 机位。",
+      "license": "按本项目已确认的 #24、#48、#23、#47 和交锋分镜自制，供本项目编辑、集成和交付。原图仅供项目内对照，不随包。",
+      "credit": "《钢铁余烬》项目 · T2 原创建模、材质、动画与验证",
+      "kind": "file",
+      "sha256": "bf67591e4f2730da38b5fc2a2562e953c46ddcf2d0c1d85f8976707cdc824781",
+      "bytes": 12531,
+      "preview": {
+        "path": "art/t2/review/combat.jpg",
+        "sha256": "a50a3fdc2c9eb3a353ed772539c07e61af2699acfc17adb929cc592021cbe0ce",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "art/t2/build.py",
+      "method": "Blender 后台制作入口。调用同目录机体、肩架、小腿、骨架和材质模块生成分件场景、机体和薄柱 GLB、挂点表。试导与实际交付 GLB 摘要一致。",
+      "license": "按本项目已确认的 #24、#48、#23、#47 和交锋分镜自制，供本项目编辑、集成和交付。原图仅供项目内对照，不随包。",
+      "credit": "《钢铁余烬》项目 · T2 原创建模、材质、动画与验证",
+      "kind": "file",
+      "sha256": "757aa5ac361e0b9a6f4c32332e012cc83d0c278fb3be85f1170a66f707a5a447",
+      "bytes": 8474,
+      "preview": {
+        "path": "art/t2/review/side.jpg",
+        "sha256": "11c77bab6596a2a0e842e867f21b61342ca89f3d39c180f372aead7572244a45",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "mech/ember.glb.import",
+      "method": "Godot 4.7.2 场景导入参数。保留内嵌图像并关闭会移动短动作挂点的动画优化，用 art/t2/prepare_import.mjs 隔离工程逐帧复测。",
+      "license": "按本项目已确认的 #24、#48、#23、#47 和交锋分镜自制，供本项目编辑、集成和交付。原图仅供项目内对照，不随包。",
+      "credit": "《钢铁余烬》项目 · T2 原创建模、材质、动画与验证",
+      "kind": "file",
+      "sha256": "460d4b5cb26f239808ab581529c140526f0ba89deaef7a5219f053631ae88d1d",
+      "bytes": 1204,
+      "preview": {
+        "path": "art/t2/review/lid.jpg",
+        "sha256": "a7a27c291c5730e51ec986c6baea5216d5338a080a48c9d91a0ba5ded7da436f",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "art/t2/ember.blend",
+      "method": "Blender 5.3.1 用 art/t2/build.py 按主稿低机位跨步和背视制作铰接硬表面、可编辑分件、内置涂层贴图与逐帧机械动作。背景模式直接保存，verify.py 载入源场景，逐帧比较重导 GLB。预览取对应 GLB 的跨步实渲。",
+      "license": "按本项目已确认的 #24、#48、#23、#47 和交锋分镜自制，供本项目编辑、集成和交付。原图仅供项目内对照，不随包。",
+      "credit": "《钢铁余烬》项目 · T2 原创建模、材质、动画与验证",
+      "kind": "file",
+      "sha256": "b8091f23187c7e69b56f9aa05ded2f92b537d77d34c28abdf23981b0fe10f8ff",
+      "bytes": 7354390,
+      "preview": {
+        "path": "art/t2/review/front.jpg",
+        "sha256": "6cd3bb15a2791bcf345bb7210a28589f8eaed0a61278fb9d4c0f81097438bc14",
+        "mime": "image/jpeg"
+      },
+      "task": "T2",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/title/stride.tscn",
+      "method": "Godot 4.7.2 分层排版，使用本项目实渲背景、机体和火屑。标题与橙色带采用独立 Control。1280×720 实渲检查，系统字体只按名称调用，不包含字体文件。",
+      "license": "本项目自制，可随本项目编辑、分发。设计参考图仅供内部核对，不随资产发布。",
+      "credit": "《钢铁余烬》项目 · T15 原创制作",
+      "kind": "file",
+      "sha256": "3e344883caf9ad578b755b370099a491607f85864e048f08099de3ccc5e6cda2",
+      "bytes": 1783,
+      "preview": {
+        "path": "review/t15/formal/plates/title-720.jpg",
+        "sha256": "0590c8cb0f9afcffd59d540bad138dd623b130cf7d0a68d4d0214839b558cd59",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "actors/repair/machine.tscn",
+      "method": "Godot 机体场景，引用本分支原创建模 GLB。machine.gd 采样骨架、分槽开合和真实炮口，hit_zones.gd 提供可选装甲及撞头查询体。独立导入后进行物理射线与姿态测试。",
+      "license": "本项目自制，可随本项目编辑、分发。设计参考图仅供内部核对，不随资产发布。",
+      "credit": "《钢铁余烬》项目 · T15 原创制作",
+      "kind": "file",
+      "sha256": "c54faddc753a37aabd90de1e02935554303864f946b18ba3fb6bf029038039fc",
+      "bytes": 337,
+      "preview": {
+        "path": "review/t15/formal/plates/sockets.jpg",
+        "sha256": "d1465ecce3af05dc41c9ab69a78391cca3a6d17bd0f43b0271396de9b934ebf3",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/plates/tower.jpg",
+      "method": "沿用 T15.1 已交付的潮塔与船坞。三机评审项目内自制几何、材质、动作及仪表，Godot 4.7.2 实渲为 2-3，右闪后 147 ms。现以 Vulkan Forward+ 另行复渲核对，保留原交付图。",
+      "license": "本项目自制，可随本项目编辑、分发。设计参考图仅供内部核对，不随资产发布。",
+      "credit": "《钢铁余烬》项目 · T15 原创制作",
+      "kind": "file",
+      "sha256": "aed24d8f44a5db25d0412be20772350cda90f1067597083a22d40a6036a86598",
+      "bytes": 449143,
+      "preview": {
+        "path": "review/t15/plates/tower.jpg",
+        "sha256": "aed24d8f44a5db25d0412be20772350cda90f1067597083a22d40a6036a86598",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/plates/wheel.jpg",
+      "method": "沿用 T15.1 已交付的熔轮与铸造厂。三机评审项目内自制几何、材质、动作及仪表，Godot 4.7.2 实渲为 1-3，右闪后 147 ms。现以 Vulkan Forward+ 另行复渲核对，保留原交付图。",
+      "license": "本项目自制，可随本项目编辑、分发。设计参考图仅供内部核对，不随资产发布。",
+      "credit": "《钢铁余烬》项目 · T15 原创制作",
+      "kind": "file",
+      "sha256": "de31eae928c1f850ac781b0136759f74041a1e2c7d0b849e055407fdc94d1200",
+      "bytes": 449094,
+      "preview": {
+        "path": "review/t15/plates/wheel.jpg",
+        "sha256": "de31eae928c1f850ac781b0136759f74041a1e2c7d0b849e055407fdc94d1200",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/plates/rock.jpg",
+      "method": "沿用 T15.1 已交付的岩锤与采石场。三机评审项目内自制几何、材质、动作及仪表，Godot 4.7.2 实渲为 0-3，右闪后 147 ms。现以 Vulkan Forward+ 另行复渲核对，保留原交付图。",
+      "license": "本项目自制，可随本项目编辑、分发。设计参考图仅供内部核对，不随资产发布。",
+      "credit": "《钢铁余烬》项目 · T15 原创制作",
+      "kind": "file",
+      "sha256": "591c71ebd87de1f907090737332e2f4281547e64802d6a82154fadc9459ca2fb",
+      "bytes": 389334,
+      "preview": {
+        "path": "review/t15/plates/rock.jpg",
+        "sha256": "591c71ebd87de1f907090737332e2f4281547e64802d6a82154fadc9459ca2fb",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/plates/overview.jpg",
+      "method": "沿用 T15.1 已交付的同屏正侧与背视。三机评审项目内自制几何、材质、动作及仪表，Godot 4.7.2 实渲为 0-3-board，右闪后 147 ms。现以 Vulkan Forward+ 另行复渲核对，保留原交付图。",
+      "license": "本项目自制，可随本项目编辑、分发。设计参考图仅供内部核对，不随资产发布。",
+      "credit": "《钢铁余烬》项目 · T15 原创制作",
+      "kind": "file",
+      "sha256": "c883b1e2dda43a20f1a81d77a2f7dd226a42128c1db40783223c902e1c79c599",
+      "bytes": 303011,
+      "preview": {
+        "path": "review/t15/plates/overview.jpg",
+        "sha256": "c883b1e2dda43a20f1a81d77a2f7dd226a42128c1db40783223c902e1c79c599",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/recover.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成守卫重启增压和装甲归位双锁扣。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "66a0c994aee35583088ca98726e86f08dd537e1a8616f8eb3690ed17c7c7a6b9",
+      "bytes": 30188,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/stagger.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成守卫失衡时多级承力件塌落和泄压。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "271212d95d306939a923df4651c3cf4cff34aa260bc6fef56e23e852f9a5754f",
+      "bytes": 52972,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/reload_r.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成右手或右肩装填完成，右声道闭锁。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "082c1417d207eeb87b611137e9d9da18cb6223be5c9918afe12ea2d2df4ed08c",
+      "bytes": 32556,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/reload_l.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成左手或左肩装填完成，左声道闭锁。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "a1ae3488b814dcc7dd2f9f27826c93cb68ff5ab822b1d1798f48aaeaeed45dcc",
+      "bytes": 32556,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/reload.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成双侧同刻装填完成的居中闭锁。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "4b1eca0d1da2aaf38417d0c58dc80f928ef2620f6185dea0b56721cc918695c2",
+      "bytes": 16300,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/damage_r.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成来自右侧的玩家受击，预混右强左弱。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "09cddaa2c751e448f70a0fbc3680cda4dab6bbd991ac2d51a6316bee9a9e017c",
+      "bytes": 71852,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/damage_l.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成来自左侧的玩家受击，预混左强右弱。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "4d1a621e9e79daed5179b37beae5b161c70b2b1496c117dd4946716aa107c45b",
+      "bytes": 71852,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/damage.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成受击传至座舱的低频冲击。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "a8e1a597e171ade8536ac29a6a22d46e1cc74623d15cb0e0fe389a755ec272b1",
+      "bytes": 35948,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/impact.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成命中金属接触和碎屑散落。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "22db11f9a082acd46796e1dc361dba32ae44746f566d5c4446aea86da695d944",
+      "bytes": 31852,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/approach.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成临近命中下扫短啸与收缩脉冲。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "76e45f7207e10c0d55adb2b30eb660a33d905c1486d460d8e7961e1d99743426",
+      "bytes": 12716,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/fire.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成重炮出膛低频冲击、空气爆鸣和套筒后坐。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "52f0fc6d50944a25f525a727cabdf6eebb8e3c209112e6a18ea683707aaecd04",
+      "bytes": 52844,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/lock.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成固定炮线双扣和线圈蓄能。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "262dc5ea31d869c457fc1621b7b8cd5720da8d660c1242a1962bd694b061f1b2",
+      "bytes": 25644,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/flank.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成绕侧升空双脉冲增压。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "af14953440bebfb6b62fb258c663bb7bf208152cdf35dc8463fc382ab6559b3a",
+      "bytes": 35500,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/turn.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成反推液压与两次制动碰击。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "005c487bd8b5b4665955a1f64ea943971ae5819d278d2461b8640a76054b2c41",
+      "bytes": 17900,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/sfx/strafe.wav",
+      "method": "由 art/guard/forge_sfx.py 确定性离线合成横向推力泄压和低频喷流。32 kHz 16 位 PCM。Godot 已加载并在独立混音总线复核。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "3059149233e5ed0ccdff2ab387ff299de292791e95b641b242f541803374a4aa",
+      "bytes": 24236,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/marks.gd",
+      "method": "通过相机投影与世界向量绘制意图、收缩刻度、受击边标、装填与失衡复位形状。可关闭交给正式 HUD。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "e595db6b4903a2d54aa174d860b2054b2fbdeed326a078f9cad697d6cad7ae88",
+      "bytes": 6700,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/vapor.gdshader",
+      "method": "对局部烟尘使用噪声衰减，保留实际炮口和屏幕中央瞄准区可见性。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "271c6d76d4da5662640308a2dabb59e519eef06a5b425cbda323010ec9ae4143",
+      "bytes": 1249,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/tracer.gdshader",
+      "method": "从模拟线段长度、颜色和透明度生成锁线、在途尾迹及抛物线火星。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "181bdcc952a118d873b33371e7fe7224e37a9935f37f14dc80db926e86a3ecd7",
+      "bytes": 207,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/radiance.gdshader",
+      "method": "在真实世界位置合成热核心、轮缘、射光及机械喷口蓝焰高光。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "2dbce2651f21575a4f5321e219246f0c30d8131e253a885dd390846a9135877e",
+      "bytes": 1138,
+      "preview": {
+        "path": "art/guard/guard-preview.jpg",
+        "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+        "mime": "image/jpeg"
+      },
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/exhaust.gdshader",
+      "method": "沿分件喷口轴向绘制蓝白膨胀喷流，局部纹波由模拟时间驱动。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "1f393e376f0d3737d8040cffafd18bfce5cb0990b09a8cd6e3caaa986dc80867",
+      "bytes": 699,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/enamel.gdshader",
+      "method": "按模型顶点数据与程序噪声绘制钢铁、灰白装甲、局部磨损及露出机芯。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "26899477728994ac723e2578e67dc93f06bfcaa58f11d66289a86eb72da2c509",
+      "bytes": 1610,
+      "preview": {
+        "path": "art/guard/guard-preview.jpg",
+        "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+        "mime": "image/jpeg"
+      },
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/rig.gd",
+      "method": "实现刚性髋膝两节逆运动学、足底支撑、喷口反推、炮架锁线及后坐、多方向命中响应与散热甲开合。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "f1d2ff0ae66ae0395109589335d450787faa769006a96d9874a9db32fc029cbc",
+      "bytes": 9708,
+      "preview": {
+        "path": "art/guard/guard-preview.jpg",
+        "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+        "mime": "image/jpeg"
+      },
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/guard_view.tscn",
+      "method": "可替换的 Godot 守卫视图。通过有序模拟快照驱动分件、实际炮口、命中点、装填卡扣与声音。实渲来自 tests/guard_views.gd 的 impact 取样。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "86321a04505a29138948dc7abc6db4dd6e7f920108d82f5a09ab57b4a32d9f36",
+      "bytes": 870,
+      "preview": {
+        "path": "art/guard/guard-preview.jpg",
+        "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+        "mime": "image/jpeg"
+      },
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "art/guard/guard-preview.jpg",
+      "method": "检修场守卫模型交接预览。Godot 4.7.2 Forward+ 在实景加载正式守卫 GLB，tests/guard_views.gd 第 3.78 秒命中受力取样，未经合成。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+      "bytes": 446511,
+      "preview": {
+        "path": "art/guard/guard-preview.jpg",
+        "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+        "mime": "image/jpeg"
+      },
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "guard/gatekeeper.glb",
+      "method": "从 art/guard/build_guard.py 用 Blender 5.3.1 导出 GLB，米制、Y 轴向上、显式顶点步长。核对原始 glTF 直读和 Godot 工程导入两条路径、关节与挂点。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "d6babb69a6b73266919aae802f8988f58e3662cd2913dec8a54b89624642aba1",
+      "bytes": 2390416,
+      "preview": {
+        "path": "art/guard/guard-preview.jpg",
+        "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+        "mime": "image/jpeg"
+      },
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "art/guard/gatekeeper.blend",
+      "method": "用 art/guard/build_guard.py 生成可编辑的灰白重甲守卫。刚性关节、肩部断闸标、炮架滑轨、百叶及反推喷口。附同一机体导出的 GLB 在检修场近景。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "a3abf39d962d8748e08ad4fd664f01f9bee6c74a0c5f6c23ccb2d13242793184",
+      "bytes": 440526,
+      "preview": {
+        "path": "art/guard/guard-preview.jpg",
+        "sha256": "d0c260e9d44a1896f0c34bef3a12b005879528724e1403adfd2c18b853d929df",
+        "mime": "image/jpeg"
+      },
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "art/guard/build_guard.py",
+      "method": "使用 Blender 5.3.1 的 Python API 编写分件建模、倒角、边缘磨损与顶点遮蔽烘焙，保留原始关节名称、父子关系及 GLB 导出步骤。",
+      "license": "项目内自行建模、编程及合成，可随本项目编辑和发布。未移用原画、第三方素材或音乐。",
+      "credit": "《钢铁余烬》项目 T16.2 原创制作",
+      "kind": "file",
+      "sha256": "729fda9a1968a5053ebf5223d543ef61eaf45e4b72209354a6b9a040b2907aea",
+      "bytes": 21623,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "tests/approach_clearance_test.gd",
+      "method": "保留原 291 帧检查，新增 --continuity 连续帧测试。左右镜像读取实际红色像素，检查默认路线重开、轨迹被挡、换炮换局、弧外及屏边收缩和威胁解除。",
+      "license": "项目自制代码和快照。v5 原画仅在本地对照，不加载或分发。",
+      "credit": "《钢铁余烬》T13 分支原创 Godot HUD 与测试",
+      "kind": "file",
+      "sha256": "a022e7e2624d85aefcdfb59528fcc3ec990f270ffb9739984f12bdc3ae31836b",
+      "bytes": 12740,
+      "preview_note": "文件已登记。可补一张不超过 512 KiB 的 PNG、JPEG 或 WebP 预览。",
+      "task": "T13",
+      "inherited": false
+    },
+    {
+      "path": "hud/approach_track.gd",
+      "method": "从当前 approach 插值到终点，按原轮廓碰撞区间检查剩余行程。用只挡已过路段与挡住终点的两组投影核对换路与收缩。",
+      "license": "项目自制代码和快照。v5 原画仅在本地对照，不加载或分发。",
+      "credit": "《钢铁余烬》T13 分支原创 Godot HUD 与测试",
+      "kind": "file",
+      "sha256": "585ea6e89ba0652be24bf499e81918d52d068715614dd17cbf93d4f9a3bcd1bc",
+      "bytes": 7170,
+      "preview_note": "文件已登记。可补一张不超过 512 KiB 的 PNG、JPEG 或 WebP 预览。",
+      "task": "T13",
+      "inherited": false
+    },
+    {
+      "path": "tests/approach_hud_test.gd",
+      "method": "共用原快照、对照图层和红色连通笔画检查，新增按需扩大扫描范围并核实被封闭处没有残留。原八向、紧凑和增高反例均复验通过。",
+      "license": "沿用本项目自制代码与快照，v5 原画仅作本地目视对照。",
+      "credit": "《钢铁余烬》T13 分支原创 Godot HUD 与测试",
+      "kind": "file",
+      "sha256": "e33d90d7934a184008f4b5ecf7b6d41a2cf07d125a0b624d5e8f5b6d1017ed5a",
+      "bytes": 13290,
+      "preview_note": "文件已登记。可补一张不超过 512 KiB 的 PNG、JPEG 或 WebP 预览。",
+      "task": "T13",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/candidates/overlay.gd",
+      "method": "等比结构页标明待补项为原始挂点，保留全部读数与标记。",
+      "license": "本项目内部制作及验收。无外部素材，参考原图、测试缓存与系统字体不入包。",
+      "credit": "《钢铁余烬》T15 独立分支，本地原创建模与实渲。原画及历史评审署名按项目原档案保留。",
+      "kind": "file",
+      "sha256": "ceac21adcea9b9dc1356c7e0d3b9bdef94fca81a1f619d98cc1b9516b292955b",
+      "bytes": 14453,
+      "preview": {
+        "path": "review/t15/plates/overview.jpg",
+        "sha256": "c883b1e2dda43a20f1a81d77a2f7dd226a42128c1db40783223c902e1c79c599",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/candidates/sheet.gd",
+      "method": "实渲同屏与原图人工核对完成后更新总览角注，保留三机与九格相机。",
+      "license": "本项目内部制作及验收。无外部素材，参考原图、测试缓存与系统字体不入包。",
+      "credit": "《钢铁余烬》T15 独立分支，本地原创建模与实渲。原画及历史评审署名按项目原档案保留。",
+      "kind": "file",
+      "sha256": "256a92e20de87e5cb6c6843162a3bdcd72af78b6d57b4bbc0cb936166afb7029",
+      "bytes": 6095,
+      "preview": {
+        "path": "review/t15/plates/overview.jpg",
+        "sha256": "c883b1e2dda43a20f1a81d77a2f7dd226a42128c1db40783223c902e1c79c599",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "tests/yard_forward.py",
+      "method": "空脚本定位到进入引擎脚本之前的启动停顿。受限 Windows 本机用临时用户目录对照 NVIDIA 的 Local 和 LocalLow 两处 DXCache，仅在测试进程将两处目录名保留为空文件。原命令、原场景、原机位和 GDScript 断言不变。核实 Forward+、本次日志、退出、5 张回读和基线字节，另测缺场景、提前结束、锁旧日志与兼容模式误用。预览为 RTX 4060 上的实际入口灰模。独立桌面待工作台。",
+      "license": "本项目自制测试与说明，沿用项目内资源。仅测试启动器使用 Python 标准库。原画只读核对，不随游戏发布。",
+      "credit": "《钢铁余烬》T16.1 项目原创。沿用本分支战场、灰模与 Godot 实渲检查。",
+      "kind": "file",
+      "sha256": "0b65fa89d0ad9cd109538933f643c0dc8285721d1153e235c15e18c894c6d398",
+      "bytes": 2601,
+      "preview_note": "文件已登记。可补一张不超过 512 KiB 的 PNG、JPEG 或 WebP 预览。",
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/candidates/works.gd",
+      "method": "评审定版。按三组文字原案制作采石台阶、熔流和多层船坞。用 site.gd 调整湿地反光使脚部反推清晰，deck.gdshader 与 sky.gdshader 使用自产噪声。潮塔背视实渲来自与其他候选同一时点。",
+      "license": "项目自产的独立候选评审资源。v5 原画仅只读比对，未打包原图、第三方模型、贴图或字体。首轮原图及正式挂点仍待核对。",
+      "credit": "《钢铁余烬》T15.1 分支原创程序建模与 Godot 实渲，机体名及结构依据已确认企划。",
+      "kind": "file",
+      "sha256": "1bd1303cb9d165bcd11e0ea46193ad6d0d2a336219007f9514393d2d800bc1cc",
+      "bytes": 10640,
+      "preview": {
+        "path": "review/t15/plates/tower.jpg",
+        "sha256": "aed24d8f44a5db25d0412be20772350cda90f1067597083a22d40a6036a86598",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/candidates/castings.gd",
+      "method": "评审定版。用 geometry.gd 程序构造倒角装甲、膝轴、弹仓铰链和摇臂，把固定轴耳与活动肩甲拆分。plates.gdshader 局部映射磨损。熔轮喷管限角偏转，测护环、喷管、手臂和肩甲间隙。",
+      "license": "项目自产的独立候选评审资源。v5 原画仅只读比对，未打包原图、第三方模型、贴图或字体。首轮原图及正式挂点仍待核对。",
+      "credit": "《钢铁余烬》T15.1 分支原创程序建模与 Godot 实渲，机体名及结构依据已确认企划。",
+      "kind": "file",
+      "sha256": "1d83a5c6664b1740a18abf3d8243d3b59cc237ae37f13b8bb0f32e7ffc8bccaa",
+      "bytes": 15408,
+      "preview": {
+        "path": "review/t15/plates/wheel.jpg",
+        "sha256": "de31eae928c1f850ac781b0136759f74041a1e2c7d0b849e055407fdc94d1200",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/candidates/rig.gd",
+      "method": "评审定版。双连杆反解、独立升降缸和后撑驱动肩架，腰髋、撞头、脚底及四个炮口按当前变换取样。岩锤右闪左喷并跨 0.15 m 台阶。复测额外下压 35 mm 的肩架余量。",
+      "license": "项目自产的独立候选评审资源。v5 原画仅只读比对，未打包原图、第三方模型、贴图或字体。首轮原图及正式挂点仍待核对。",
+      "credit": "《钢铁余烬》T15.1 分支原创程序建模与 Godot 实渲，机体名及结构依据已确认企划。",
+      "kind": "file",
+      "sha256": "7d18cf84afc289b0d32c65ef223c45328794fc54a77446e0c77e1f3363cd4ea0",
+      "bytes": 8717,
+      "preview": {
+        "path": "review/t15/plates/rock.jpg",
+        "sha256": "591c71ebd87de1f907090737332e2f4281547e64802d6a82154fadc9459ca2fb",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "review/t15/candidates/comparison.tscn",
+      "method": "评审定版。运行 godot --path review/t15/candidates，按 C 从活动场景采集三个战场和三组等比正侧视图。按产品 §8.3、技术 §8.5 文字推演，60 米出膛，同屏固定取出膛后 97 ms。预览已按最终肩架间隙重新实渲。",
+      "license": "项目自产的独立候选评审资源。v5 原画仅只读比对，未打包原图、第三方模型、贴图或字体。首轮原图及正式挂点仍待核对。",
+      "credit": "《钢铁余烬》T15.1 分支原创程序建模与 Godot 实渲，机体名及结构依据已确认企划。",
+      "kind": "file",
+      "sha256": "c9ac3de0c5f153010c783836ccff3be1b55e8f94c2f3f0a391ace3db821008d8",
+      "bytes": 163,
+      "preview": {
+        "path": "review/t15/plates/overview.jpg",
+        "sha256": "cdcf4957862f2c5144ad9c995bd8b9e805f45c91604d5cc41930caf8d1de7a47",
+        "mime": "image/jpeg"
+      },
+      "task": "T15",
+      "inherited": false
+    },
+    {
+      "path": "battlefield/relief_yard.tscn",
+      "method": "复用原版场景与 yard_layout.gd，无战场资产改动。核对 #23、#24、#47～57 的视线与明暗，实看入口、柱边、升空、上层与检修道。预览为本次普通桌面 Forward+ 离屏渲染，机体仅为 tests/yard_views.gd 中的灰模。",
+      "license": "本项目自制，随项目使用与发布。v5 原画仅供本地核对，未嵌入成品。",
+      "credit": "《钢铁余烬》项目 T16.1 · 项目原创",
+      "kind": "file",
+      "sha256": "c41424a9c8341702fff2228fc8b5bbd34f9f945e263008b090ff31ccb098c260",
+      "bytes": 186,
+      "preview_note": "文件已登记。可补一张不超过 512 KiB 的 PNG、JPEG 或 WebP 预览。",
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "battlefield/steam.gdshader",
+      "method": "按局内绝对时钟表现独立卸压气流，近距淡出。升空实渲复看，测试暂停与新旧局互不串时。",
+      "license": "本项目自制，随项目使用与发布。仅查阅既有原画，未嵌入原图或外部素材。",
+      "credit": "《钢铁余烬》T16.1 · 项目原创",
+      "kind": "file",
+      "sha256": "69451814a307d3155aec893c42f03dfea29e1fbe77b7e96e475006e3755d4e8d",
+      "bytes": 1609,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "battlefield/storm.gdshader",
+      "method": "用本地 FastNoiseLite 生成的纹理计算云层与平台背侧暖光。入口实渲对照 #47 和 #48，降低雾光与明暗干扰。",
+      "license": "本项目自制，随项目使用与发布。仅查阅既有原画，未嵌入原图或外部素材。",
+      "credit": "《钢铁余烬》T16.1 · 项目原创",
+      "kind": "file",
+      "sha256": "bea491951a4c3fba153efaf5e4f2c183ff3b4dd304f9362376b82723f63f9f5c",
+      "bytes": 888,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "battlefield/steel.gdshader",
+      "method": "按构件尺度与程序噪声表现接缝、裸金属、磨损与氧化，兼容渲染单独处理色彩转换。下层和平台实渲复看。",
+      "license": "本项目自制，随项目使用与发布。仅查阅既有原画，未嵌入原图或外部素材。",
+      "credit": "《钢铁余烬》T16.1 · 项目原创",
+      "kind": "file",
+      "sha256": "fca8fa471dce2ee51ff0e66051591b613125173897df32f4af846ad9f5ae2f60",
+      "bytes": 1401,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "battlefield/deck.gdshader",
+      "method": "按世界坐标生成检修钢板、铆点、排水口、警戒斜纹和湿地反光。按设备灯位置计算水膜高光，实渲取样检查警戒线与间隙。",
+      "license": "本项目自制，随项目使用与发布。仅查阅既有原画，未嵌入原图或外部素材。",
+      "credit": "《钢铁余烬》T16.1 · 项目原创",
+      "kind": "file",
+      "sha256": "d274856f2d02af89942f9d9b1f32035d007152ea7eaff81aaeed22985e9933f5",
+      "bytes": 4054,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "battlefield/steel_batch.gd",
+      "method": "用 Godot 的 BoxMesh、CylinderMesh 和 MultiMesh 处理同类金属件，传送实际尺度和实例色。原始几何均由项目内脚本生成。",
+      "license": "本项目自制，随项目使用与发布。仅查阅既有原画，未嵌入原图或外部素材。",
+      "credit": "《钢铁余烬》T16.1 · 项目原创",
+      "kind": "file",
+      "sha256": "2bd72fb32ac5c9945e16b1de1447881b41d200914c4563cc19715bd5082952b5",
+      "bytes": 2233,
+      "task": "T16",
+      "inherited": false
+    },
+    {
+      "path": "tests/hud_review/frames.json",
+      "method": "Godot 4.7.2 运行 tests/combat_hud_test.gd -- --export-hud，原稿同投影、炮序与组合压力快照按文件名关联透明视口实渲。PNG 已解码，JSON.to_native 读回与输入一致。",
+      "license": "项目自制。v5 原画仅供本地比对投影，未嵌入交付图或成品。",
+      "credit": "《钢铁余烬》项目 T13 HUD · 本分支原创 Godot 绘制与快照测试",
+      "kind": "file",
+      "sha256": "dc9e1cb04c0f2e13d943e9a8e7a53a22a791566776c06e247a1fac9275d64047",
+      "bytes": 52605,
+      "preview": {
+        "path": "tests/hud_review/view-55.png",
+        "sha256": "6214d5d347fab83270eba2d64a780e3c860b9025746921f42893879bb38be6ac",
+        "mime": "image/png"
+      },
+      "task": "T13",
+      "inherited": false
+    },
+    {
+      "path": "app/foundry.svg",
+      "method": "复用分支中的原创 SVG 标题插画，按 #24 的肩架、腰髋、膝部和喷口补支架、销接连杆与边缘磨损，抬高近侧机械爪。依 #23 保留黑金和暖色逆光，按 #47 核对留白。已用 Godot 加载并按标题实际裁切核对 1280×720 与 1920×1200。所附预览为解码的插画层，整页截图由 tests/result_flow.gd -- --capture 单独生成。",
+      "license": "仅复用项目已有 SVG，参考图只作本地核对，未嵌入原图。",
+      "credit": "《钢铁余烬》项目 T14 原创标题插画，沿用本项目设计稿 #24、#23。",
+      "kind": "file",
+      "sha256": "847a40e56f921ca752c19d24dfb2fe57f952fcfd0f8574ad635add61caf5a057",
+      "bytes": 24977,
+      "preview": {
+        "path": "t14-title-review.jpg",
+        "sha256": "65ef16f491fa49dc901ace4a5b51e409977dd82ecb7278462295cc3f659886c2",
+        "mime": "image/jpeg"
+      },
+      "task": "T14",
+      "inherited": false
+    }
+  ],
+  "unmatched": [
+    {
+      "path": "review/t23/tests/response.gd",
+      "sha256": "f436ed78a9ef4ada02d29faa55c209dbb6e5ed4994fd4915ad5edddc6c95cb1e",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/air_control.gd",
+      "sha256": "beeb909b28717850cd66f248adc549541974cf89dc59b61cfafd6c276ad58560",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/drive.gd",
+      "sha256": "f64f60affff042d98c71df56b29815d60ea322cc969b0c5b62a92be5382bfb4f",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/plates.gd",
+      "sha256": "b12a8ff7e33d78509cdd75b20ba9040410cfeb79e9c0ad5d8852f9945fdb353c",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/shoot.gd",
+      "sha256": "96f336434c7eb1c8a4b276d58d710625c31c9569ff50a1f7de04c0f6115e1fe0",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/geometry.py",
+      "sha256": "4fc3154ac9c4130348166408fc765b7dfc0bbd5cca214d4b288bce17f8587376",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/response.gd",
+      "sha256": "b3d6eead2afb54102a54c5d8a97a27ca739877433cf0cabfa924a551ade08beb",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/drive.gd",
+      "sha256": "6281640e160069c1ef6f629d8a05cda20cdd67015a835092f79117788b72ec9b",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/restart.jpg",
+      "sha256": "16edafc8219fc9a121592733c8934c93df8e50147eaa56f918bb7628dd72c3d1",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/carry.jpg",
+      "sha256": "a779980abd0c2482ecd912ad0fd109d0e4f1bec92ac9b01a31ac63264a2a916b",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/bay.webp",
+      "sha256": "b2a434266f72a6fe91716c5de7bd9f21c50ce571513fc1855982e40c9f8ade34",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/machine.webp",
+      "sha256": "2a8c6a476101b0326b85bb86274954d3a3f2072b6e1690b1dbd0cbc9c8962b1e",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/repair.blend",
+      "sha256": "0dcb20a8ee00b6b72cb45c0fb6054a48accefdd4722bc006f08e7413e62d2a9b",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/repair.glb",
+      "sha256": "bc326fdf98d23a075c35d91c33baa4b0c5e528539fcadef55feaf1edd1b9e2e5",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/plates.gd",
+      "sha256": "d6e8054ec50f10c0b175f81c1689a729c2420edf78af751f7cc5379108b354fc",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/README.md",
+      "sha256": "bf83d15afbcd45ce375432a9ee149ccadccbe3faee5cbe91e118fe2860cb6321",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/short-walk.md",
+      "sha256": "31919ffc85d208dd8f6322731dd918f8eae30b4e15d4d58c9eb6b090ca8c992c",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/geometry.py",
+      "sha256": "cb5912899b3d12c73af96d637e15fba3ecc3d883e3a2ac71c9eaf4779d3f4e8c",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/response.gd",
+      "sha256": "d09cd092251c663e9652810c4308193d90e19f5edfc6472fcfc27cc5df862f77",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/tests/foot_surfaces.gd",
+      "sha256": "387b318a6deed2b449d6414bc4f532a976797d1a0768b0f8ad0a40bf2011d10f",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/shoot.gd",
+      "sha256": "221d59df147dab037a0dd186dbe648278546a24856de5bebc216d003c169653a",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/reversal.jpg",
+      "sha256": "fe941e0b75dd4b7b73d016c4a482a6eecf6961c88021592a3568a8701ff6a429",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/sight.jpg",
+      "sha256": "b9ff5c528fdf03df763bb8226d3f9662e63703a4eaf7a949ea67651b04e805fb",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/landing.jpg",
+      "sha256": "52eede1550d8215a90fbc5dea9ddc9bc6e7abea8bcd2aeb228a731faad059248",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/brake.jpg",
+      "sha256": "22cf82afee5f0dc7ccca42eda79f33c32d4baecfb3d7e8cb6edbd9e64cc0c1ad",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/walk.jpg",
+      "sha256": "7efb24c93035acf6805b7ecfd8acf3f1a4bdd4598d115dd4870a9483833e4333",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/walk-stop.jpg",
+      "sha256": "2704a8b98d2cc1bd50ac03d6dddfbdad3e2b8f96225268dcfbc35d28df312e4d",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/restart.jpg",
+      "sha256": "d3328d8c227edfb1b7581bcb94b41f487b7ecc68fa0113230efab20aaa295b88",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/carry.jpg",
+      "sha256": "d36a144a4dde15c457d02854601320b7ef1836d21ed61d4b4c3a3e247e2a444b",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/drive.gd",
+      "sha256": "0a4b2ba171b1b312203e497f1a47a8a1e3605b62e4fddf1ee69035be3770d65f",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/viewer-restart.jpg",
+      "sha256": "e7dfb6e310a2d62e0c36027f2b6a32c46a0ea6fbf7f405c008da77d1374afa6b",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/viewer-restart.jpg",
+      "sha256": "ddd3be4e434335d076f56b008294578145c6a2fe0e3f0a3de62e7bc7652773cb",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/footwork.gd",
+      "sha256": "7bca7b06f4068dade32426a531a0bd4fe5296a7a82336205e1f6e009a49eec15",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/bay.webp",
+      "sha256": "4c7619a51ff42ea1ecc67ec29a2ce42e5d9fd9c92dfa09c1a73feae537550f1a",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/machine.webp",
+      "sha256": "460163ada6b74fc4f738278cf111d639a98c8fb021168db93a58fa4267eadffb",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/mounts.json",
+      "sha256": "9f6dc30bbf4bb1ed6ae628da30ac91bc9ac7e436383aa80c2ee52749a1e3ab4c",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/repair.blend",
+      "sha256": "6b032d13957e08b2382429a84de1f6dfc100a104bf13af3a038ff840bbd51536",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/repair.glb",
+      "sha256": "ebb0eea42c5321e141c12e0ad83b30afdb36fec5a9bbf885f11bf5372ddf4e98",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/README.md",
+      "sha256": "63b21f01fd32f21457dc3173eaa803fc71cc4bc03f8353074e16df3e69e3bf43",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/distance.jpg",
+      "sha256": "4118c1b662c9bef2a51245eff5219d96714d164a347839b270d6acac3cb3d3d5",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/take.gd",
+      "sha256": "f72a051d42e04b4b03dd5ac13fd972f8e54aa26e2bbbdc97f6f92eb32cb73214",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/studio.gd",
+      "sha256": "152ac8065328d62974f7701ce58ec49a29f9289f6ed6318551ad38afedc94056",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/inspection.gd",
+      "sha256": "5598cff255763f30aefbccdc3ac93be73e19f0f55415fb5876b76cefa3a3d198",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/shoot.gd",
+      "sha256": "73d2aed9a21afc47cdb3db69f5fcf59965c5d8e0d30ff7237dcf1ea76d841eed",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/landing.jpg",
+      "sha256": "38ff6ff773e512939302f76a756600804a22cc8f50de16f945ce2146f028f622",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/plates/quarter.jpg",
+      "sha256": "053b32b71b2f4f356ac4a4dad99a4612cdce262f5bf746aa5f3c3fe5b4977ddb",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/machine.gd",
+      "sha256": "446e94acafe6c7f4de5b9ff7c4d53d2f2b6bde68ba99e0ee0a7c5f981f727288",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/suspension.py",
+      "sha256": "49e23cf9df95ab86df77b13046253cc0d5a369492559f96b89555faed00e322a",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/carapace.py",
+      "sha256": "bd6521b922b2ec9c9a957f41911f7d9507c428158f9a746b3197a19771f5159f",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/survey.py",
+      "sha256": "549bf58ddbfa55c4245e7fdcd60118dbf446de4f1dc540d264fca0f0eb54376d",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/build.py",
+      "sha256": "fcd285fe6d2b133e3ae5dd41132525372f3266449e7030712b54e53f100923ef",
+      "status": "changed"
+    },
+    {
+      "path": "review/t23/shoot.gd",
+      "sha256": "5493bc0c90d01bbb2fa6335ca6f5190a810d2764911bcaee283ad4471e4c1da8",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/effects.gd",
+      "sha256": "0c67774e80f377c03cc7ac553b61901d2d38a469d49d7d86d63083a9ac1e84bb",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/footwork.gd",
+      "sha256": "481380a339354dd6210dd90bd2023f38a14916cc4b40fad3106a5e2efbe937ec",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/drive.gd",
+      "sha256": "737c318fdf675bd14a56f684076e79fb219098e115ac7b7474da8cd179756602",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/bay.webp",
+      "sha256": "0027e8f7f62ed3d7ae3b859a77cb3c59a9dd53609129e580cef84e2a5d372412",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/machine.webp",
+      "sha256": "c1c4ca6db6029305ae71a1fdfc3fa66a684831f8d1dfbbb89e1ecea2bace6cf4",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/mounts.json",
+      "sha256": "be1ac983d87c2e35c1af2559d4c1c8f5ba64b34ed6426d1fb8a64df32b450ee4",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/orm.png",
+      "sha256": "a3d19a8d570fa3c8f083c89dd7335889b33734ad9bc77a81da93fddf1d7a8d20",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/coating.png",
+      "sha256": "21b5e8409e2a60eb1ae2bf6938faccda818643746220b8e45bf9bc6a10c21581",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/repair.blend",
+      "sha256": "51f72364cb0f1fa522523f83f219cd6d633a7a8a06f776085e3175df656fb986",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/repair.glb",
+      "sha256": "c35361fc5c24b3166dd5bd23c994f8f90b3392ba96cf1dc1c6d12a34c662a334",
+      "status": "changed"
+    },
+    {
+      "path": "range.gd",
+      "sha256": "d26e08f8767d084a8d15c88d529193da0ff159b09c2491bcee44a5f7a6ed807e",
+      "status": "changed"
+    },
+    {
+      "path": "range.gd",
+      "sha256": "0b6e9b3c85f17cd7c6f41fd0d0e4bcc8ff7e842cbf0a54b6ed7a052129d43f1f",
+      "status": "changed"
+    },
+    {
+      "path": "build/ember.zip",
+      "sha256": "bb91585af24ee409bb843032835904f78589edee8918a061810d314192e0e2b1",
+      "status": "absent"
+    },
+    {
+      "path": "build/gray.zip",
+      "sha256": "188088b6eae3731546903512051caa670369fa4b3c59a0b5677e898f70b4fdd2",
+      "status": "absent"
+    },
+    {
+      "path": "range.gd",
+      "sha256": "9d864eb94ca8df1526011f07e837ae10056fb367f04ce4ce2937c3a9458c066c",
+      "status": "changed"
+    },
+    {
+      "path": "art/t2/README.md",
+      "sha256": "5ecdec57f6f4457dc90451e730152beb937ef79e2e0df9e029a0d2fad2c08360",
+      "status": "changed"
+    },
+    {
+      "path": "art/t2/bench/bench.gd",
+      "sha256": "7eaa8e0dba6cc898bfd7ff339b6ae3b7ffc66c6cf1f7f55014833d350cc133ac",
+      "status": "changed"
+    },
+    {
+      "path": "mech/rig_pose.gd",
+      "sha256": "8b4d48bdf2e11417ac56e7aaad8ef5746889c33aab908b11a8d726da7c207cef",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/embers.webp",
+      "sha256": "0763366c05b8ae8e4d5a74d10e4d5820988e0ea6aa33c26388ec5ad9f7520a0b",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/machine.webp",
+      "sha256": "d588d2807de41581f1a96d19df294c34783c52fb38b3733e37d9612018a4309c",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/title/bay.webp",
+      "sha256": "8ade8f6780461197f3f25e5e8b2be378a759f04f86bd80c040a2a89ffd887895",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/effects.gd",
+      "sha256": "7b88d19ebf4b57d098a1118672da196b9e29f818d7027d229c4261db54b46e7f",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/orm.png",
+      "sha256": "868b0955c06df0fc721549113e20721d38602c93252369a8e425fc6c9a402553",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/coating.png",
+      "sha256": "896ff38e39d31976d01da9006e40284537369b95bba102d9156e713ae75c99da",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/mounts.json",
+      "sha256": "06750afedf8260c61069cbad4e1cf2bef3102cfb87d7c80f16810626b4367e75",
+      "status": "changed"
+    },
+    {
+      "path": "actors/repair/repair.glb",
+      "sha256": "11ca39f767e517114ee41671ee91c8e6160253a55a6ca68bbe89c1c7664f7e3b",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/formal/source/repair.blend",
+      "sha256": "d2e6478787c176a7c50bd8537eed5da82a880cb46d8b7b927ca978fa2aefe466",
+      "status": "changed"
+    },
+    {
+      "path": "art/guard/forge_sfx.py",
+      "sha256": "5dc9e8537260c3ea09dfbcc95cd2902286722f83d33bcd6fc300eee2ad91fe59",
+      "status": "changed"
+    },
+    {
+      "path": "guard/voices.gd",
+      "sha256": "d87ff0146cf203c6646661d5c953b36dcdd3670a11195042e30a646029e4b48f",
+      "status": "changed"
+    },
+    {
+      "path": "guard/effects.gd",
+      "sha256": "7a862685082b57f4cd6848f66234ac36ccad18f2f50bd39b9ee6349899fc13b3",
+      "status": "changed"
+    },
+    {
+      "path": "guard/cue_track.gd",
+      "sha256": "93d3727c078b1fceabd4794b2dedab4a64c6147aeed7ec1f73e1f3fdff8c3c89",
+      "status": "changed"
+    },
+    {
+      "path": "guard/guard_view.gd",
+      "sha256": "0ec3a136e6437bbb4be582d20b7e5df27003c24d2e300fd04f28185fc6464ab2",
+      "status": "changed"
+    },
+    {
+      "path": "hud/README.md",
+      "sha256": "52e6ada3d28026c46438cc311099ead3eccc3e443ed0ccbfa6e2aabcf23e4aa0",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "6b897b36a87c977355883abeea6c47f29b7a15957a64cc3946e85e5a241f9472",
+      "status": "changed"
+    },
+    {
+      "path": "tests/approach_clearance_test.gd",
+      "sha256": "327f072ee58da588cbf82bc241648fb9a21cf8e9b800e76426d79e1d123a1ce4",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "a4d93cf46d28e91e1507f15370acce5285301f4cb62e609f54a14acd8130f10d",
+      "status": "changed"
+    },
+    {
+      "path": "hud/approach_track.gd",
+      "sha256": "bc0af27362de9a4bcf4df1a73e4a47060d4052f95f28715571e8f78a60bfa5e2",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/candidates/tests/frames.gd",
+      "sha256": "d9bb43d787058a5f627392e15de94ca36db847c1392f7e97b38d215ae4c6940c",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/handoff.md",
+      "sha256": "18c5a450b72b6bcad40606dc65a1c228fbea79651bef9a00e4cd38b1338345fd",
+      "status": "changed"
+    },
+    {
+      "path": "tests/hud_capture.gd",
+      "sha256": "59bb0bb136720a4ee5f6e19c8268e2295bcb9fd3f1419ed3c60d02e8d3bc8eb4",
+      "status": "changed"
+    },
+    {
+      "path": "tests/approach_hud_test.gd",
+      "sha256": "76d92365f8028db1c2132c3642cbb1303f0b61435a427489647df442f550e8fd",
+      "status": "changed"
+    },
+    {
+      "path": "hud/ammo_reticle.gd",
+      "sha256": "8b1a39c3bfd989f68766e612005197db645f750c7e4894cd82df3adbdb7aa4e6",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "e1051ea1fc7255fc74b50dde4ff0bae81d1085cea597a9b3095e50d37122f42a",
+      "status": "changed"
+    },
+    {
+      "path": "battlefield/README.md",
+      "sha256": "28b1127f108961a85890379148413623012dd1d2c89879501c35c06b3c475e56",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/handoff.md",
+      "sha256": "9c48c2eb32e2380956117bf86eda272abddf5d59cdddae4ded5b23bfdd3c9d67",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/candidates/castings.gd",
+      "sha256": "914e5c11d5ed2a238643dd26d5ae8a0867bfa2bc1cf789f574d4e5e147079f5c",
+      "status": "changed"
+    },
+    {
+      "path": "review/t15/candidates/rig.gd",
+      "sha256": "f0468ff1caf2a79c91a26e1fd95085ce871269faadda008a64a689701fd42ca3",
+      "status": "changed"
+    },
+    {
+      "path": "hud/README.md",
+      "sha256": "aa004500bae8649953f07bba18516b2926039acbe84f1b188c28e5c1e2723552",
+      "status": "changed"
+    },
+    {
+      "path": "tests/hud_capture.gd",
+      "sha256": "32ce6ecc5a7171384db03bc1fd47aa6db4413a3e206c79aa54bbad84092d5482",
+      "status": "changed"
+    },
+    {
+      "path": "tests/approach_hud_test.gd",
+      "sha256": "cdb53542f7a75c09e9350aaa4d2bd3161f52617d347245cfa89efcd6f4dbfe0c",
+      "status": "changed"
+    },
+    {
+      "path": "hud/ammo_reticle.gd",
+      "sha256": "602ce27b2eab06fb213f67413c6aa1c59b033148da01b2c6f358424157acb024",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "5957bbbcd0eca61a88d5c6738d54ee18f51a4a27553d361bc5e0f6247c4f28b4",
+      "status": "changed"
+    },
+    {
+      "path": "tests/yard_views.gd",
+      "sha256": "860a5f7546eae6f375f2bc57b38974585fcf19d2f174912087722bf55cd5e977",
+      "status": "changed"
+    },
+    {
+      "path": "battlefield/yard_gantry.gd",
+      "sha256": "36a1321c6593eb930c0300b30dffbc27703ec296380f66864d8f7c775e3b4223",
+      "status": "changed"
+    },
+    {
+      "path": "battlefield/yard_art.gd",
+      "sha256": "aee9e24ae3d6139264d6e63c2ffa9611d75088fc783091361bee388cf8985d6e",
+      "status": "changed"
+    },
+    {
+      "path": "battlefield/relief_yard.gd",
+      "sha256": "5c50bf341a7d91c8b7c1d37108a785540244f33ea83bb364211a690e2e58ea4c",
+      "status": "changed"
+    },
+    {
+      "path": "battlefield/yard_layout.gd",
+      "sha256": "3b81ebbfd16f43b7c0a5064fd9ed8f390f2a1cb86cf989e25551425a2d427188",
+      "status": "changed"
+    },
+    {
+      "path": "hud/README.md",
+      "sha256": "97a7d0be7192800256f8db044b8b7596089bd4d41da020a6b126f79e96994ce8",
+      "status": "changed"
+    },
+    {
+      "path": "tests/approach_hud_test.gd",
+      "sha256": "5f23d5d8c787e12b6cc6e911150024848663ab2654d456d01de4f4620fb83a44",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "4401b00566a20c7a508ea9e30ac3439af96888702d8c1fe715348b53e8739e4c",
+      "status": "changed"
+    },
+    {
+      "path": "tests/hud_capture.gd",
+      "sha256": "a4b67a9d50f1850cb6117a02698796c1ed3f0e2ebd05bd7c7a3e3cd6d52b5a20",
+      "status": "changed"
+    },
+    {
+      "path": "tests/combat_hud_test.gd",
+      "sha256": "91d8b3747dac22ce07dc3e7616fc8cd43d298a0b14142e1743d0142dcabc7231",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "6df71058e9fd0eafa1076785a5cd404038dd536564f8cee1963da9ea28c2042d",
+      "status": "changed"
+    },
+    {
+      "path": "hud/ammo_reticle.gd",
+      "sha256": "c183670e533d45b1dbf22402a61a5391fe3abd89d03181c9f9c8fb7f20f80fbe",
+      "status": "changed"
+    },
+    {
+      "path": "app/battle_report.gd",
+      "sha256": "b7079551703d217dab0b94b32998cc1aa5ac56afc5334b441c2a646973728cf3",
+      "status": "changed"
+    },
+    {
+      "path": "app/application.gd",
+      "sha256": "14be0d97fd25dd204633fe8833eb90402d1c1226846c3bf30d4ecb367c768c3c",
+      "status": "changed"
+    },
+    {
+      "path": "tests/combat_hud_test.gd",
+      "sha256": "4cfc5059a02b28402287d93298ed143c85f2b3ff5b8ade72e86bbb9983c49f78",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "616f4eebf04cf494dfad8ddca1a3114319ef5ec4c954f1480e993e21e9404b48",
+      "status": "changed"
+    },
+    {
+      "path": "hud/ammo_reticle.gd",
+      "sha256": "dfd6c276eb8a11fcbec2a4d98899b370f40e8f807372bc382870873d56d33f02",
+      "status": "changed"
+    },
+    {
+      "path": "app/preview.gd",
+      "sha256": "056a1dc0740f0dd1d5fe481085698d884803e5d422babcda45d3522e81ad6649",
+      "status": "changed"
+    },
+    {
+      "path": "app/application.gd",
+      "sha256": "d399ff60f02da37a7f4c5f95f7aa19f9b1fc2f25ef9e85b6f8af5521b391a28d",
+      "status": "changed"
+    },
+    {
+      "path": "app/battle_report.gd",
+      "sha256": "a748b9470eea8d64e3dadba39bed76f31955384d67be6dcbc5247ac116fabc41",
+      "status": "changed"
+    },
+    {
+      "path": "app/foundry.svg",
+      "sha256": "0b5f740c06fc9bb803e174c07fab02b35459eaf204df7f991359fe5cc1971ee2",
+      "status": "changed"
+    },
+    {
+      "path": "hud/first_guide.gd",
+      "sha256": "e3eeb08d58c015e5b41568b0c5d938b3fe2015f23b447e3e5c6b3c86210b2b6b",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "fb158b977f30364c2e4ce9f180522c39123da0f6474e5c079263e29bffb021a1",
+      "status": "changed"
+    },
+    {
+      "path": "hud/ammo_reticle.gd",
+      "sha256": "d587c83f542a95dac889796d82eca7f344c55f034f8ace1fe47dceb13fde0c20",
+      "status": "changed"
+    },
+    {
+      "path": "app/stand_in.gd",
+      "sha256": "4e433a213b97948725f8fd1e896dbcabdf1b7dfb4652947828dee9380c04bac2",
+      "status": "changed"
+    },
+    {
+      "path": "app/application.gd",
+      "sha256": "2f89a227ba628d45bc264d0c03acb7051e83efb8239175fe0c6a6074a7c6f7d3",
+      "status": "changed"
+    },
+    {
+      "path": "hud/combat_hud.gd",
+      "sha256": "fc99117856817496df7f52e65e279067ed90868842a8c279cb37f0dad91cecf3",
+      "status": "changed"
+    },
+    {
+      "path": "hud/first_guide.gd",
+      "sha256": "76b6c18739d745056be75c0154c0015f4ac2115f3395c46e4d62eb4058830e52",
+      "status": "changed"
+    },
+    {
+      "path": "app/settings_store.gd",
+      "sha256": "5bd81d3beba43533fd1fc252f0c554ec7d0f9c66e7f2a1415e44fa4d89e1c5d8",
+      "status": "changed"
+    },
+    {
+      "path": "app/controls.gd",
+      "sha256": "f6d9a9d86d57cd23bcdeb177496103380f4dbcf5261af38d8325491f979f1d64",
+      "status": "changed"
+    },
+    {
+      "path": "app/settings_panel.gd",
+      "sha256": "61a829c5ea1f1e6eec34b472fe23626c295c0feb419a4a48bb330e04033f7721",
+      "status": "changed"
+    },
+    {
+      "path": "app/preview.gd",
+      "sha256": "24b6d7c0de73c56144a5722394979595adfa1b12b0c07ed08fbe76d91ccb151a",
+      "status": "changed"
+    },
+    {
+      "path": "range.tscn",
+      "sha256": "a3a2fb1888a7e68945abb6bddb27e069c1a77c17de9953d9d319153e5ae2a0e0",
+      "status": "changed"
+    },
+    {
+      "path": "hud/ammo_reticle.gd",
+      "sha256": "a129a8f0902358e008006829f306a5ec10a57ec238e86f752d692e5cfd1e486b",
+      "status": "changed"
+    }
+  ],
+  "scope": "仅核对登记文件与交付源码的路径和摘要。使用条件由登记者说明，未自动验证授权、成品内引用或视觉效果。"
+}

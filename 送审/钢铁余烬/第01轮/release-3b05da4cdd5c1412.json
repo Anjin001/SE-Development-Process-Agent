@@ -1,0 +1,1679 @@
+{
+  "project_id": "9911ae7016434676bb72db1f3070339a",
+  "run_id": "RUN-01",
+  "plan_ref": {
+    "id": "PLAN-01",
+    "version": 6
+  },
+  "spec_ref": {
+    "id": "SPEC-9911ae70",
+    "version": 6
+  },
+  "baseline": "cc47a06fe8dfc43f194bdcf9224ca5e53fc767bc",
+  "parent_release": null,
+  "changed_paths": [
+    ".gitignore",
+    "README.md",
+    "actors/repair/drive.gd",
+    "actors/repair/effects.gd",
+    "actors/repair/footwork.gd",
+    "actors/repair/hit_zones.gd",
+    "actors/repair/machine.gd",
+    "actors/repair/machine.tscn",
+    "actors/repair/mounts.json",
+    "actors/repair/repair.glb",
+    "actors/repair/repair.glb.import",
+    "actors/repair/title/bay.webp",
+    "actors/repair/title/embers.webp",
+    "actors/repair/title/lettering.gd",
+    "actors/repair/title/lettering.tscn",
+    "actors/repair/title/machine.webp",
+    "actors/repair/title/stride.tscn",
+    "app/application.gd",
+    "app/battle.gd",
+    "app/battle_report.gd",
+    "app/controls.gd",
+    "app/field_view.gd",
+    "app/foundry.svg",
+    "app/player_rig.gd",
+    "app/preview.gd",
+    "app/preview.tscn",
+    "app/settings_output.gd",
+    "app/settings_panel.gd",
+    "app/settings_store.gd",
+    "app/stand_in.gd",
+    "app/timeline.gd",
+    "app/title.tscn",
+    "art/guard/.gdignore",
+    "art/guard/build_guard.py",
+    "art/guard/forge_sfx.py",
+    "art/guard/gatekeeper.blend",
+    "art/guard/guard-preview.jpg",
+    "art/t2/.gdignore",
+    "art/t2/README.md",
+    "art/t2/armaments.py",
+    "art/t2/bench/.gitignore",
+    "art/t2/bench/bench.gd",
+    "art/t2/bench/bench.tscn",
+    "art/t2/bench/checks.gd",
+    "art/t2/bench/project.godot",
+    "art/t2/build.py",
+    "art/t2/chassis.py",
+    "art/t2/check_references.py",
+    "art/t2/drive.py",
+    "art/t2/ember.blend",
+    "art/t2/finish.py",
+    "art/t2/forge.py",
+    "art/t2/kinematics.py",
+    "art/t2/prepare_import.mjs",
+    "art/t2/render.py",
+    "art/t2/review/combat.jpg",
+    "art/t2/review/drive.jpg",
+    "art/t2/review/front.jpg",
+    "art/t2/review/impact.jpg",
+    "art/t2/review/lid.jpg",
+    "art/t2/review/post.jpg",
+    "art/t2/review/rear.jpg",
+    "art/t2/review/salvo.jpg",
+    "art/t2/review/shoulder.jpg",
+    "art/t2/review/side.jpg",
+    "art/t2/verify.py",
+    "battlefield/README.md",
+    "battlefield/deck.gdshader",
+    "battlefield/relief_yard.gd",
+    "battlefield/relief_yard.tscn",
+    "battlefield/steam.gdshader",
+    "battlefield/steel.gdshader",
+    "battlefield/steel_batch.gd",
+    "battlefield/storm.gdshader",
+    "battlefield/yard_art.gd",
+    "battlefield/yard_gantry.gd",
+    "battlefield/yard_layout.gd",
+    "guard.gd",
+    "guard/README.md",
+    "guard/cue_track.gd",
+    "guard/effects.gd",
+    "guard/enamel.gdshader",
+    "guard/exhaust.gdshader",
+    "guard/gatekeeper.glb",
+    "guard/guard_view.gd",
+    "guard/guard_view.tscn",
+    "guard/marks.gd",
+    "guard/radiance.gdshader",
+    "guard/rig.gd",
+    "guard/sfx/approach.wav",
+    "guard/sfx/damage.wav",
+    "guard/sfx/damage_l.wav",
+    "guard/sfx/damage_r.wav",
+    "guard/sfx/fire.wav",
+    "guard/sfx/flank.wav",
+    "guard/sfx/impact.wav",
+    "guard/sfx/lock.wav",
+    "guard/sfx/recover.wav",
+    "guard/sfx/reload.wav",
+    "guard/sfx/reload_l.wav",
+    "guard/sfx/reload_r.wav",
+    "guard/sfx/stagger.wav",
+    "guard/sfx/strafe.wav",
+    "guard/sfx/turn.wav",
+    "guard/tracer.gdshader",
+    "guard/vapor.gdshader",
+    "guard/voices.gd",
+    "guard_cannon.gd",
+    "guard_clock.gd",
+    "guard_display.gd",
+    "guard_motion.gd",
+    "hand_aim.gd",
+    "hit_ledger.gd",
+    "hud/README.md",
+    "hud/ammo_reticle.gd",
+    "hud/approach_track.gd",
+    "hud/combat_hud.gd",
+    "hud/first_guide.gd",
+    "impact_decay.gd",
+    "incoming.gd",
+    "mech/ember.glb",
+    "mech/ember.glb.import",
+    "mech/post.glb",
+    "mech/rig_pose.gd",
+    "mech/sockets.json",
+    "movement.md",
+    "player_impact.gd",
+    "project.godot",
+    "range.gd",
+    "range.tscn",
+    "review/t15/.gdignore",
+    "review/t15/README.md",
+    "review/t15/candidates/castings.gd",
+    "review/t15/candidates/comparison.gd",
+    "review/t15/candidates/comparison.tscn",
+    "review/t15/candidates/deck.gdshader",
+    "review/t15/candidates/geometry.gd",
+    "review/t15/candidates/guard.gd",
+    "review/t15/candidates/overlay.gd",
+    "review/t15/candidates/plates.gdshader",
+    "review/t15/candidates/project.godot",
+    "review/t15/candidates/rig.gd",
+    "review/t15/candidates/ruler.gdshader",
+    "review/t15/candidates/sheet.gd",
+    "review/t15/candidates/site.gd",
+    "review/t15/candidates/sky.gdshader",
+    "review/t15/candidates/take.gd",
+    "review/t15/candidates/tests/articulation.gd",
+    "review/t15/candidates/tests/comparison.gd",
+    "review/t15/candidates/tests/frames.gd",
+    "review/t15/candidates/wake.gd",
+    "review/t15/candidates/works.gd",
+    "review/t15/formal/README.md",
+    "review/t15/formal/bay.gd",
+    "review/t15/formal/fixture.gd",
+    "review/t15/formal/guide.gd",
+    "review/t15/formal/plates/back.jpg",
+    "review/t15/formal/plates/plate.jpg",
+    "review/t15/formal/plates/skid.jpg",
+    "review/t15/formal/plates/sockets.jpg",
+    "review/t15/formal/plates/strike.jpg",
+    "review/t15/formal/plates/title-720.jpg",
+    "review/t15/formal/show.gd",
+    "review/t15/formal/source/build.py",
+    "review/t15/formal/source/carapace.py",
+    "review/t15/formal/source/coating.png",
+    "review/t15/formal/source/equipment.py",
+    "review/t15/formal/source/finish.py",
+    "review/t15/formal/source/frame.py",
+    "review/t15/formal/source/grip.py",
+    "review/t15/formal/source/launcher.py",
+    "review/t15/formal/source/metal.py",
+    "review/t15/formal/source/motion.py",
+    "review/t15/formal/source/orm.png",
+    "review/t15/formal/source/repair.blend",
+    "review/t15/formal/source/shoulder.py",
+    "review/t15/formal/source/survey.py",
+    "review/t15/formal/source/suspension.py",
+    "review/t15/formal/take.gd",
+    "review/t15/formal/tests/frames.gd",
+    "review/t15/formal/tests/mesh.py",
+    "review/t15/formal/tests/motion.gd",
+    "review/t15/handoff.md",
+    "review/t15/plates/overview.jpg",
+    "review/t15/plates/rock.jpg",
+    "review/t15/plates/tower.jpg",
+    "review/t15/plates/wheel.jpg",
+    "review/t23/.gdignore",
+    "review/t23/README.md",
+    "review/t23/before-cuff.jpg",
+    "review/t23/before-rear/rear-dash.jpg",
+    "review/t23/before-rear/rear-held.jpg",
+    "review/t23/before-rear/rear-ready.jpg",
+    "review/t23/before-rebuild/arm_l.jpg",
+    "review/t23/before-rebuild/arm_r.jpg",
+    "review/t23/before-rebuild/collar.jpg",
+    "review/t23/before-rebuild/front.jpg",
+    "review/t23/before-rebuild/haunch.jpg",
+    "review/t23/before-rebuild/head.jpg",
+    "review/t23/before-rebuild/leg.jpg",
+    "review/t23/before-rebuild/palm_l.jpg",
+    "review/t23/before-rebuild/palm_r.jpg",
+    "review/t23/before-rebuild/pass-arm_r.jpg",
+    "review/t23/before-rebuild/pass-spine.jpg",
+    "review/t23/before-rebuild/pass-title.jpg",
+    "review/t23/before-rebuild/quarter.jpg",
+    "review/t23/before-rebuild/rear.jpg",
+    "review/t23/before-rebuild/side.jpg",
+    "review/t23/before-rebuild/spine.jpg",
+    "review/t23/before-rebuild/waist.jpg",
+    "review/t23/before-rebuild/yoke.jpg",
+    "review/t23/clearance.csv",
+    "review/t23/first-pass/burst.jpg",
+    "review/t23/first-pass/carry.jpg",
+    "review/t23/first-pass/head.jpg",
+    "review/t23/first-pass/leg.jpg",
+    "review/t23/first-pass/quarter.jpg",
+    "review/t23/first-pass/title-pose.jpg",
+    "review/t23/first-pass/visor.jpg",
+    "review/t23/inspection.gd",
+    "review/t23/observations.md",
+    "review/t23/plates/arm_l.jpg",
+    "review/t23/plates/arm_r.jpg",
+    "review/t23/plates/back.jpg",
+    "review/t23/plates/bay-view.jpg",
+    "review/t23/plates/boost_l.jpg",
+    "review/t23/plates/boot.jpg",
+    "review/t23/plates/brake.jpg",
+    "review/t23/plates/burst.jpg",
+    "review/t23/plates/carry.jpg",
+    "review/t23/plates/cells.jpg",
+    "review/t23/plates/chest.jpg",
+    "review/t23/plates/clearance.jpg",
+    "review/t23/plates/close.jpg",
+    "review/t23/plates/collar.jpg",
+    "review/t23/plates/contact.jpg",
+    "review/t23/plates/cuff.jpg",
+    "review/t23/plates/distance.jpg",
+    "review/t23/plates/dive.jpg",
+    "review/t23/plates/field.jpg",
+    "review/t23/plates/fire.jpg",
+    "review/t23/plates/flank-dash.jpg",
+    "review/t23/plates/flank-held.jpg",
+    "review/t23/plates/flank-ready.jpg",
+    "review/t23/plates/fold.jpg",
+    "review/t23/plates/front.jpg",
+    "review/t23/plates/glide.jpg",
+    "review/t23/plates/grip.jpg",
+    "review/t23/plates/haunch.jpg",
+    "review/t23/plates/head.jpg",
+    "review/t23/plates/heels.jpg",
+    "review/t23/plates/hold.jpg",
+    "review/t23/plates/hover.jpg",
+    "review/t23/plates/impact.jpg",
+    "review/t23/plates/landing.jpg",
+    "review/t23/plates/leg.jpg",
+    "review/t23/plates/loading.jpg",
+    "review/t23/plates/outer_l.jpg",
+    "review/t23/plates/outer_r.jpg",
+    "review/t23/plates/palm_l.jpg",
+    "review/t23/plates/palm_r.jpg",
+    "review/t23/plates/pivot.jpg",
+    "review/t23/plates/profile.jpg",
+    "review/t23/plates/quarter.jpg",
+    "review/t23/plates/range.jpg",
+    "review/t23/plates/rear-dash.jpg",
+    "review/t23/plates/rear-held.jpg",
+    "review/t23/plates/rear-ready.jpg",
+    "review/t23/plates/rear.jpg",
+    "review/t23/plates/restart.jpg",
+    "review/t23/plates/return.jpg",
+    "review/t23/plates/reversal.jpg",
+    "review/t23/plates/salvo.jpg",
+    "review/t23/plates/service_l.jpg",
+    "review/t23/plates/service_r.jpg",
+    "review/t23/plates/side.jpg",
+    "review/t23/plates/sight.jpg",
+    "review/t23/plates/skid.jpg",
+    "review/t23/plates/spine.jpg",
+    "review/t23/plates/strike.jpg",
+    "review/t23/plates/title-720.jpg",
+    "review/t23/plates/title-pose.jpg",
+    "review/t23/plates/viewer-detail.jpg",
+    "review/t23/plates/viewer-restart.jpg",
+    "review/t23/plates/viewer.jpg",
+    "review/t23/plates/waist.jpg",
+    "review/t23/plates/walk-stop.jpg",
+    "review/t23/plates/walk.jpg",
+    "review/t23/plates/yoke.jpg",
+    "review/t23/shoot.gd",
+    "review/t23/short-walk.md",
+    "review/t23/studio.gd",
+    "review/t23/take.gd",
+    "review/t23/tests/air_control.gd",
+    "review/t23/tests/clearance.py",
+    "review/t23/tests/foot_surfaces.gd",
+    "review/t23/tests/geometry.py",
+    "review/t23/tests/optics.gd",
+    "review/t23/tests/plates.gd",
+    "review/t23/tests/response.gd",
+    "rig.gd",
+    "rig.tscn",
+    "shoulders.gd",
+    "target_frame.gd",
+    "tests/ammo_reticle_test.gd",
+    "tests/approach_clearance_test.gd",
+    "tests/approach_hud_test.gd",
+    "tests/battle_flow.gd",
+    "tests/battle_report.gd",
+    "tests/capture_test.gd",
+    "tests/combat_hud_test.gd",
+    "tests/contact_order.gd",
+    "tests/continuous_flow.gd",
+    "tests/counter_test.gd",
+    "tests/dash_test.gd",
+    "tests/display_settings.gd",
+    "tests/field_timing.gd",
+    "tests/first_guide_test.gd",
+    "tests/first_legal_f_test.gd",
+    "tests/flight_test.gd",
+    "tests/follow_test.gd",
+    "tests/guard_audio.gd",
+    "tests/guard_motion.gd",
+    "tests/guard_motion_test.gd",
+    "tests/guard_reel.gd",
+    "tests/guard_sweep_test.gd",
+    "tests/guard_test.gd",
+    "tests/guard_timing.gd",
+    "tests/guard_views.gd",
+    "tests/guidance_test.gd",
+    "tests/hand_aim_test.gd",
+    "tests/hand_control_test.gd",
+    "tests/hand_range_test.gd",
+    "tests/hover_flow.gd",
+    "tests/hud_capture.gd",
+    "tests/hud_review/.gdignore",
+    "tests/hud_review/50-flash.png",
+    "tests/hud_review/50-held.png",
+    "tests/hud_review/50-lock.png",
+    "tests/hud_review/50.png",
+    "tests/hud_review/51-dash.png",
+    "tests/hud_review/51.png",
+    "tests/hud_review/52-rush.png",
+    "tests/hud_review/52.png",
+    "tests/hud_review/53.png",
+    "tests/hud_review/combined-left.png",
+    "tests/hud_review/combined-right.png",
+    "tests/hud_review/frames.json",
+    "tests/hud_review/narrow-55.png",
+    "tests/hud_review/reversed.png",
+    "tests/hud_review/view-47.png",
+    "tests/hud_review/view-48.png",
+    "tests/hud_review/view-55.png",
+    "tests/hud_review/view-56.png",
+    "tests/hud_review/view-57.png",
+    "tests/impact_test.gd",
+    "tests/loss_replay.gd",
+    "tests/lunge_test.gd",
+    "tests/missile_test.gd",
+    "tests/moving_lunge_test.gd",
+    "tests/pause_flow.gd",
+    "tests/pause_simulation.gd",
+    "tests/playable.gd",
+    "tests/pursuit_test.gd",
+    "tests/range_test.gd",
+    "tests/reload_range_test.gd",
+    "tests/reload_test.gd",
+    "tests/repair_test.gd",
+    "tests/replay_audit.gd",
+    "tests/result_flow.gd",
+    "tests/settings_case.gd",
+    "tests/settings_flow.gd",
+    "tests/settings_store.gd",
+    "tests/slots_test.gd",
+    "tests/t18_probe_test.gd",
+    "tests/title_flow.gd",
+    "tests/yard_errors.gd",
+    "tests/yard_forward.py",
+    "tests/yard_traversal.gd",
+    "tests/yard_views.gd",
+    "tools/check_windows_export.py",
+    "tools/windows-export.md"
+  ],
+  "integrated_commit": "4ea2bd9a20e9f1efe2e5c427aac152eb043cfd50",
+  "approved_outputs": [
+    {
+      "task": "T1",
+      "commit": "1e865220a098fa1ffaed6dd4ce6d28d90e4b39dc",
+      "paths": [
+        ".gitignore",
+        "project.godot",
+        "range.gd",
+        "range.tscn",
+        "rig.gd",
+        "rig.tscn",
+        "shoulders.gd",
+        "tests/range_test.gd"
+      ]
+    },
+    {
+      "task": "T10",
+      "commit": "5ece8cacdceb6fb9ba606a32b03e66e08c23ca27",
+      "paths": [
+        "incoming.gd",
+        "range.gd",
+        "tests/counter_test.gd",
+        "tests/lunge_test.gd"
+      ]
+    },
+    {
+      "task": "T11",
+      "commit": "0871851cf1439bdd75ef4bcd045bb07c0a39fad0",
+      "paths": [
+        "range.gd",
+        "shoulders.gd",
+        "tests/reload_range_test.gd",
+        "tests/reload_test.gd",
+        "tests/slots_test.gd"
+      ]
+    },
+    {
+      "task": "T12",
+      "commit": "3499dae08f54d50278619f16d089360598707105",
+      "paths": [
+        "guard.gd",
+        "hit_ledger.gd",
+        "impact_decay.gd",
+        "player_impact.gd",
+        "range.gd",
+        "tests/guard_test.gd",
+        "tests/impact_test.gd",
+        "tests/repair_test.gd"
+      ]
+    },
+    {
+      "task": "T13",
+      "commit": "29ac4e2a577fea5a964051daf1a3453bcad2e969",
+      "paths": [
+        "hud/README.md",
+        "hud/ammo_reticle.gd",
+        "hud/approach_track.gd",
+        "hud/combat_hud.gd",
+        "hud/first_guide.gd",
+        "tests/ammo_reticle_test.gd",
+        "tests/approach_clearance_test.gd",
+        "tests/approach_hud_test.gd",
+        "tests/combat_hud_test.gd",
+        "tests/first_guide_test.gd",
+        "tests/hud_capture.gd",
+        "tests/hud_review/.gdignore",
+        "tests/hud_review/50-flash.png",
+        "tests/hud_review/50-held.png",
+        "tests/hud_review/50-lock.png",
+        "tests/hud_review/50.png",
+        "tests/hud_review/51-dash.png",
+        "tests/hud_review/51.png",
+        "tests/hud_review/52-rush.png",
+        "tests/hud_review/52.png",
+        "tests/hud_review/53.png",
+        "tests/hud_review/combined-left.png",
+        "tests/hud_review/combined-right.png",
+        "tests/hud_review/frames.json",
+        "tests/hud_review/narrow-55.png",
+        "tests/hud_review/reversed.png",
+        "tests/hud_review/view-47.png",
+        "tests/hud_review/view-48.png",
+        "tests/hud_review/view-55.png",
+        "tests/hud_review/view-56.png",
+        "tests/hud_review/view-57.png"
+      ]
+    },
+    {
+      "task": "T14",
+      "commit": "99c9c5a8d415e2cdc951b6e3187106f25557c8a9",
+      "paths": [
+        "app/application.gd",
+        "app/battle_report.gd",
+        "app/controls.gd",
+        "app/foundry.svg",
+        "app/preview.gd",
+        "app/preview.tscn",
+        "app/settings_output.gd",
+        "app/settings_panel.gd",
+        "app/settings_store.gd",
+        "app/stand_in.gd",
+        "app/title.tscn",
+        "project.godot",
+        "tests/battle_report.gd",
+        "tests/display_settings.gd",
+        "tests/pause_flow.gd",
+        "tests/pause_simulation.gd",
+        "tests/result_flow.gd",
+        "tests/settings_case.gd",
+        "tests/settings_flow.gd",
+        "tests/settings_store.gd",
+        "tests/title_flow.gd"
+      ]
+    },
+    {
+      "task": "T15",
+      "commit": "68fbc08cc8dc41e91f2cfd6063829eabca26263f",
+      "paths": [
+        "actors/repair/effects.gd",
+        "actors/repair/hit_zones.gd",
+        "actors/repair/machine.gd",
+        "actors/repair/machine.tscn",
+        "actors/repair/mounts.json",
+        "actors/repair/repair.glb",
+        "actors/repair/repair.glb.import",
+        "actors/repair/title/bay.webp",
+        "actors/repair/title/embers.webp",
+        "actors/repair/title/lettering.gd",
+        "actors/repair/title/lettering.tscn",
+        "actors/repair/title/machine.webp",
+        "actors/repair/title/stride.tscn",
+        "review/t15/.gdignore",
+        "review/t15/README.md",
+        "review/t15/candidates/castings.gd",
+        "review/t15/candidates/comparison.gd",
+        "review/t15/candidates/comparison.tscn",
+        "review/t15/candidates/deck.gdshader",
+        "review/t15/candidates/geometry.gd",
+        "review/t15/candidates/guard.gd",
+        "review/t15/candidates/overlay.gd",
+        "review/t15/candidates/plates.gdshader",
+        "review/t15/candidates/project.godot",
+        "review/t15/candidates/rig.gd",
+        "review/t15/candidates/ruler.gdshader",
+        "review/t15/candidates/sheet.gd",
+        "review/t15/candidates/site.gd",
+        "review/t15/candidates/sky.gdshader",
+        "review/t15/candidates/take.gd",
+        "review/t15/candidates/tests/articulation.gd",
+        "review/t15/candidates/tests/comparison.gd",
+        "review/t15/candidates/tests/frames.gd",
+        "review/t15/candidates/wake.gd",
+        "review/t15/candidates/works.gd",
+        "review/t15/formal/README.md",
+        "review/t15/formal/bay.gd",
+        "review/t15/formal/fixture.gd",
+        "review/t15/formal/guide.gd",
+        "review/t15/formal/plates/back.jpg",
+        "review/t15/formal/plates/plate.jpg",
+        "review/t15/formal/plates/skid.jpg",
+        "review/t15/formal/plates/sockets.jpg",
+        "review/t15/formal/plates/strike.jpg",
+        "review/t15/formal/plates/title-720.jpg",
+        "review/t15/formal/show.gd",
+        "review/t15/formal/source/build.py",
+        "review/t15/formal/source/coating.png",
+        "review/t15/formal/source/equipment.py",
+        "review/t15/formal/source/finish.py",
+        "review/t15/formal/source/frame.py",
+        "review/t15/formal/source/metal.py",
+        "review/t15/formal/source/motion.py",
+        "review/t15/formal/source/orm.png",
+        "review/t15/formal/source/repair.blend",
+        "review/t15/formal/source/suspension.py",
+        "review/t15/formal/take.gd",
+        "review/t15/formal/tests/frames.gd",
+        "review/t15/formal/tests/mesh.py",
+        "review/t15/formal/tests/motion.gd",
+        "review/t15/handoff.md",
+        "review/t15/plates/overview.jpg",
+        "review/t15/plates/rock.jpg",
+        "review/t15/plates/tower.jpg",
+        "review/t15/plates/wheel.jpg"
+      ]
+    },
+    {
+      "task": "T16",
+      "commit": "a595180f095462b796f2a1ddcc368662684a689d",
+      "paths": [
+        "art/guard/.gdignore",
+        "art/guard/build_guard.py",
+        "art/guard/forge_sfx.py",
+        "art/guard/gatekeeper.blend",
+        "art/guard/guard-preview.jpg",
+        "battlefield/README.md",
+        "battlefield/deck.gdshader",
+        "battlefield/relief_yard.gd",
+        "battlefield/relief_yard.tscn",
+        "battlefield/steam.gdshader",
+        "battlefield/steel.gdshader",
+        "battlefield/steel_batch.gd",
+        "battlefield/storm.gdshader",
+        "battlefield/yard_art.gd",
+        "battlefield/yard_gantry.gd",
+        "battlefield/yard_layout.gd",
+        "guard/README.md",
+        "guard/cue_track.gd",
+        "guard/effects.gd",
+        "guard/enamel.gdshader",
+        "guard/exhaust.gdshader",
+        "guard/gatekeeper.glb",
+        "guard/guard_view.gd",
+        "guard/guard_view.tscn",
+        "guard/marks.gd",
+        "guard/radiance.gdshader",
+        "guard/rig.gd",
+        "guard/sfx/approach.wav",
+        "guard/sfx/damage.wav",
+        "guard/sfx/damage_l.wav",
+        "guard/sfx/damage_r.wav",
+        "guard/sfx/fire.wav",
+        "guard/sfx/flank.wav",
+        "guard/sfx/impact.wav",
+        "guard/sfx/lock.wav",
+        "guard/sfx/recover.wav",
+        "guard/sfx/reload.wav",
+        "guard/sfx/reload_l.wav",
+        "guard/sfx/reload_r.wav",
+        "guard/sfx/stagger.wav",
+        "guard/sfx/strafe.wav",
+        "guard/sfx/turn.wav",
+        "guard/tracer.gdshader",
+        "guard/vapor.gdshader",
+        "guard/voices.gd",
+        "tests/guard_audio.gd",
+        "tests/guard_motion.gd",
+        "tests/guard_reel.gd",
+        "tests/guard_timing.gd",
+        "tests/guard_views.gd",
+        "tests/yard_errors.gd",
+        "tests/yard_forward.py",
+        "tests/yard_traversal.gd",
+        "tests/yard_views.gd"
+      ]
+    },
+    {
+      "task": "T17",
+      "commit": "603a0fc3c105dbd42484f22996fd9350e1d41a68",
+      "paths": [
+        "guard_cannon.gd",
+        "incoming.gd",
+        "movement.md",
+        "range.gd",
+        "tests/capture_test.gd",
+        "tests/counter_test.gd",
+        "tests/dash_test.gd",
+        "tests/first_legal_f_test.gd",
+        "tests/flight_test.gd",
+        "tests/follow_test.gd",
+        "tests/guard_motion_test.gd",
+        "tests/guard_sweep_test.gd",
+        "tests/guidance_test.gd",
+        "tests/lunge_test.gd",
+        "tests/missile_test.gd",
+        "tests/moving_lunge_test.gd",
+        "tests/pursuit_test.gd",
+        "tests/range_test.gd"
+      ]
+    },
+    {
+      "task": "T18",
+      "commit": "ec4d55c9b44f70513b96ed54d16383621727090c",
+      "paths": [
+        "app/application.gd",
+        "app/battle.gd",
+        "app/battle_report.gd",
+        "app/controls.gd",
+        "app/settings_store.gd",
+        "app/timeline.gd",
+        "guard.gd",
+        "guard_cannon.gd",
+        "guard_display.gd",
+        "hud/combat_hud.gd",
+        "incoming.gd",
+        "movement.md",
+        "player_impact.gd",
+        "range.gd",
+        "tests/battle_flow.gd",
+        "tests/capture_test.gd",
+        "tests/contact_order.gd",
+        "tests/continuous_flow.gd",
+        "tests/flight_test.gd",
+        "tests/guard_motion_test.gd",
+        "tests/guard_test.gd",
+        "tests/guidance_test.gd",
+        "tests/hand_control_test.gd",
+        "tests/hand_range_test.gd",
+        "tests/hover_flow.gd",
+        "tests/impact_test.gd",
+        "tests/loss_replay.gd",
+        "tests/moving_lunge_test.gd",
+        "tests/pause_flow.gd",
+        "tests/range_test.gd",
+        "tests/reload_range_test.gd",
+        "tests/reload_test.gd",
+        "tests/repair_test.gd",
+        "tests/replay_audit.gd",
+        "tests/settings_flow.gd",
+        "tests/settings_store.gd",
+        "tests/slots_test.gd",
+        "tests/t18_probe_test.gd"
+      ]
+    },
+    {
+      "task": "T19",
+      "commit": "fe72ed1999acf3c4ec41d3ea771c23080a183338",
+      "paths": [
+        "README.md",
+        "app/application.gd",
+        "app/battle.gd",
+        "app/field_view.gd",
+        "app/player_rig.gd",
+        "app/preview.gd",
+        "app/preview.tscn",
+        "guard/effects.gd",
+        "guard_cannon.gd",
+        "guard_display.gd",
+        "guard_motion.gd",
+        "range.gd",
+        "tests/battle_flow.gd",
+        "tests/continuous_flow.gd",
+        "tests/field_timing.gd",
+        "tests/loss_replay.gd",
+        "tests/playable.gd",
+        "tests/replay_audit.gd",
+        "tests/result_flow.gd"
+      ]
+    },
+    {
+      "task": "T2",
+      "commit": "6c1a3785fd86e752f83e68937420a6cdeed25ee8",
+      "paths": [
+        "art/t2/.gdignore",
+        "art/t2/README.md",
+        "art/t2/armaments.py",
+        "art/t2/bench/.gitignore",
+        "art/t2/bench/bench.gd",
+        "art/t2/bench/bench.tscn",
+        "art/t2/bench/checks.gd",
+        "art/t2/bench/project.godot",
+        "art/t2/build.py",
+        "art/t2/chassis.py",
+        "art/t2/check_references.py",
+        "art/t2/drive.py",
+        "art/t2/ember.blend",
+        "art/t2/finish.py",
+        "art/t2/forge.py",
+        "art/t2/kinematics.py",
+        "art/t2/prepare_import.mjs",
+        "art/t2/render.py",
+        "art/t2/review/combat.jpg",
+        "art/t2/review/drive.jpg",
+        "art/t2/review/front.jpg",
+        "art/t2/review/impact.jpg",
+        "art/t2/review/lid.jpg",
+        "art/t2/review/post.jpg",
+        "art/t2/review/rear.jpg",
+        "art/t2/review/salvo.jpg",
+        "art/t2/review/shoulder.jpg",
+        "art/t2/review/side.jpg",
+        "art/t2/verify.py",
+        "mech/ember.glb",
+        "mech/ember.glb.import",
+        "mech/post.glb",
+        "mech/rig_pose.gd",
+        "mech/sockets.json"
+      ]
+    },
+    {
+      "task": "T20",
+      "commit": "4ea2bd9a20e9f1efe2e5c427aac152eb043cfd50",
+      "paths": [
+        "README.md"
+      ]
+    },
+    {
+      "task": "T21",
+      "commit": "4ea2bd9a20e9f1efe2e5c427aac152eb043cfd50",
+      "paths": []
+    },
+    {
+      "task": "T22",
+      "commit": "9e7e608af33364ef64af384e538bad73f85a1270",
+      "paths": [
+        "movement.md",
+        "range.gd",
+        "tests/dash_test.gd",
+        "tests/flight_test.gd"
+      ]
+    },
+    {
+      "task": "T23",
+      "commit": "8022683068f3a9ba3493c96eaea59b9764891220",
+      "paths": [
+        "actors/repair/drive.gd",
+        "actors/repair/effects.gd",
+        "actors/repair/footwork.gd",
+        "actors/repair/hit_zones.gd",
+        "actors/repair/machine.gd",
+        "actors/repair/mounts.json",
+        "actors/repair/repair.glb",
+        "actors/repair/title/bay.webp",
+        "actors/repair/title/embers.webp",
+        "actors/repair/title/machine.webp",
+        "review/t15/formal/README.md",
+        "review/t15/formal/bay.gd",
+        "review/t15/formal/fixture.gd",
+        "review/t15/formal/source/build.py",
+        "review/t15/formal/source/carapace.py",
+        "review/t15/formal/source/coating.png",
+        "review/t15/formal/source/equipment.py",
+        "review/t15/formal/source/finish.py",
+        "review/t15/formal/source/frame.py",
+        "review/t15/formal/source/grip.py",
+        "review/t15/formal/source/launcher.py",
+        "review/t15/formal/source/metal.py",
+        "review/t15/formal/source/motion.py",
+        "review/t15/formal/source/orm.png",
+        "review/t15/formal/source/repair.blend",
+        "review/t15/formal/source/shoulder.py",
+        "review/t15/formal/source/survey.py",
+        "review/t15/formal/source/suspension.py",
+        "review/t15/formal/tests/mesh.py",
+        "review/t23/.gdignore",
+        "review/t23/README.md",
+        "review/t23/before-cuff.jpg",
+        "review/t23/before-rear/rear-dash.jpg",
+        "review/t23/before-rear/rear-held.jpg",
+        "review/t23/before-rear/rear-ready.jpg",
+        "review/t23/before-rebuild/arm_l.jpg",
+        "review/t23/before-rebuild/arm_r.jpg",
+        "review/t23/before-rebuild/collar.jpg",
+        "review/t23/before-rebuild/front.jpg",
+        "review/t23/before-rebuild/haunch.jpg",
+        "review/t23/before-rebuild/head.jpg",
+        "review/t23/before-rebuild/leg.jpg",
+        "review/t23/before-rebuild/palm_l.jpg",
+        "review/t23/before-rebuild/palm_r.jpg",
+        "review/t23/before-rebuild/pass-arm_r.jpg",
+        "review/t23/before-rebuild/pass-spine.jpg",
+        "review/t23/before-rebuild/pass-title.jpg",
+        "review/t23/before-rebuild/quarter.jpg",
+        "review/t23/before-rebuild/rear.jpg",
+        "review/t23/before-rebuild/side.jpg",
+        "review/t23/before-rebuild/spine.jpg",
+        "review/t23/before-rebuild/waist.jpg",
+        "review/t23/before-rebuild/yoke.jpg",
+        "review/t23/clearance.csv",
+        "review/t23/first-pass/burst.jpg",
+        "review/t23/first-pass/carry.jpg",
+        "review/t23/first-pass/head.jpg",
+        "review/t23/first-pass/leg.jpg",
+        "review/t23/first-pass/quarter.jpg",
+        "review/t23/first-pass/title-pose.jpg",
+        "review/t23/first-pass/visor.jpg",
+        "review/t23/inspection.gd",
+        "review/t23/observations.md",
+        "review/t23/plates/arm_l.jpg",
+        "review/t23/plates/arm_r.jpg",
+        "review/t23/plates/back.jpg",
+        "review/t23/plates/bay-view.jpg",
+        "review/t23/plates/boost_l.jpg",
+        "review/t23/plates/boot.jpg",
+        "review/t23/plates/brake.jpg",
+        "review/t23/plates/burst.jpg",
+        "review/t23/plates/carry.jpg",
+        "review/t23/plates/cells.jpg",
+        "review/t23/plates/chest.jpg",
+        "review/t23/plates/clearance.jpg",
+        "review/t23/plates/close.jpg",
+        "review/t23/plates/collar.jpg",
+        "review/t23/plates/contact.jpg",
+        "review/t23/plates/cuff.jpg",
+        "review/t23/plates/distance.jpg",
+        "review/t23/plates/dive.jpg",
+        "review/t23/plates/field.jpg",
+        "review/t23/plates/fire.jpg",
+        "review/t23/plates/flank-dash.jpg",
+        "review/t23/plates/flank-held.jpg",
+        "review/t23/plates/flank-ready.jpg",
+        "review/t23/plates/fold.jpg",
+        "review/t23/plates/front.jpg",
+        "review/t23/plates/glide.jpg",
+        "review/t23/plates/grip.jpg",
+        "review/t23/plates/haunch.jpg",
+        "review/t23/plates/head.jpg",
+        "review/t23/plates/heels.jpg",
+        "review/t23/plates/hold.jpg",
+        "review/t23/plates/hover.jpg",
+        "review/t23/plates/impact.jpg",
+        "review/t23/plates/landing.jpg",
+        "review/t23/plates/leg.jpg",
+        "review/t23/plates/loading.jpg",
+        "review/t23/plates/outer_l.jpg",
+        "review/t23/plates/outer_r.jpg",
+        "review/t23/plates/palm_l.jpg",
+        "review/t23/plates/palm_r.jpg",
+        "review/t23/plates/pivot.jpg",
+        "review/t23/plates/profile.jpg",
+        "review/t23/plates/quarter.jpg",
+        "review/t23/plates/range.jpg",
+        "review/t23/plates/rear-dash.jpg",
+        "review/t23/plates/rear-held.jpg",
+        "review/t23/plates/rear-ready.jpg",
+        "review/t23/plates/rear.jpg",
+        "review/t23/plates/restart.jpg",
+        "review/t23/plates/return.jpg",
+        "review/t23/plates/reversal.jpg",
+        "review/t23/plates/salvo.jpg",
+        "review/t23/plates/service_l.jpg",
+        "review/t23/plates/service_r.jpg",
+        "review/t23/plates/side.jpg",
+        "review/t23/plates/sight.jpg",
+        "review/t23/plates/skid.jpg",
+        "review/t23/plates/spine.jpg",
+        "review/t23/plates/strike.jpg",
+        "review/t23/plates/title-720.jpg",
+        "review/t23/plates/title-pose.jpg",
+        "review/t23/plates/viewer-detail.jpg",
+        "review/t23/plates/viewer-restart.jpg",
+        "review/t23/plates/viewer.jpg",
+        "review/t23/plates/waist.jpg",
+        "review/t23/plates/walk-stop.jpg",
+        "review/t23/plates/walk.jpg",
+        "review/t23/plates/yoke.jpg",
+        "review/t23/shoot.gd",
+        "review/t23/short-walk.md",
+        "review/t23/studio.gd",
+        "review/t23/take.gd",
+        "review/t23/tests/air_control.gd",
+        "review/t23/tests/clearance.py",
+        "review/t23/tests/foot_surfaces.gd",
+        "review/t23/tests/geometry.py",
+        "review/t23/tests/optics.gd",
+        "review/t23/tests/plates.gd",
+        "review/t23/tests/response.gd"
+      ]
+    },
+    {
+      "task": "T3",
+      "commit": "7e212181413f64ca1600b4bab895bf1e4fbe8bf4",
+      "paths": [
+        "tools/check_windows_export.py",
+        "tools/windows-export.md"
+      ]
+    },
+    {
+      "task": "T5",
+      "commit": "b3b46666c222fc64859be7db34638a205bdec118",
+      "paths": [
+        "range.gd",
+        "rig.gd",
+        "tests/dash_test.gd",
+        "tests/flight_test.gd"
+      ]
+    },
+    {
+      "task": "T6",
+      "commit": "86a55da32baf672f7107807962cd4d4baed1c7cd",
+      "paths": [
+        "range.gd",
+        "target_frame.gd",
+        "tests/capture_test.gd",
+        "tests/follow_test.gd"
+      ]
+    },
+    {
+      "task": "T7",
+      "commit": "59a6b491bb4f157a0fbade4201615a76b91cee3b",
+      "paths": [
+        "guard_cannon.gd",
+        "guard_clock.gd",
+        "guard_display.gd",
+        "guard_motion.gd",
+        "range.gd",
+        "tests/guard_motion_test.gd",
+        "tests/guard_test.gd"
+      ]
+    },
+    {
+      "task": "T8",
+      "commit": "571c0c72a4ea1aca4dfbf504fe9ba5d8eb3be978",
+      "paths": [
+        "hand_aim.gd",
+        "range.gd",
+        "range.tscn",
+        "rig.gd",
+        "shoulders.gd",
+        "tests/hand_aim_test.gd",
+        "tests/hand_control_test.gd",
+        "tests/hand_range_test.gd"
+      ]
+    },
+    {
+      "task": "T9",
+      "commit": "c699a00ed977596530f229417efc6bac1f5010c7",
+      "paths": [
+        "range.gd",
+        "range.tscn",
+        "shoulders.gd",
+        "tests/guidance_test.gd",
+        "tests/missile_test.gd",
+        "tests/range_test.gd"
+      ]
+    }
+  ],
+  "verification": {
+    "task_id": "T21",
+    "attempt_id": "T21.1",
+    "commit": "4ea2bd9a20e9f1efe2e5c427aac152eb043cfd50",
+    "input_refs": [
+      {
+        "commit_sha": "4ea2bd9a20e9f1efe2e5c427aac152eb043cfd50",
+        "id": "ART-RUN-01-T20-OUT-20",
+        "output_id": "OUT-20",
+        "task_id": "T20",
+        "version": 1
+      }
+    ],
+    "checks": [
+      {
+        "id": "4326a3d6dcde43d38029d72bf1ce7a79",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');const file='.se-local/t19-restart.json';if(fs.existsSync(file))throw Error('Expected absent '+file);fs.mkdirSync('.se-local',{recursive:true});console.log('Initial restart settings absent',process.cwd())"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "540a1d18752e7337a7323800c9de922daa60a41c05de3719513e6edcf76a07db",
+            "size": 105
+          }
+        ]
+      },
+      {
+        "id": "88f7079b55e64c5f841a9e15c0ef66e5",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');fs.accessSync('project.godot',fs.constants.R_OK);for(const file of ['.godot','.se-local/t19-restart.json','tests/t19_restart.gd'])if(fs.existsSync(file))throw Error('Expected absent '+file);console.log('Initial restart settings absent',process.cwd())"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "540a1d18752e7337a7323800c9de922daa60a41c05de3719513e6edcf76a07db",
+            "size": 105
+          }
+        ]
+      },
+      {
+        "id": "743d4065df3d4ccf9c67d7cfbcf870c6",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--version"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "adc786c39ca3253345904010d4712ff39733a397dc67c8185cd19df55f352b6f",
+            "size": 31
+          }
+        ]
+      },
+      {
+        "id": "b9e0bc112ffd47ef9672a285762c352a",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e7606f5ba1ed85129061f931c7fcb804d500df41cc57db1ccd837c04a5412c04",
+            "size": 14359
+          }
+        ]
+      },
+      {
+        "id": "f209445b357740d89bb8b1ff771f2976",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "require('node:fs').writeFileSync('tests/t19_restart.gd', `extends \"res://tests/playable.gd\"\n\nconst SAVED := \"res://.se-local/t19-restart.json\"\n\nfunc run():\n\tvar reopening := FileAccess.file_exists(SAVED)\n\tapp.settings_path = SAVED\n\troot.add_child(app)\n\tawait settle()\n\tcheck(app.scene_file_path == ProjectSettings.get_setting(\"application/run/main_scene\") and app.page == \"title\" and app._preview.prepare_title() and app.report == null and app.battle == null, \"main title\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tif not reopening:\n\t\tcheck(app.settings.bindings.left_shoulder == \"Q\", \"default Q\")\n\t\tapp.buttons[1].pressed.emit()\n\t\tawait settle()\n\t\tvar panel = app.editor\n\t\tpanel.tabs[1].pressed.emit()\n\t\tpanel.rows.left_shoulder.pressed.emit()\n\t\tcheck(panel.modal == \"capture\", \"key capture\")\n\t\ttap(KEY_Z)\n\t\tpanel.footer[0].pressed.emit()\n\t\tcheck(FileAccess.file_exists(SAVED) and panel.active.bindings.left_shoulder == \"Z\", \"applied and saved\")\n\t\tpanel.footer[3].pressed.emit()\n\t\tawait settle()\n\tcheck(app.page == \"title\" and app.settings.bindings.left_shoulder == \"Z\", \"active Z\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tapp.buttons[2].pressed.emit()\n\tawait settle()\n\tcheck(app.page == \"guide\" and app.scroll.get_child(0).text.contains(\"Z 和 E 分别发射左右肩弹\"), \"visible guide Z/E\")\n\tapp.buttons[0].pressed.emit()\n\tawait settle()\n\tif not await enter():\n\t\tquit(1)\n\t\treturn\n\tvar state: Dictionary = arena.snapshot\n\tcheck(app.run_id == 1 and app.report == null and arena.events.is_empty() and state.projectiles.is_empty() and arena.shoulders.projectiles.is_empty() and arena.past_rounds.is_empty(), \"no prior report, events or rounds\")\n\tcheck(state.ap == 100 and state.impact == 0 and state.repair_count == 3 and state.energy == 100 and state.enemy_armor == 160 and state.enemy_impact == 0 and state.ammo == [8, 2, 2, 20] and not state.focused and not state.captured, \"full opening\")\n\tadvance(21)\n\tcheck(arena.shoulders.ready == [true, true] and arena.hud._state.slots[1].binding == \"Z\", \"guidance and HUD\")\n\ttap(KEY_Q)\n\tadvance(1)\n\tcheck(arena.snapshot.ammo == [8, 2, 2, 20] and arena.shoulders.projectiles.is_empty(), \"old Q inactive\")\n\ttap(KEY_Z)\n\tadvance(1)\n\tvar shots: Array = arena.shoulders.projectiles\n\tcheck(arena.snapshot.ammo == [8, 1, 2, 20] and shots.size() == 1 and shots[0].slot == 1, \"Z launches left shoulder\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\ttap(KEY_ESCAPE)\n\tawait settle()\n\tcheck(app.page == \"pause\", \"pause\")\n\tapp.buttons[3].pressed.emit()\n\tapp.buttons[1].pressed.emit()\n\tawait settle()\n\tcheck(app.page == \"title\" and app.report == null and app.battle == null and app.buttons[3].text == \"退出\", \"return to title\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tapp.buttons[3].pressed.emit()\n\tcheck(app._leaving, \"title quit\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tprint(\"PASS \", \"reloaded\" if reopening else \"saved\", \" Z guide full opening Q inactive Z launched title quit\")\n`,{flag:'wx'})"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "686813d469d4462ea8455a95b0dadd61",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');for(const file of ['project.godot','tests/t19_restart.gd','.godot/global_script_class_cache.cfg'])fs.accessSync(file,fs.constants.R_OK);if(fs.existsSync('.se-local/t19-restart.json'))throw Error('Expected absent restart settings');console.log('Godot --path .',process.cwd(),'project.godot','tests/t19_restart.gd','Initial restart settings absent')"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e82d869125ad9a26b2562e7481db0c75d462f7eb58b2b1fd98a36b5c8556f701",
+            "size": 155
+          }
+        ]
+      },
+      {
+        "id": "52a296ed1636433590545bae3da6c6f9",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');fs.accessSync('project.godot');if(fs.existsSync('.se-local/t19-restart.json'))throw Error('Expected absent restart settings');console.log('Initial restart settings absent',process.cwd())"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "540a1d18752e7337a7323800c9de922daa60a41c05de3719513e6edcf76a07db",
+            "size": 105
+          }
+        ]
+      },
+      {
+        "id": "841f8d02a4274fb5ac793b03c7465fd9",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "3a06ed5c98593ef341bdf8871f9d9438fd219af447ad13c215736c9ff2ea246b",
+            "size": 1210
+          }
+        ]
+      },
+      {
+        "id": "8f27dd2eebad484998246e3830b7bd08",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "3a06ed5c98593ef341bdf8871f9d9438fd219af447ad13c215736c9ff2ea246b",
+            "size": 1210
+          }
+        ]
+      },
+      {
+        "id": "8304c89b64374ff88fd0421732311979",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "require('node:fs').writeFileSync('tests/t17_first_f_probe.gd', `extends \"res://tests/guard_motion_test.gd\"\n\nfunc events_of(kind: String) -> Array:\n\treturn arena.events.filter(func(e): return e.kind == kind)\n\nfunc run():\n\tawait physics_frame\n\tgrant_timeline()\n\tvar reference = arena.events.duplicate(true)\n\tconfirm_counter(true)\n\tadvance_to(80)\n\tcheck(arena.tick == 80 and arena.energy == 45 and arena.lunge.is_empty() and events_of(\"lunge_rejected\").is_empty() and events_of(\"lunge_started\").is_empty(), \"wait without F\")\n\tvar plan = arena.lunge_plan(80 * arena.STEP, false)\n\tinput_edge(KEY_F)\n\tstep()\n\tadvance_to(110)\n\tfor kind in [\"counter_granted\", \"lunge_started\", \"lunge_contact\"]:\n\t\tvar before = reference.filter(func(e): return e.kind == kind)\n\t\tvar after = events_of(kind)\n\t\tcheck(before.size() == 1 and after.size() == 1, kind)\n\t\tif before.size() == 1 and after.size() == 1:\n\t\t\tcheck(before[0].time == after[0].time, kind + \" timing\")\n\t\t\tif kind != \"lunge_contact\":\n\t\t\t\tcheck(before[0].distance == after[0].distance, kind + \" gap\")\n\tif failures == 0:\n\t\tvar grant = events_of(\"counter_granted\")[0]\n\t\tvar start = events_of(\"lunge_started\")[0]\n\t\tvar hit = events_of(\"lunge_contact\")[0]\n\t\tcheck(grant.time_us == 1286000 and grant.fire_at == 1.686 and start.time == 80 * arena.STEP and start.boosted and start.energy == 20 and start.distance == plan.distance and start.distance > 24 and arena.incoming.expires == 0, \"first F after braking\")\n\t\tcheck(hit.interrupted and hit.time < grant.fire_at and events_of(\"cannon_launch\").size() == 1 and events_of(\"lunge_rejected\").is_empty() and arena.target_armor == 106 and arena.target_impact == 66, \"interrupt without prior attempts\")\n\t\tprint(\"T18 remaining=\", grant.expires - start.time, \" unlock=\", grant.dash_end, \" start=\", start.time, \" gap=\", start.distance, \" contact=\", hit.time, \" margin=\", grant.fire_at - hit.time)\n\tcheck_order()\n\tarena.free()\n\tif failures == 0:\n\t\tprint(\"PASS first F at tick 80 matches rejected-attempt path\")\n\tquit(int(failures != 0))\n`, {flag:'wx'})"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "d9fdaead8442466e8859840656256fee",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--version"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "adc786c39ca3253345904010d4712ff39733a397dc67c8185cd19df55f352b6f",
+            "size": 31
+          }
+        ]
+      },
+      {
+        "id": "6d7202a973914301b0ac11c2e1168c8e",
+        "kind": "setup",
+        "command": [
+          "node",
+          "art/t2/prepare_import.mjs"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "1e6584c2b3fa976bbf99f44dd49870b531bf48b0badf48a76f002736b68ffaf1",
+            "size": 35
+          }
+        ]
+      },
+      {
+        "id": "529c44bc54304c5f97358c3c9bda6bcd",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".se-local/t2/import_check",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "5cc796659e217ea92aa41dc7b2762e1cf0ddfee31db95d356f9cb646e3bc4e37",
+            "size": 3573
+          }
+        ]
+      },
+      {
+        "id": "559b5e2dbbe346c39efa6239bfcec47e",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--script",
+          "tests/battle_flow.gd"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "0d73140907bdbf3e1eda22c5e850d5ea863f4afe27382c648e45ded5c9beb1c7",
+            "size": 1138
+          }
+        ]
+      },
+      {
+        "id": "07f46a803c254395ab6076003b5f0182",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--script",
+          "tests/flight_test.gd",
+          "--",
+          "recovery"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "96b91a4a9543b495e5b56de4d19ce25368dc2ff81e3dd276afff1b1e727bc562",
+            "size": 758
+          }
+        ]
+      },
+      {
+        "id": "b3d159e965a440c8a39a97574c04f8ce",
+        "kind": "entry",
+        "command": [
+          "godot",
+          "--path",
+          ".",
+          "--audio-driver",
+          "Dummy",
+          "--disable-vsync",
+          "--max-fps",
+          "60",
+          "--windowed",
+          "--quit-after",
+          "140",
+          "--script",
+          "tests/playable.gd",
+          "--",
+          "--narrow"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "4928f9657be945a9330984956d69d36965e301d985a3aa545461224a378f4850",
+            "size": 1253
+          },
+          {
+            "name": "evidence/field/defeat.png",
+            "sha256": "292c3e372b063924acf7ba0417a1a5fbf4d9c35513b506344f12c8e6c301d5fa",
+            "size": 445869
+          },
+          {
+            "name": "evidence/field/details.png",
+            "sha256": "c1973de19f918e7a905eaf9fe64bce3efbebd81e86b9ead1b2f9eb78674e924c",
+            "size": 461751
+          },
+          {
+            "name": "evidence/field/rear.png",
+            "sha256": "8735d1c4986cb3f92cb1a88d95ff55cb04331c8b92814db42d8d31009295f154",
+            "size": 1343089
+          },
+          {
+            "name": "evidence/field/title.png",
+            "sha256": "53d6e8b0cb17ee6c0e395c32de56ca01ef4c2780bbacb7e9474099a5054781da",
+            "size": 957187
+          }
+        ]
+      },
+      {
+        "id": "8758bada3d114632b742e531dd0bb437",
+        "kind": "entry",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--quit-after",
+          "90"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f4256798c959551fff03ffeeb7dc9fe9642f4392a6b9faceb8685a863bd2cf0a",
+            "size": 198
+          }
+        ]
+      },
+      {
+        "id": "c93e75c686cb49839876d55798093369",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--script",
+          "tests/battle_flow.gd"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "0d73140907bdbf3e1eda22c5e850d5ea863f4afe27382c648e45ded5c9beb1c7",
+            "size": 1138
+          }
+        ]
+      },
+      {
+        "id": "5e9c675332e744b3b12943029379be7e",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--path",
+          ".",
+          "--audio-driver",
+          "Dummy",
+          "--disable-vsync",
+          "--max-fps",
+          "60",
+          "--windowed",
+          "--quit-after",
+          "140",
+          "--script",
+          "tests/playable.gd",
+          "--",
+          "--narrow"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "4928f9657be945a9330984956d69d36965e301d985a3aa545461224a378f4850",
+            "size": 1253
+          },
+          {
+            "name": "evidence/field/defeat.png",
+            "sha256": "292c3e372b063924acf7ba0417a1a5fbf4d9c35513b506344f12c8e6c301d5fa",
+            "size": 445869
+          },
+          {
+            "name": "evidence/field/details.png",
+            "sha256": "c1973de19f918e7a905eaf9fe64bce3efbebd81e86b9ead1b2f9eb78674e924c",
+            "size": 461751
+          },
+          {
+            "name": "evidence/field/incoming.png",
+            "sha256": "eb8ada17a2bcb34da2fbc36115d309d23846fbbfeba993572abed2f07a9a7536",
+            "size": 1353561
+          },
+          {
+            "name": "evidence/field/rear.png",
+            "sha256": "8735d1c4986cb3f92cb1a88d95ff55cb04331c8b92814db42d8d31009295f154",
+            "size": 1343089
+          },
+          {
+            "name": "evidence/field/reload.png",
+            "sha256": "00a62783947b426a86b5940bc58fdbaf14e2ff75ac171497d7f47e2a25c7ccf7",
+            "size": 1317231
+          },
+          {
+            "name": "evidence/field/result.png",
+            "sha256": "090c0d19388508593bf1f6ca503443ebd3279bf32877f9f4e2db527c62e05e45",
+            "size": 445023
+          },
+          {
+            "name": "evidence/field/salvo.png",
+            "sha256": "bec47b5e9c4c1ef0badc8598c2f6009d1a841b2a6b8dedc201d1f711e1ec7d52",
+            "size": 1372500
+          },
+          {
+            "name": "evidence/field/title.png",
+            "sha256": "53d6e8b0cb17ee6c0e395c32de56ca01ef4c2780bbacb7e9474099a5054781da",
+            "size": 957187
+          }
+        ]
+      },
+      {
+        "id": "736076f1f80e453686bcbeb91a3a14c6",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--path",
+          ".",
+          "--audio-driver",
+          "Dummy",
+          "--disable-vsync",
+          "--max-fps",
+          "60",
+          "--verbose",
+          "--quit-after",
+          "1100",
+          "--script",
+          "tests/field_timing.gd",
+          "--",
+          "2560x1600",
+          "medium",
+          "--effects"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "243f1d2b1a89a6f6ff74c75484be77ea7cbec4ef611e60ff446c72c5a6ac283b",
+            "size": 42835
+          }
+        ]
+      },
+      {
+        "id": "fdb1eed4001d47b69146bf856717093c",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--script",
+          "tests/t19_restart.gd"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "50fc680f2668678721c5ccf91945dd5874b41c65d98ab21c6892ec4adeb1f861",
+            "size": 264
+          }
+        ]
+      },
+      {
+        "id": "9a57a95fc8f048d798423c4f7c8450e6",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--script",
+          "tests/t19_restart.gd"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "d41edd300f9027db7028a68254b3fa75cc121212994263b0ef04920b35e7e774",
+            "size": 267
+          }
+        ]
+      },
+      {
+        "id": "7a52141924534dfe808571666b8ef424",
+        "kind": "test",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--quit-after",
+          "90"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f4256798c959551fff03ffeeb7dc9fe9642f4392a6b9faceb8685a863bd2cf0a",
+            "size": 198
+          }
+        ]
+      },
+      {
+        "id": "de726bf73efa4e389bdf3878d801ff6b",
+        "kind": "test",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');const bytes=fs.readFileSync('.se-local/t19-restart.json');if(JSON.parse(bytes).bindings.left_shoulder!=='Z')throw Error('Expected Z');const hash=require('node:crypto').createHash('sha256').update(bytes).digest('hex');fs.writeFileSync('.se-local/t21-saved.sha256',hash);console.log('Saved Z',hash)"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c73197e35e39da20fbcf9be40f6040024ff18a1dc89d4311589b142eccb204d5",
+            "size": 72
+          }
+        ]
+      },
+      {
+        "id": "db74493ecb9d47c8b81acb9e8f9a7657",
+        "kind": "test",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');const bytes=fs.readFileSync('.se-local/t19-restart.json');const hash=require('node:crypto').createHash('sha256').update(bytes).digest('hex');if(JSON.parse(bytes).bindings.left_shoulder!=='Z'||hash!==fs.readFileSync('.se-local/t21-saved.sha256','utf8'))throw Error('Restart settings changed');console.log('Same settings Z',hash)"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "5785611885b7f57ed682f275acb613bc8a84e23802ec1b0be703cef6e927267e",
+            "size": 80
+          }
+        ]
+      }
+    ]
+  },
+  "source_archive": "source.zip",
+  "documents": {
+    "binding": "cbe7ddabc8c21a3c0ca91858be4fab507ffde55c44c946713ec63670cc7d38b8",
+    "revisions": {
+      "interface": 22,
+      "product": 29,
+      "technology": 30
+    }
+  },
+  "products": {
+    "result-16-1-defeat.png": "evidence/field/defeat.png",
+    "result-16-2-details.png": "evidence/field/details.png",
+    "result-16-3-rear.png": "evidence/field/rear.png",
+    "result-16-4-title.png": "evidence/field/title.png",
+    "result-19-5-defeat.png": "evidence/field/defeat.png",
+    "result-19-6-details.png": "evidence/field/details.png",
+    "result-19-7-incoming.png": "evidence/field/incoming.png",
+    "result-19-8-rear.png": "evidence/field/rear.png",
+    "result-19-9-reload.png": "evidence/field/reload.png",
+    "result-19-10-result.png": "evidence/field/result.png",
+    "result-19-11-salvo.png": "evidence/field/salvo.png",
+    "result-19-12-title.png": "evidence/field/title.png"
+  },
+  "result_meta": {
+    "result-16-1-defeat.png": {
+      "kind": "evidence",
+      "check": 16,
+      "size": 445869,
+      "sha256": "292c3e372b063924acf7ba0417a1a5fbf4d9c35513b506344f12c8e6c301d5fa"
+    },
+    "result-16-2-details.png": {
+      "kind": "evidence",
+      "check": 16,
+      "size": 461751,
+      "sha256": "c1973de19f918e7a905eaf9fe64bce3efbebd81e86b9ead1b2f9eb78674e924c"
+    },
+    "result-16-3-rear.png": {
+      "kind": "evidence",
+      "check": 16,
+      "size": 1343089,
+      "sha256": "8735d1c4986cb3f92cb1a88d95ff55cb04331c8b92814db42d8d31009295f154"
+    },
+    "result-16-4-title.png": {
+      "kind": "evidence",
+      "check": 16,
+      "size": 957187,
+      "sha256": "53d6e8b0cb17ee6c0e395c32de56ca01ef4c2780bbacb7e9474099a5054781da"
+    },
+    "result-19-5-defeat.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 445869,
+      "sha256": "292c3e372b063924acf7ba0417a1a5fbf4d9c35513b506344f12c8e6c301d5fa"
+    },
+    "result-19-6-details.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 461751,
+      "sha256": "c1973de19f918e7a905eaf9fe64bce3efbebd81e86b9ead1b2f9eb78674e924c"
+    },
+    "result-19-7-incoming.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 1353561,
+      "sha256": "eb8ada17a2bcb34da2fbc36115d309d23846fbbfeba993572abed2f07a9a7536"
+    },
+    "result-19-8-rear.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 1343089,
+      "sha256": "8735d1c4986cb3f92cb1a88d95ff55cb04331c8b92814db42d8d31009295f154"
+    },
+    "result-19-9-reload.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 1317231,
+      "sha256": "00a62783947b426a86b5940bc58fdbaf14e2ff75ac171497d7f47e2a25c7ccf7"
+    },
+    "result-19-10-result.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 445023,
+      "sha256": "090c0d19388508593bf1f6ca503443ebd3279bf32877f9f4e2db527c62e05e45"
+    },
+    "result-19-11-salvo.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 1372500,
+      "sha256": "bec47b5e9c4c1ef0badc8598c2f6009d1a841b2a6b8dedc201d1f711e1ec7d52"
+    },
+    "result-19-12-title.png": {
+      "kind": "evidence",
+      "check": 19,
+      "size": 957187,
+      "sha256": "53d6e8b0cb17ee6c0e395c32de56ca01ef4c2780bbacb7e9474099a5054781da"
+    }
+  }
+}

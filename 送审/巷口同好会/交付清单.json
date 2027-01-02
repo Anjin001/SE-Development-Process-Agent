@@ -1,0 +1,788 @@
+{
+  "project": "巷口同好会",
+  "id": "737e58a306904ee6911321c5ab88dda2",
+  "releases": [
+    {
+      "folder": "第01轮",
+      "run": "RUN-01",
+      "release": "ba3b50886a02f277",
+      "commit": "f6459931bdb9a45055fdc031580a01fa6bf90507",
+      "commit_text": "tree 70128e4a64885d31d3bc7ebb51292d9f65a7c290\nparent bdc3a411abb5b20fbc364e864fb65ce51053adc3\nauthor SE Agent <agent@localhost> 1797493109 +0800\ncommitter SE Agent <agent@localhost> 1797493109 +0800\n\nT6 从用户入口验收\n",
+      "source_files": 53,
+      "files": {
+        "implementation-plan.md": {
+          "sha256": "22e1a07585d82010adfd3b54ca83f15ff27666f1923fbdafdeb50768db656998",
+          "size": 73588,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "69c52c990473e91ab9e721310506ad3f9589f889979216762ba60511b6e7fb82",
+          "size": 65097,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-ba3b50886a02f277.json": {
+          "sha256": "3a1c906ebb144bf1c7b674b5a004395e0e2c71433c4488eaaeca7657df51988a",
+          "size": 74962,
+          "parts": [
+            "release-ba3b50886a02f277.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "e5d6e2081645857020ca0086924bffbcfb785ab3c465ba33d0a581bdb2237274",
+          "size": 1752,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "result-20-1-screen.png": {
+          "sha256": "b9059f7bda3bf5cb629036cd6f2c14c777de984c2b04d9269587b13f4a288c72",
+          "size": 223588,
+          "parts": [
+            "result-20-1-screen.png"
+          ]
+        },
+        "result-21-2-screen.png": {
+          "sha256": "b9059f7bda3bf5cb629036cd6f2c14c777de984c2b04d9269587b13f4a288c72",
+          "size": 223588,
+          "parts": [
+            "result-21-2-screen.png"
+          ]
+        },
+        "result-22-3-screen.png": {
+          "sha256": "f8d3cc77834b0eda2f7698d72a0f57cc9c4c0dee3e0e6a4e600e19bd189e61b8",
+          "size": 381824,
+          "parts": [
+            "result-22-3-screen.png"
+          ]
+        },
+        "result-23-4-screen.png": {
+          "sha256": "e041768b079e57b0399a1364ad6ff8ccb33ef98416329d8124394f531fdc0403",
+          "size": 199549,
+          "parts": [
+            "result-23-4-screen.png"
+          ]
+        },
+        "result-24-5-screen.png": {
+          "sha256": "581c43aa8965bc921b683699c5e8a068a3557d3a0d076bc0d7c699a8e9daf2ce",
+          "size": 211362,
+          "parts": [
+            "result-24-5-screen.png"
+          ]
+        },
+        "result-25-6-screen.png": {
+          "sha256": "05dcf86854add4c718f8c76129431ccc89ba17f6566c130e47e658ad8ce68433",
+          "size": 216502,
+          "parts": [
+            "result-25-6-screen.png"
+          ]
+        },
+        "result-26-7-screen.png": {
+          "sha256": "c871af54a12d55413c447b8904bb400f2c3fba299ff49cd7fdf3ef6f74035747",
+          "size": 202083,
+          "parts": [
+            "result-26-7-screen.png"
+          ]
+        },
+        "result-27-8-screen.png": {
+          "sha256": "9bc15724c929522c0367071631bac7909c625d5cabba3322525903a07d46e56f",
+          "size": 294183,
+          "parts": [
+            "result-27-8-screen.png"
+          ]
+        },
+        "result-28-9-screen.png": {
+          "sha256": "9eb523a0dcb4cc95a3caed2cb9854232aeeed3b5ac2309cf5eb3c36e9a77a9fa",
+          "size": 294173,
+          "parts": [
+            "result-28-9-screen.png"
+          ]
+        },
+        "result-29-10-screen.png": {
+          "sha256": "08d861ab4be6d9f240eb006bd188ce126eec2a4f1997ff00142d792dfecb4d2a",
+          "size": 294495,
+          "parts": [
+            "result-29-10-screen.png"
+          ]
+        },
+        "result-30-11-screen.png": {
+          "sha256": "f8afa001a462bd5322a8ce4cd24db0607fa1a906786b25fa3a3852f5b4b34500",
+          "size": 294931,
+          "parts": [
+            "result-30-11-screen.png"
+          ]
+        },
+        "result-31-12-screen.png": {
+          "sha256": "f8afa001a462bd5322a8ce4cd24db0607fa1a906786b25fa3a3852f5b4b34500",
+          "size": 294931,
+          "parts": [
+            "result-31-12-screen.png"
+          ]
+        },
+        "result-32-13-screen.png": {
+          "sha256": "f8afa001a462bd5322a8ce4cd24db0607fa1a906786b25fa3a3852f5b4b34500",
+          "size": 294931,
+          "parts": [
+            "result-32-13-screen.png"
+          ]
+        },
+        "result-33-14-screen.png": {
+          "sha256": "f8afa001a462bd5322a8ce4cd24db0607fa1a906786b25fa3a3852f5b4b34500",
+          "size": 294931,
+          "parts": [
+            "result-33-14-screen.png"
+          ]
+        },
+        "result-34-15-screen.png": {
+          "sha256": "9eb523a0dcb4cc95a3caed2cb9854232aeeed3b5ac2309cf5eb3c36e9a77a9fa",
+          "size": 294173,
+          "parts": [
+            "result-34-15-screen.png"
+          ]
+        },
+        "result-35-16-screen.png": {
+          "sha256": "5ad0203886633aa39e5b6a4ff8fe8ad7640326ba1b49420ee8d34cfc3f2480c7",
+          "size": 294565,
+          "parts": [
+            "result-35-16-screen.png"
+          ]
+        },
+        "result-36-17-screen.png": {
+          "sha256": "3561bc51cf0e40e0ed9356ddde3a314a9c70e3869d453c6823d2075c74717fd5",
+          "size": 294678,
+          "parts": [
+            "result-36-17-screen.png"
+          ]
+        },
+        "result-37-18-screen.png": {
+          "sha256": "3561bc51cf0e40e0ed9356ddde3a314a9c70e3869d453c6823d2075c74717fd5",
+          "size": 294678,
+          "parts": [
+            "result-37-18-screen.png"
+          ]
+        },
+        "result-38-19-screen.png": {
+          "sha256": "f8d3cc77834b0eda2f7698d72a0f57cc9c4c0dee3e0e6a4e600e19bd189e61b8",
+          "size": 381824,
+          "parts": [
+            "result-38-19-screen.png"
+          ]
+        },
+        "result-39-20-screen.png": {
+          "sha256": "58386566919749c3daa1e2829f2a6f1aa432c470c39de0dadcc11055be479c62",
+          "size": 294655,
+          "parts": [
+            "result-39-20-screen.png"
+          ]
+        },
+        "result-40-21-screen.png": {
+          "sha256": "9eb523a0dcb4cc95a3caed2cb9854232aeeed3b5ac2309cf5eb3c36e9a77a9fa",
+          "size": 294173,
+          "parts": [
+            "result-40-21-screen.png"
+          ]
+        },
+        "result-41-22-screen.png": {
+          "sha256": "08d861ab4be6d9f240eb006bd188ce126eec2a4f1997ff00142d792dfecb4d2a",
+          "size": 294495,
+          "parts": [
+            "result-41-22-screen.png"
+          ]
+        },
+        "result-42-23-screen.png": {
+          "sha256": "9eb523a0dcb4cc95a3caed2cb9854232aeeed3b5ac2309cf5eb3c36e9a77a9fa",
+          "size": 294173,
+          "parts": [
+            "result-42-23-screen.png"
+          ]
+        },
+        "result-43-24-screen.png": {
+          "sha256": "9eb523a0dcb4cc95a3caed2cb9854232aeeed3b5ac2309cf5eb3c36e9a77a9fa",
+          "size": 294173,
+          "parts": [
+            "result-43-24-screen.png"
+          ]
+        },
+        "result-44-25-screen.png": {
+          "sha256": "9eb523a0dcb4cc95a3caed2cb9854232aeeed3b5ac2309cf5eb3c36e9a77a9fa",
+          "size": 294173,
+          "parts": [
+            "result-44-25-screen.png"
+          ]
+        },
+        "result-46-26-screen.png": {
+          "sha256": "9eb523a0dcb4cc95a3caed2cb9854232aeeed3b5ac2309cf5eb3c36e9a77a9fa",
+          "size": 294173,
+          "parts": [
+            "result-46-26-screen.png"
+          ]
+        },
+        "result-47-27-screen.png": {
+          "sha256": "b9059f7bda3bf5cb629036cd6f2c14c777de984c2b04d9269587b13f4a288c72",
+          "size": 223588,
+          "parts": [
+            "result-47-27-screen.png"
+          ]
+        },
+        "result-48-28-screen.png": {
+          "sha256": "e9709d9b0528bb2956be348b3d791fcc88b0b4835fd779845f451c189bbf6fdb",
+          "size": 201498,
+          "parts": [
+            "result-48-28-screen.png"
+          ]
+        },
+        "result-50-29-screen.png": {
+          "sha256": "f8d3cc77834b0eda2f7698d72a0f57cc9c4c0dee3e0e6a4e600e19bd189e61b8",
+          "size": 381824,
+          "parts": [
+            "result-50-29-screen.png"
+          ]
+        },
+        "result-51-30-screen.png": {
+          "sha256": "700300d75e21299914e4d0e5b223bf9c04111887aafcc7257b030388b724ac8d",
+          "size": 294450,
+          "parts": [
+            "result-51-30-screen.png"
+          ]
+        },
+        "result-52-31-screen.png": {
+          "sha256": "f8d3cc77834b0eda2f7698d72a0f57cc9c4c0dee3e0e6a4e600e19bd189e61b8",
+          "size": 381824,
+          "parts": [
+            "result-52-31-screen.png"
+          ]
+        },
+        "result-55-32-screen.png": {
+          "sha256": "dddb3a8613ba20fe17ca94036144d7e1b79b61063f36a627fe541644cdffdfbf",
+          "size": 267907,
+          "parts": [
+            "result-55-32-screen.png"
+          ]
+        },
+        "result-60-33-screen.png": {
+          "sha256": "9bc15724c929522c0367071631bac7909c625d5cabba3322525903a07d46e56f",
+          "size": 294183,
+          "parts": [
+            "result-60-33-screen.png"
+          ]
+        },
+        "result-61-34-screen.png": {
+          "sha256": "f8d3cc77834b0eda2f7698d72a0f57cc9c4c0dee3e0e6a4e600e19bd189e61b8",
+          "size": 381824,
+          "parts": [
+            "result-61-34-screen.png"
+          ]
+        },
+        "result-62-35-screen.png": {
+          "sha256": "bb05c2a2f46a65cfb2a9c916e6b1860608d4db25512a8734321c2a548fd929db",
+          "size": 294412,
+          "parts": [
+            "result-62-35-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "9101db9dab914d1bb23be74233ee785057219c2da0644ba4aad6ba4215f664a1",
+          "size": 141777,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "cdef2f751a83b8f8e551c57fdd4fe8bfe1cd03fa503e60742bf2249f55a81c96",
+          "size": 10751,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "4a29ea09e8af8cbd9889803a1c3e91615dbb7bd41e216ffe017d72db76a0aaa0",
+          "size": 10905,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "29bee027ce841983875610533344b0e4287ed3f520c52445a7f7ff497095b7e5",
+          "size": 13188,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    },
+    {
+      "folder": "第02轮",
+      "run": "RUN-02",
+      "release": "6ee4b36541ff0ea4",
+      "commit": "3827c8926b23ce94214b7e7aca47d6ed580b28a6",
+      "commit_text": "tree 069633f48c2a8a1188646359998748ce47dcf6ae\nparent 3ff0e0fe053fd1dd54354aaf7c6fff5f032e90df\nauthor SE Agent <agent@localhost> 1798565704 +0800\ncommitter SE Agent <agent@localhost> 1798565704 +0800\n\nT13 从用户入口验收\n",
+      "source_files": 161,
+      "files": {
+        "concept-reference-8.png": {
+          "sha256": "f713508aa3eefa41168b26890c696cac2a143974130be06a4f2324c8bfec667a",
+          "size": 1809935,
+          "parts": [
+            "concept-reference-8.png"
+          ]
+        },
+        "concept-reference-9.png": {
+          "sha256": "4d73be2ae81a681c7d60d427f6235c01f34b5ccb50f946d8e94eeaa16b4e5e64",
+          "size": 1907410,
+          "parts": [
+            "concept-reference-9.png"
+          ]
+        },
+        "concept-reference.png": {
+          "sha256": "05cda73f485ad3625a5d8bde739f23802ac51aeed71108af1bd8987d3ae09c71",
+          "size": 1914523,
+          "parts": [
+            "concept-reference.png"
+          ]
+        },
+        "design-record.json": {
+          "sha256": "892a6fc848e9947f181eff56a22f33fa6329a9ac618927f3a4cbba0f83761f19",
+          "size": 7415,
+          "parts": [
+            "design-record.json"
+          ]
+        },
+        "early-validation.json": {
+          "sha256": "ee132d201c661b7f81b12496d2d018edf09ec7246f0e0f732b384f4625621e67",
+          "size": 7118,
+          "parts": [
+            "early-validation.json"
+          ]
+        },
+        "implementation-plan.md": {
+          "sha256": "dfa199f78632b9bafb55d338056bc9f67e89054952afae897bd777e58b1374a2",
+          "size": 47762,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "interface-design.md": {
+          "sha256": "cedca364cd67859b1dc06e52be4e120453792ab66c77783be8378819aaef2eeb",
+          "size": 2052,
+          "parts": [
+            "interface-design.md"
+          ]
+        },
+        "interface-preview.html": {
+          "sha256": "c550ba37f08e2b42c968fd980a8cb7062612ffa825c09a241190695b5b7e123c",
+          "size": 15157,
+          "parts": [
+            "interface-preview.html"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "bc4f18ea716740b32521be839586c82fe5fa08187f82e8428e0994981c0d0853",
+          "size": 52493,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-6ee4b36541ff0ea4.json": {
+          "sha256": "66c3200f6d3818fdac843f64dfe75e19aba2d4748b683967fd8cab54848eb6a9",
+          "size": 56281,
+          "parts": [
+            "release-6ee4b36541ff0ea4.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "e5d6e2081645857020ca0086924bffbcfb785ab3c465ba33d0a581bdb2237274",
+          "size": 1752,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "result-1-1-screen.png": {
+          "sha256": "0e2b33fc8638c63057ce2e0bae7d887e58d11c4435bc05ad240746f70da7f4af",
+          "size": 393882,
+          "parts": [
+            "result-1-1-screen.png"
+          ]
+        },
+        "result-2-2-screen.png": {
+          "sha256": "4155f71b6489ef253a835239e66e66b0443fce0590bbe1defb7833597890b1db",
+          "size": 721243,
+          "parts": [
+            "result-2-2-screen.png"
+          ]
+        },
+        "result-4-3-screen.png": {
+          "sha256": "b13de227350e8844ce63f3d2f4c475aba6f142b2583c49859d7f83f7c6b77fb4",
+          "size": 48054,
+          "parts": [
+            "result-4-3-screen.png"
+          ]
+        },
+        "result-5-4-screen.png": {
+          "sha256": "49ee181b472b2e334adc0520707214ace54399fcf1a01d67a397a24583ffe9ba",
+          "size": 60017,
+          "parts": [
+            "result-5-4-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "1d5bc53805f64bcb03eeb4d05dd9af14e14fc72d657f8baf4e9a26cbe88e9434",
+          "size": 2657043,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "64cb726a6d9b5d9da1e14deaf3b86f99e93c5833837550ccfcb91f6090ae5dd4",
+          "size": 14804,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "636d24e01c90d0418c2fc2ce12fdd1552141baf6d24c5665428e7407d8617727",
+          "size": 7330,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "f036929c18e891d276d4dbd4955ef22e833b8f2371e044a3b62638e44c1bc5e9",
+          "size": 10868,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    },
+    {
+      "folder": "第03轮",
+      "run": "RUN-03",
+      "release": "0ccf4a98efaf5038",
+      "commit": "7f73ac5f1cfa9f176a09e2e7e99223057e15482b",
+      "commit_text": "tree 6972985ae81b49e39076e353b00d80ddcaa6d95f\nparent 3e8d26ba3cad33975e57f65a8c8c0392697d39f8\nauthor SE Agent <agent@localhost> 1798583928 +0800\ncommitter SE Agent <agent@localhost> 1798583928 +0800\n\nT6 从用户入口验收\n",
+      "source_files": 187,
+      "files": {
+        "concept-reference-2.png": {
+          "sha256": "47a202afddf5ad8ba8695a635fc7a44572f91d9981c665b9d4d7bf8f4c51ca03",
+          "size": 684944,
+          "parts": [
+            "concept-reference-2.png"
+          ]
+        },
+        "concept-reference-3.png": {
+          "sha256": "b290e962e4f07e6adaa75c1c2082b420d3dfe0a1909f47a6e352a7c856fe5e22",
+          "size": 317018,
+          "parts": [
+            "concept-reference-3.png"
+          ]
+        },
+        "concept-reference-4.png": {
+          "sha256": "2926e722270809a5020a730a1df460487def5ee793e8b02a9360e43de2ee3ac3",
+          "size": 262957,
+          "parts": [
+            "concept-reference-4.png"
+          ]
+        },
+        "concept-reference.png": {
+          "sha256": "f91bdb2a8abf73fb5449a89860818ef05c9e990759a731538e13ce5816a3e64f",
+          "size": 981499,
+          "parts": [
+            "concept-reference.png"
+          ]
+        },
+        "design-record.json": {
+          "sha256": "2eea915922269de5822d43f812f522385c9bab4e861c1d6417204405936a697c",
+          "size": 8786,
+          "parts": [
+            "design-record.json"
+          ]
+        },
+        "early-validation.json": {
+          "sha256": "649a67e23984b274e4ab36b943696f26693a88183743586018ecb15fc8c733a1",
+          "size": 10343,
+          "parts": [
+            "early-validation.json"
+          ]
+        },
+        "implementation-plan.md": {
+          "sha256": "6e2570c8ffa5a8e251c785255465ac080b81869feb31c1095e49a7d18ea46403",
+          "size": 53699,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "interface-design.md": {
+          "sha256": "f6566855f0b6f24391dc07b9f2b6ba2205755887bd83cc04dc74f5625ff7febe",
+          "size": 2208,
+          "parts": [
+            "interface-design.md"
+          ]
+        },
+        "interface-preview.html": {
+          "sha256": "05927f8b81af7f159c4651a40e29221ddf3d745f1bed40402e55607b14fe8710",
+          "size": 15313,
+          "parts": [
+            "interface-preview.html"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "01d28227fcbfd3762acaa31c6fb900ded41401be003ea1972074f6af20830e81",
+          "size": 50725,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-0ccf4a98efaf5038.json": {
+          "sha256": "5047d006540008f53ae37d553346c7c64e365f2b1b17dfb047b3e5b075a1fe7f",
+          "size": 13740,
+          "parts": [
+            "release-0ccf4a98efaf5038.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "e5d6e2081645857020ca0086924bffbcfb785ab3c465ba33d0a581bdb2237274",
+          "size": 1752,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "result-1-1-screen.png": {
+          "sha256": "a844bbe0d68925f625c58f2a991c1a1485afa94f5118125c539503e01a18483d",
+          "size": 39292,
+          "parts": [
+            "result-1-1-screen.png"
+          ]
+        },
+        "result-2-2-screen.png": {
+          "sha256": "68cf171bc0d443996fc2a12f4df7b88e9bcab1265aa635959a884ef231c00ea1",
+          "size": 40086,
+          "parts": [
+            "result-2-2-screen.png"
+          ]
+        },
+        "result-3-3-screen.png": {
+          "sha256": "7796014e9947ca8f480698e51728739aa35118c8a832c76710081bb88626a1f0",
+          "size": 63944,
+          "parts": [
+            "result-3-3-screen.png"
+          ]
+        },
+        "result-4-4-screen.png": {
+          "sha256": "fc9c7f483b37899db9a312ad1a19ba9cd6b0e361dd6f0f05dd1560796c7a67c1",
+          "size": 66262,
+          "parts": [
+            "result-4-4-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "af9a7d067b94d1894192f4f9385cbbf0fa171bc6c9bad3de08964652b2e3e53b",
+          "size": 14763224,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "9ca488e04ac981b584ad4e90b65656545a668ffefb359c06856a939e1e213aa8",
+          "size": 22205,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "2f81ed2598c81c2a469d66151207cb21f36cca3f5646aac3818edc5ae50a7fd4",
+          "size": 3550,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "cdfe0494d0b41a3188e0a091f2a5d525bfcb850b64105a2c943882b4bc20893f",
+          "size": 5337,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    },
+    {
+      "folder": "第04轮",
+      "run": "RUN-04",
+      "release": "5874bbc30c697e00",
+      "commit": "e86095af71283bcd1a26117c930cc15d3360c6b7",
+      "commit_text": "tree d51349eaed093a2b26c267f6565825b4f90d227a\nparent 7bff45384cabc66da21804449b088f6bde23224a\nauthor SE Agent <agent@localhost> 1798635155 +0800\ncommitter SE Agent <agent@localhost> 1798635155 +0800\n\nT4 从用户入口验收\n",
+      "source_files": 190,
+      "files": {
+        "concept-reference-2.png": {
+          "sha256": "52c3c580dbc74faa0327c34093de1d15a4ab65b646d13a187d4a056b007c18bd",
+          "size": 39594,
+          "parts": [
+            "concept-reference-2.png"
+          ]
+        },
+        "concept-reference-3.png": {
+          "sha256": "81af2267aa25e6ff833778d4835dda9e589ba6b5d76954002f42921d248845ec",
+          "size": 45632,
+          "parts": [
+            "concept-reference-3.png"
+          ]
+        },
+        "concept-reference-4.png": {
+          "sha256": "17174d8ac9af1c71e273b99fdd221316d6d0a4fc8d6dbbbd9e0d7c0f54a4230e",
+          "size": 34887,
+          "parts": [
+            "concept-reference-4.png"
+          ]
+        },
+        "concept-reference-5.png": {
+          "sha256": "7d0d28c36a747c57e7e1f60e303e9f45e80ab7491fb0f5abe86a0ab883e6ef1c",
+          "size": 30166,
+          "parts": [
+            "concept-reference-5.png"
+          ]
+        },
+        "concept-reference-6.png": {
+          "sha256": "bd991e08750f17d2c40cc3a3bc1d70c7360c90882cf584fc03fb3b4263fbabde",
+          "size": 43038,
+          "parts": [
+            "concept-reference-6.png"
+          ]
+        },
+        "concept-reference-7.png": {
+          "sha256": "60dd0bc2ce653d1dc492ac82b4fe93cfb47c2dc27240af3940f357ab23bb7521",
+          "size": 1105489,
+          "parts": [
+            "concept-reference-7.png"
+          ]
+        },
+        "concept-reference-8.png": {
+          "sha256": "7dc836aed352bd095cec8e09c005d0585f6b58132ed8b745be63125c63c86292",
+          "size": 168414,
+          "parts": [
+            "concept-reference-8.png"
+          ]
+        },
+        "concept-reference.png": {
+          "sha256": "f6f07ff1917af17cf4cccec2f5860a9fc8de808716dc14137458055a6e3009d3",
+          "size": 114136,
+          "parts": [
+            "concept-reference.png"
+          ]
+        },
+        "design-record.json": {
+          "sha256": "7691d5dce84b4ac64ddedc2049ebd437c2745e12f36a86041fb5eefb8365174e",
+          "size": 13875,
+          "parts": [
+            "design-record.json"
+          ]
+        },
+        "early-validation.json": {
+          "sha256": "bd7cd228209602b33c215adda64f6968b944a2af0b052b4bf81d57ea56d410c3",
+          "size": 6817,
+          "parts": [
+            "early-validation.json"
+          ]
+        },
+        "implementation-plan.md": {
+          "sha256": "8666b7bcec3ba6ab8b188567cfa5205be4aa3003e1662afc02184b9a24108e42",
+          "size": 58023,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "interface-design.md": {
+          "sha256": "1263cc640844482407867033829cceaf05301213d7069bd885a254dfe25ea9cf",
+          "size": 3075,
+          "parts": [
+            "interface-design.md"
+          ]
+        },
+        "interface-preview.html": {
+          "sha256": "1f3a22e757525c48070ec5fbf5d71d97bb7791789853a6eaf8575c36baadc8ed",
+          "size": 16180,
+          "parts": [
+            "interface-preview.html"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "2d2cd24d2c6904bd9b97ae997ee2dd3cd007a7f20ffacca21452ed19fef954f8",
+          "size": 57605,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-5874bbc30c697e00.json": {
+          "sha256": "3429600e24d7bd837987ef0f159366043999bbcd6bbc1c2ce12c0dcb1f3e8a3f",
+          "size": 13006,
+          "parts": [
+            "release-5874bbc30c697e00.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "e5d6e2081645857020ca0086924bffbcfb785ab3c465ba33d0a581bdb2237274",
+          "size": 1752,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "result-1-1-screen.png": {
+          "sha256": "037ca382c9ece6a6002305ca8f91405706a40ba8e2407c2c87aa14b46c12f646",
+          "size": 57354,
+          "parts": [
+            "result-1-1-screen.png"
+          ]
+        },
+        "result-2-2-screen.png": {
+          "sha256": "4a01ae48d738b80313179a41a06dc16716b41f92cf8b66f1cca18c493caf9a7e",
+          "size": 26917,
+          "parts": [
+            "result-2-2-screen.png"
+          ]
+        },
+        "result-4-3-screen.png": {
+          "sha256": "19f81e95fcd39e9ae13851988bab877b315a311a87063599bd5c672378787e46",
+          "size": 40954,
+          "parts": [
+            "result-4-3-screen.png"
+          ]
+        },
+        "result-5-4-screen.png": {
+          "sha256": "c3b18960267cd4a94e11ab37c222d146656fe1a16a48dce9634e72c5835d8ada",
+          "size": 30092,
+          "parts": [
+            "result-5-4-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "c4129d0b567cbf64c17c663a69c07c41e65879699e9d077c694c9215e4fd072c",
+          "size": 14810083,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "6426d12a6249a91b49dc990a762625b0400e4350fe57ce4d2a977fb1c7508df2",
+          "size": 26939,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "d6ba4b99bc3d56e1672b30f080da225eca178a0ae9af0359640e621f95d6f1f9",
+          "size": 2496,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "9bbc446512161b8a7440e0553d127d9ab589784d9ab0f3d8c8723e4a93bfe2c7",
+          "size": 3825,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    }
+  ]
+}

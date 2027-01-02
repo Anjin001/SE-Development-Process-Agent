@@ -1,0 +1,88 @@
+# 岩锤｜采石场横闪
+
+玩家从背后越肩看向露天采石场。左下的岩锤占画宽约三成，低头舱夹在方肩之间，赭黄护甲 `#C18A37` 的边缘露出钢灰底色。右闪时两处腰喷朝左下反推，机身向右倾，膝部液压杆收紧，脚下碎石向左拖出。近处碎石、中景横向台阶和远处冷灰岩壁 `#52616A` 依次减弱对比。新增岩块和护甲沿用同一方向的受光面、暗切面与磨损边。
+
+先看右侧红色来袭标记 `#FF594C`，再看敌机的琥珀直角锁框 `#FFC45C`。白色准星偏在左侧，肩部齐射仍可用。横向推进格与左右肩装填环分列底部，给中央留出追击路线。HUD 用 14px 字，关键提示 18px，控件间距 8px。宽屏画面按 16∶9 排布，520px 以下加高战场，操作区改成两列。
+
+已选方向是立即反向横闪与「借势反击」。点「向右横闪」复验炮线擦过和强化提示，再点「强化突进」看近战打断。切到「出错」可见右肩射路受阻，齐射禁用，点「移出掩体」恢复锁定。五个静态场景共用一套机位，距离、推进格和装填状态均为演示值。岩锤仍是独立候选。
+
+```se-ui
+<style>
+section{--a:#ffc45c;--r:#ff594c;--w:#f1f5f4;background:#10191e;color:var(--w);font:14px/1.4 system-ui,sans-serif;max-width:1100px;margin:auto}
+section *{box-sizing:border-box}
+.view{container-type:inline-size;position:relative;overflow:hidden;aspect-ratio:16/9;background:linear-gradient(155deg,#738997,#d6d8cc 49%,#94a3a5 62%)}
+.view>*,.view i,.view b,.view em,.view span,.view strong,.view:before,.view:after,.rig *:before,.rig *:after,.rig:before,.rig:after{position:absolute}
+.view:before,.view:after,.rig *:before,.rig *:after,.rig:before,.rig:after{content:""}
+.view:before{inset:10% 0 26%;background:repeating-linear-gradient(105deg,#15273226 0 2%,transparent 2% 7%),linear-gradient(#87969b,#52616a);clip-path:polygon(0 12%,17% 12%,17% 24%,32% 24%,32% 42%,48% 42%,48% 52%,67% 52%,67% 30%,80% 30%,80% 18%,100% 18%,100% 100%,0 100%)}
+.view:after{inset:42% 0 0;background:repeating-linear-gradient(#849091 0 2%,#39474e 2% 14%,#26343b 14% 16%),#39474e;clip-path:polygon(0 0,26% 0,26% 16%,49% 16%,49% 32%,72% 32%,72% 8%,100% 8%,100% 100%,0 100%);z-index:0}
+.ground{z-index:1;inset:66% 0 0;background:repeating-conic-gradient(from 80deg at 55% 0,#ffffff12 0 1deg,transparent 1deg 17deg),linear-gradient(#768083,#273239);clip-path:polygon(0 15%,100% 0,100% 100%,0 100%)}
+.ground:after{content:"";position:absolute;inset:40% 45% 0 0;background:repeating-linear-gradient(165deg,transparent 0 9%,#c7bca366 10% 11%,transparent 12% 17%);clip-path:polygon(0 65%,88% 0,100% 30%,0 100%)}
+.rig{z-index:3;left:10%;bottom:13%;width:30%;height:58%;transform:rotate(8deg);filter:drop-shadow(0 1cqw 1cqw #10191e88);--plate:linear-gradient(145deg,#e1b766 0 5%,#c18a37 6% 54%,#775222 55% 76%,#343c40 77% 82%,#181f23 83%)}
+.rig:before{inset:5% 39% 66%;background:linear-gradient(#343d41 20%,#121c22 21% 43%,#93c7d0 44% 49%,#202c33 50%);clip-path:polygon(15% 0,85% 0,100% 30%,95% 100%,5% 100%,0 30%)}
+.rig:after{inset:19% 24% 42%;background:repeating-linear-gradient(#10191e 0 6%,#536065 7% 10%) center 44%/42% 55% no-repeat,var(--plate);clip-path:polygon(0 0,100% 0,94% 73%,72% 100%,28% 100%,6% 73%)}
+.rig b{top:12%;left:0;width:30%;height:41%;background:radial-gradient(circle at 25% 23%,#19252a 0 5%,transparent 6%),repeating-linear-gradient(160deg,transparent 0 12%,#d2d6cc66 13% 14%,transparent 15% 29%),var(--plate);clip-path:polygon(0 12%,14% 0,100% 0,100% 84%,75% 100%,8% 94%)}
+.rig b:before{inset:12% 14% 55%;background:repeating-linear-gradient(90deg,#10191e 0 17%,#596164 18% 25%);border:1px solid #242a2d}
+.rig b:after{inset:55% 12% 12%;background:linear-gradient(90deg,#1c2429 20%,#515c61 21% 40%,#262f34 41% 80%,#171f23 81%)}
+.rig b+ b,.rig i+ i{left:auto;right:0;transform:scaleX(-1)}
+.rig i{left:22%;top:53%;width:24%;height:47%;background:linear-gradient(90deg,#19262b 0 18%,#aeb9ba 19% 28%,#36434a 29% 37%,transparent 38%) 0 55%/100% 48% no-repeat,var(--plate);clip-path:polygon(12% 0,94% 0,86% 40%,100% 62%,77% 92%,100% 100%,0 100%,0 78%,15% 54%,0 36%)}
+.rig i+i{right:22%}
+.rig em{z-index:2;top:46%;left:27%;width:15%;height:17%;transform:rotate(38deg);background:linear-gradient(#303c41 0 42%,#101719 43% 75%,#ffe6a0 76% 90%,#e67732 91%)}
+.rig em+em{left:59%}
+.rig em:after{top:95%;left:0;width:100%;height:230%;background:linear-gradient(#fffbc7,#ffae47 23%,#ff592e66 65%,transparent);clip-path:polygon(0 0,100% 0,44% 100%)}
+.target{z-index:2;left:64%;top:30%;width:12%;height:23%;background:linear-gradient(var(--a),var(--a)) left top/30% 2px,linear-gradient(var(--a),var(--a)) left top/2px 30%;background-repeat:no-repeat}
+.target:before{content:"";position:absolute;inset:0;border:2px solid var(--a);clip-path:polygon(0 0,30% 0,30% 30%,70% 30%,70% 0,100% 0,100% 30%,70% 30%,70% 70%,100% 70%,100% 100%,70% 100%,70% 70%,30% 70%,30% 100%,0 100%,0 70%,30% 70%,30% 30%,0 30%)}
+.target i{inset:15% 18%;background:linear-gradient(#273035 30%,#aa4b32 31% 39%,#20292e 40%);clip-path:polygon(0 12%,32% 12%,40% 0,60% 0,68% 12%,100% 12%,93% 54%,72% 54%,86% 100%,63% 100%,50% 61%,38% 100%,12% 100%,28% 54%,6% 54%)}
+.target span{top:105%;width:100%;text-align:center;color:var(--a);text-shadow:0 1px 3px black}
+.aim{z-index:3;left:51%;top:44%;width:28px;height:28px;transform:translate(-50%,-50%);background:linear-gradient(white,white) center/2px 100%,linear-gradient(white,white) center/100% 2px;background-repeat:no-repeat;clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 0,35% 35%,35% 65%,65% 65%,65% 35%,35% 35%);filter:drop-shadow(0 1px 2px #111)}
+.warn{z-index:4;right:3%;top:43%;color:var(--r);font-weight:bold;text-shadow:0 1px 3px #111}
+.warn:before{content:"";display:block;margin:auto;width:24px;height:32px;background:var(--r);clip-path:polygon(0 0,100% 50%,0 100%,40% 50%)}
+.line{z-index:2;right:0;top:50%;width:75%;height:2px;background:var(--r);box-shadow:0 0 8px var(--r);transform-origin:right;transform:rotate(-13deg)}
+.view strong{z-index:5;top:4%;left:4%;font-size:18px;background:#10191ed9;padding:6px 12px;border-left:3px solid var(--a)}
+.hud{z-index:5;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:10px 4%;background:linear-gradient(transparent,#10191ef5)}
+.power{width:32%;max-width:240px}
+.power:after{content:"";display:block;height:10px;margin-top:4px;background:repeating-linear-gradient(90deg,transparent 0 8%,#10191e 8% 10%),linear-gradient(90deg,#6cd9d6 70%,#566269 70%)}
+.ammo{display:flex;gap:8px}
+.ammo label{display:grid;place-items:center;border:2px solid var(--a);border-radius:50%;width:40px;height:40px;background:#10191e}
+nav{display:flex;flex-wrap:wrap;gap:8px;padding:12px}
+button{flex:1 1 110px;min-height:44px;background:#29383f;color:inherit;border:1px solid #50616a;font:inherit;cursor:pointer}
+button:first-child{background:var(--a);color:#151d21;font-weight:bold}
+button:hover{border-color:white}button:focus-visible{outline:3px solid #79e7ff}button:disabled{background:#1c252a;color:#89969b;cursor:default}
+p{margin:0;padding:10px 12px 0}
+#empty .target,#empty .warn,#empty .line,#hit .warn,#hit .line{display:none}
+#blocked .wall{z-index:4;left:40%;top:36%;width:18%;height:48%;background:linear-gradient(115deg,#8a9494 0 16%,#434d50 17% 75%,#222e34 76%);clip-path:polygon(0 10%,75% 0,100% 12%,100% 100%,0 100%)}
+#blocked strong{border-color:var(--r)}
+#boost .rig{left:17%;transform:rotate(13deg)}
+#boost .line{top:69%;transform:rotate(-5deg)}
+#boost strong{color:var(--a)}
+#hit .target{left:60%;top:22%;width:24%;height:46%}
+#hit .rig{left:32%;bottom:16%;width:35%;height:65%}
+#hit .power:after{background:repeating-linear-gradient(90deg,transparent 0 8%,#10191e 8% 10%),linear-gradient(90deg,#6cd9d6 40%,#566269 40%)}
+#hit .spark{z-index:4;left:58%;top:38%;width:18%;height:22%;background:repeating-conic-gradient(#ffdc78 0 3deg,transparent 4deg 21deg);clip-path:polygon(0 0,100% 25%,55% 45%,100% 100%,40% 65%,0 90%,25% 45%)}
+@media(max-width:520px){.view{aspect-ratio:4/5}.rig{width:40%;height:42%;left:5%;bottom:20%}.target{width:20%;height:16%;left:61%}.view strong{font-size:16px}.hud{padding:12px}.power{width:45%}nav{display:grid;grid-template-columns:1fr 1fr}#hit .rig{width:44%;height:48%;left:23%}#hit .target{height:28%;top:34%}}
+</style>
+<section id="lock" data-page="采石场战斗" data-state="正常" data-note="点向右横闪，机体右移，炮线从脚下掠过。">
+<div class="view"><div class="ground"></div><div class="line"></div><div class="rig"><b></b><b></b><i></i><i></i><em></em><em></em></div><div class="target"><i></i><span>60m</span></div><div class="aim"></div><div class="warn">来袭</div><strong>锁定 · 肩弹就绪</strong><div class="hud"><div class="power">推进</div><div class="ammo"><label>左</label><label>右</label></div></div></div>
+<p>敌炮已锁定射线。准星偏开时，肩弹仍跟随锁框。</p>
+<nav><button data-go="boost">向右横闪</button><button data-go="empty">无目标</button><button data-go="blocked">贴柱遮挡</button></nav>
+</section>
+<section id="empty" data-page="采石场战斗" data-state="空白" data-note="点重新锁定，敌机与60m距离标记重新出现。">
+<div class="view"><div class="ground"></div><div class="rig"><b></b><b></b><i></i><i></i><em></em><em></em></div><div class="aim"></div><strong>无目标</strong><div class="hud"><div class="power">推进</div><div class="ammo"><label>左</label><label>右</label></div></div></div>
+<p>敌机已离开视野。保留准星和双肩装填状态。</p>
+<nav><button data-go="lock">重新锁定</button><button disabled>肩部齐射</button></nav>
+</section>
+<section id="blocked" data-page="采石场战斗" data-state="出错" data-note="点移出掩体，柱体退出射路，锁框保留。">
+<div class="view"><div class="ground"></div><div class="line"></div><div class="rig"><b></b><b></b><i></i><i></i><em></em><em></em></div><div class="target"><i></i><span>60m</span></div><div class="wall"></div><div class="aim"></div><div class="warn">来袭</div><strong>右肩射路受阻</strong><div class="hud"><div class="power">推进</div><div class="ammo"><label>左</label><label>右</label></div></div></div>
+<p>仍能看见敌机。立柱挡住发射口，双肩弹药保留。</p>
+<nav><button data-go="lock">移出掩体</button><button disabled>肩部齐射</button><button data-go="empty">无目标</button></nav>
+</section>
+<section id="boost" data-page="采石场战斗" data-state="借势反击" data-note="点强化突进，敌机占屏放大，接触点迸出火花。">
+<div class="view"><div class="ground"></div><div class="line"></div><div class="rig"><b></b><b></b><i></i><i></i><em></em><em></em></div><div class="target"><i></i><span>60m</span></div><div class="aim"></div><strong>借势反击 · 突进强化</strong><div class="hud"><div class="power">推进</div><div class="ammo"><label>左</label><label>右</label></div></div></div>
+<p>精确闪过炮击。趁强化仍在，贴近敌机打断反击。</p>
+<nav><button data-go="hit">强化突进</button><button data-go="lock">重试横闪</button><button data-go="blocked">贴柱遮挡</button></nav>
+</section>
+<section id="hit" data-page="采石场战斗" data-state="近战命中" data-note="点重试横闪，恢复开局距离、推进格和来袭提示。">
+<div class="view"><div class="ground"></div><div class="rig"><b></b><b></b><i></i><i></i><em></em><em></em></div><div class="target"><i></i></div><div class="spark"></div><strong>近战命中 · 反击打断</strong><div class="hud"><div class="power">推进</div><div class="ammo"><label>左</label><label>右</label></div></div></div>
+<p>右肩撞入敌机胸甲，推进余量下降，强化已消耗。</p>
+<nav><button data-go="lock">重试横闪</button><button data-go="boost">回看借势反击</button></nav>
+</section>
+</code>

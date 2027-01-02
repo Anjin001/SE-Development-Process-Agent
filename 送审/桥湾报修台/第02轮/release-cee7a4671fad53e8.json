@@ -1,0 +1,4992 @@
+{
+  "project_id": "9183021445064d57b5306226a400bb5a",
+  "run_id": "RUN-02",
+  "plan_ref": {
+    "id": "PLAN-02",
+    "version": 1
+  },
+  "spec_ref": {
+    "id": "SPEC-91830214",
+    "version": 2
+  },
+  "baseline": "25272e1de005daeab67de154de7e79634d0feb4c",
+  "parent_release": "0ef36828273b08a5",
+  "changed_paths": [
+    "README.md",
+    "lifecycle-common.ps1",
+    "public/app.js",
+    "schema.sql",
+    "src/categories.js",
+    "src/db.js",
+    "src/filters.js",
+    "src/lifecycle.js",
+    "src/server.js",
+    "start.bat",
+    "start.ps1",
+    "stop.bat",
+    "stop.ps1",
+    "test/categories.test.js",
+    "test/t3-filter-export.test.js",
+    "test/t4-lifecycle.test.js",
+    "test/t4-persist.test.js",
+    "test/t4-stop-manual.test.js",
+    "test/t4-stop-script.test.js",
+    "test/t5-fresh-mainline.test.js",
+    "test/t5-history-export.test.js",
+    "test/t5-history-fixture.js",
+    "test/t5-history-server.js",
+    "test/t5-open-defaults.test.js",
+    "test/t5-readme.test.js",
+    "test/t5-regression.test.js",
+    "test/t5-sessions-server.js",
+    "test/t5-sessions.test.js",
+    "test/t5-stop-restart.test.js",
+    "test/t7-boundary.test.js",
+    "test/t8-acceptance-matrix.test.js"
+  ],
+  "integrated_commit": "022539dba89aee33a4a8855495b37cba202cafd0",
+  "approved_outputs": [
+    {
+      "task": "T1",
+      "commit": "aca9fb7f895198fb36b87266bbc5babb80d3d351",
+      "paths": [
+        "public/app.js",
+        "schema.sql",
+        "src/categories.js",
+        "src/db.js",
+        "src/server.js",
+        "test/categories.test.js"
+      ]
+    },
+    {
+      "task": "T2",
+      "commit": "6409b6d817b1cde5846f4c209a3fd6b36979b5b6",
+      "paths": [
+        "public/app.js",
+        "src/categories.js",
+        "src/server.js",
+        "test/categories.test.js"
+      ]
+    },
+    {
+      "task": "T3",
+      "commit": "256ef4eabbfc386d44f6332b64d9dbefff47f3de",
+      "paths": [
+        "README.md",
+        "public/app.js",
+        "src/filters.js",
+        "src/server.js",
+        "test/t3-filter-export.test.js",
+        "test/t5-open-defaults.test.js",
+        "test/t7-boundary.test.js",
+        "test/t8-acceptance-matrix.test.js"
+      ]
+    },
+    {
+      "task": "T4",
+      "commit": "4e7bd05b7d652579d15d601a6e18c0979cae9f87",
+      "paths": [
+        "README.md",
+        "lifecycle-common.ps1",
+        "src/lifecycle.js",
+        "src/server.js",
+        "start.bat",
+        "start.ps1",
+        "stop.bat",
+        "stop.ps1",
+        "test/t4-lifecycle.test.js",
+        "test/t4-persist.test.js",
+        "test/t4-stop-manual.test.js",
+        "test/t4-stop-script.test.js"
+      ]
+    },
+    {
+      "task": "T5",
+      "commit": "10db1f529d998bdd17dbb1ceba730617f6e5c4c8",
+      "paths": [
+        "README.md",
+        "stop.ps1",
+        "test/t5-fresh-mainline.test.js",
+        "test/t5-history-export.test.js",
+        "test/t5-history-fixture.js",
+        "test/t5-history-server.js",
+        "test/t5-readme.test.js",
+        "test/t5-regression.test.js",
+        "test/t5-sessions-server.js",
+        "test/t5-sessions.test.js",
+        "test/t5-stop-restart.test.js"
+      ]
+    },
+    {
+      "task": "T6",
+      "commit": "57e8da707f90462784d0e436df35766272e425c0",
+      "paths": [
+        "README.md"
+      ]
+    },
+    {
+      "task": "T7",
+      "commit": "022539dba89aee33a4a8855495b37cba202cafd0",
+      "paths": [
+        "test/t4-stop-manual.test.js",
+        "test/t5-stop-restart.test.js"
+      ]
+    }
+  ],
+  "verification": {
+    "task_id": "T7",
+    "attempt_id": "RUN-02.T7.1",
+    "commit": "022539dba89aee33a4a8855495b37cba202cafd0",
+    "input_refs": [
+      {
+        "commit_sha": "57e8da707f90462784d0e436df35766272e425c0",
+        "id": "ART-RUN-02-T6-OUT-06",
+        "output_id": "OUT-06",
+        "task_id": "T6",
+        "version": 1
+      }
+    ],
+    "checks": [
+      {
+        "id": "40953f509d9c4692a7451f31b9b80211",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "global-empty.csv",
+            "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+            "size": 157
+          },
+          {
+            "name": "global-kitchen.csv",
+            "sha256": "1d282b33cfd34ac6eab0bb33eb72cacff4ff337d4a1f8115026c798df8a32bf3",
+            "size": 300
+          },
+          {
+            "name": "global-other.csv",
+            "sha256": "4e7115713a4f5a7465111a6281379249176782a5269145e89c302d07de75dba6",
+            "size": 298
+          },
+          {
+            "name": "output.log",
+            "sha256": "83a913e3ea1bf610f3873d989550a19505f6e2b13a9fa0e6bdce56f52527e75d",
+            "size": 2984
+          },
+          {
+            "name": "screen.png",
+            "sha256": "8259e5bc36efa40c810d13a84645b35614f36550d019966dfdde6f58aa11d11a",
+            "size": 38386
+          },
+          {
+            "name": "search-kitchen.csv",
+            "sha256": "1d282b33cfd34ac6eab0bb33eb72cacff4ff337d4a1f8115026c798df8a32bf3",
+            "size": 300
+          },
+          {
+            "name": "search-other.csv",
+            "sha256": "4e7115713a4f5a7465111a6281379249176782a5269145e89c302d07de75dba6",
+            "size": 298
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 75,
+          "steps_total": 75
+        }
+      },
+      {
+        "id": "54e874ab410446f2b247d938479c1dca",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "34f51f2475a9434d8f4a15fa73f14d6c",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/categories.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "ec15926741d34e537968340bb0862ae4ae14ccbf9a75c917d2b51d258d437ccf",
+            "size": 837
+          }
+        ]
+      },
+      {
+        "id": "7c3d8c0e04924731999d5f08ee2fed85",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-fresh-mainline.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "cf32586d599492dbb16ebda508f1c099c10ce63b3a4110e2629e43243bc1a507",
+            "size": 1121
+          }
+        ]
+      },
+      {
+        "id": "9838732cb6134343913f75f1a87c46ca",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-history-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8fd2efa4e6c135972e9b35b18197d29311e153af334509891756fbcdca053c52",
+            "size": 1025
+          }
+        ]
+      },
+      {
+        "id": "bc19e63707134ac2989f8c11df814d85",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-sessions.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "35b37265fab8ea55815e8b381c1152dae35ca8439e319a3907a41937a8aff192",
+            "size": 960
+          }
+        ]
+      },
+      {
+        "id": "b4c816ba559c4a0ea8afd7bc32307704",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-regression.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "2bfc42b3df361a19a7786215e538045d0c447829af83f5f10bb2b1ac3ef25b3f",
+            "size": 1158
+          }
+        ]
+      },
+      {
+        "id": "86aea998aa1c4808a53e2ba9b88b7856",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-stop-restart.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8b2c96569da2ccb672d83fb61b8c89bd1aefc3080dd56ef467a7e41f59056ac1",
+            "size": 490
+          }
+        ]
+      },
+      {
+        "id": "84c4074219e04f90a72cb736d66f4f75",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-lifecycle.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "d0e71b2a4c0a5389b50da3c2723c6f86304823b7990292e3b145d0461c52a1b3",
+            "size": 1319
+          }
+        ]
+      },
+      {
+        "id": "73bfb8366346493b930ad4504cfb430b",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t3-filter-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "af3df16f17d11a3ec4580928f970793ca2a6072556ab9ae77cdf1e69fc6c94f1",
+            "size": 1516
+          }
+        ]
+      },
+      {
+        "id": "fcd4d3c7d06c4887912d176941202bdb",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t8-acceptance-matrix.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f3f2fc2ecb5ed4e22b21e93087696b8769901cbc519387f9e9c3b2c3f9644630",
+            "size": 2703
+          }
+        ]
+      },
+      {
+        "id": "cfa67730bf7c4eda986be9f505cfc4ee",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-readme.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "423e17cc4efc0b159ffe709cadc1c01c43a078ed3cf9f8bef5360de0aae9e9ac",
+            "size": 798
+          }
+        ]
+      },
+      {
+        "id": "65cdbd11ac564610926ef7c57f0ea9a6",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/categories.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "3c131a144469b53f1c3c5fcdf1cb25b055aaee85df986975f10085301bf70e20",
+            "size": 836
+          }
+        ]
+      },
+      {
+        "id": "79defee5ebe046b88bddab1f4b207ef2",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/db.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "592bae4facdf6302933a9feb7da85b51e1077ab5971b6a6049f1019206e0e4dc",
+            "size": 635
+          }
+        ]
+      },
+      {
+        "id": "283abfa3e00943fa8b5792ba0513f150",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/create.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "d0b68c17b849357cf6836af1a5a15908560f1195f674d1ffdc0745d069c55e54",
+            "size": 224
+          }
+        ]
+      },
+      {
+        "id": "86d53e464d8240ebb39a6509f3384ebb",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t8-acceptance-matrix.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "27660c7fe683e008fd1d9c5974dbd90ed762a736d7459332a65a0d85bf8ff6e9",
+            "size": 2697
+          }
+        ]
+      },
+      {
+        "id": "c87d6861960e44c5ad98f904b668828c",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/create.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "70afcadced3a705a11d424018f65e3edf29aa3cd38474186298d291ffc452805",
+            "size": 224
+          }
+        ]
+      },
+      {
+        "id": "d3d5168ac2bb4bbbaea0c49bcf3cda6f",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/mine.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6dd32ba616f162400e5f9bca62fd4ae449e16b99a078904c5c63225f8a47503d",
+            "size": 217
+          }
+        ]
+      },
+      {
+        "id": "ea7dac388a064002b3a74a7356b6a1e2",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/similar.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "38b0af7e027a438f5fee49788f3fcd4d137d66d14388e29c4a36c0d7a9f284ca",
+            "size": 217
+          }
+        ]
+      },
+      {
+        "id": "d98444ab79994caf869d5079de7f3383",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/api.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "56eeb73d8fd9c1aa21dd36f546a3b34e04c315d48657aacdbf9f668bc42d3c33",
+            "size": 961
+          }
+        ]
+      },
+      {
+        "id": "fc3be8cf9d7b403393e6597be0158b32",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/mine.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "0f6af6c1a7ce9ce4981efeabd74b7edd7a9fe0fd86fb4265ed8fd12a7e7d4038",
+            "size": 218
+          }
+        ]
+      },
+      {
+        "id": "df5ecfb005794acb89654e2d077bd29b",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-enforce.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "5bc60cfc1199aa31b5258736a61a007812e6bd919519093debbac5eb863057d2",
+            "size": 639
+          }
+        ]
+      },
+      {
+        "id": "1bfff81dcf984c10a5523d1e45b9c191",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t7-boundary.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "5375ef3bc4cb02b23bfaba4560358859a56836206f31739b981de0510ff58114",
+            "size": 973
+          }
+        ]
+      },
+      {
+        "id": "eedf79ac85b34895b52b4571347b962d",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/unit.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b538076a2e4ebd53a69e592046a4f046a806790012bed026c9ffd3b493e8540b",
+            "size": 681
+          }
+        ]
+      },
+      {
+        "id": "1430f7efd20943229fd027417286473b",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-filter.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b2c217fe8511579a18e069d53ec1b3ef40328265981efe41a556d973e91edbbe",
+            "size": 493
+          }
+        ]
+      },
+      {
+        "id": "2c50929dab414ae5ac9010b84d6c766d",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-stats.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "9ebe7eab8d63d1254f3466353a76e4d144acf261ac834137f2e8fd04ce5f61b3",
+            "size": 659
+          }
+        ]
+      },
+      {
+        "id": "64433a9f44e04cd2bd57ac6bba748917",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6023605ad1b3240f3c351a71cf63a73fa47648149d1d40fc343a6658013d3850",
+            "size": 840
+          }
+        ]
+      },
+      {
+        "id": "d4e10ee92301405f9e7fb33defc96e65",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t7-search-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8e03fcd29e0bad4bb6093ef570a40336df953acd6c1fc8b1100e9f4fa28e2be4",
+            "size": 913
+          }
+        ]
+      },
+      {
+        "id": "6c0736dcbd8246d4b4788da3d3f3fb57",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-open-defaults.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "bcf0fdbb4c810c224fddb5d603fa3b10b5275f8e61644d8ee379f8f502b81eda",
+            "size": 1001
+          }
+        ]
+      },
+      {
+        "id": "d30e1bdd9cc043d486a5d6e38933fcd7",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t7-reassign.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b4312f5bea446194728d8e3d66d9318bf6708531deb5480fa36df7bf3feb0d16",
+            "size": 984
+          }
+        ]
+      },
+      {
+        "id": "88cce70dbe4543a48ee04c4b9be1108a",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/supervisor.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "2d0d5551d8bffd74a8233ec2f658d06e8861191c0d68c00eedff0f0d8b3baf0d",
+            "size": 634
+          }
+        ]
+      },
+      {
+        "id": "a834f33f070e48d9aa8991ce7d36a204",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/full-detail.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "7704cc5031a6c9c87176a03efbdf28c8449e16f16f078ee8304086d665872977",
+            "size": 844
+          }
+        ]
+      },
+      {
+        "id": "da41440d88af43708e73d7974665a803",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-persist.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e55cc925af1c6f4c9bb9b740ec80ed0a89b136a9c0793989639d5f91351ebbae",
+            "size": 328
+          }
+        ]
+      },
+      {
+        "id": "9e08cc4336d34b069f981a75befaef48",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-mainchain.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "63d869273f982b1d1389e652a2c4d1a9265e31f90524ea10c97d2cc1be3fd301",
+            "size": 260
+          }
+        ]
+      },
+      {
+        "id": "f694ca5a4cac4f069da19e270c9f80fe",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-stop-script.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "491a3f0bde5344ac1f40ff18d7c2e72bd82fd77b2ea1ee2bab9bce65e7dde474",
+            "size": 1026
+          }
+        ]
+      },
+      {
+        "id": "8b8a0d630a964665948247a1cb0f0fed",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-lifecycle.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e29a0191f46c28e53d2ea59998955f35dfe6adfc0803149ddee0c879124c1fe6",
+            "size": 1321
+          }
+        ]
+      },
+      {
+        "id": "2d3bab37967843aeb8dfb1aeca0d92ed",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/api.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c50a05d55b4796975127610adf33dce221480415d84feced99fc49a5b8f7aee0",
+            "size": 962
+          }
+        ]
+      },
+      {
+        "id": "57dae8a3fa694596a9c9b617880e928a",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-mainchain.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "78b86256f9f27914f0ee62c7c759401da67e819cd18cd1204f9176fce459df0a",
+            "size": 260
+          }
+        ]
+      },
+      {
+        "id": "ffc559cc70c140ff8098343d63d5c522",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-stop-manual.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f02ff093670661fc3f8c53618332bc025c42b2f03e3cde60931ce663b276d68e",
+            "size": 525
+          }
+        ]
+      },
+      {
+        "id": "389a3ddd2f3f421b80b5ba6cdfbe2949",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-history-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "85971f7ccc8136527bfb578564dce4a62ad00ce0602e30790a594d24b61a792a",
+            "size": 1025
+          }
+        ]
+      },
+      {
+        "id": "cdbd6b4d38e341539d7853b22450d11e",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/categories.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "83e3f10ff0d3d14225ef821c6f06ecac729f2e7d52031323f54865bd0ae33e6e",
+            "size": 837
+          }
+        ]
+      },
+      {
+        "id": "0cf3f8e6849f4537823b58001bd393f0",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t3-filter-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "93e85d5b50c43cdee8cef87713bb7e4f0875ff35b6c4f9cfd02fc8502ea4ae75",
+            "size": 1516
+          }
+        ]
+      },
+      {
+        "id": "1ddb4af5836848e39d27bcc0bfc9afa2",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-filter.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "74527be32f0b02c1d1fce0fca3ce517bc818fab284743c1aaad0f8ae4868a85a",
+            "size": 495
+          }
+        ]
+      },
+      {
+        "id": "05889f5acd394d7e8c1dc1f71c9cb1bd",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-stats.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e50cd528c78ff77ad07dc08ed6ffac01bead0aebe179d36081500ccb0b0a6849",
+            "size": 660
+          }
+        ]
+      },
+      {
+        "id": "d71550aa0b004915b36e02486a6efd03",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "bd9aa0d7ab9f5b87f3e2039f8ea25f0728f2861aa7fd876f56f60352a6421175",
+            "size": 842
+          }
+        ]
+      },
+      {
+        "id": "235ddabf5e184e2f88571e95809b672b",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t7-search-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "634c42999b411ed98288372b4d23c3169e5d5908287bda1954f526268258a6c2",
+            "size": 914
+          }
+        ]
+      },
+      {
+        "id": "5100470b9ba34bb0bd7a16381de818b7",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t7-boundary.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "51e1df986d4ef6a0c3438482f757d6edd85871e9968d0f116654a17445408174",
+            "size": 974
+          }
+        ]
+      },
+      {
+        "id": "bde2db2e52c7452d8caf0f01df25eb74",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-fresh-mainline.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "aef445c097205d30d39d8f1346396f09c8b5ec76fd26515cfd762739c03b55bb",
+            "size": 1121
+          }
+        ]
+      },
+      {
+        "id": "fb0722e97d4248bd9a1f0f60079834b4",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-persist.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a63febc66b1f43c19cea27eca9cdc2e1ceb8d22f14367965be33aec83bf61b3e",
+            "size": 328
+          }
+        ]
+      },
+      {
+        "id": "f30721cb0a0e4421b2d087dc326ecd23",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-stop-script.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "eb305a1264d83eca96b4e1f774859a6f8608f83b00cbcf288380d29a7c2bda2b",
+            "size": 1025
+          }
+        ]
+      },
+      {
+        "id": "5954619bd2c74a51a8935bbc7f807c6c",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-stop-manual.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "98e060f4628a2d4ab62714d834b78a7dad8b0b581afd5a7d0b02d33c9b638a7a",
+            "size": 526
+          }
+        ]
+      },
+      {
+        "id": "aa49a4be4a6d40e4a505aa4bb49ba452",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/seed.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a8e703735c800b5a967d45a5225d5778e474bff07350a90a0e4497d844f335a4",
+            "size": 395
+          }
+        ]
+      },
+      {
+        "id": "f4da75ba50cc41cd87936a92a70100fe",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/accept.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "d35ac4808cc2d1620e7064c0f03fb62bdd85928018179fa44e5130cd2125cd93",
+            "size": 212
+          }
+        ]
+      },
+      {
+        "id": "18309f4cba2b4416b185ba3e658ceadf",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/rework-history.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "03ce2907ea0e626e602defb4bb960ae9f17eec108c12ae70d16276e12e41e811",
+            "size": 249
+          }
+        ]
+      },
+      {
+        "id": "1778a5da682d4a6bbb63df7cd78bacfd",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t3.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "137aa2fc02c4f6ae3168f9c87efca540bdc5306b215cc03ff4936d900b31a732",
+            "size": 469
+          }
+        ]
+      },
+      {
+        "id": "a90dc5e522374065a6b17cbf0f8e3347",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t3-race.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "bb8ab03cb8985e1ae5425ea40a9f97694f587060ce1788bd20c5f244a93e9117",
+            "size": 542
+          }
+        ]
+      },
+      {
+        "id": "69cee7ec5864450783ff904777b7b2ad",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t3-worklog.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "4b1cdc72dc17adc8ea0b742ba9e5be1250a250fd2c1f8543f084dc4ad60a3695",
+            "size": 486
+          }
+        ]
+      },
+      {
+        "id": "721b0c0450e04567b12a5dfb2359edd9",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t3-complete.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "534abef50b227c69d25d2200eac0dd5890650af5e78c3fe1f6370d7fc05bd492",
+            "size": 577
+          }
+        ]
+      },
+      {
+        "id": "224d2164c56a4d3a85aba6cc0cd4f73c",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-return.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "efb86354aef4078fecfbd01cd9a978d229ce30e1d8defc1ff4fd78e2b0bae133",
+            "size": 274
+          }
+        ]
+      },
+      {
+        "id": "fea18434c707431ba3ca6102933699f4",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-conflict.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "19f84896ec924cf20149b4b22dd62e0c3bbb18860a5a4d190745ccb5f607b3ae",
+            "size": 691
+          }
+        ]
+      },
+      {
+        "id": "26ad32ea44c84a52afc6472e254fbde9",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-demo-seed.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "215844f801577b4e56792be5fc197c2cdcd49dae4e0a2396fb19ae8566033291",
+            "size": 233
+          }
+        ]
+      },
+      {
+        "id": "b3188f1dac964077a251daf33f0c4282",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-lifecycle.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "1d5c9ba84e0d2dca6768ded6331a4789af053b621e97e5b2c1a2bbad3229cf10",
+            "size": 1321
+          }
+        ]
+      },
+      {
+        "id": "8622d114c3ff4882af0bfa3c19eff205",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-persist.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f4e75ac81794d6e56fd4f5279b2b60a52454be8dd4752d647af6ed70e94a5445",
+            "size": 328
+          }
+        ]
+      },
+      {
+        "id": "faa9fb00dc0c41a4b4a62fdbddfba9e3",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-stop-manual.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "36a741cf841c7aa80ec9772a393120e0a95b539324994af325a398aa6a662b3c",
+            "size": 527
+          }
+        ]
+      },
+      {
+        "id": "f6495d15bfd243bf95a9eb314802a887",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-stop-script.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "14ea2642fd873928bdeba8a6b9172d3ef94751e855133372157cb08f45e317dc",
+            "size": 1025
+          }
+        ]
+      },
+      {
+        "id": "eeec38f889af4de39e072b9395be7fc8",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-stop-restart.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "0cadaa91844af26fdca5cc4675e80d02f20dbbdbf05566322a9ad7992ddefb0f",
+            "size": 489
+          }
+        ]
+      },
+      {
+        "id": "9dd6fc88e39442b1b528df1fc3f13903",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/seed.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e92db5d7c2b3c64b7992b128183000255a8d48723326b09e8bd5736a69b90500",
+            "size": 393
+          }
+        ]
+      },
+      {
+        "id": "2a2c67d0c9224bd086a60840e531d4cf",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t3-race.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "9f86eda11cc4348ee2f19d2d08c05f2488b66c1ff5d9cdce25a404d38e408059",
+            "size": 545
+          }
+        ]
+      },
+      {
+        "id": "35001a3b9c334e24a655a83511c0a1b7",
+        "kind": "entry",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "f8f507bc121c45aa9229e25f6cf1009a",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-return.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "10f92d25c28b974d837a6acf0f54f85f61886babbbb2e0b7d1e01f7e6a627f7d",
+            "size": 274
+          }
+        ]
+      },
+      {
+        "id": "a5b898e8f32f43a99d9a2fdadc489126",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t7-reassign.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "bac344a18020edaa38138de8cdc04750b4d858034ba5755ad92c1dadfe504b3f",
+            "size": 983
+          }
+        ]
+      },
+      {
+        "id": "f50ed31abf6e450883cb7611cb0524da",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/full-detail.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c5df5fe75c87f3d124a2a91add05fca031d299935c44a0f475b42ad42665235f",
+            "size": 842
+          }
+        ]
+      },
+      {
+        "id": "14a3a7ddb1b64a55ae4455bf71581721",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/supervisor.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a79fdc90a1104a9b75d4c18c4dd5518edaf993c2a63d69898a112727c2b3181c",
+            "size": 635
+          }
+        ]
+      },
+      {
+        "id": "75e2265791024a2cb45533c78ec7bdc8",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-enforce.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "1324d1c70aaaeda6ea2f1fcb7c409a5aab25331a3bce7bc52a9dd7a9e0b2bc84",
+            "size": 639
+          }
+        ]
+      },
+      {
+        "id": "695171c5081e4cee96fea7c3c3dad5f1",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-open-defaults.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "9405a721c0e4ae70b36105e0367fc0d0a92b71af87c5cfe0fc37456312b0a197",
+            "size": 1002
+          }
+        ]
+      },
+      {
+        "id": "7e0c79c571034d8f99ee903fb2ca5280",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-filter.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "db0044f32538ebdca803c4fee852cd402d0a73eaee9d35bbe0d8dbd902730eef",
+            "size": 495
+          }
+        ]
+      },
+      {
+        "id": "ab751f9b4a8e45d7a98091ad3d64bc96",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-stats.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c61012488fe21f9978039fe70158fa06c5f3c657685967b91405b3814a090190",
+            "size": 660
+          }
+        ]
+      },
+      {
+        "id": "729ad3f960c44a6a8f8883b52b486a03",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8cd3d2e7ec22462b8ed145651d13617ac07e50d5ef902e829ec83a2a88df7d2c",
+            "size": 840
+          }
+        ]
+      },
+      {
+        "id": "cd1285dda99843dbb220e2cb8eb5a7f0",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/api.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "28b88564fe8ed552d232538d2674ff546272c53072979dd36490e86a1528ccf6",
+            "size": 961
+          }
+        ]
+      },
+      {
+        "id": "4b4a18364b764f24b068f88b599e8040",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-enforce.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "ecb08fa2009821c69b82635aab3b36258063c46a77beee30cbb47d3a00169e88",
+            "size": 640
+          }
+        ]
+      },
+      {
+        "id": "71a3ec1bfc27445f831c06bcc7ea099f",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t8-acceptance-matrix.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "779fa485ed8db7730a7edbce3989b07e2a81554a4ebf3bbcfc08becea782e01f",
+            "size": 2704
+          }
+        ]
+      },
+      {
+        "id": "0524935bb8544e4ba182b259d2c183bb",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e230533029bc52a1a7c24eb51036a78977aaddc5a1da8f48e1d8c7cd01ffbc0e",
+            "size": 706
+          },
+          {
+            "name": "screen.png",
+            "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+            "size": 41435
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 16,
+          "steps_total": 16
+        }
+      },
+      {
+        "id": "2f8a8ebf201d46ed809b9797814f77c0",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "09f485c185c6693cb8338774b27f4a0f568a58420cdfb55b991247968ad117fb",
+            "size": 1011
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 28,
+          "steps_total": 28
+        }
+      },
+      {
+        "id": "410b8dcdc6ce4b74998a171b569bfbbe",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "54508e22b77ba5dfdcef22c485ed87afe9652f2ebcaaf4df3f3535f9cdd8eba8",
+            "size": 1972
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 60,
+          "steps_total": 60
+        }
+      },
+      {
+        "id": "61e9d9f025e44ac1bba083be84ee1710",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "3a451560e7138e9988b893153e7708493b4b2ef776c1175d5d1f6dd7bb1ab3ef",
+            "size": 647
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 19,
+          "steps_total": 19
+        }
+      },
+      {
+        "id": "aec98ebee2674a3a988170ac4419300e",
+        "kind": "test",
+        "command": [
+          "node",
+          "-e",
+          "const net=require('net');const {main}=require('./src/server');const probe=net.createServer();let out='';const realExit=process.exit;console.error=(...a)=>{out+=a.join(' ')+'\\n';};probe.listen(3000,'127.0.0.1',()=>{process.exit=(code)=>{const ok=code===1&&out.includes('启动失败：端口')&&out.includes('已被占用')&&out.includes('请先关闭已运行的桥湾报修台');console.log(JSON.stringify({code,out:out.trim(),ok}));probe.close();process.exit=realExit;realExit(ok?0:1);};main();});"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "399d64d018526242dcabb73b150e1540b37792641a974556ba0cb5514d4cefcb",
+            "size": 149
+          }
+        ]
+      },
+      {
+        "id": "5659294618b74a4eb2ecfd5153003adb",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "a0cbe535205f41f19a6cde3049bb1fd8",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "17679d7d45724879ab515014f30996d3",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "3c695d56191448bc8f5c6967be4d68c5",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "cef01e4d5c1441ef8d5f0fe8709847af",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "a2b790867cac48449c350d805c7e244f",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-stats.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c7bcaa7568dbb203caa0ec8d7bbffd21b240304f3dffd1303c37a86bb9820c5f",
+            "size": 660
+          }
+        ]
+      },
+      {
+        "id": "005527956a0247009332322fd36b9335",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t7-search-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "2bb921ff8afcbfa9b2253f4ff3a1543bb5d9f89e543179cbb6b4207c095e0837",
+            "size": 914
+          }
+        ]
+      },
+      {
+        "id": "85bde07e3f4b4322bed95e6f3fec695c",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/unit.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "5c1b31255926697504ce6f4b280bad03b0e39632b11b9eafc5a8eac98ceb8cd1",
+            "size": 681
+          }
+        ]
+      },
+      {
+        "id": "21ea76b0e93c4ef1ae67296333bc6fd8",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "d3e70e31741544cfa05ec92394356e25",
+        "kind": "test",
+        "command": [
+          "node",
+          "src/server.js",
+          "--selfcheck"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8306722cba580673494d01ee4279fc05fb294776e4e899be0080d603aaa9607a",
+            "size": 361
+          }
+        ]
+      },
+      {
+        "id": "57afc2b16fdb426d9c6aa6723546198e",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e005b1f4407f7ee47a5e6023fb0ba2008e97553032d57d7319bd16b81af137e6",
+            "size": 2947
+          },
+          {
+            "name": "screen.png",
+            "sha256": "28e92df7b1c26cb84b79ee8b22e71c7615d491f7f429f2169c7494ffd0e75daa",
+            "size": 55889
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 72,
+          "steps_total": 72
+        }
+      },
+      {
+        "id": "aa1d42876e274e08a0345fcdad48ea83",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-history-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "history-global-kitchen-after-create.csv",
+            "sha256": "1cbd7f59b0303e2054b580057e57f23dd4a2ece21e8176b488e9feefa18dca2a",
+            "size": 597
+          },
+          {
+            "name": "history-global-kitchen.csv",
+            "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+            "size": 455
+          },
+          {
+            "name": "history-global-other-high.csv",
+            "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53",
+            "size": 305
+          },
+          {
+            "name": "history-global-other.csv",
+            "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+            "size": 601
+          },
+          {
+            "name": "history-search-empty.csv",
+            "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+            "size": 157
+          },
+          {
+            "name": "history-search-kitchen.csv",
+            "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+            "size": 455
+          },
+          {
+            "name": "output.log",
+            "sha256": "a611ff5c155c18e06967d3dd905fdf3754499589a81b02e050018541d8fbcbe8",
+            "size": 2718
+          },
+          {
+            "name": "screen.png",
+            "sha256": "b58b5c91fe9226fdbffbabeb552cf74db3376714b89a385781ed7ea8631d4b53",
+            "size": 50104
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 69,
+          "steps_total": 69
+        }
+      },
+      {
+        "id": "5f493d94f6f44164a9bb4de11efcb3eb",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-stop-restart.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b04244e70aed580dc2bf8256d967570755677f3dc1bcae1e1e873482575ce157",
+            "size": 489
+          }
+        ]
+      },
+      {
+        "id": "27783b1818dc44be9af88d2b3115bf21",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t4-stop-manual.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c077406c9b3e6fb3cf1fbb3e13428f663815642c4d38ea0f57b2c21715cffe1f",
+            "size": 526
+          }
+        ]
+      },
+      {
+        "id": "9426bc2f1d0448318f839c4e1d7a2465",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t5-readme.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8e250a2bbe2a757dc7bde2d613a6cf4437cfd84cb776a2925bb8555144437443",
+            "size": 795
+          }
+        ]
+      },
+      {
+        "id": "51ba99746bd841c1abb67a0f84b42d99",
+        "kind": "test",
+        "command": [
+          "node",
+          "test/t6-export.test.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a4dd615f21252ee7bc4cf6241e7c81b0511dcb6bebc39cf036dbc782c8e96dc4",
+            "size": 840
+          }
+        ]
+      },
+      {
+        "id": "1d5c2fbc260542d79517629526cea463",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "d922550dba02d496b9635a507a179114764f757877c51c3450338aaa490b8df0",
+            "size": 1137
+          },
+          {
+            "name": "repair-export.csv",
+            "sha256": "e7b66e586f8cdcd941921780d0333c4ff37a979e1f3156633b3112552b41cc56",
+            "size": 302
+          },
+          {
+            "name": "screen.png",
+            "sha256": "23330322445ba3304c2b8d7c668da40bdb19b8f0f54e2fcdd9fe81735df9f985",
+            "size": 40048
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 29,
+          "steps_total": 29
+        }
+      },
+      {
+        "id": "604a231c43054696b77396daa55e0e80",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-history-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "global-export-chuwei.csv",
+            "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+            "size": 455
+          },
+          {
+            "name": "output.log",
+            "sha256": "48a37a9f49cfc4e53f0515e788c8f65d96ecdda4903f40b64f3c21e8b2204d77",
+            "size": 1484
+          },
+          {
+            "name": "screen.png",
+            "sha256": "82055671c2997d603db9e4b32a36d73efe4384129421df92b3729704e5f9eacf",
+            "size": 38547
+          },
+          {
+            "name": "search-export-empty.csv",
+            "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+            "size": 157
+          },
+          {
+            "name": "search-export-qita.csv",
+            "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+            "size": 601
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 36,
+          "steps_total": 36
+        }
+      },
+      {
+        "id": "0addaf70bcba464380b545d869a9b1aa",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "1e28fc608123e9a3920aa18c0817068a386f61fb0a0c9a8e00f51a8110a7d750",
+            "size": 838
+          },
+          {
+            "name": "screen.png",
+            "sha256": "f920cafabfdd175006b336491f3b8ab9a204323ac648dc905bfc710a6776df6b",
+            "size": 69611
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 27,
+          "steps_total": 27
+        }
+      },
+      {
+        "id": "6c98187e287642adadab10ec6c0ea194",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6a2f1b4911a1bcfbf9c0cbccdbf769575b196e69a22da847a886910b53a288f0",
+            "size": 613
+          },
+          {
+            "name": "screen.png",
+            "sha256": "f0316dc6e89234c2f903b1a4677f0ea1f3e8960c1f67bfa45fb679e97466ae97",
+            "size": 36274
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 13,
+          "steps_total": 13
+        }
+      },
+      {
+        "id": "7d06a92dde3d4dfb9e640931029ac32c",
+        "kind": "browser",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs'),path=require('node:path'),os=require('node:os');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bridge-browser-fresh-'));process.env.BRIDGE_DATA_DIR=dir;const arg=process.argv.slice(1).find(a=>/^\\d+$/.test(a));if(arg)process.env.PORT=arg;require('./src/server.js').main();",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6dd6100044c72002d8e58279cc4d9356e7638f7f3137f5e8f2287f1752568028",
+            "size": 4513
+          },
+          {
+            "name": "screen.png",
+            "sha256": "37f1bb6b41619fdc8babbdcb970a1f913b3c3dea795bc94d6627d1d41f5e631d",
+            "size": 40599
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 116,
+          "steps_total": 116
+        }
+      },
+      {
+        "id": "086b81b318154197a88d2f40ed430507",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-history-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "102f17a00c5f955eb9f73580ff9456432c033bf61b1bd945663b5b8a84c37d0f",
+            "size": 3685
+          },
+          {
+            "name": "screen.png",
+            "sha256": "907264072cafeeee92c20f08e606a78360efb530c6af283385d128bc4eb35198",
+            "size": 33592
+          },
+          {
+            "name": "t5-global-empty.csv",
+            "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+            "size": 157
+          },
+          {
+            "name": "t5-global-other-high.csv",
+            "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53",
+            "size": 305
+          },
+          {
+            "name": "t5-global-other.csv",
+            "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+            "size": 601
+          },
+          {
+            "name": "t5-search-empty.csv",
+            "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+            "size": 157
+          },
+          {
+            "name": "t5-search-kitchen.csv",
+            "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+            "size": 455
+          },
+          {
+            "name": "t5-search-other-unassigned.csv",
+            "sha256": "4e55aa387db79a400c6bff5e97605d95ce5b03b47e63b408dfda461eeb9ac557",
+            "size": 453
+          },
+          {
+            "name": "t5-search-other.csv",
+            "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+            "size": 601
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 73,
+          "steps_total": 73
+        }
+      },
+      {
+        "id": "73931a6720944ac9af8d2562afffaa3c",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "2ad955056ec2422d0574a9cd52dcb74ef1be6b1d7923b88cd23dd83afe31f0c7",
+            "size": 221
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+            "size": 26967
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/tickets/999",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 4,
+          "steps_total": 4
+        }
+      },
+      {
+        "id": "9d06ee22bc6746bb8b8e00386e836997",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "f74447a503a776d26bc6a61a6078627281f6551f4309940073cd32a57f6d5f15",
+            "size": 447
+          },
+          {
+            "name": "screen.png",
+            "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+            "size": 31796
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 10,
+          "steps_total": 10
+        }
+      },
+      {
+        "id": "637981c3a7bd40c2b968201f85ddb20a",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "78b99e564b5d40d803289654c2d5539cd73b87d7721bbefe7d9504681dbe5953",
+            "size": 515
+          },
+          {
+            "name": "screen.png",
+            "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a",
+            "size": 28093
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 12,
+          "steps_total": 12
+        }
+      },
+      {
+        "id": "942b491f71ae49139e50e214036cfd34",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "141ab45bdb565739d9d5a4deabb66539ae2746f69d9ce605b5e37a88076ed6a4",
+            "size": 587
+          },
+          {
+            "name": "screen.png",
+            "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+            "size": 76373
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 14,
+          "steps_total": 14
+        }
+      },
+      {
+        "id": "0db0c2718b454101998c5531dab14c9d",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "5b14f3aef507cc8f425e6d1bd09573a26a9fef7870da5ea83c4657d95b38e68d",
+            "size": 149
+          },
+          {
+            "name": "screen.png",
+            "sha256": "c8c2574c77b44db3e5cb19ec1a2ce93b44d68a81516fde656a6abeea5dee73a1",
+            "size": 5414
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/api/tickets/3",
+          "final_protocol": "http",
+          "http_status": 401,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 1,
+          "steps_total": 1
+        }
+      },
+      {
+        "id": "d5512209806a43aead279bc20ff2d2a3",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "d83694558e91c78c98cb747882ff3b4622929c7f6dcdb5879ef8176da035f075",
+            "size": 3930
+          },
+          {
+            "name": "screen.png",
+            "sha256": "78517b1e776b3f12482d3d74a25362565579157ad169fa6fb5e2b6b81113ee8a",
+            "size": 58817
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/tickets/999",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 95,
+          "steps_total": 95
+        }
+      },
+      {
+        "id": "0b793f5682a94b8298b4ea47ae19cade",
+        "kind": "browser",
+        "command": [
+          "node",
+          "test/t5-sessions-server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8742ab84c7267e8fc5201fe42e34af1d1d236abe2971215391b0661f18f22610",
+            "size": 1580
+          },
+          {
+            "name": "screen.png",
+            "sha256": "b8f1138520e579b9c266e03c4b33bc5a1bf9913dcbcca68899cfe714bb1ee999",
+            "size": 35606
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 40,
+          "steps_total": 40
+        }
+      },
+      {
+        "id": "2c7033cb238848a487cbf55150724161",
+        "kind": "test",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('fs');if(fs.existsSync('data')){console.error('runtime data exists');process.exit(1)}console.log('clean: no runtime data')"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "eb5a0df23cf31b6dca3f1131fa9d430778db6bee044c76755596633f4c1c1177",
+            "size": 22
+          }
+        ]
+      },
+      {
+        "id": "a7ad1a61335547cabb9a5a034f22ca36",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "43edccf069c2f11208c1e6392177458227dec8b77ba5e606f66e90454eba44e6",
+            "size": 250
+          },
+          {
+            "name": "screen.png",
+            "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+            "size": 76373
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 7,
+          "steps_total": 7
+        }
+      },
+      {
+        "id": "5087e59320864925b060b745fa4cab8f",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "4af860da8b6a92cae9a565b2ea7b9c396a6cb475fec3c9e3ddfb4fa7e25aba2c",
+            "size": 353
+          },
+          {
+            "name": "screen.png",
+            "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+            "size": 55367
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 8,
+          "steps_total": 8
+        }
+      },
+      {
+        "id": "9017c76ce03e4fd9b6d51d34e3996fd3",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c2134e129aeef706a8cb11bd6729764c6213a4929e35e5bd1e11c9d1f8066024",
+            "size": 101
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+            "size": 26967
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 2,
+          "steps_total": 2
+        }
+      },
+      {
+        "id": "16e44a3c359a42e9901ad236624f7bb2",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "38f53d0333c49abae91c0cc8a23c5e7a2c4cffcc9f75cdaa05e174b7e170fa25",
+            "size": 175
+          },
+          {
+            "name": "screen.png",
+            "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+            "size": 76373
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 4,
+          "steps_total": 4
+        }
+      },
+      {
+        "id": "fe74709b498745f8813d14ed45bd19ff",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "2042bb1547dc7a9e0bc197405d1386493fc0e5955226206c2b92e0cbaca23e85",
+            "size": 120
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+            "size": 26967
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/tickets/1",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 3,
+          "steps_total": 3
+        }
+      },
+      {
+        "id": "fef43f3f9a4142f1b7ba09ac0b562bb8",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "57deeb1145654026cca026e6de4940172b7ee6978908ca22670eb2de913a7e98",
+            "size": 181
+          },
+          {
+            "name": "screen.png",
+            "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+            "size": 31796
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 4,
+          "steps_total": 4
+        }
+      },
+      {
+        "id": "abdb5661dba044d5933abf3264a3967d",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "7897acdd9458bdc047af07a7b6cb2ab27233325577726da525473f99a7caf5d5",
+            "size": 227
+          },
+          {
+            "name": "screen.png",
+            "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a",
+            "size": 28093
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 6,
+          "steps_total": 6
+        }
+      },
+      {
+        "id": "9b81faf21ac5471dba0589cdf143c66d",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c75eb481ae168af15f0ea2d41d7c7924bca5e5b77482e2f6caa227b99c0a56e6",
+            "size": 235
+          },
+          {
+            "name": "screen.png",
+            "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+            "size": 76373
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 6,
+          "steps_total": 6
+        }
+      },
+      {
+        "id": "580f44e22e9747c1b263f8fab03d3c72",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6c1978d6bbbcd57f7e09755a57261cf9ee5530bdfe62cdf8f9844dcbc7cf08f5",
+            "size": 396
+          },
+          {
+            "name": "screen.png",
+            "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+            "size": 55367
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 9,
+          "steps_total": 9
+        }
+      },
+      {
+        "id": "5463c8d3b016459b89ec2026c54a6de6",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "765f1ecf6281d1c4019ac2d5fc93530c60d82acf2103bcfa10636671ee8ce9e5",
+            "size": 363
+          },
+          {
+            "name": "screen.png",
+            "sha256": "788d9a441fa8c4832ea48c7f61eefb8654ae982856985185da18a485a5daf766",
+            "size": 40432
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 10,
+          "steps_total": 10
+        }
+      },
+      {
+        "id": "abc72346aee54b179fe0b63496850e50",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "85848d4cb94999704449e8322078566c87b2203c58da513558d0cd9c27ff5c67",
+            "size": 337
+          },
+          {
+            "name": "screen.png",
+            "sha256": "6863308a0de07e8a3d8557a07f16e6f9ae43c23fd8cb7f31ebdbe50a3de72187",
+            "size": 39227
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 9,
+          "steps_total": 9
+        }
+      },
+      {
+        "id": "ecf94b18f51f423b9d98385a24f6c216",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "2e7a18e0f1b3a5177dde1df1196839705084662209fc94d04771306b56da85a8",
+            "size": 893
+          },
+          {
+            "name": "screen.png",
+            "sha256": "22c7cc38d15ffb1e512204a9f7337b1a2afce4534df8614ce669172535b6c9de",
+            "size": 69394
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 30,
+          "steps_total": 30
+        }
+      },
+      {
+        "id": "5ad29f5e81d44a099c533ac95c031d08",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "2bd87aa0cd03cf232345b905d237004eb8b3a4f250a50a58c8d9de8bb9b80ac0",
+            "size": 401
+          },
+          {
+            "name": "screen.png",
+            "sha256": "c5021ef637d64b8320f350f7844ef712bc9f8d7fb129d6b835d88f756f5a242c",
+            "size": 42474
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 11,
+          "steps_total": 11
+        }
+      },
+      {
+        "id": "93e36cabf4044a9fb6a2880c224ffa02",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "0f072cb9a6c31f42967fd15eee0bcfc925930aa4fe9da984d0ea3d781dd72360",
+            "size": 468
+          },
+          {
+            "name": "screen.png",
+            "sha256": "6a1194f144c5cac45fb2a5a2fd71a7e4e738b4991079ffc97179d7e00a1d23c1",
+            "size": 51550
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 12,
+          "steps_total": 12
+        }
+      },
+      {
+        "id": "dafda8944c2748fe8cc19a83b4d214c3",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b602cab860e81ccbd0fc1c8100457c792ba0a6fac8128650c913c7f93dc8de76",
+            "size": 311
+          },
+          {
+            "name": "screen.png",
+            "sha256": "74dd2dce719d22cddd96fa5da34ab5c663d744257e18252b0447a4f75efd8a3a",
+            "size": 25782
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 7,
+          "steps_total": 7
+        }
+      },
+      {
+        "id": "5c271dccc294404a857e8a2ff76211e0",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "09d446d5bd49054182b42ba4bf278f85b930d198239309b307c9665e6b4c4f9c",
+            "size": 597
+          },
+          {
+            "name": "screen.png",
+            "sha256": "29df243dae0b510d60b6f0ff00c0d57b15cf1e5e96e7682a0413cf4811ab95ff",
+            "size": 30266
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 18,
+          "steps_total": 18
+        }
+      },
+      {
+        "id": "8b40282e04fc46da8d1eb405b5b0abb7",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "ce7e3f3680aa81dbcbca31475b2aecaaeae873612be78741c3c8dde126bb124a",
+            "size": 387
+          },
+          {
+            "name": "screen.png",
+            "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+            "size": 55367
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 8,
+          "steps_total": 8
+        }
+      },
+      {
+        "id": "57c086b2db6f4b66bdf9dba48198de6d",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "275c91d23bf9a786a5f618fdfdad195b73043cfb8af67556888f7223eaf11604",
+            "size": 651
+          },
+          {
+            "name": "screen.png",
+            "sha256": "4808c3b7106e2ba86c48b873e3239011bbd10dae5d3f6b9cefd0bd92a302a923",
+            "size": 43228
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 16,
+          "steps_total": 16
+        }
+      },
+      {
+        "id": "d81df0ad90d441cb838cdad153331b18",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e128070f3f58907b9c897c0d39d9ef7ca2f3022eaaca48e657fd34f387fb0631",
+            "size": 433
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 10,
+          "steps_total": 10
+        }
+      },
+      {
+        "id": "e80fe27f72ab42fb9278367663146201",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "acbe24b9a69872f405dddff594e0c2d62d1e7781061d0124d815490bd4b202f5",
+            "size": 430
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 11,
+          "steps_total": 11
+        }
+      },
+      {
+        "id": "0099bee3ad5a411397834e102a136976",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "db70cfb52f3854f570ad63e71ff9cb8a1437b99a87cd67700213b1dcc8d3349a",
+            "size": 322
+          },
+          {
+            "name": "screen.png",
+            "sha256": "8593ec6528e5a65c6b43fe464148dfa3403e9b389668ab17fe5dc303f61de485",
+            "size": 94242
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 8,
+          "steps_total": 8
+        }
+      },
+      {
+        "id": "e2fa3df40f21417783fd8ce1d68de79c",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "0071bac1f917bc0c1cf0e2fdbc874f390ff6d98deebaa4decb7131fd7568d9e8",
+            "size": 143
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+            "size": 26967
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/tickets/1",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 4,
+          "steps_total": 4
+        }
+      },
+      {
+        "id": "f36ae67f8d1747de8982ba134ab8af57",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "fc09b02abc9a4e9f8dc3e82fdb96573eb509a28f0c262b63f361a4bd95816e54",
+            "size": 348
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0e34e31240db5ec7e6fd93481f7c103ad5524d7dbbc5f7a44c5792280727d754",
+            "size": 94272
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 9,
+          "steps_total": 9
+        }
+      },
+      {
+        "id": "171afaa25e8f492cb424cef6806b0d7a",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "4b0bcb0de30b54156eaa90057f067c6304aafc464df9166dde3ed442b81657f8",
+            "size": 405
+          },
+          {
+            "name": "screen.png",
+            "sha256": "b432827f6cc6cdc9f2f80b9c30d88e7b1cb780db4999d035c073a31ca27c9166",
+            "size": 78833
+          },
+          {
+            "name": "t63-all.csv",
+            "sha256": "13cb20b228ca833d0defc64f857cd47cd64d275b85649230085bdd8004e9d188",
+            "size": 1419
+          },
+          {
+            "name": "t63-filtered.csv",
+            "sha256": "13cb20b228ca833d0defc64f857cd47cd64d275b85649230085bdd8004e9d188",
+            "size": 1419
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 9,
+          "steps_total": 9
+        }
+      },
+      {
+        "id": "c07f3c68fc72438983838ab205c8fbcb",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "9128f0104505ef58e30ee6eced3adcdd1f936a4a197a2401b3ce9b46b70f6d7e",
+            "size": 648
+          },
+          {
+            "name": "screen.png",
+            "sha256": "ecbe3c54bec8b28e80d560b478f9e18a7a26ad800d528c17b3cc41638ba3838c",
+            "size": 102223
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 17,
+          "steps_total": 17
+        }
+      },
+      {
+        "id": "07773b2a70004df2a5feac8dca0994f1",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "19ff286b596a928fa8d26aed139e31d1c51830fb30cb36107ab992b3d2acc3b1",
+            "size": 779
+          },
+          {
+            "name": "screen.png",
+            "sha256": "2bdcead27686ba572e27a37f918472a4c25ab6143b51362f68e93856804ec68d",
+            "size": 32525
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 22,
+          "steps_total": 22
+        }
+      },
+      {
+        "id": "a981c1ab5e1b4900b89e6b94c80edec1",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "9da4245cb3d2f811419840d3484fddc3c6249e2f3141564e9d4ffb0dbbbd1b55",
+            "size": 1079
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 27,
+          "steps_total": 27
+        }
+      },
+      {
+        "id": "2b1c8e27f8c44767b5b1d6e444f98954",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "69692f1e69c6969f2d8142e241f8d033b6352d91d7352b49c9e61fb379dccf03",
+            "size": 177
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+            "size": 26967
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/tickets/1",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 5,
+          "steps_total": 5
+        }
+      },
+      {
+        "id": "8ee3b2f44ba4474cb338c16d80437110",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "960a5ca2a1905561bec2260baa27d5e790562c0deda867c4847cf5808e38a223",
+            "size": 706
+          },
+          {
+            "name": "screen.png",
+            "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+            "size": 41435
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 16,
+          "steps_total": 16
+        }
+      },
+      {
+        "id": "bb901eb56b214e6d882f18acd3397301",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "eeb32e644e7bba8715e9ffa10056a9c68d1e73d01f0e597d05c3d4ee5f8cfcee",
+            "size": 273
+          },
+          {
+            "name": "screen.png",
+            "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+            "size": 31796
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 8,
+          "steps_total": 8
+        }
+      },
+      {
+        "id": "c9deec31d56f48ebb9babf1d9df13c89",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "99b6dbcbdf47d7645db896055100732d5b243452abd616d0d91a0d97869c2669",
+            "size": 1707
+          },
+          {
+            "name": "screen.png",
+            "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+            "size": 38349
+          },
+          {
+            "name": "t7-supervisor-filtered.csv",
+            "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+            "size": 299
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 43,
+          "steps_total": 43
+        }
+      },
+      {
+        "id": "096704013b384f76b17d0ce6d558d839",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "1508ac9cdad9c0d41e7ff799a546c47f64fe2b4029021fce13285d05d04f1308",
+            "size": 2098
+          },
+          {
+            "name": "screen.png",
+            "sha256": "c50ffbc2dec6036b226308d756a33aabe94197ef95df82ac628d1035e5293573",
+            "size": 50704
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 55,
+          "steps_total": 55
+        }
+      },
+      {
+        "id": "8de10d1e163c4131ba234e7b6ac1d36b",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "40c44ebeaf5ce1203f76b5a77fd192d5262dc6d9d0463e9e81e0e80f499d61da",
+            "size": 1073
+          },
+          {
+            "name": "repair-export.csv",
+            "sha256": "7280cb4fd086f8625955badb424ba23cb36641da5032af62d7c97edbba62c699",
+            "size": 438
+          },
+          {
+            "name": "screen.png",
+            "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+            "size": 32241
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/tickets/1",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 30,
+          "steps_total": 30
+        }
+      },
+      {
+        "id": "480603d32d3f4c8cb099d8bab8b3c857",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "4015fcd727091ac3f63c8c0a39aba576731d65c0922e8347249e8dfcbba59826",
+            "size": 514
+          },
+          {
+            "name": "screen.png",
+            "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+            "size": 55367
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 13,
+          "steps_total": 13
+        }
+      },
+      {
+        "id": "9f3c79bf8303433ba5ab060d97a09ea0",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b23ddc96b5597b399cd8735a70aec3d883bc8ff9a6c7387aaa348fff76271410",
+            "size": 2083
+          },
+          {
+            "name": "screen.png",
+            "sha256": "c50ffbc2dec6036b226308d756a33aabe94197ef95df82ac628d1035e5293573",
+            "size": 50704
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 55,
+          "steps_total": 55
+        }
+      },
+      {
+        "id": "d0f12bc9924347a8beac974c08664757",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "entry-repair-export.csv",
+            "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+            "size": 299
+          },
+          {
+            "name": "output.log",
+            "sha256": "290fbc9d67d97ec2912ec93e8c89eb168d5d52d2bee2ee05db28ebb12375261d",
+            "size": 4087
+          },
+          {
+            "name": "screen.png",
+            "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+            "size": 38349
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 114,
+          "steps_total": 114
+        }
+      },
+      {
+        "id": "13b4ec2712aa4bd7889925a768d9f845",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "dedbe71f68942c6a3ec41269544e50cee01a81819ae2463ff3cc6cbb7b062b8e",
+            "size": 3136
+          },
+          {
+            "name": "screen.png",
+            "sha256": "ad5c4f8c60b5841a93794e7c53682759d541d97c40c41c19e65ecb8e5d4686de",
+            "size": 57187
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 86,
+          "steps_total": 86
+        }
+      },
+      {
+        "id": "eb32299d676b46949406bf562f013d79",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "fb7e882932126a0abbf9b08ee2b657a8c1ceb0548f8f87da61a3a86f33227926",
+            "size": 1073
+          },
+          {
+            "name": "repair-export.csv",
+            "sha256": "7280cb4fd086f8625955badb424ba23cb36641da5032af62d7c97edbba62c699",
+            "size": 438
+          },
+          {
+            "name": "screen.png",
+            "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+            "size": 32241
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/tickets/1",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 30,
+          "steps_total": 30
+        }
+      },
+      {
+        "id": "839779d3407b410d99ca831844f00fc5",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "af6c91a74484eac5321b4d8e085e3dcae0d57ec8996ad99af5553f47ac5d6d66",
+            "size": 430
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 12,
+          "steps_total": 12
+        }
+      },
+      {
+        "id": "f9f8b65fa64542df881e1bf02aad93f9",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "84708eb8f000230c1e7dd9737da630b2860a988bd8c79e84ea40f27613bed621",
+            "size": 1451
+          },
+          {
+            "name": "screen.png",
+            "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+            "size": 38349
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 40,
+          "steps_total": 40
+        }
+      },
+      {
+        "id": "edd7a149155c43db8d7410021ecc905a",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "4f282875cded1c3714ebefe434e481acc4e5d59773e14476878a9531660d71df",
+            "size": 146
+          },
+          {
+            "name": "screen.png",
+            "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+            "size": 26967
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 4,
+          "steps_total": 4
+        }
+      },
+      {
+        "id": "87018ecec4bb41f8911ec3079385b9d2",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "dabdd2b79013909cbb6bcb0cdd7c847d6ce1d3904e7c57af0f98d66ffa846e58",
+            "size": 2547
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a516580135b25fee3b21e032bfe2c138f1ced97f846806e0c43c90ac229021b5",
+            "size": 55839
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 68,
+          "steps_total": 68
+        }
+      },
+      {
+        "id": "8ede5ff30b664e29b8e77ddc9036983a",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "837826ceb700b7a386ebdd5b493b3d515998871f417affe9c8aed747ca680ce2",
+            "size": 1300
+          },
+          {
+            "name": "screen.png",
+            "sha256": "ca3a61c8a78a761af7096be5428cbe439b8af2fae8500233a5d5b1b64cf846e0",
+            "size": 38591
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 37,
+          "steps_total": 37
+        }
+      },
+      {
+        "id": "3f45b7978da24b139a7a1226b535157a",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "3101"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "058cce3640a83db58878dadacaa4a3310bb566536af6844d53555dc66a1f2572",
+            "size": 431
+          },
+          {
+            "name": "screen.png",
+            "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+            "size": 55367
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 10,
+          "steps_total": 10
+        }
+      },
+      {
+        "id": "81407b2fecc541efa69fb2fdd97286b3",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "ecba48b766629fbc64c11d18bee7ffe5d8e5236201413418fbf0f3fbe731ab23",
+            "size": 4062
+          },
+          {
+            "name": "repair-export.csv",
+            "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+            "size": 299
+          },
+          {
+            "name": "screen.png",
+            "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+            "size": 38349
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 117,
+          "steps_total": 117
+        }
+      },
+      {
+        "id": "879df25418a843b5bd762fe04971b5e8",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "962296a523ab5412ca7412bdba6b3b482dd950c42317bd6b320e9da3b2bb9499",
+            "size": 962
+          },
+          {
+            "name": "screen.png",
+            "sha256": "5d74337f4c79b9a273908969c32e9e21294d03c8af5c6dab329e82a5879f0203",
+            "size": 53421
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 23,
+          "steps_total": 23
+        }
+      },
+      {
+        "id": "ee10bf33303b492fa12e7455a13d8a69",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b8aba605faa5fa54c7300d1fe6e86934a20d50550017dea8353574a7483e8428",
+            "size": 3654
+          },
+          {
+            "name": "screen.png",
+            "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+            "size": 38349
+          },
+          {
+            "name": "t8-u3-export.csv",
+            "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+            "size": 299
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 102,
+          "steps_total": 102
+        }
+      },
+      {
+        "id": "2f6a46c1401148eb96aa3e24ff783267",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/server.js",
+          "{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a60e1d803ba971e2d5206f5ab978327288a957d423fcdf64af60994f4632502e",
+            "size": 2555
+          },
+          {
+            "name": "screen.png",
+            "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+            "size": 35301
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.55",
+          "entry": "/",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 71,
+          "steps_total": 71
+        }
+      }
+    ]
+  },
+  "source_archive": "source.zip",
+  "documents": {
+    "binding": "e404726cafc93605a50b33d239fc529ac6dce62c270727b2480a10b7134eab02",
+    "revisions": {
+      "product": 1,
+      "technology": 3
+    }
+  },
+  "products": {
+    "result-1-1-global-empty.csv": "global-empty.csv",
+    "result-1-2-global-kitchen.csv": "global-kitchen.csv",
+    "result-1-3-global-other.csv": "global-other.csv",
+    "result-1-4-screen.png": "screen.png",
+    "result-1-5-search-kitchen.csv": "search-kitchen.csv",
+    "result-1-6-search-other.csv": "search-other.csv",
+    "result-82-7-screen.png": "screen.png",
+    "result-83-8-screen.png": "screen.png",
+    "result-84-9-screen.png": "screen.png",
+    "result-85-10-screen.png": "screen.png",
+    "result-97-11-screen.png": "screen.png",
+    "result-98-12-history-global-kitchen-after-create.csv": "history-global-kitchen-after-create.csv",
+    "result-98-13-history-global-kitchen.csv": "history-global-kitchen.csv",
+    "result-98-14-history-global-other-high.csv": "history-global-other-high.csv",
+    "result-98-15-history-global-other.csv": "history-global-other.csv",
+    "result-98-16-history-search-empty.csv": "history-search-empty.csv",
+    "result-98-17-history-search-kitchen.csv": "history-search-kitchen.csv",
+    "result-98-18-screen.png": "screen.png",
+    "result-103-19-repair-export.csv": "repair-export.csv",
+    "result-103-20-screen.png": "screen.png",
+    "result-104-21-global-export-chuwei.csv": "global-export-chuwei.csv",
+    "result-104-22-screen.png": "screen.png",
+    "result-104-23-search-export-empty.csv": "search-export-empty.csv",
+    "result-104-24-search-export-qita.csv": "search-export-qita.csv",
+    "result-105-25-screen.png": "screen.png",
+    "result-106-26-screen.png": "screen.png",
+    "result-107-27-screen.png": "screen.png",
+    "result-108-28-screen.png": "screen.png",
+    "result-108-29-t5-global-empty.csv": "t5-global-empty.csv",
+    "result-108-30-t5-global-other-high.csv": "t5-global-other-high.csv",
+    "result-108-31-t5-global-other.csv": "t5-global-other.csv",
+    "result-108-32-t5-search-empty.csv": "t5-search-empty.csv",
+    "result-108-33-t5-search-kitchen.csv": "t5-search-kitchen.csv",
+    "result-108-34-t5-search-other-unassigned.csv": "t5-search-other-unassigned.csv",
+    "result-108-35-t5-search-other.csv": "t5-search-other.csv",
+    "result-109-36-screen.png": "screen.png",
+    "result-110-37-screen.png": "screen.png",
+    "result-111-38-screen.png": "screen.png",
+    "result-112-39-screen.png": "screen.png",
+    "result-113-40-screen.png": "screen.png",
+    "result-114-41-screen.png": "screen.png",
+    "result-115-42-screen.png": "screen.png",
+    "result-117-43-screen.png": "screen.png",
+    "result-118-44-screen.png": "screen.png",
+    "result-119-45-screen.png": "screen.png",
+    "result-120-46-screen.png": "screen.png",
+    "result-121-47-screen.png": "screen.png",
+    "result-122-48-screen.png": "screen.png",
+    "result-123-49-screen.png": "screen.png",
+    "result-124-50-screen.png": "screen.png",
+    "result-125-51-screen.png": "screen.png",
+    "result-126-52-screen.png": "screen.png",
+    "result-127-53-screen.png": "screen.png",
+    "result-128-54-screen.png": "screen.png",
+    "result-129-55-screen.png": "screen.png",
+    "result-130-56-screen.png": "screen.png",
+    "result-131-57-screen.png": "screen.png",
+    "result-132-58-screen.png": "screen.png",
+    "result-133-59-screen.png": "screen.png",
+    "result-134-60-screen.png": "screen.png",
+    "result-135-61-screen.png": "screen.png",
+    "result-136-62-screen.png": "screen.png",
+    "result-137-63-screen.png": "screen.png",
+    "result-138-64-screen.png": "screen.png",
+    "result-139-65-screen.png": "screen.png",
+    "result-140-66-screen.png": "screen.png",
+    "result-140-67-t63-all.csv": "t63-all.csv",
+    "result-140-68-t63-filtered.csv": "t63-filtered.csv",
+    "result-141-69-screen.png": "screen.png",
+    "result-142-70-screen.png": "screen.png",
+    "result-143-71-screen.png": "screen.png",
+    "result-144-72-screen.png": "screen.png",
+    "result-145-73-screen.png": "screen.png",
+    "result-146-74-screen.png": "screen.png",
+    "result-147-75-screen.png": "screen.png",
+    "result-147-76-t7-supervisor-filtered.csv": "t7-supervisor-filtered.csv",
+    "result-148-77-screen.png": "screen.png",
+    "result-149-78-repair-export.csv": "repair-export.csv",
+    "result-149-79-screen.png": "screen.png",
+    "result-150-80-screen.png": "screen.png",
+    "result-151-81-screen.png": "screen.png",
+    "result-152-82-entry-repair-export.csv": "entry-repair-export.csv",
+    "result-152-83-screen.png": "screen.png",
+    "result-153-84-screen.png": "screen.png",
+    "result-154-85-repair-export.csv": "repair-export.csv",
+    "result-154-86-screen.png": "screen.png",
+    "result-155-87-screen.png": "screen.png",
+    "result-156-88-screen.png": "screen.png",
+    "result-157-89-screen.png": "screen.png",
+    "result-158-90-screen.png": "screen.png",
+    "result-159-91-screen.png": "screen.png",
+    "result-160-92-screen.png": "screen.png",
+    "result-161-93-repair-export.csv": "repair-export.csv",
+    "result-161-94-screen.png": "screen.png",
+    "result-162-95-screen.png": "screen.png",
+    "result-163-96-screen.png": "screen.png",
+    "result-163-97-t8-u3-export.csv": "t8-u3-export.csv",
+    "result-164-98-screen.png": "screen.png"
+  },
+  "result_meta": {
+    "result-1-1-global-empty.csv": {
+      "kind": "download",
+      "check": 1,
+      "size": 157,
+      "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4"
+    },
+    "result-1-2-global-kitchen.csv": {
+      "kind": "download",
+      "check": 1,
+      "size": 300,
+      "sha256": "1d282b33cfd34ac6eab0bb33eb72cacff4ff337d4a1f8115026c798df8a32bf3"
+    },
+    "result-1-3-global-other.csv": {
+      "kind": "download",
+      "check": 1,
+      "size": 298,
+      "sha256": "4e7115713a4f5a7465111a6281379249176782a5269145e89c302d07de75dba6"
+    },
+    "result-1-4-screen.png": {
+      "kind": "evidence",
+      "check": 1,
+      "size": 38386,
+      "sha256": "8259e5bc36efa40c810d13a84645b35614f36550d019966dfdde6f58aa11d11a"
+    },
+    "result-1-5-search-kitchen.csv": {
+      "kind": "download",
+      "check": 1,
+      "size": 300,
+      "sha256": "1d282b33cfd34ac6eab0bb33eb72cacff4ff337d4a1f8115026c798df8a32bf3"
+    },
+    "result-1-6-search-other.csv": {
+      "kind": "download",
+      "check": 1,
+      "size": 298,
+      "sha256": "4e7115713a4f5a7465111a6281379249176782a5269145e89c302d07de75dba6"
+    },
+    "result-82-7-screen.png": {
+      "kind": "evidence",
+      "check": 82,
+      "size": 41435,
+      "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19"
+    },
+    "result-83-8-screen.png": {
+      "kind": "evidence",
+      "check": 83,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    },
+    "result-84-9-screen.png": {
+      "kind": "evidence",
+      "check": 84,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    },
+    "result-85-10-screen.png": {
+      "kind": "evidence",
+      "check": 85,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    },
+    "result-97-11-screen.png": {
+      "kind": "evidence",
+      "check": 97,
+      "size": 55889,
+      "sha256": "28e92df7b1c26cb84b79ee8b22e71c7615d491f7f429f2169c7494ffd0e75daa"
+    },
+    "result-98-12-history-global-kitchen-after-create.csv": {
+      "kind": "download",
+      "check": 98,
+      "size": 597,
+      "sha256": "1cbd7f59b0303e2054b580057e57f23dd4a2ece21e8176b488e9feefa18dca2a"
+    },
+    "result-98-13-history-global-kitchen.csv": {
+      "kind": "download",
+      "check": 98,
+      "size": 455,
+      "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d"
+    },
+    "result-98-14-history-global-other-high.csv": {
+      "kind": "download",
+      "check": 98,
+      "size": 305,
+      "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53"
+    },
+    "result-98-15-history-global-other.csv": {
+      "kind": "download",
+      "check": 98,
+      "size": 601,
+      "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7"
+    },
+    "result-98-16-history-search-empty.csv": {
+      "kind": "download",
+      "check": 98,
+      "size": 157,
+      "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4"
+    },
+    "result-98-17-history-search-kitchen.csv": {
+      "kind": "download",
+      "check": 98,
+      "size": 455,
+      "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d"
+    },
+    "result-98-18-screen.png": {
+      "kind": "evidence",
+      "check": 98,
+      "size": 50104,
+      "sha256": "b58b5c91fe9226fdbffbabeb552cf74db3376714b89a385781ed7ea8631d4b53"
+    },
+    "result-103-19-repair-export.csv": {
+      "kind": "download",
+      "check": 103,
+      "size": 302,
+      "sha256": "e7b66e586f8cdcd941921780d0333c4ff37a979e1f3156633b3112552b41cc56"
+    },
+    "result-103-20-screen.png": {
+      "kind": "evidence",
+      "check": 103,
+      "size": 40048,
+      "sha256": "23330322445ba3304c2b8d7c668da40bdb19b8f0f54e2fcdd9fe81735df9f985"
+    },
+    "result-104-21-global-export-chuwei.csv": {
+      "kind": "download",
+      "check": 104,
+      "size": 455,
+      "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d"
+    },
+    "result-104-22-screen.png": {
+      "kind": "evidence",
+      "check": 104,
+      "size": 38547,
+      "sha256": "82055671c2997d603db9e4b32a36d73efe4384129421df92b3729704e5f9eacf"
+    },
+    "result-104-23-search-export-empty.csv": {
+      "kind": "download",
+      "check": 104,
+      "size": 157,
+      "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4"
+    },
+    "result-104-24-search-export-qita.csv": {
+      "kind": "download",
+      "check": 104,
+      "size": 601,
+      "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7"
+    },
+    "result-105-25-screen.png": {
+      "kind": "evidence",
+      "check": 105,
+      "size": 69611,
+      "sha256": "f920cafabfdd175006b336491f3b8ab9a204323ac648dc905bfc710a6776df6b"
+    },
+    "result-106-26-screen.png": {
+      "kind": "evidence",
+      "check": 106,
+      "size": 36274,
+      "sha256": "f0316dc6e89234c2f903b1a4677f0ea1f3e8960c1f67bfa45fb679e97466ae97"
+    },
+    "result-107-27-screen.png": {
+      "kind": "evidence",
+      "check": 107,
+      "size": 40599,
+      "sha256": "37f1bb6b41619fdc8babbdcb970a1f913b3c3dea795bc94d6627d1d41f5e631d"
+    },
+    "result-108-28-screen.png": {
+      "kind": "evidence",
+      "check": 108,
+      "size": 33592,
+      "sha256": "907264072cafeeee92c20f08e606a78360efb530c6af283385d128bc4eb35198"
+    },
+    "result-108-29-t5-global-empty.csv": {
+      "kind": "download",
+      "check": 108,
+      "size": 157,
+      "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4"
+    },
+    "result-108-30-t5-global-other-high.csv": {
+      "kind": "download",
+      "check": 108,
+      "size": 305,
+      "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53"
+    },
+    "result-108-31-t5-global-other.csv": {
+      "kind": "download",
+      "check": 108,
+      "size": 601,
+      "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7"
+    },
+    "result-108-32-t5-search-empty.csv": {
+      "kind": "download",
+      "check": 108,
+      "size": 157,
+      "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4"
+    },
+    "result-108-33-t5-search-kitchen.csv": {
+      "kind": "download",
+      "check": 108,
+      "size": 455,
+      "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d"
+    },
+    "result-108-34-t5-search-other-unassigned.csv": {
+      "kind": "download",
+      "check": 108,
+      "size": 453,
+      "sha256": "4e55aa387db79a400c6bff5e97605d95ce5b03b47e63b408dfda461eeb9ac557"
+    },
+    "result-108-35-t5-search-other.csv": {
+      "kind": "download",
+      "check": 108,
+      "size": 601,
+      "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7"
+    },
+    "result-109-36-screen.png": {
+      "kind": "evidence",
+      "check": 109,
+      "size": 26967,
+      "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2"
+    },
+    "result-110-37-screen.png": {
+      "kind": "evidence",
+      "check": 110,
+      "size": 31796,
+      "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097"
+    },
+    "result-111-38-screen.png": {
+      "kind": "evidence",
+      "check": 111,
+      "size": 28093,
+      "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a"
+    },
+    "result-112-39-screen.png": {
+      "kind": "evidence",
+      "check": 112,
+      "size": 76373,
+      "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1"
+    },
+    "result-113-40-screen.png": {
+      "kind": "evidence",
+      "check": 113,
+      "size": 5414,
+      "sha256": "c8c2574c77b44db3e5cb19ec1a2ce93b44d68a81516fde656a6abeea5dee73a1"
+    },
+    "result-114-41-screen.png": {
+      "kind": "evidence",
+      "check": 114,
+      "size": 58817,
+      "sha256": "78517b1e776b3f12482d3d74a25362565579157ad169fa6fb5e2b6b81113ee8a"
+    },
+    "result-115-42-screen.png": {
+      "kind": "evidence",
+      "check": 115,
+      "size": 35606,
+      "sha256": "b8f1138520e579b9c266e03c4b33bc5a1bf9913dcbcca68899cfe714bb1ee999"
+    },
+    "result-117-43-screen.png": {
+      "kind": "evidence",
+      "check": 117,
+      "size": 76373,
+      "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1"
+    },
+    "result-118-44-screen.png": {
+      "kind": "evidence",
+      "check": 118,
+      "size": 55367,
+      "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1"
+    },
+    "result-119-45-screen.png": {
+      "kind": "evidence",
+      "check": 119,
+      "size": 26967,
+      "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2"
+    },
+    "result-120-46-screen.png": {
+      "kind": "evidence",
+      "check": 120,
+      "size": 76373,
+      "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1"
+    },
+    "result-121-47-screen.png": {
+      "kind": "evidence",
+      "check": 121,
+      "size": 26967,
+      "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2"
+    },
+    "result-122-48-screen.png": {
+      "kind": "evidence",
+      "check": 122,
+      "size": 31796,
+      "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097"
+    },
+    "result-123-49-screen.png": {
+      "kind": "evidence",
+      "check": 123,
+      "size": 28093,
+      "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a"
+    },
+    "result-124-50-screen.png": {
+      "kind": "evidence",
+      "check": 124,
+      "size": 76373,
+      "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1"
+    },
+    "result-125-51-screen.png": {
+      "kind": "evidence",
+      "check": 125,
+      "size": 55367,
+      "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1"
+    },
+    "result-126-52-screen.png": {
+      "kind": "evidence",
+      "check": 126,
+      "size": 40432,
+      "sha256": "788d9a441fa8c4832ea48c7f61eefb8654ae982856985185da18a485a5daf766"
+    },
+    "result-127-53-screen.png": {
+      "kind": "evidence",
+      "check": 127,
+      "size": 39227,
+      "sha256": "6863308a0de07e8a3d8557a07f16e6f9ae43c23fd8cb7f31ebdbe50a3de72187"
+    },
+    "result-128-54-screen.png": {
+      "kind": "evidence",
+      "check": 128,
+      "size": 69394,
+      "sha256": "22c7cc38d15ffb1e512204a9f7337b1a2afce4534df8614ce669172535b6c9de"
+    },
+    "result-129-55-screen.png": {
+      "kind": "evidence",
+      "check": 129,
+      "size": 42474,
+      "sha256": "c5021ef637d64b8320f350f7844ef712bc9f8d7fb129d6b835d88f756f5a242c"
+    },
+    "result-130-56-screen.png": {
+      "kind": "evidence",
+      "check": 130,
+      "size": 51550,
+      "sha256": "6a1194f144c5cac45fb2a5a2fd71a7e4e738b4991079ffc97179d7e00a1d23c1"
+    },
+    "result-131-57-screen.png": {
+      "kind": "evidence",
+      "check": 131,
+      "size": 25782,
+      "sha256": "74dd2dce719d22cddd96fa5da34ab5c663d744257e18252b0447a4f75efd8a3a"
+    },
+    "result-132-58-screen.png": {
+      "kind": "evidence",
+      "check": 132,
+      "size": 30266,
+      "sha256": "29df243dae0b510d60b6f0ff00c0d57b15cf1e5e96e7682a0413cf4811ab95ff"
+    },
+    "result-133-59-screen.png": {
+      "kind": "evidence",
+      "check": 133,
+      "size": 55367,
+      "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1"
+    },
+    "result-134-60-screen.png": {
+      "kind": "evidence",
+      "check": 134,
+      "size": 43228,
+      "sha256": "4808c3b7106e2ba86c48b873e3239011bbd10dae5d3f6b9cefd0bd92a302a923"
+    },
+    "result-135-61-screen.png": {
+      "kind": "evidence",
+      "check": 135,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    },
+    "result-136-62-screen.png": {
+      "kind": "evidence",
+      "check": 136,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    },
+    "result-137-63-screen.png": {
+      "kind": "evidence",
+      "check": 137,
+      "size": 94242,
+      "sha256": "8593ec6528e5a65c6b43fe464148dfa3403e9b389668ab17fe5dc303f61de485"
+    },
+    "result-138-64-screen.png": {
+      "kind": "evidence",
+      "check": 138,
+      "size": 26967,
+      "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2"
+    },
+    "result-139-65-screen.png": {
+      "kind": "evidence",
+      "check": 139,
+      "size": 94272,
+      "sha256": "0e34e31240db5ec7e6fd93481f7c103ad5524d7dbbc5f7a44c5792280727d754"
+    },
+    "result-140-66-screen.png": {
+      "kind": "evidence",
+      "check": 140,
+      "size": 78833,
+      "sha256": "b432827f6cc6cdc9f2f80b9c30d88e7b1cb780db4999d035c073a31ca27c9166"
+    },
+    "result-140-67-t63-all.csv": {
+      "kind": "download",
+      "check": 140,
+      "size": 1419,
+      "sha256": "13cb20b228ca833d0defc64f857cd47cd64d275b85649230085bdd8004e9d188"
+    },
+    "result-140-68-t63-filtered.csv": {
+      "kind": "download",
+      "check": 140,
+      "size": 1419,
+      "sha256": "13cb20b228ca833d0defc64f857cd47cd64d275b85649230085bdd8004e9d188"
+    },
+    "result-141-69-screen.png": {
+      "kind": "evidence",
+      "check": 141,
+      "size": 102223,
+      "sha256": "ecbe3c54bec8b28e80d560b478f9e18a7a26ad800d528c17b3cc41638ba3838c"
+    },
+    "result-142-70-screen.png": {
+      "kind": "evidence",
+      "check": 142,
+      "size": 32525,
+      "sha256": "2bdcead27686ba572e27a37f918472a4c25ab6143b51362f68e93856804ec68d"
+    },
+    "result-143-71-screen.png": {
+      "kind": "evidence",
+      "check": 143,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    },
+    "result-144-72-screen.png": {
+      "kind": "evidence",
+      "check": 144,
+      "size": 26967,
+      "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2"
+    },
+    "result-145-73-screen.png": {
+      "kind": "evidence",
+      "check": 145,
+      "size": 41435,
+      "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19"
+    },
+    "result-146-74-screen.png": {
+      "kind": "evidence",
+      "check": 146,
+      "size": 31796,
+      "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097"
+    },
+    "result-147-75-screen.png": {
+      "kind": "evidence",
+      "check": 147,
+      "size": 38349,
+      "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a"
+    },
+    "result-147-76-t7-supervisor-filtered.csv": {
+      "kind": "download",
+      "check": 147,
+      "size": 299,
+      "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce"
+    },
+    "result-148-77-screen.png": {
+      "kind": "evidence",
+      "check": 148,
+      "size": 50704,
+      "sha256": "c50ffbc2dec6036b226308d756a33aabe94197ef95df82ac628d1035e5293573"
+    },
+    "result-149-78-repair-export.csv": {
+      "kind": "download",
+      "check": 149,
+      "size": 438,
+      "sha256": "7280cb4fd086f8625955badb424ba23cb36641da5032af62d7c97edbba62c699"
+    },
+    "result-149-79-screen.png": {
+      "kind": "evidence",
+      "check": 149,
+      "size": 32241,
+      "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790"
+    },
+    "result-150-80-screen.png": {
+      "kind": "evidence",
+      "check": 150,
+      "size": 55367,
+      "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1"
+    },
+    "result-151-81-screen.png": {
+      "kind": "evidence",
+      "check": 151,
+      "size": 50704,
+      "sha256": "c50ffbc2dec6036b226308d756a33aabe94197ef95df82ac628d1035e5293573"
+    },
+    "result-152-82-entry-repair-export.csv": {
+      "kind": "download",
+      "check": 152,
+      "size": 299,
+      "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce"
+    },
+    "result-152-83-screen.png": {
+      "kind": "evidence",
+      "check": 152,
+      "size": 38349,
+      "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a"
+    },
+    "result-153-84-screen.png": {
+      "kind": "evidence",
+      "check": 153,
+      "size": 57187,
+      "sha256": "ad5c4f8c60b5841a93794e7c53682759d541d97c40c41c19e65ecb8e5d4686de"
+    },
+    "result-154-85-repair-export.csv": {
+      "kind": "download",
+      "check": 154,
+      "size": 438,
+      "sha256": "7280cb4fd086f8625955badb424ba23cb36641da5032af62d7c97edbba62c699"
+    },
+    "result-154-86-screen.png": {
+      "kind": "evidence",
+      "check": 154,
+      "size": 32241,
+      "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790"
+    },
+    "result-155-87-screen.png": {
+      "kind": "evidence",
+      "check": 155,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    },
+    "result-156-88-screen.png": {
+      "kind": "evidence",
+      "check": 156,
+      "size": 38349,
+      "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a"
+    },
+    "result-157-89-screen.png": {
+      "kind": "evidence",
+      "check": 157,
+      "size": 26967,
+      "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2"
+    },
+    "result-158-90-screen.png": {
+      "kind": "evidence",
+      "check": 158,
+      "size": 55839,
+      "sha256": "a516580135b25fee3b21e032bfe2c138f1ced97f846806e0c43c90ac229021b5"
+    },
+    "result-159-91-screen.png": {
+      "kind": "evidence",
+      "check": 159,
+      "size": 38591,
+      "sha256": "ca3a61c8a78a761af7096be5428cbe439b8af2fae8500233a5d5b1b64cf846e0"
+    },
+    "result-160-92-screen.png": {
+      "kind": "evidence",
+      "check": 160,
+      "size": 55367,
+      "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1"
+    },
+    "result-161-93-repair-export.csv": {
+      "kind": "download",
+      "check": 161,
+      "size": 299,
+      "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce"
+    },
+    "result-161-94-screen.png": {
+      "kind": "evidence",
+      "check": 161,
+      "size": 38349,
+      "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a"
+    },
+    "result-162-95-screen.png": {
+      "kind": "evidence",
+      "check": 162,
+      "size": 53421,
+      "sha256": "5d74337f4c79b9a273908969c32e9e21294d03c8af5c6dab329e82a5879f0203"
+    },
+    "result-163-96-screen.png": {
+      "kind": "evidence",
+      "check": 163,
+      "size": 38349,
+      "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a"
+    },
+    "result-163-97-t8-u3-export.csv": {
+      "kind": "download",
+      "check": 163,
+      "size": 299,
+      "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce"
+    },
+    "result-164-98-screen.png": {
+      "kind": "evidence",
+      "check": 164,
+      "size": 35301,
+      "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8"
+    }
+  }
+}

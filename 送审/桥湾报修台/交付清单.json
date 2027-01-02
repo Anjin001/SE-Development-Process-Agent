@@ -1,0 +1,2279 @@
+{
+  "project": "桥湾报修台",
+  "id": "9183021445064d57b5306226a400bb5a",
+  "releases": [
+    {
+      "folder": "第01轮",
+      "run": "RUN-01",
+      "release": "0ef36828273b08a5",
+      "commit": "25272e1de005daeab67de154de7e79634d0feb4c",
+      "commit_text": "tree dad6a2dd088d4efda1730ac21b08f88ab53f3b8d\nparent 63a80c30693ad7023a5f7b72bb1f61f168992f25\nauthor SE Agent <agent@localhost> 1797517052 +0800\ncommitter SE Agent <agent@localhost> 1797517052 +0800\n\nT10 从用户入口验收\n",
+      "source_files": 46,
+      "files": {
+        "implementation-plan.md": {
+          "sha256": "93c583b606eca573c7979e430faf7bcfc2e57cba2364e2c519d262b41d5721fa",
+          "size": 22456,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "12b4c70cbbb88674317db740102d13190e7c0309109d5e44456a0ada0b198ad5",
+          "size": 31865,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-0ef36828273b08a5.json": {
+          "sha256": "6cd083b0651ab43e52322b1526ec9b5de63365e7b9cb39de8ea3541d7185886f",
+          "size": 109520,
+          "parts": [
+            "release-0ef36828273b08a5.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "1b1397a447fb3375bbf000a4d1b21fb519eaed8ff0a987ebc5808992c466cde1",
+          "size": 1274,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "result-100-40-repair-export.csv": {
+          "sha256": "0677e9629bc0d3841272d9e96c66cd0f39d99504cbd378c64a7f8d62af9c2e91",
+          "size": 438,
+          "parts": [
+            "result-100-40-repair-export.csv"
+          ]
+        },
+        "result-100-41-screen.png": {
+          "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+          "size": 32241,
+          "parts": [
+            "result-100-41-screen.png"
+          ]
+        },
+        "result-101-42-screen.png": {
+          "sha256": "3105b95b585ab2f2f2d77ad23bfc7a42ff40ff723bc7dba22bc01d5ef3f2963e",
+          "size": 55863,
+          "parts": [
+            "result-101-42-screen.png"
+          ]
+        },
+        "result-102-43-screen.png": {
+          "sha256": "5288c856fc06b939ea18eec752aef9b7f8f5ee76af368e1fc41566e4f9245ad5",
+          "size": 51152,
+          "parts": [
+            "result-102-43-screen.png"
+          ]
+        },
+        "result-106-44-entry-repair-export.csv": {
+          "sha256": "2659e228f86b2ea890f81ead388a5ea7938ebac0ef28908f14c9257c6a2cd971",
+          "size": 299,
+          "parts": [
+            "result-106-44-entry-repair-export.csv"
+          ]
+        },
+        "result-106-45-screen.png": {
+          "sha256": "e35f6d9ee2b720932ed39e5f9f260c40093dc1c07cb29a46ab44e4f5abdd1651",
+          "size": 37185,
+          "parts": [
+            "result-106-45-screen.png"
+          ]
+        },
+        "result-113-46-screen.png": {
+          "sha256": "3c64599f8733aa15d783409d002d183fcf819070a58d51abbbd59661a1024e8a",
+          "size": 56256,
+          "parts": [
+            "result-113-46-screen.png"
+          ]
+        },
+        "result-114-47-repair-export.csv": {
+          "sha256": "0677e9629bc0d3841272d9e96c66cd0f39d99504cbd378c64a7f8d62af9c2e91",
+          "size": 438,
+          "parts": [
+            "result-114-47-repair-export.csv"
+          ]
+        },
+        "result-114-48-screen.png": {
+          "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+          "size": 32241,
+          "parts": [
+            "result-114-48-screen.png"
+          ]
+        },
+        "result-117-49-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-117-49-screen.png"
+          ]
+        },
+        "result-119-50-screen.png": {
+          "sha256": "e35f6d9ee2b720932ed39e5f9f260c40093dc1c07cb29a46ab44e4f5abdd1651",
+          "size": 37185,
+          "parts": [
+            "result-119-50-screen.png"
+          ]
+        },
+        "result-120-51-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-120-51-screen.png"
+          ]
+        },
+        "result-121-52-screen.png": {
+          "sha256": "04616758a75e4884cf00ff230cdc1180aad593fa160ef8c053fde143d9c08346",
+          "size": 54882,
+          "parts": [
+            "result-121-52-screen.png"
+          ]
+        },
+        "result-122-53-screen.png": {
+          "sha256": "7a4a744c281dcf18ba8651b0f8bb32db6621f4c66742626c3742881b2ac8fc05",
+          "size": 38678,
+          "parts": [
+            "result-122-53-screen.png"
+          ]
+        },
+        "result-123-54-screen.png": {
+          "sha256": "3105b95b585ab2f2f2d77ad23bfc7a42ff40ff723bc7dba22bc01d5ef3f2963e",
+          "size": 55863,
+          "parts": [
+            "result-123-54-screen.png"
+          ]
+        },
+        "result-124-55-repair-export.csv": {
+          "sha256": "2659e228f86b2ea890f81ead388a5ea7938ebac0ef28908f14c9257c6a2cd971",
+          "size": 299,
+          "parts": [
+            "result-124-55-repair-export.csv"
+          ]
+        },
+        "result-124-56-screen.png": {
+          "sha256": "e35f6d9ee2b720932ed39e5f9f260c40093dc1c07cb29a46ab44e4f5abdd1651",
+          "size": 37185,
+          "parts": [
+            "result-124-56-screen.png"
+          ]
+        },
+        "result-127-57-screen.png": {
+          "sha256": "6ec4a2187f4e10cf5c9562ea609f014b242456941f23c344ac03896098b58f02",
+          "size": 53768,
+          "parts": [
+            "result-127-57-screen.png"
+          ]
+        },
+        "result-128-58-screen.png": {
+          "sha256": "e35f6d9ee2b720932ed39e5f9f260c40093dc1c07cb29a46ab44e4f5abdd1651",
+          "size": 37185,
+          "parts": [
+            "result-128-58-screen.png"
+          ]
+        },
+        "result-128-59-t8-u3-export.csv": {
+          "sha256": "2659e228f86b2ea890f81ead388a5ea7938ebac0ef28908f14c9257c6a2cd971",
+          "size": 299,
+          "parts": [
+            "result-128-59-t8-u3-export.csv"
+          ]
+        },
+        "result-130-60-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-130-60-screen.png"
+          ]
+        },
+        "result-14-2-screen.png": {
+          "sha256": "34295ecec5c202ca714bfa0631b5770fee5e5804d7321ca5ad811ce950c55410",
+          "size": 55426,
+          "parts": [
+            "result-14-2-screen.png"
+          ]
+        },
+        "result-18-3-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-18-3-screen.png"
+          ]
+        },
+        "result-19-4-screen.png": {
+          "sha256": "aa16d9c1cd8f7ec49210020d62a98051ba819cfc8414d87d578e406da32b50fd",
+          "size": 70701,
+          "parts": [
+            "result-19-4-screen.png"
+          ]
+        },
+        "result-20-5-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-20-5-screen.png"
+          ]
+        },
+        "result-21-6-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-21-6-screen.png"
+          ]
+        },
+        "result-22-7-screen.png": {
+          "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a",
+          "size": 28093,
+          "parts": [
+            "result-22-7-screen.png"
+          ]
+        },
+        "result-23-8-screen.png": {
+          "sha256": "aa16d9c1cd8f7ec49210020d62a98051ba819cfc8414d87d578e406da32b50fd",
+          "size": 70701,
+          "parts": [
+            "result-23-8-screen.png"
+          ]
+        },
+        "result-26-9-screen.png": {
+          "sha256": "21a408bc903f0f7202c7f3720877aec982180aa3186a7a2b8dc541b446834a8f",
+          "size": 55831,
+          "parts": [
+            "result-26-9-screen.png"
+          ]
+        },
+        "result-28-10-screen.png": {
+          "sha256": "6fba8b3d86ceed64de05973872169c445d338bdbfd764472e8f9294b84821fb1",
+          "size": 40439,
+          "parts": [
+            "result-28-10-screen.png"
+          ]
+        },
+        "result-29-11-screen.png": {
+          "sha256": "cfb10ba1c970a9270588f407f480c50c1a8f999ac5c1817039e333ba7279ef3d",
+          "size": 38939,
+          "parts": [
+            "result-29-11-screen.png"
+          ]
+        },
+        "result-31-12-screen.png": {
+          "sha256": "0f698629b1b5c081b0a0eddf8991eff8bd73f9aff9480d9ac7f07dbdf93ec9df",
+          "size": 69323,
+          "parts": [
+            "result-31-12-screen.png"
+          ]
+        },
+        "result-32-13-screen.png": {
+          "sha256": "1044ea3bbe21efec6baa7a7c2f910927c2d32c09a9466f90c3fcfbf3fda1fb9b",
+          "size": 42704,
+          "parts": [
+            "result-32-13-screen.png"
+          ]
+        },
+        "result-33-14-screen.png": {
+          "sha256": "fc1ce49a68c1bcc0b84c4c2e3101ad251e73e65ab7fe40526c33ca26e3c99a49",
+          "size": 51539,
+          "parts": [
+            "result-33-14-screen.png"
+          ]
+        },
+        "result-38-15-screen.png": {
+          "sha256": "74dd2dce719d22cddd96fa5da34ab5c663d744257e18252b0447a4f75efd8a3a",
+          "size": 25782,
+          "parts": [
+            "result-38-15-screen.png"
+          ]
+        },
+        "result-41-16-screen.png": {
+          "sha256": "29df243dae0b510d60b6f0ff00c0d57b15cf1e5e96e7682a0413cf4811ab95ff",
+          "size": 30266,
+          "parts": [
+            "result-41-16-screen.png"
+          ]
+        },
+        "result-43-17-screen.png": {
+          "sha256": "3105b95b585ab2f2f2d77ad23bfc7a42ff40ff723bc7dba22bc01d5ef3f2963e",
+          "size": 55863,
+          "parts": [
+            "result-43-17-screen.png"
+          ]
+        },
+        "result-46-18-screen.png": {
+          "sha256": "4808c3b7106e2ba86c48b873e3239011bbd10dae5d3f6b9cefd0bd92a302a923",
+          "size": 43228,
+          "parts": [
+            "result-46-18-screen.png"
+          ]
+        },
+        "result-53-19-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-53-19-screen.png"
+          ]
+        },
+        "result-55-20-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-55-20-screen.png"
+          ]
+        },
+        "result-58-21-screen.png": {
+          "sha256": "e0f8e70b96d2d038066c8159406df16d576b32c6462a10430b1fc33150e3aeaf",
+          "size": 91516,
+          "parts": [
+            "result-58-21-screen.png"
+          ]
+        },
+        "result-60-22-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-60-22-screen.png"
+          ]
+        },
+        "result-61-23-screen.png": {
+          "sha256": "d4a3bae8a2840a9118ffc4d20c62768aa2ffbdc924148616984c8f8f25a63714",
+          "size": 91589,
+          "parts": [
+            "result-61-23-screen.png"
+          ]
+        },
+        "result-66-24-screen.png": {
+          "sha256": "5f4d71a98c1b3bd1dc2886066bf3ee1bbd6f9e239b001eb5a0def4e5eb0cf554",
+          "size": 72016,
+          "parts": [
+            "result-66-24-screen.png"
+          ]
+        },
+        "result-66-25-t63-all.csv": {
+          "sha256": "8b7e5b3d712e7319d025c200429cd5f086ddc4e4ddbfc0acb0c52e7d4f7d2f3b",
+          "size": 1419,
+          "parts": [
+            "result-66-25-t63-all.csv"
+          ]
+        },
+        "result-66-26-t63-filtered.csv": {
+          "sha256": "8b7e5b3d712e7319d025c200429cd5f086ddc4e4ddbfc0acb0c52e7d4f7d2f3b",
+          "size": 1419,
+          "parts": [
+            "result-66-26-t63-filtered.csv"
+          ]
+        },
+        "result-7-1-screen.png": {
+          "sha256": "aa16d9c1cd8f7ec49210020d62a98051ba819cfc8414d87d578e406da32b50fd",
+          "size": 70701,
+          "parts": [
+            "result-7-1-screen.png"
+          ]
+        },
+        "result-76-27-screen.png": {
+          "sha256": "16d2c57c7a5df79c2e15693911db447081eb896a30e8a06f44ddfffe60342577",
+          "size": 99704,
+          "parts": [
+            "result-76-27-screen.png"
+          ]
+        },
+        "result-81-28-screen.png": {
+          "sha256": "2bdcead27686ba572e27a37f918472a4c25ab6143b51362f68e93856804ec68d",
+          "size": 32525,
+          "parts": [
+            "result-81-28-screen.png"
+          ]
+        },
+        "result-82-29-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-82-29-screen.png"
+          ]
+        },
+        "result-84-30-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-84-30-screen.png"
+          ]
+        },
+        "result-85-31-screen.png": {
+          "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+          "size": 41435,
+          "parts": [
+            "result-85-31-screen.png"
+          ]
+        },
+        "result-87-32-screen.png": {
+          "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+          "size": 41435,
+          "parts": [
+            "result-87-32-screen.png"
+          ]
+        },
+        "result-88-33-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-88-33-screen.png"
+          ]
+        },
+        "result-90-34-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-90-34-screen.png"
+          ]
+        },
+        "result-91-35-screen.png": {
+          "sha256": "701b454528ffc578b23c75cfb0323c9c03a4ed6dfb78483215589ed34dfdcbc9",
+          "size": 35384,
+          "parts": [
+            "result-91-35-screen.png"
+          ]
+        },
+        "result-92-36-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-92-36-screen.png"
+          ]
+        },
+        "result-93-37-screen.png": {
+          "sha256": "e35f6d9ee2b720932ed39e5f9f260c40093dc1c07cb29a46ab44e4f5abdd1651",
+          "size": 37185,
+          "parts": [
+            "result-93-37-screen.png"
+          ]
+        },
+        "result-93-38-t7-supervisor-filtered.csv": {
+          "sha256": "2659e228f86b2ea890f81ead388a5ea7938ebac0ef28908f14c9257c6a2cd971",
+          "size": 299,
+          "parts": [
+            "result-93-38-t7-supervisor-filtered.csv"
+          ]
+        },
+        "result-99-39-screen.png": {
+          "sha256": "5288c856fc06b939ea18eec752aef9b7f8f5ee76af368e1fc41566e4f9245ad5",
+          "size": 51152,
+          "parts": [
+            "result-99-39-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "d0ea3fc279d9801ae6f11ecbdfa510909635a02836fef9ca9bb31e3982d4e435",
+          "size": 152406,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "a724b0f0207d61dcc7dabdd1e0c1c2d011231f3ab5fb4067da514b65b13d28d2",
+          "size": 9840,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "b991fa43be092007d2e646ace46ed9c82404a1cc09673b17781b5d7b4a69e58e",
+          "size": 7757,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "00ed15c4e5b39ec774d6d9d2ec3f4abd3f6b78dc74c41e43e84b490470638420",
+          "size": 10186,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    },
+    {
+      "folder": "第02轮",
+      "run": "RUN-02",
+      "release": "cee7a4671fad53e8",
+      "commit": "022539dba89aee33a4a8855495b37cba202cafd0",
+      "commit_text": "tree b686923b4b90a8e682e2252a8e7aa35ffec56679\nparent 242cc23a1efa7af5f914920752ded2bb17a7eded\nauthor SE Agent <agent@localhost> 1797535160 +0800\ncommitter SE Agent <agent@localhost> 1797535160 +0800\n\nT7 从用户入口验收\n",
+      "source_files": 67,
+      "files": {
+        "implementation-plan.md": {
+          "sha256": "f309a2701e48eee1a02bac214b4240d0883f724facc5fb43b5b75616b64614ca",
+          "size": 57569,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "1791c7e0529b865f1b4122db59c771f44deac904b2a8bf928b84f8ff864aa0c5",
+          "size": 54195,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-cee7a4671fad53e8.json": {
+          "sha256": "c6a444ae2129ec462f5786e70bfdaa6442912da2f071a30b295616d916704500",
+          "size": 147110,
+          "parts": [
+            "release-cee7a4671fad53e8.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "1b1397a447fb3375bbf000a4d1b21fb519eaed8ff0a987ebc5808992c466cde1",
+          "size": 1274,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "result-1-1-global-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-1-1-global-empty.csv"
+          ]
+        },
+        "result-1-2-global-kitchen.csv": {
+          "sha256": "1d282b33cfd34ac6eab0bb33eb72cacff4ff337d4a1f8115026c798df8a32bf3",
+          "size": 300,
+          "parts": [
+            "result-1-2-global-kitchen.csv"
+          ]
+        },
+        "result-1-3-global-other.csv": {
+          "sha256": "4e7115713a4f5a7465111a6281379249176782a5269145e89c302d07de75dba6",
+          "size": 298,
+          "parts": [
+            "result-1-3-global-other.csv"
+          ]
+        },
+        "result-1-4-screen.png": {
+          "sha256": "8259e5bc36efa40c810d13a84645b35614f36550d019966dfdde6f58aa11d11a",
+          "size": 38386,
+          "parts": [
+            "result-1-4-screen.png"
+          ]
+        },
+        "result-1-5-search-kitchen.csv": {
+          "sha256": "1d282b33cfd34ac6eab0bb33eb72cacff4ff337d4a1f8115026c798df8a32bf3",
+          "size": 300,
+          "parts": [
+            "result-1-5-search-kitchen.csv"
+          ]
+        },
+        "result-1-6-search-other.csv": {
+          "sha256": "4e7115713a4f5a7465111a6281379249176782a5269145e89c302d07de75dba6",
+          "size": 298,
+          "parts": [
+            "result-1-6-search-other.csv"
+          ]
+        },
+        "result-103-19-repair-export.csv": {
+          "sha256": "e7b66e586f8cdcd941921780d0333c4ff37a979e1f3156633b3112552b41cc56",
+          "size": 302,
+          "parts": [
+            "result-103-19-repair-export.csv"
+          ]
+        },
+        "result-103-20-screen.png": {
+          "sha256": "23330322445ba3304c2b8d7c668da40bdb19b8f0f54e2fcdd9fe81735df9f985",
+          "size": 40048,
+          "parts": [
+            "result-103-20-screen.png"
+          ]
+        },
+        "result-104-21-global-export-chuwei.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-104-21-global-export-chuwei.csv"
+          ]
+        },
+        "result-104-22-screen.png": {
+          "sha256": "82055671c2997d603db9e4b32a36d73efe4384129421df92b3729704e5f9eacf",
+          "size": 38547,
+          "parts": [
+            "result-104-22-screen.png"
+          ]
+        },
+        "result-104-23-search-export-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-104-23-search-export-empty.csv"
+          ]
+        },
+        "result-104-24-search-export-qita.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-104-24-search-export-qita.csv"
+          ]
+        },
+        "result-105-25-screen.png": {
+          "sha256": "f920cafabfdd175006b336491f3b8ab9a204323ac648dc905bfc710a6776df6b",
+          "size": 69611,
+          "parts": [
+            "result-105-25-screen.png"
+          ]
+        },
+        "result-106-26-screen.png": {
+          "sha256": "f0316dc6e89234c2f903b1a4677f0ea1f3e8960c1f67bfa45fb679e97466ae97",
+          "size": 36274,
+          "parts": [
+            "result-106-26-screen.png"
+          ]
+        },
+        "result-107-27-screen.png": {
+          "sha256": "37f1bb6b41619fdc8babbdcb970a1f913b3c3dea795bc94d6627d1d41f5e631d",
+          "size": 40599,
+          "parts": [
+            "result-107-27-screen.png"
+          ]
+        },
+        "result-108-28-screen.png": {
+          "sha256": "907264072cafeeee92c20f08e606a78360efb530c6af283385d128bc4eb35198",
+          "size": 33592,
+          "parts": [
+            "result-108-28-screen.png"
+          ]
+        },
+        "result-108-29-t5-global-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-108-29-t5-global-empty.csv"
+          ]
+        },
+        "result-108-30-t5-global-other-high.csv": {
+          "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53",
+          "size": 305,
+          "parts": [
+            "result-108-30-t5-global-other-high.csv"
+          ]
+        },
+        "result-108-31-t5-global-other.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-108-31-t5-global-other.csv"
+          ]
+        },
+        "result-108-32-t5-search-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-108-32-t5-search-empty.csv"
+          ]
+        },
+        "result-108-33-t5-search-kitchen.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-108-33-t5-search-kitchen.csv"
+          ]
+        },
+        "result-108-34-t5-search-other-unassigned.csv": {
+          "sha256": "4e55aa387db79a400c6bff5e97605d95ce5b03b47e63b408dfda461eeb9ac557",
+          "size": 453,
+          "parts": [
+            "result-108-34-t5-search-other-unassigned.csv"
+          ]
+        },
+        "result-108-35-t5-search-other.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-108-35-t5-search-other.csv"
+          ]
+        },
+        "result-109-36-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-109-36-screen.png"
+          ]
+        },
+        "result-110-37-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-110-37-screen.png"
+          ]
+        },
+        "result-111-38-screen.png": {
+          "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a",
+          "size": 28093,
+          "parts": [
+            "result-111-38-screen.png"
+          ]
+        },
+        "result-112-39-screen.png": {
+          "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+          "size": 76373,
+          "parts": [
+            "result-112-39-screen.png"
+          ]
+        },
+        "result-113-40-screen.png": {
+          "sha256": "c8c2574c77b44db3e5cb19ec1a2ce93b44d68a81516fde656a6abeea5dee73a1",
+          "size": 5414,
+          "parts": [
+            "result-113-40-screen.png"
+          ]
+        },
+        "result-114-41-screen.png": {
+          "sha256": "78517b1e776b3f12482d3d74a25362565579157ad169fa6fb5e2b6b81113ee8a",
+          "size": 58817,
+          "parts": [
+            "result-114-41-screen.png"
+          ]
+        },
+        "result-115-42-screen.png": {
+          "sha256": "b8f1138520e579b9c266e03c4b33bc5a1bf9913dcbcca68899cfe714bb1ee999",
+          "size": 35606,
+          "parts": [
+            "result-115-42-screen.png"
+          ]
+        },
+        "result-117-43-screen.png": {
+          "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+          "size": 76373,
+          "parts": [
+            "result-117-43-screen.png"
+          ]
+        },
+        "result-118-44-screen.png": {
+          "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+          "size": 55367,
+          "parts": [
+            "result-118-44-screen.png"
+          ]
+        },
+        "result-119-45-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-119-45-screen.png"
+          ]
+        },
+        "result-120-46-screen.png": {
+          "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+          "size": 76373,
+          "parts": [
+            "result-120-46-screen.png"
+          ]
+        },
+        "result-121-47-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-121-47-screen.png"
+          ]
+        },
+        "result-122-48-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-122-48-screen.png"
+          ]
+        },
+        "result-123-49-screen.png": {
+          "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a",
+          "size": 28093,
+          "parts": [
+            "result-123-49-screen.png"
+          ]
+        },
+        "result-124-50-screen.png": {
+          "sha256": "02a2f86e4867606b301474b695e3d198948ee2b326cfc498f2c2f8bfc07366f1",
+          "size": 76373,
+          "parts": [
+            "result-124-50-screen.png"
+          ]
+        },
+        "result-125-51-screen.png": {
+          "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+          "size": 55367,
+          "parts": [
+            "result-125-51-screen.png"
+          ]
+        },
+        "result-126-52-screen.png": {
+          "sha256": "788d9a441fa8c4832ea48c7f61eefb8654ae982856985185da18a485a5daf766",
+          "size": 40432,
+          "parts": [
+            "result-126-52-screen.png"
+          ]
+        },
+        "result-127-53-screen.png": {
+          "sha256": "6863308a0de07e8a3d8557a07f16e6f9ae43c23fd8cb7f31ebdbe50a3de72187",
+          "size": 39227,
+          "parts": [
+            "result-127-53-screen.png"
+          ]
+        },
+        "result-128-54-screen.png": {
+          "sha256": "22c7cc38d15ffb1e512204a9f7337b1a2afce4534df8614ce669172535b6c9de",
+          "size": 69394,
+          "parts": [
+            "result-128-54-screen.png"
+          ]
+        },
+        "result-129-55-screen.png": {
+          "sha256": "c5021ef637d64b8320f350f7844ef712bc9f8d7fb129d6b835d88f756f5a242c",
+          "size": 42474,
+          "parts": [
+            "result-129-55-screen.png"
+          ]
+        },
+        "result-130-56-screen.png": {
+          "sha256": "6a1194f144c5cac45fb2a5a2fd71a7e4e738b4991079ffc97179d7e00a1d23c1",
+          "size": 51550,
+          "parts": [
+            "result-130-56-screen.png"
+          ]
+        },
+        "result-131-57-screen.png": {
+          "sha256": "74dd2dce719d22cddd96fa5da34ab5c663d744257e18252b0447a4f75efd8a3a",
+          "size": 25782,
+          "parts": [
+            "result-131-57-screen.png"
+          ]
+        },
+        "result-132-58-screen.png": {
+          "sha256": "29df243dae0b510d60b6f0ff00c0d57b15cf1e5e96e7682a0413cf4811ab95ff",
+          "size": 30266,
+          "parts": [
+            "result-132-58-screen.png"
+          ]
+        },
+        "result-133-59-screen.png": {
+          "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+          "size": 55367,
+          "parts": [
+            "result-133-59-screen.png"
+          ]
+        },
+        "result-134-60-screen.png": {
+          "sha256": "4808c3b7106e2ba86c48b873e3239011bbd10dae5d3f6b9cefd0bd92a302a923",
+          "size": 43228,
+          "parts": [
+            "result-134-60-screen.png"
+          ]
+        },
+        "result-135-61-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-135-61-screen.png"
+          ]
+        },
+        "result-136-62-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-136-62-screen.png"
+          ]
+        },
+        "result-137-63-screen.png": {
+          "sha256": "8593ec6528e5a65c6b43fe464148dfa3403e9b389668ab17fe5dc303f61de485",
+          "size": 94242,
+          "parts": [
+            "result-137-63-screen.png"
+          ]
+        },
+        "result-138-64-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-138-64-screen.png"
+          ]
+        },
+        "result-139-65-screen.png": {
+          "sha256": "0e34e31240db5ec7e6fd93481f7c103ad5524d7dbbc5f7a44c5792280727d754",
+          "size": 94272,
+          "parts": [
+            "result-139-65-screen.png"
+          ]
+        },
+        "result-140-66-screen.png": {
+          "sha256": "b432827f6cc6cdc9f2f80b9c30d88e7b1cb780db4999d035c073a31ca27c9166",
+          "size": 78833,
+          "parts": [
+            "result-140-66-screen.png"
+          ]
+        },
+        "result-140-67-t63-all.csv": {
+          "sha256": "13cb20b228ca833d0defc64f857cd47cd64d275b85649230085bdd8004e9d188",
+          "size": 1419,
+          "parts": [
+            "result-140-67-t63-all.csv"
+          ]
+        },
+        "result-140-68-t63-filtered.csv": {
+          "sha256": "13cb20b228ca833d0defc64f857cd47cd64d275b85649230085bdd8004e9d188",
+          "size": 1419,
+          "parts": [
+            "result-140-68-t63-filtered.csv"
+          ]
+        },
+        "result-141-69-screen.png": {
+          "sha256": "ecbe3c54bec8b28e80d560b478f9e18a7a26ad800d528c17b3cc41638ba3838c",
+          "size": 102223,
+          "parts": [
+            "result-141-69-screen.png"
+          ]
+        },
+        "result-142-70-screen.png": {
+          "sha256": "2bdcead27686ba572e27a37f918472a4c25ab6143b51362f68e93856804ec68d",
+          "size": 32525,
+          "parts": [
+            "result-142-70-screen.png"
+          ]
+        },
+        "result-143-71-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-143-71-screen.png"
+          ]
+        },
+        "result-144-72-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-144-72-screen.png"
+          ]
+        },
+        "result-145-73-screen.png": {
+          "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+          "size": 41435,
+          "parts": [
+            "result-145-73-screen.png"
+          ]
+        },
+        "result-146-74-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-146-74-screen.png"
+          ]
+        },
+        "result-147-75-screen.png": {
+          "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+          "size": 38349,
+          "parts": [
+            "result-147-75-screen.png"
+          ]
+        },
+        "result-147-76-t7-supervisor-filtered.csv": {
+          "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+          "size": 299,
+          "parts": [
+            "result-147-76-t7-supervisor-filtered.csv"
+          ]
+        },
+        "result-148-77-screen.png": {
+          "sha256": "c50ffbc2dec6036b226308d756a33aabe94197ef95df82ac628d1035e5293573",
+          "size": 50704,
+          "parts": [
+            "result-148-77-screen.png"
+          ]
+        },
+        "result-149-78-repair-export.csv": {
+          "sha256": "7280cb4fd086f8625955badb424ba23cb36641da5032af62d7c97edbba62c699",
+          "size": 438,
+          "parts": [
+            "result-149-78-repair-export.csv"
+          ]
+        },
+        "result-149-79-screen.png": {
+          "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+          "size": 32241,
+          "parts": [
+            "result-149-79-screen.png"
+          ]
+        },
+        "result-150-80-screen.png": {
+          "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+          "size": 55367,
+          "parts": [
+            "result-150-80-screen.png"
+          ]
+        },
+        "result-151-81-screen.png": {
+          "sha256": "c50ffbc2dec6036b226308d756a33aabe94197ef95df82ac628d1035e5293573",
+          "size": 50704,
+          "parts": [
+            "result-151-81-screen.png"
+          ]
+        },
+        "result-152-82-entry-repair-export.csv": {
+          "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+          "size": 299,
+          "parts": [
+            "result-152-82-entry-repair-export.csv"
+          ]
+        },
+        "result-152-83-screen.png": {
+          "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+          "size": 38349,
+          "parts": [
+            "result-152-83-screen.png"
+          ]
+        },
+        "result-153-84-screen.png": {
+          "sha256": "ad5c4f8c60b5841a93794e7c53682759d541d97c40c41c19e65ecb8e5d4686de",
+          "size": 57187,
+          "parts": [
+            "result-153-84-screen.png"
+          ]
+        },
+        "result-154-85-repair-export.csv": {
+          "sha256": "7280cb4fd086f8625955badb424ba23cb36641da5032af62d7c97edbba62c699",
+          "size": 438,
+          "parts": [
+            "result-154-85-repair-export.csv"
+          ]
+        },
+        "result-154-86-screen.png": {
+          "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+          "size": 32241,
+          "parts": [
+            "result-154-86-screen.png"
+          ]
+        },
+        "result-155-87-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-155-87-screen.png"
+          ]
+        },
+        "result-156-88-screen.png": {
+          "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+          "size": 38349,
+          "parts": [
+            "result-156-88-screen.png"
+          ]
+        },
+        "result-157-89-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-157-89-screen.png"
+          ]
+        },
+        "result-158-90-screen.png": {
+          "sha256": "a516580135b25fee3b21e032bfe2c138f1ced97f846806e0c43c90ac229021b5",
+          "size": 55839,
+          "parts": [
+            "result-158-90-screen.png"
+          ]
+        },
+        "result-159-91-screen.png": {
+          "sha256": "ca3a61c8a78a761af7096be5428cbe439b8af2fae8500233a5d5b1b64cf846e0",
+          "size": 38591,
+          "parts": [
+            "result-159-91-screen.png"
+          ]
+        },
+        "result-160-92-screen.png": {
+          "sha256": "f5ceb1f86d650fea2a7105f6a64e8121ba6ad7ead1437a21f6ffa3eec25288c1",
+          "size": 55367,
+          "parts": [
+            "result-160-92-screen.png"
+          ]
+        },
+        "result-161-93-repair-export.csv": {
+          "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+          "size": 299,
+          "parts": [
+            "result-161-93-repair-export.csv"
+          ]
+        },
+        "result-161-94-screen.png": {
+          "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+          "size": 38349,
+          "parts": [
+            "result-161-94-screen.png"
+          ]
+        },
+        "result-162-95-screen.png": {
+          "sha256": "5d74337f4c79b9a273908969c32e9e21294d03c8af5c6dab329e82a5879f0203",
+          "size": 53421,
+          "parts": [
+            "result-162-95-screen.png"
+          ]
+        },
+        "result-163-96-screen.png": {
+          "sha256": "04d8f53364e89bd3cf4b4b2febc892b2330bef302a4ff804a70049dc48748b4a",
+          "size": 38349,
+          "parts": [
+            "result-163-96-screen.png"
+          ]
+        },
+        "result-163-97-t8-u3-export.csv": {
+          "sha256": "5650aba33443709a717331d9d0b182e8b1d19dcb2df7da78c4661f2ee6d4fdce",
+          "size": 299,
+          "parts": [
+            "result-163-97-t8-u3-export.csv"
+          ]
+        },
+        "result-164-98-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-164-98-screen.png"
+          ]
+        },
+        "result-82-7-screen.png": {
+          "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+          "size": 41435,
+          "parts": [
+            "result-82-7-screen.png"
+          ]
+        },
+        "result-83-8-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-83-8-screen.png"
+          ]
+        },
+        "result-84-9-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-84-9-screen.png"
+          ]
+        },
+        "result-85-10-screen.png": {
+          "sha256": "a59fae34e4950e9fa5ac916264321b9fb94646a16cd852917430f2ac493402f8",
+          "size": 35301,
+          "parts": [
+            "result-85-10-screen.png"
+          ]
+        },
+        "result-97-11-screen.png": {
+          "sha256": "28e92df7b1c26cb84b79ee8b22e71c7615d491f7f429f2169c7494ffd0e75daa",
+          "size": 55889,
+          "parts": [
+            "result-97-11-screen.png"
+          ]
+        },
+        "result-98-12-history-global-kitchen-after-create.csv": {
+          "sha256": "1cbd7f59b0303e2054b580057e57f23dd4a2ece21e8176b488e9feefa18dca2a",
+          "size": 597,
+          "parts": [
+            "result-98-12-history-global-kitchen-after-create.csv"
+          ]
+        },
+        "result-98-13-history-global-kitchen.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-98-13-history-global-kitchen.csv"
+          ]
+        },
+        "result-98-14-history-global-other-high.csv": {
+          "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53",
+          "size": 305,
+          "parts": [
+            "result-98-14-history-global-other-high.csv"
+          ]
+        },
+        "result-98-15-history-global-other.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-98-15-history-global-other.csv"
+          ]
+        },
+        "result-98-16-history-search-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-98-16-history-search-empty.csv"
+          ]
+        },
+        "result-98-17-history-search-kitchen.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-98-17-history-search-kitchen.csv"
+          ]
+        },
+        "result-98-18-screen.png": {
+          "sha256": "b58b5c91fe9226fdbffbabeb552cf74db3376714b89a385781ed7ea8631d4b53",
+          "size": 50104,
+          "parts": [
+            "result-98-18-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "a429247408ba3e4b675bf7e92741f10602ed1a0e9952725f01a0cfbf78f6e9d7",
+          "size": 280046,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "18489276c526cdca4b54e8c51391df157d81e1cdeb8a7a73f5af8229ad13ff25",
+          "size": 17274,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "aefe6c34fd471e84779f67a0e2ebacbba9953dbce3fa7e0e2b99607b69d1f85e",
+          "size": 5585,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "d8e8f4d3067e908f43f0a8e43f7bf7b14240dfe9e364919bbf7f389621842415",
+          "size": 8313,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    },
+    {
+      "folder": "第03轮",
+      "run": "RUN-03",
+      "release": "cbf12e6935997313",
+      "commit": "b9c2f6f281d716d02e2421328f657ab17fc85b39",
+      "commit_text": "tree 83c4bd7a11993fbcacd7ad0a5302114d56dbaf49\nparent 20e2b9e7975f81f94ae7452e422198b63b340f72\nauthor SE Agent <agent@localhost> 1797548075 +0800\ncommitter SE Agent <agent@localhost> 1797548075 +0800\n\nT6 从用户入口验收\n",
+      "source_files": 74,
+      "files": {
+        "implementation-plan.md": {
+          "sha256": "a22d5a84017633e25943fc71094b4306de2bd87b4c03cc5d7ec18e1279a493b8",
+          "size": 54263,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "52c7a928a4b20f6f3f352154f8ea4466f1028d80d4a378b7bbb4a35301b4797b",
+          "size": 60852,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-cbf12e6935997313.json": {
+          "sha256": "706090ad7eaa0dc7997fb38bede183af5d79b026425bbe375aa7a381bd9a9578",
+          "size": 182673,
+          "parts": [
+            "release-cbf12e6935997313.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "1b1397a447fb3375bbf000a4d1b21fb519eaed8ff0a987ebc5808992c466cde1",
+          "size": 1274,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "result-104-1-screen.png": {
+          "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+          "size": 41435,
+          "parts": [
+            "result-104-1-screen.png"
+          ]
+        },
+        "result-105-2-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-105-2-screen.png"
+          ]
+        },
+        "result-106-3-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-106-3-screen.png"
+          ]
+        },
+        "result-107-4-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-107-4-screen.png"
+          ]
+        },
+        "result-122-5-screen.png": {
+          "sha256": "910bd837a60bfcb915254127c39049a605e9726e509043450ff77d878243df19",
+          "size": 41435,
+          "parts": [
+            "result-122-5-screen.png"
+          ]
+        },
+        "result-123-6-screen.png": {
+          "sha256": "4ff9359122886d7f8a5cdc278ab1c614e06ba1b8c1a2fa94407a8c7f5c976937",
+          "size": 35678,
+          "parts": [
+            "result-123-6-screen.png"
+          ]
+        },
+        "result-123-7-weak-current.csv": {
+          "sha256": "a4f6f1b4c9702cde342ef02f69581523cadb80952c5eed3b04004a753bb31b0e",
+          "size": 309,
+          "parts": [
+            "result-123-7-weak-current.csv"
+          ]
+        },
+        "result-124-10-screen.png": {
+          "sha256": "837489ba4aa421010d5de4310e4f3222dfbf9158452dfd378e325f2ef238d1c7",
+          "size": 50900,
+          "parts": [
+            "result-124-10-screen.png"
+          ]
+        },
+        "result-124-8-history-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-124-8-history-empty.csv"
+          ]
+        },
+        "result-124-9-history-keji.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-124-9-history-keji.csv"
+          ]
+        },
+        "result-125-11-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-125-11-screen.png"
+          ]
+        },
+        "result-126-12-screen.png": {
+          "sha256": "6daa52fd4c3e613be7df063d0a9aceb92a3c79d16d9860e2553c35880034488e",
+          "size": 39487,
+          "parts": [
+            "result-126-12-screen.png"
+          ]
+        },
+        "result-126-13-t43-empty-global.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-126-13-t43-empty-global.csv"
+          ]
+        },
+        "result-126-14-t43-global-weak-current.csv": {
+          "sha256": "f827e7f490cb84290b2dec2dc1486b5f6f26f942fad34cbec7e7df0ae3f709ba",
+          "size": 308,
+          "parts": [
+            "result-126-14-t43-global-weak-current.csv"
+          ]
+        },
+        "result-126-15-t43-search-processing.csv": {
+          "sha256": "fca4039a2627184cedd0165adc62793781584621bb41fb47879e882143eb10ab",
+          "size": 299,
+          "parts": [
+            "result-126-15-t43-search-processing.csv"
+          ]
+        },
+        "result-126-16-t43-search-weak.csv": {
+          "sha256": "f827e7f490cb84290b2dec2dc1486b5f6f26f942fad34cbec7e7df0ae3f709ba",
+          "size": 308,
+          "parts": [
+            "result-126-16-t43-search-weak.csv"
+          ]
+        },
+        "result-127-17-screen.png": {
+          "sha256": "43ebdfae9dba72366042366287f2b1ac2a581dd168aa234c54ceba903aa92bbd",
+          "size": 42354,
+          "parts": [
+            "result-127-17-screen.png"
+          ]
+        },
+        "result-127-18-t43-history-global-qiwei.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-127-18-t43-history-global-qiwei.csv"
+          ]
+        },
+        "result-127-19-t43-history-search-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-127-19-t43-history-search-empty.csv"
+          ]
+        },
+        "result-127-20-t43-history-search-other.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-127-20-t43-history-search-other.csv"
+          ]
+        },
+        "result-128-21-screen.png": {
+          "sha256": "e2fe20112be3ed353d20382d020b006533ae7e83261c660ae080e776622d9b35",
+          "size": 77008,
+          "parts": [
+            "result-128-21-screen.png"
+          ]
+        },
+        "result-129-22-global-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-129-22-global-empty.csv"
+          ]
+        },
+        "result-129-23-global-kitchen.csv": {
+          "sha256": "f3d501c7189f90e980a1a104459a56d6ec76faf333d9997e6943b8a5a3b51e62",
+          "size": 300,
+          "parts": [
+            "result-129-23-global-kitchen.csv"
+          ]
+        },
+        "result-129-24-global-other.csv": {
+          "sha256": "7e3cf2dbfb6c929c2df0995b4933f38afd67b89626f767e0ea78dee673ba77e4",
+          "size": 298,
+          "parts": [
+            "result-129-24-global-other.csv"
+          ]
+        },
+        "result-129-25-screen.png": {
+          "sha256": "1a956679f5976e4be0b68eb4722ea1959fb7b64bca5eab734005cfe4679b0f6b",
+          "size": 39686,
+          "parts": [
+            "result-129-25-screen.png"
+          ]
+        },
+        "result-129-26-search-kitchen.csv": {
+          "sha256": "f3d501c7189f90e980a1a104459a56d6ec76faf333d9997e6943b8a5a3b51e62",
+          "size": 300,
+          "parts": [
+            "result-129-26-search-kitchen.csv"
+          ]
+        },
+        "result-129-27-search-other.csv": {
+          "sha256": "7e3cf2dbfb6c929c2df0995b4933f38afd67b89626f767e0ea78dee673ba77e4",
+          "size": 298,
+          "parts": [
+            "result-129-27-search-other.csv"
+          ]
+        },
+        "result-130-28-screen.png": {
+          "sha256": "5be4b2f2a55ba166483eedf27fbc9c72e0557fdcf42daccd038933f93dbb7975",
+          "size": 55866,
+          "parts": [
+            "result-130-28-screen.png"
+          ]
+        },
+        "result-131-29-history-global-kitchen-after-create.csv": {
+          "sha256": "c1dd0386995ed03b7781ef8e038bdb3a91e144d7cf2aee26587912b1b1cac47a",
+          "size": 597,
+          "parts": [
+            "result-131-29-history-global-kitchen-after-create.csv"
+          ]
+        },
+        "result-131-30-history-global-kitchen.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-131-30-history-global-kitchen.csv"
+          ]
+        },
+        "result-131-31-history-global-other-high.csv": {
+          "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53",
+          "size": 305,
+          "parts": [
+            "result-131-31-history-global-other-high.csv"
+          ]
+        },
+        "result-131-32-history-global-other.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-131-32-history-global-other.csv"
+          ]
+        },
+        "result-131-33-history-search-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-131-33-history-search-empty.csv"
+          ]
+        },
+        "result-131-34-history-search-kitchen.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-131-34-history-search-kitchen.csv"
+          ]
+        },
+        "result-131-35-screen.png": {
+          "sha256": "9061e80a9397d55602bc4e04951f63b32b95e89e90223277f6d834e061fccfbb",
+          "size": 50766,
+          "parts": [
+            "result-131-35-screen.png"
+          ]
+        },
+        "result-133-36-repair-export.csv": {
+          "sha256": "92a072412eff3c60c093c19db961b752c980852903691ae55a4504e38269afcd",
+          "size": 302,
+          "parts": [
+            "result-133-36-repair-export.csv"
+          ]
+        },
+        "result-133-37-screen.png": {
+          "sha256": "9113d9149bbe67fad682766083a50ce070c6ab43e605531506bbc8b5e76e3611",
+          "size": 40686,
+          "parts": [
+            "result-133-37-screen.png"
+          ]
+        },
+        "result-134-38-global-export-chuwei.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-134-38-global-export-chuwei.csv"
+          ]
+        },
+        "result-134-39-screen.png": {
+          "sha256": "c8880d9a4b6dd5d17e88d279b598776169df576ff73cce503b103c802546a842",
+          "size": 39184,
+          "parts": [
+            "result-134-39-screen.png"
+          ]
+        },
+        "result-134-40-search-export-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-134-40-search-export-empty.csv"
+          ]
+        },
+        "result-134-41-search-export-qita.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-134-41-search-export-qita.csv"
+          ]
+        },
+        "result-135-42-screen.png": {
+          "sha256": "d1b502c792d0dc62dbf3cc9c1286bea6ce5156583eef5748fb34ba160950b6aa",
+          "size": 74233,
+          "parts": [
+            "result-135-42-screen.png"
+          ]
+        },
+        "result-136-43-screen.png": {
+          "sha256": "b4d3537f112f538f02c359ff2ca3c6009daf66ac8f1569ee64d18fc1442a144a",
+          "size": 36895,
+          "parts": [
+            "result-136-43-screen.png"
+          ]
+        },
+        "result-137-44-screen.png": {
+          "sha256": "9b6ee8bbcb9b213c8721c1156fc84fd2ff90f61d6da323983aff753992d1d3c3",
+          "size": 41324,
+          "parts": [
+            "result-137-44-screen.png"
+          ]
+        },
+        "result-138-45-screen.png": {
+          "sha256": "521439813e6717c792fc6aabcc47a1a508291df0c49304cb1bc5afcef07ad98d",
+          "size": 34330,
+          "parts": [
+            "result-138-45-screen.png"
+          ]
+        },
+        "result-138-46-t5-global-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-138-46-t5-global-empty.csv"
+          ]
+        },
+        "result-138-47-t5-global-other-high.csv": {
+          "sha256": "3636beb9b235501e9df7446bd30a75a43d0794a0724f60943cc56d6305cb3a53",
+          "size": 305,
+          "parts": [
+            "result-138-47-t5-global-other-high.csv"
+          ]
+        },
+        "result-138-48-t5-global-other.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-138-48-t5-global-other.csv"
+          ]
+        },
+        "result-138-49-t5-search-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-138-49-t5-search-empty.csv"
+          ]
+        },
+        "result-138-50-t5-search-kitchen.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-138-50-t5-search-kitchen.csv"
+          ]
+        },
+        "result-138-51-t5-search-other-unassigned.csv": {
+          "sha256": "4e55aa387db79a400c6bff5e97605d95ce5b03b47e63b408dfda461eeb9ac557",
+          "size": 453,
+          "parts": [
+            "result-138-51-t5-search-other-unassigned.csv"
+          ]
+        },
+        "result-138-52-t5-search-other.csv": {
+          "sha256": "02f3467a758e10be1275369248885044651db8df21a187aae97575b56fbbaec7",
+          "size": 601,
+          "parts": [
+            "result-138-52-t5-search-other.csv"
+          ]
+        },
+        "result-139-53-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-139-53-screen.png"
+          ]
+        },
+        "result-140-54-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-140-54-screen.png"
+          ]
+        },
+        "result-141-55-screen.png": {
+          "sha256": "3529a621b22b0b27e8a72f0d2f8cace47f17f091be40d82d06f368421c66e16a",
+          "size": 28093,
+          "parts": [
+            "result-141-55-screen.png"
+          ]
+        },
+        "result-142-56-screen.png": {
+          "sha256": "e2fe20112be3ed353d20382d020b006533ae7e83261c660ae080e776622d9b35",
+          "size": 77008,
+          "parts": [
+            "result-142-56-screen.png"
+          ]
+        },
+        "result-143-57-screen.png": {
+          "sha256": "c8c2574c77b44db3e5cb19ec1a2ce93b44d68a81516fde656a6abeea5dee73a1",
+          "size": 5414,
+          "parts": [
+            "result-143-57-screen.png"
+          ]
+        },
+        "result-144-58-screen.png": {
+          "sha256": "1520a09694b5e51cde36f70f72d8376cbd507ea7bb501aa435fdc1beac6de0bf",
+          "size": 58996,
+          "parts": [
+            "result-144-58-screen.png"
+          ]
+        },
+        "result-145-59-screen.png": {
+          "sha256": "d38d0e2ea077593d8077e594aff41f7923ec671cd3798feaf19da7ccb78bb74b",
+          "size": 36085,
+          "parts": [
+            "result-145-59-screen.png"
+          ]
+        },
+        "result-147-60-screen.png": {
+          "sha256": "56d9d4eef027f1ea9fd92a466dd141382c9a44b34af664b73d284330ae0b0156",
+          "size": 82260,
+          "parts": [
+            "result-147-60-screen.png"
+          ]
+        },
+        "result-148-61-screen.png": {
+          "sha256": "764fc27bdeec06f8286320ecabf7e6369aaa62e81edb18803075bfb90c8058c9",
+          "size": 55343,
+          "parts": [
+            "result-148-61-screen.png"
+          ]
+        },
+        "result-149-62-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-149-62-screen.png"
+          ]
+        },
+        "result-150-63-screen.png": {
+          "sha256": "56d9d4eef027f1ea9fd92a466dd141382c9a44b34af664b73d284330ae0b0156",
+          "size": 82260,
+          "parts": [
+            "result-150-63-screen.png"
+          ]
+        },
+        "result-151-64-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-151-64-screen.png"
+          ]
+        },
+        "result-152-65-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-152-65-screen.png"
+          ]
+        },
+        "result-153-66-screen.png": {
+          "sha256": "a091cd35acdf57878eb33fa2613c80201df2488de4650f830208e47c38320876",
+          "size": 23591,
+          "parts": [
+            "result-153-66-screen.png"
+          ]
+        },
+        "result-154-67-screen.png": {
+          "sha256": "56d9d4eef027f1ea9fd92a466dd141382c9a44b34af664b73d284330ae0b0156",
+          "size": 82260,
+          "parts": [
+            "result-154-67-screen.png"
+          ]
+        },
+        "result-155-68-screen.png": {
+          "sha256": "764fc27bdeec06f8286320ecabf7e6369aaa62e81edb18803075bfb90c8058c9",
+          "size": 55343,
+          "parts": [
+            "result-155-68-screen.png"
+          ]
+        },
+        "result-156-69-screen.png": {
+          "sha256": "2d88cc4edfcd5be7ee1080a43071c6efdb24e7e8f0472c71a4c5ee6ad0086bd6",
+          "size": 40432,
+          "parts": [
+            "result-156-69-screen.png"
+          ]
+        },
+        "result-157-70-screen.png": {
+          "sha256": "212cbf3a1822eec20a7dffba66d56ac0524c8213090421f15dc0d2177865b844",
+          "size": 39335,
+          "parts": [
+            "result-157-70-screen.png"
+          ]
+        },
+        "result-158-71-screen.png": {
+          "sha256": "b41e0bfcbc9442ab63debe7f436c31964c56f9ae2116dfbd6b79c971b9b6149a",
+          "size": 73954,
+          "parts": [
+            "result-158-71-screen.png"
+          ]
+        },
+        "result-159-72-screen.png": {
+          "sha256": "1952dab61a7431a81b68d4eaf3f48f3c470940b92fafb730b66b2b89fc7aeb15",
+          "size": 42576,
+          "parts": [
+            "result-159-72-screen.png"
+          ]
+        },
+        "result-160-73-screen.png": {
+          "sha256": "f0d675326927fedff528e5d0c9ded5379167da395221911fcfa9ef2ec0a5e598",
+          "size": 51360,
+          "parts": [
+            "result-160-73-screen.png"
+          ]
+        },
+        "result-161-74-screen.png": {
+          "sha256": "74dd2dce719d22cddd96fa5da34ab5c663d744257e18252b0447a4f75efd8a3a",
+          "size": 25782,
+          "parts": [
+            "result-161-74-screen.png"
+          ]
+        },
+        "result-162-75-screen.png": {
+          "sha256": "df3e021e3dad67a47c2b94c56dbfd6d17b5feff4739b6078af29eb0c3b2ea47b",
+          "size": 25802,
+          "parts": [
+            "result-162-75-screen.png"
+          ]
+        },
+        "result-163-76-screen.png": {
+          "sha256": "764fc27bdeec06f8286320ecabf7e6369aaa62e81edb18803075bfb90c8058c9",
+          "size": 55343,
+          "parts": [
+            "result-163-76-screen.png"
+          ]
+        },
+        "result-164-77-screen.png": {
+          "sha256": "4808c3b7106e2ba86c48b873e3239011bbd10dae5d3f6b9cefd0bd92a302a923",
+          "size": 43228,
+          "parts": [
+            "result-164-77-screen.png"
+          ]
+        },
+        "result-165-78-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-165-78-screen.png"
+          ]
+        },
+        "result-166-79-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-166-79-screen.png"
+          ]
+        },
+        "result-167-80-screen.png": {
+          "sha256": "e8a092380254563f9254143c2f7bd3805b3bfbf5ad48015d6b3d8932be3d5ff9",
+          "size": 101223,
+          "parts": [
+            "result-167-80-screen.png"
+          ]
+        },
+        "result-168-81-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-168-81-screen.png"
+          ]
+        },
+        "result-169-82-screen.png": {
+          "sha256": "2507886da661d3fcc17edb90bf0e4b336d17e8097b0a4c4071c397c58debeec3",
+          "size": 101273,
+          "parts": [
+            "result-169-82-screen.png"
+          ]
+        },
+        "result-170-83-screen.png": {
+          "sha256": "41eb5255e3ce631e9b6cfd3c674c8d892b57b568a21236e5f81f1cd4184f2b1c",
+          "size": 84843,
+          "parts": [
+            "result-170-83-screen.png"
+          ]
+        },
+        "result-170-84-t63-all.csv": {
+          "sha256": "37f9fbf3b0bf1833231a61947e1f2bb30a3ba8a052ee681e81e5ad968c3e52f9",
+          "size": 1565,
+          "parts": [
+            "result-170-84-t63-all.csv"
+          ]
+        },
+        "result-170-85-t63-filtered.csv": {
+          "sha256": "37f9fbf3b0bf1833231a61947e1f2bb30a3ba8a052ee681e81e5ad968c3e52f9",
+          "size": 1565,
+          "parts": [
+            "result-170-85-t63-filtered.csv"
+          ]
+        },
+        "result-171-86-screen.png": {
+          "sha256": "c7a7e63bfa3877893c7e0db17e7f1ba2050050975f38ccbee312faf9ff8bd036",
+          "size": 109346,
+          "parts": [
+            "result-171-86-screen.png"
+          ]
+        },
+        "result-172-87-screen.png": {
+          "sha256": "ba1bddc8437803d186877e4a8151d905ed850dbc7a8a7842bf6e7a29a462c041",
+          "size": 33279,
+          "parts": [
+            "result-172-87-screen.png"
+          ]
+        },
+        "result-173-88-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-173-88-screen.png"
+          ]
+        },
+        "result-174-89-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-174-89-screen.png"
+          ]
+        },
+        "result-175-90-screen.png": {
+          "sha256": "d9e75729f8a2d20e7ed501efcd05039fcc0d101e1c1386502f51f32f7d904097",
+          "size": 31796,
+          "parts": [
+            "result-175-90-screen.png"
+          ]
+        },
+        "result-176-91-screen.png": {
+          "sha256": "c9c6b96ab950a60874ef76d1dd6d2c4b67319c45a1f7e62c8682224b22bab849",
+          "size": 39349,
+          "parts": [
+            "result-176-91-screen.png"
+          ]
+        },
+        "result-176-92-t7-supervisor-filtered.csv": {
+          "sha256": "26d8ddcd28eef1226f7ed0df6de969ca8bbdbf71635d6e35b0e0678ba9c6fcb2",
+          "size": 299,
+          "parts": [
+            "result-176-92-t7-supervisor-filtered.csv"
+          ]
+        },
+        "result-177-93-screen.png": {
+          "sha256": "620170236dd451bd6d7b0cdea4003fd959aca3311c257b734ca1bdd04c9e6fab",
+          "size": 50686,
+          "parts": [
+            "result-177-93-screen.png"
+          ]
+        },
+        "result-178-94-repair-export.csv": {
+          "sha256": "73909b5c5e40a271261572ee37162f0ee2556a0c47b4477f8db513c99a45b883",
+          "size": 438,
+          "parts": [
+            "result-178-94-repair-export.csv"
+          ]
+        },
+        "result-178-95-screen.png": {
+          "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+          "size": 32241,
+          "parts": [
+            "result-178-95-screen.png"
+          ]
+        },
+        "result-179-96-screen.png": {
+          "sha256": "764fc27bdeec06f8286320ecabf7e6369aaa62e81edb18803075bfb90c8058c9",
+          "size": 55343,
+          "parts": [
+            "result-179-96-screen.png"
+          ]
+        },
+        "result-180-97-screen.png": {
+          "sha256": "620170236dd451bd6d7b0cdea4003fd959aca3311c257b734ca1bdd04c9e6fab",
+          "size": 50686,
+          "parts": [
+            "result-180-97-screen.png"
+          ]
+        },
+        "result-181-98-entry-repair-export.csv": {
+          "sha256": "26d8ddcd28eef1226f7ed0df6de969ca8bbdbf71635d6e35b0e0678ba9c6fcb2",
+          "size": 299,
+          "parts": [
+            "result-181-98-entry-repair-export.csv"
+          ]
+        },
+        "result-181-99-screen.png": {
+          "sha256": "c9c6b96ab950a60874ef76d1dd6d2c4b67319c45a1f7e62c8682224b22bab849",
+          "size": 39349,
+          "parts": [
+            "result-181-99-screen.png"
+          ]
+        },
+        "result-182-100-screen.png": {
+          "sha256": "4ad4ac5e0026b3d3956718fe7f3a6a26c7302ce0520fbd348193b63e23c73db3",
+          "size": 56906,
+          "parts": [
+            "result-182-100-screen.png"
+          ]
+        },
+        "result-183-101-repair-export.csv": {
+          "sha256": "73909b5c5e40a271261572ee37162f0ee2556a0c47b4477f8db513c99a45b883",
+          "size": 438,
+          "parts": [
+            "result-183-101-repair-export.csv"
+          ]
+        },
+        "result-183-102-screen.png": {
+          "sha256": "498d3195cac9765f9bdb1d52f827a0d1364e36f972e3d4cdf04ec4b6d3e90790",
+          "size": 32241,
+          "parts": [
+            "result-183-102-screen.png"
+          ]
+        },
+        "result-184-103-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-184-103-screen.png"
+          ]
+        },
+        "result-185-104-screen.png": {
+          "sha256": "c9c6b96ab950a60874ef76d1dd6d2c4b67319c45a1f7e62c8682224b22bab849",
+          "size": 39349,
+          "parts": [
+            "result-185-104-screen.png"
+          ]
+        },
+        "result-186-105-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-186-105-screen.png"
+          ]
+        },
+        "result-187-106-screen.png": {
+          "sha256": "d7bcb924355f828d738a4233dae97fc1639572b43fdc48079b9c342fbb384ead",
+          "size": 55683,
+          "parts": [
+            "result-187-106-screen.png"
+          ]
+        },
+        "result-188-107-screen.png": {
+          "sha256": "78cf6e5192ce0ae7685177db625f63c2c00468502267f7942a00c4e2637f299d",
+          "size": 39562,
+          "parts": [
+            "result-188-107-screen.png"
+          ]
+        },
+        "result-189-108-screen.png": {
+          "sha256": "764fc27bdeec06f8286320ecabf7e6369aaa62e81edb18803075bfb90c8058c9",
+          "size": 55343,
+          "parts": [
+            "result-189-108-screen.png"
+          ]
+        },
+        "result-190-109-repair-export.csv": {
+          "sha256": "26d8ddcd28eef1226f7ed0df6de969ca8bbdbf71635d6e35b0e0678ba9c6fcb2",
+          "size": 299,
+          "parts": [
+            "result-190-109-repair-export.csv"
+          ]
+        },
+        "result-190-110-screen.png": {
+          "sha256": "c9c6b96ab950a60874ef76d1dd6d2c4b67319c45a1f7e62c8682224b22bab849",
+          "size": 39349,
+          "parts": [
+            "result-190-110-screen.png"
+          ]
+        },
+        "result-191-111-screen.png": {
+          "sha256": "e07a76e579302ed74cc172635103493a7743ce08b09440385ed9dcc78cd14deb",
+          "size": 53405,
+          "parts": [
+            "result-191-111-screen.png"
+          ]
+        },
+        "result-192-112-screen.png": {
+          "sha256": "c9c6b96ab950a60874ef76d1dd6d2c4b67319c45a1f7e62c8682224b22bab849",
+          "size": 39349,
+          "parts": [
+            "result-192-112-screen.png"
+          ]
+        },
+        "result-192-113-t8-u3-export.csv": {
+          "sha256": "26d8ddcd28eef1226f7ed0df6de969ca8bbdbf71635d6e35b0e0678ba9c6fcb2",
+          "size": 299,
+          "parts": [
+            "result-192-113-t8-u3-export.csv"
+          ]
+        },
+        "result-193-114-screen.png": {
+          "sha256": "3d5e7740d2ca231e5757c5794cef3910f60d5dcf4cbfb2fecb63211c4813ca23",
+          "size": 36289,
+          "parts": [
+            "result-193-114-screen.png"
+          ]
+        },
+        "result-200-115-screen.png": {
+          "sha256": "5735b8fe31d3d2cda22bc5c3bb5f81f3a96a5cf04a36b6032fe5a1db14260be6",
+          "size": 82108,
+          "parts": [
+            "result-200-115-screen.png"
+          ]
+        },
+        "result-201-116-screen.png": {
+          "sha256": "a9abed6cc4e26cc84b30e84b8b536d3e9d1bf9de9b1a11437c7ad163defd9f06",
+          "size": 83804,
+          "parts": [
+            "result-201-116-screen.png"
+          ]
+        },
+        "result-201-117-weak-category-export.csv": {
+          "sha256": "787bb812e9578e4c3eaef36afe7640cb4bbcfbd3bf6465996572477f304c02ee",
+          "size": 310,
+          "parts": [
+            "result-201-117-weak-category-export.csv"
+          ]
+        },
+        "result-202-118-history-empty.csv": {
+          "sha256": "e2aa0b3a2f2d1935f6f587ecf3f26963433f09a32e5143108767fa7bd3f080b4",
+          "size": 157,
+          "parts": [
+            "result-202-118-history-empty.csv"
+          ]
+        },
+        "result-202-119-history-qiwei.csv": {
+          "sha256": "0c5ff1f5847fd5ad608b2f9cb48c785dde9fab81d36282733593098eec50a49d",
+          "size": 455,
+          "parts": [
+            "result-202-119-history-qiwei.csv"
+          ]
+        },
+        "result-202-120-screen.png": {
+          "sha256": "9bad2de7180c7d41ccecfee5b95eabb392d7e2f51a4b651a66eee6531471e29c",
+          "size": 79092,
+          "parts": [
+            "result-202-120-screen.png"
+          ]
+        },
+        "result-203-121-fresh-urgency-high.csv": {
+          "sha256": "8afca4eb5b714bed08e73c876dec7fb6816f2e8626321f0fdf186580a058aa49",
+          "size": 581,
+          "parts": [
+            "result-203-121-fresh-urgency-high.csv"
+          ]
+        },
+        "result-203-122-screen.png": {
+          "sha256": "4aac23cb991d42a1f45453222378df70a88f8c582882bf096f2920f7fc394734",
+          "size": 49090,
+          "parts": [
+            "result-203-122-screen.png"
+          ]
+        },
+        "result-205-123-screen.png": {
+          "sha256": "496f11e79b09884fd3e223dda6460075467090d9645fd61c71240b3d3e341876",
+          "size": 32774,
+          "parts": [
+            "result-205-123-screen.png"
+          ]
+        },
+        "result-209-124-screen.png": {
+          "sha256": "4808c3b7106e2ba86c48b873e3239011bbd10dae5d3f6b9cefd0bd92a302a923",
+          "size": 43228,
+          "parts": [
+            "result-209-124-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "bd0d7fc30d4388ba791ae771e70d394a5eacfe3721ded122d4a5f5ba39d6faf5",
+          "size": 335737,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "cb40aef0a2444d9fa5eb362999f7a339685d836f94b08a029ba39239d65fd12b",
+          "size": 21610,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "c86ecb99b9f5972c0c9dfa48fff91138c66a965ade79099ea2efa33d0d3b4296",
+          "size": 4235,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "b6291c256a4ed7c82244d3a3eef1c2b8dc5d73e39539382ab0dc2c2573f83139",
+          "size": 6052,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    },
+    {
+      "folder": "第04轮",
+      "run": "RUN-04",
+      "release": "370fb653a6986e07",
+      "commit": "793585690834b13d6c44371e2e17b3ab596d8463",
+      "commit_text": "tree 312986db42a92e2a2a71a5d9a1d93255d0e950ef\nparent 8d229549bb90e4ea37e23cebda97c7f115fde4f9\nauthor SE Agent <agent@localhost> 1798544596 +0800\ncommitter SE Agent <agent@localhost> 1798544596 +0800\n\nT10 从用户入口验收\n",
+      "source_files": 251,
+      "files": {
+        "deliverables.zip": {
+          "sha256": "ac5269ce7ae3c0fec2c5dc54bb39e07792070e23fe53ea6f895cf4680f800608",
+          "size": 73740877,
+          "parts": [
+            "deliverables.zip"
+          ]
+        },
+        "implementation-plan.md": {
+          "sha256": "944c6a49a05f70d96f1ca58e86e5bccb0d50b69d9e20a5c0c1ffba28d1b4f29b",
+          "size": 74321,
+          "parts": [
+            "implementation-plan.md"
+          ]
+        },
+        "product-brief.md": {
+          "sha256": "5d13ecd04ee541b45265032f135e7afae2ee8797d82f54e79500709c183f7ecd",
+          "size": 51656,
+          "parts": [
+            "product-brief.md"
+          ]
+        },
+        "release-370fb653a6986e07.json": {
+          "sha256": "4509059ba7d030770a0991586818fa55b8d01a9cdaad88cb3a027acc9114456d",
+          "size": 21642,
+          "parts": [
+            "release-370fb653a6986e07.json"
+          ]
+        },
+        "requirement.md": {
+          "sha256": "1b1397a447fb3375bbf000a4d1b21fb519eaed8ff0a987ebc5808992c466cde1",
+          "size": 1274,
+          "parts": [
+            "requirement.md"
+          ]
+        },
+        "resources.json": {
+          "sha256": "26ca49fb24bab8dab39824e1519f9910e472814582227175578bca94444e19d8",
+          "size": 468,
+          "parts": [
+            "resources.json"
+          ]
+        },
+        "result-1-1-_____-1.2.0-Windows-x64.zip": {
+          "sha256": "7b3af4cae3ecdbaf678107c950240249c2abac58b466aa0eb562d822383d2f79",
+          "size": 37083712,
+          "parts": [
+            "result-1-1-_____-1.2.0-Windows-x64.zip"
+          ]
+        },
+        "result-1-2-_____-1.2.0-____.exe": {
+          "sha256": "c0e77fbc5dbee90ce9cd0e64566fcd52a8b7842dc79080d55a595ced50f2e5c2",
+          "size": 37172736,
+          "parts": [
+            "result-1-2-_____-1.2.0-____.exe"
+          ]
+        },
+        "result-4-3-screen.png": {
+          "sha256": "0c9e2d4a2dc6a56bdc2819e192667ae949925febe365a97bbd9df5bbb66281c2",
+          "size": 26967,
+          "parts": [
+            "result-4-3-screen.png"
+          ]
+        },
+        "source.zip": {
+          "sha256": "8b24784f9aa250e01d3159d280dc4c36de833e3560249e1a06396dd9597bd469",
+          "size": 2821356,
+          "parts": [
+            "source.zip"
+          ]
+        },
+        "specification.md": {
+          "sha256": "32593d96ccfb5cb1531d612e07528c03e834a58da704df90f6eb178a8d5a45f7",
+          "size": 25137,
+          "parts": [
+            "specification.md"
+          ]
+        },
+        "task.md": {
+          "sha256": "c5032fc9cc93bf68e0a52e490e192836049afa94b5ef78a33c21e6fa2a0ca5e9",
+          "size": 4687,
+          "parts": [
+            "task.md"
+          ]
+        },
+        "workflow.json": {
+          "sha256": "87bdf2fc447651e634da663fac59874d5df9ac771c32268835d77c32e539e8ba",
+          "size": 8057,
+          "parts": [
+            "workflow.json"
+          ]
+        }
+      }
+    }
+  ]
+}

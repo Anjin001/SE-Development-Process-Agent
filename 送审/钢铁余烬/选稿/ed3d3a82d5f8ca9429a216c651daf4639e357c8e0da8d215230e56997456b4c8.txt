@@ -1,0 +1,172 @@
+# 潮塔｜深船坞横闪
+
+驾驶员从背后看向深水船坞。潮塔占左下约三分之一画高，窄腰、高肩架和反曲踝留出右侧闪避路线。小腿喷流向左下偏转，坞壁刻度与下层栈桥交代落差。先看右侧红色楔标，再看 60 m 锁框和准星旁的推进余量。
+
+蓝灰阴影 `#10232E` 压低远景，盐蚀蓝绿 `#438E8B` 配浅色磨边 `#A5D0C3`。新增护板、管线和栈桥沿用折角钢板、局部露底和冷色顶光。锁框用 `#8EF5DF`，来袭用 `#FF665A`，强化用 `#FFD16B`。HUD 为 13–16 px，按钮高 44 px、间隔 8 px。宽屏按 16∶10 构图，520 px 以下缩窄侧栏，操作区改为两列。
+
+已选的立即反向横闪与「借势反击」用连续静帧演示。按「右闪＋肩部齐射」，看准星偏开时肩弹出膛、精确闪避后出现强化提示，再按「强化突进」查看贴身打断。切到「出错」可复验柱体挡住发射口时齐射禁用，移出掩体后恢复。距离、余量和滞空时间均为走查示例。五个状态共用一页，底部可直接切换。
+
+```se-ui
+<style>
+section[data-page="潮塔"]{--mint:#8ef5df;--red:#ff665a;--gold:#ffd16b;max-width:1040px;margin:auto;background:#0a171e;color:#e5f2f3;font:14px/1.4 "Microsoft YaHei",sans-serif;color-scheme:dark}
+section[data-page="潮塔"] *{box-sizing:border-box}
+.dock{position:relative;isolation:isolate;overflow:hidden;aspect-ratio:16/10;min-height:330px;background:linear-gradient(165deg,#b4cbd0 0%,#73929e 31%,#355564 59%,#10232e 85%)}
+.dock *{position:absolute}
+.dock i,.dock b{display:block}
+.wall{inset:0 0 27% 0;clip-path:polygon(0 0,100% 0,100% 100%,53% 78%,0 100%);background:linear-gradient(90deg,#142d3b 0%,#315262 37%,#85a2ab 51%,#456775 65%,#182d39 100%)}
+.wall:before,.wall:after{content:"";position:absolute;inset:0 52% 0 0;background:repeating-linear-gradient(90deg,#10232e 0 3%,#476571 3% 4%,transparent 4% 16%,#203c49 16% 18%),repeating-linear-gradient(0deg,#172d38 0 2px,transparent 2px 15%);transform:skewY(-9deg);transform-origin:right}
+.wall:after{inset:0 0 0 54%;transform:skewY(11deg);transform-origin:left}
+.shaft{inset:0 43% 38% 44%;background:linear-gradient(#c3d7d9,#668895 68%,#365662);clip-path:polygon(0 0,100% 0,80% 100%,20% 100%)}
+.shaft:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 17%,#3a5663 17% 19%,#a9c3c5 19% 20%)}
+.ruler{left:77%;top:13%;height:53%;width:18px;border-right:2px solid #b6caca;background:repeating-linear-gradient(0deg,#b6caca 0 1px,transparent 1px 6px);clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 92%,55% 92%,55% 82%,0 82%,0 72%,55% 72%,55% 62%,0 62%,0 52%,55% 52%,55% 42%,0 42%,0 32%,55% 32%,55% 22%,0 22%,0 12%,55% 12%)}
+.water{inset:62% 0 0;background:repeating-linear-gradient(174deg,#60939a44 0 1px,transparent 2px 9px),linear-gradient(#274955,#0c2330)}
+.bridge{left:0;top:65%;width:100%;height:21%;clip-path:polygon(0 48%,51% 0,100% 37%,100% 100%,51% 23%,0 100%);background:repeating-linear-gradient(90deg,#172932 0 3%,#42606b 3% 4%,#243e49 4% 9%)}
+.bridge:before{content:"";position:absolute;inset:0;background:#a6bdba;clip-path:polygon(0 48%,51% 0,100% 37%,100% 41%,51% 4%,0 54%)}
+.rail{inset:77% 0 0 53%;background:repeating-linear-gradient(90deg,#0b1c25 0 5%,transparent 5% 19%);transform:skewY(17deg);border-top:5px solid #142a34}
+.dock:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#081923bb,transparent 19% 72%,#06151edb),radial-gradient(ellipse,transparent 50%,#05141f66)}
+.mech{--plate:linear-gradient(135deg,#a5d0c3 0 5%,#438e8b 6% 43%,#276362 44% 72%,#163d44 73%);width:clamp(116px,23%,230px);aspect-ratio:1/1.46;left:13%;bottom:8%;transform:rotate(9deg);filter:drop-shadow(3px 6px 3px #07151d99)}
+.mech i{background:var(--plate);clip-path:polygon(12% 0,88% 0,100% 16%,92% 86%,68% 100%,13% 94%,0 68%)}
+.mech .head{left:40%;top:4%;width:20%;height:14%;background:linear-gradient(#789f9e 0 18%,#172c32 19% 51%,#75f3db 52% 57%,#163139 58%)}
+.mech .back{left:25%;top:16%;width:50%;height:30%;background:linear-gradient(90deg,#1a343c 0 13%,transparent 13% 87%,#142f38 87%),repeating-linear-gradient(#142a32 0 6%,#517770 6% 8%),var(--plate);clip-path:polygon(0 0,100% 0,95% 66%,70% 100%,30% 100%,5% 66%)}
+.mech .spine{left:42%;top:37%;width:16%;height:18%;background:repeating-linear-gradient(#799595 0 8%,#0c222b 9% 23%)}
+.mech .hip{left:31%;top:49%;width:38%;height:10%}
+.mech .pod{left:3%;top:0;width:30%;height:26%;background:linear-gradient(90deg,#1b3b43 0 14%,transparent 15% 82%,#17363d 83%),var(--plate)}
+.mech .pod:before{content:"";position:absolute;inset:12% 20% 45%;background:repeating-linear-gradient(0deg,#091e28 0 18%,#668986 19% 25%)}
+.mech .arm{left:6%;top:23%;width:19%;height:30%;transform:rotate(13deg);background:linear-gradient(#243e46 0 42%,#0c2028 43% 51%,#568b84 52% 76%,#192c32 77%)}
+.mech .right{left:auto;right:3%;transform:scaleX(-1)}
+.mech .arm.right{right:6%;transform:scaleX(-1) rotate(13deg)}
+.leg{left:23%;top:54%;width:24%;height:45%;transform:rotate(12deg)}
+.leg.right{right:23%;transform:scaleX(-1) rotate(23deg);top:50%}
+.leg i{width:78%;height:43%;left:15%;transform:rotate(18deg)}
+.leg b{top:34%;left:8%;height:40%;width:32%;background:linear-gradient(90deg,#132c35,#b5c1bb 34%,#304950 52%,#12222b 82%);transform:rotate(-28deg)}
+.leg .calf{left:36%;top:48%;height:32%;width:72%;transform:rotate(-23deg)}
+.leg .foot{left:13%;top:78%;width:80%;height:17%;transform:rotate(18deg);background:#142d35;border-top:3px solid #55877f}
+.leg:after{content:"";position:absolute;left:15%;top:66%;width:54%;height:10%;background:#c5fff6;border:3px solid #0f2a34;transform:rotate(-25deg);box-shadow:0 0 8px #64f4ed}
+.jet{width:38%;height:8%;left:12%;top:78%;transform:rotate(-32deg);transform-origin:right;background:linear-gradient(90deg,transparent,#39e0e999 45%,#dbfffe 95%);clip-path:polygon(0 50%,100% 0,100% 100%)}
+.jet.two{left:33%;top:72%;width:44%}
+.target{left:63%;top:35%;width:clamp(58px,10%,94px);aspect-ratio:1;transform:translate(-50%,-50%);border:2px solid var(--mint);border-radius:22%;box-shadow:0 0 0 1px #10232e77,inset 0 0 10px #0b202d88}
+.target:before{content:"";position:absolute;inset:18% 14%;background:linear-gradient(105deg,#18232b 24%,#52636a 25% 38%,#23333c 39% 62%,#141f25 63%);clip-path:polygon(0 13%,29% 8%,34% 24%,41% 0,60% 0,66% 22%,72% 8%,100% 12%,94% 53%,75% 49%,64% 65%,79% 100%,61% 96%,49% 70%,35% 98%,18% 100%,35% 63%,22% 45%,5% 56%)}
+.target:after{content:"";position:absolute;left:41%;top:39%;width:18%;height:10%;background:#ff9470;box-shadow:0 0 9px #ff6552}
+.target span{top:105%;width:100%;text-align:center;font:bold 15px monospace;color:var(--mint);text-shadow:0 1px 4px #041720}
+.ret{left:49%;top:44%;width:32px;height:32px;transform:translate(-50%,-50%);background:linear-gradient(white,white) center/100% 2px no-repeat,linear-gradient(white,white) center/2px 100% no-repeat;mask:radial-gradient(circle,black 0 2px,transparent 3px 8px,black 9px)}
+.power{left:calc(49% + 23px);top:43%;width:8px;height:clamp(52px,14%,85px);background:linear-gradient(to top,var(--mint) 68%,#142c38 68%);border:1px solid #d7f5ee;box-shadow:0 0 0 2px #10232e88}
+.power:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 8%,#10232e 8% 10%)}
+.power span{top:100%;left:-8px;white-space:nowrap;font-size:13px;text-shadow:0 1px 4px #00151e;background:#10232ed9;padding:2px 5px}
+.warn{right:3%;top:39%;color:#fff;font-weight:bold;text-align:right;text-shadow:0 1px 3px #18242b}
+.warn:before{content:"";display:block;margin:0 0 5px auto;width:34px;height:40px;background:var(--red);clip-path:polygon(0 0,100% 50%,0 100%,30% 50%)}
+.hud{z-index:2;top:4%;left:4%;right:4%;display:flex;justify-content:space-between;align-items:center;font-size:13px;letter-spacing:1px}
+.hud strong,.hud span,.status span{position:static}
+.hud strong{font-size:16px}
+.status{z-index:2;bottom:4%;right:4%;display:flex;gap:8px;font-size:13px}
+.status span{padding:5px 9px;background:#0c202bd9;border-bottom:2px solid var(--mint)}
+.readout{position:relative;display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #2b414b}
+.readout strong{color:var(--mint);font-size:16px;white-space:nowrap}
+.readout span{font-size:13px;color:#b6cbd0}
+.actions,.switches{display:flex;gap:8px;padding:10px 16px}
+.switches{padding-top:0}
+section[data-page="潮塔"] button{flex:1;min-height:44px;border:1px solid #3b5662;background:#172c36;color:#e3eff2;font:inherit;cursor:pointer;padding:5px 8px;border-radius:4px}
+section[data-page="潮塔"] button:hover{background:#294653}
+section[data-page="潮塔"] button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+section[data-page="潮塔"] button.primary{color:#0a2027;background:var(--mint);font-weight:bold;border-color:transparent}
+section[data-page="潮塔"] button:disabled{color:#83939a;background:#101e25;border-color:#293b43;cursor:default}
+section[data-page="潮塔"] button[aria-current]{border-color:var(--mint);color:var(--mint);background:#17403f}
+.none .target,.none .warn,.contact .warn{display:none}
+.blocked .pillar{left:36%;top:0;width:10%;height:78%;background:repeating-linear-gradient(0deg,#1d3542 0 12%,#55717a 12% 13%),#1d3542;box-shadow:inset 9px 0 #10232e,inset -4px 0 #8da6a8}
+.blocked .status span,.blocked .readout strong{color:var(--red);border-color:var(--red)}
+.blocked .mech{left:18%}
+.boost .mech{left:24%;transform:rotate(14deg)}
+.boost .power{background:linear-gradient(to top,var(--mint) 44%,#142c38 44%)}
+.boost .readout strong,.contact .readout strong{color:var(--gold)}
+.boost button.primary{background:var(--gold)}
+.boost .status span,.contact .status span{border-color:#80939a}
+.boost .warn{color:#b8d3d7}
+.boost .warn:before{display:none}
+.trails{left:35%;top:25%;width:27%;height:24%;border-top:3px solid #fff3c7;border-radius:65% 45% 0 0;transform:rotate(-12deg);filter:drop-shadow(0 0 4px #ffb758)}
+.trails:after{content:"";position:absolute;inset:12% 0 0 12%;border-top:2px solid #fff3c7;border-radius:70% 40% 0 0}
+.contact .mech{left:29%;bottom:2%;transform:rotate(22deg)}
+.contact .target{left:64%;top:42%;width:22%}
+.contact .ret{left:62%;top:43%}
+.contact .power{left:78%;background:linear-gradient(to top,var(--mint) 22%,#142c38 22%)}
+.contact .impact{left:52%;top:37%;width:13%;aspect-ratio:1;background:repeating-conic-gradient(#fff4b2 0 4deg,transparent 5deg 25deg);mask:radial-gradient(circle,transparent 0 10%,black 12% 55%,transparent 70%)}
+.contact .mech .arm.right{width:42%;right:-26%;top:19%;height:15%;transform:rotate(-32deg)}
+@media(max-width:520px){
+.dock{aspect-ratio:1/1;min-height:310px}
+.mech{left:8%;bottom:12%;width:32%}
+.target{left:65%;top:31%}
+.warn{right:3%;top:46%;font-size:12px}
+.power{left:calc(49% + 19px)}
+.power span{left:-22px;font-size:12px}
+.status{right:3%;bottom:3%;gap:4px}
+.status span{padding:4px 6px}
+.hud{letter-spacing:0}
+.readout{padding:10px 12px;gap:8px}
+.actions,.switches{display:grid;grid-template-columns:1fr 1fr;padding:8px 12px}
+.switches{padding-top:0}
+.switches button:last-child{grid-column:1/-1}
+.boost .mech{left:16%}
+.contact .mech{left:20%;bottom:12%}
+.contact .power span{left:-46px}
+}
+</style>
+<section id="tide-lock" data-page="潮塔" data-state="正常" data-note="按右闪＋肩部齐射，准星仍偏左，双肩转为装填中并出现借势反击。">
+<div class="dock">
+<div class="wall"></div><div class="shaft"></div><div class="ruler"></div><div class="water"></div><div class="bridge"></div><div class="rail"></div>
+<div class="mech"><i class="head"></i><i class="spine"></i><i class="back"></i><i class="hip"></i><i class="pod"></i><i class="pod right"></i><i class="arm"></i><i class="arm right"></i><div class="leg"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><div class="leg right"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><b class="jet"></b><b class="jet two"></b></div>
+<div class="target"><span>60 m</span></div><div class="ret"></div><div class="power"><span>滞空 2.4 s</span></div><div class="warn">右侧炮击</div>
+<div class="hud"><strong>潮塔 · 深水船坞</strong><span>装甲 86%</span></div>
+<div class="status"><span>左肩 就绪</span><span>右肩 就绪</span></div>
+</div>
+<div class="readout"><strong>已锁定</strong><span>炮线已固定。由左冲转向右闪，双肩可齐射。</span></div>
+<div class="actions"><button class="primary" data-go="tide-boost">右闪＋肩部齐射</button><button data-go="tide-cover">退入柱后</button></div>
+<div class="switches"><button aria-current="true" data-go="tide-lock">正常</button><button data-go="tide-empty">空白</button><button data-go="tide-cover">出错</button><button data-go="tide-boost">借势反击</button><button data-go="tide-hit">突进命中</button></div>
+</section>
+<section id="tide-empty" data-page="潮塔" data-state="空白" data-note="按重新锁定，远端敌机与圆角锁框重新出现，双肩恢复可用。">
+<div class="dock none">
+<div class="wall"></div><div class="shaft"></div><div class="ruler"></div><div class="water"></div><div class="bridge"></div><div class="rail"></div>
+<div class="mech"><i class="head"></i><i class="spine"></i><i class="back"></i><i class="hip"></i><i class="pod"></i><i class="pod right"></i><i class="arm"></i><i class="arm right"></i><div class="leg"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><div class="leg right"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><b class="jet"></b><b class="jet two"></b></div>
+<div class="ret"></div><div class="power"><span>滞空 2.4 s</span></div>
+<div class="hud"><strong>潮塔 · 深水船坞</strong><span>装甲 86%</span></div>
+<div class="status"><span>左肩 就绪</span><span>右肩 就绪</span></div>
+</div>
+<div class="readout"><strong>无目标</strong><span>敌机已离屏。肩弹已装填，需重新锁定。</span></div>
+<div class="actions"><button class="primary" data-go="tide-lock">重新锁定</button><button disabled>肩部齐射</button></div>
+<div class="switches"><button data-go="tide-lock">正常</button><button aria-current="true" data-go="tide-empty">空白</button><button data-go="tide-cover">出错</button><button data-go="tide-boost">借势反击</button><button data-go="tide-hit">突进命中</button></div>
+</section>
+<section id="tide-cover" data-page="潮塔" data-state="出错" data-note="确认敌机仍有锁框且齐射禁用，按移出掩体恢复射路。">
+<div class="dock blocked">
+<div class="wall"></div><div class="shaft"></div><div class="ruler"></div><div class="water"></div><div class="bridge"></div><div class="rail"></div><div class="pillar"></div>
+<div class="mech"><i class="head"></i><i class="spine"></i><i class="back"></i><i class="hip"></i><i class="pod"></i><i class="pod right"></i><i class="arm"></i><i class="arm right"></i><div class="leg"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><div class="leg right"><i></i><b></b><i class="calf"></i><i class="foot"></i></div></div>
+<div class="target"><span>60 m</span></div><div class="ret"></div><div class="power"><span>滞空 2.4 s</span></div><div class="warn">右侧炮击</div>
+<div class="hud"><strong>潮塔 · 深水船坞</strong><span>装甲 86%</span></div>
+<div class="status"><span>左肩 遮挡</span><span>右肩 遮挡</span></div>
+</div>
+<div class="readout"><strong>射路被挡</strong><span>坞柱挡住发射口。保留锁定与弹药，移出掩体后可齐射。</span></div>
+<div class="actions"><button class="primary" data-go="tide-lock">移出掩体</button><button disabled>肩部齐射</button></div>
+<div class="switches"><button data-go="tide-lock">正常</button><button data-go="tide-empty">空白</button><button aria-current="true" data-go="tide-cover">出错</button><button data-go="tide-boost">借势反击</button><button data-go="tide-hit">突进命中</button></div>
+</section>
+<section id="tide-boost" data-page="潮塔" data-state="借势反击" data-note="按强化突进，敌机拉近，接触点出现冲击火花，强化提示消失。">
+<div class="dock boost">
+<div class="wall"></div><div class="shaft"></div><div class="ruler"></div><div class="water"></div><div class="bridge"></div><div class="rail"></div><div class="trails"></div>
+<div class="mech"><i class="head"></i><i class="spine"></i><i class="back"></i><i class="hip"></i><i class="pod"></i><i class="pod right"></i><i class="arm"></i><i class="arm right"></i><div class="leg"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><div class="leg right"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><b class="jet"></b><b class="jet two"></b></div>
+<div class="target"><span>60 m</span></div><div class="ret"></div><div class="power"><span>滞空 1.5 s</span></div><div class="warn">炮击已闪过</div>
+<div class="hud"><strong>潮塔 · 深水船坞</strong><span>装甲 86%</span></div>
+<div class="status"><span>左肩 装填中</span><span>右肩 装填中</span></div>
+</div>
+<div class="readout"><strong>借势反击</strong><span>精确闪避成功。突进短时强化，突进后预计余能 22%。</span></div>
+<div class="actions"><button class="primary" data-go="tide-hit">强化突进</button><button data-go="tide-lock">放弃追击</button></div>
+<div class="switches"><button data-go="tide-lock">正常</button><button data-go="tide-empty">空白</button><button data-go="tide-cover">出错</button><button aria-current="true" data-go="tide-boost">借势反击</button><button data-go="tide-hit">突进命中</button></div>
+</section>
+<section id="tide-hit" data-page="潮塔" data-state="突进命中" data-note="按重试横闪，恢复60 m锁定、双肩就绪和原始推进余量。">
+<div class="dock contact">
+<div class="wall"></div><div class="shaft"></div><div class="ruler"></div><div class="water"></div><div class="bridge"></div><div class="rail"></div>
+<div class="target"><span>近身</span></div>
+<div class="mech"><i class="head"></i><i class="spine"></i><i class="back"></i><i class="hip"></i><i class="pod"></i><i class="pod right"></i><i class="arm"></i><i class="arm right"></i><div class="leg"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><div class="leg right"><i></i><b></b><i class="calf"></i><i class="foot"></i></div><b class="jet"></b><b class="jet two"></b></div>
+<div class="impact"></div><div class="ret"></div><div class="power"><span>滞空 0.7 s</span></div>
+<div class="hud"><strong>潮塔 · 深水船坞</strong><span>装甲 86%</span></div>
+<div class="status"><span>左肩 装填中</span><span>右肩 装填中</span></div>
+</div>
+<div class="readout"><strong>突进命中</strong><span>前臂撞击打断敌机反击。强化已消耗，推进余量 22%。</span></div>
+<div class="actions"><button class="primary" data-go="tide-lock">重试横闪</button><button data-go="tide-boost">回看强化时机</button></div>
+<div class="switches"><button data-go="tide-lock">正常</button><button data-go="tide-empty">空白</button><button data-go="tide-cover">出错</button><button data-go="tide-boost">借势反击</button><button aria-current="true" data-go="tide-hit">突进命中</button></div>
+</section>
+```

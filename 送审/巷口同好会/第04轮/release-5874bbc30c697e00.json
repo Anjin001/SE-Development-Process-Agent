@@ -1,0 +1,463 @@
+{
+  "project_id": "737e58a306904ee6911321c5ab88dda2",
+  "run_id": "RUN-04",
+  "plan_ref": {
+    "id": "PLAN-04",
+    "version": 1
+  },
+  "spec_ref": {
+    "id": "SPEC-737e58a3",
+    "version": 5
+  },
+  "baseline": "7f73ac5f1cfa9f176a09e2e7e99223057e15482b",
+  "parent_release": "0ccf4a98efaf5038",
+  "changed_paths": [
+    "README.md",
+    "public/app.css",
+    "public/app.js",
+    "public/media.js",
+    "public/messages.css",
+    "public/messages.js",
+    "src/app.js",
+    "src/db.js",
+    "src/routes/auth.js",
+    "src/routes/messages.js",
+    "src/services/auth.js",
+    "src/services/discovery.js",
+    "src/services/follows.js",
+    "src/services/messages.js",
+    "src/views/feed.js",
+    "src/views/layout.js",
+    "src/views/login.js",
+    "src/views/messages.js",
+    "src/views/profile.js",
+    "src/views/social.js",
+    "test/db.test.js",
+    "test/demo.test.js",
+    "test/integration.test.js",
+    "test/layout.test.js",
+    "test/posts.test.js",
+    "test/response.test.js",
+    "testlib/check-message-ui.mjs",
+    "testlib/check-messages.mjs",
+    "testlib/check-notifications.mjs",
+    "testlib/helpers.js",
+    "testlib/message-browser.mjs",
+    "testlib/message-pair.mjs",
+    "testlib/nav-widths.js",
+    "testlib/nav-widths.mjs",
+    "testlib/old-chat-offline.mjs",
+    "testlib/profile-scenarios.mjs",
+    "testlib/repair-browser.mjs",
+    "testlib/startup-recovery.mjs",
+    "testlib/t10.mjs",
+    "testlib/t8-browser-probe.js",
+    "testlib/verify-edge.mjs",
+    "testlib/verify-media.mjs",
+    "testlib/verify-v1.mjs"
+  ],
+  "integrated_commit": "e86095af71283bcd1a26117c930cc15d3360c6b7",
+  "approved_outputs": [
+    {
+      "task": "T1",
+      "commit": "755aa06956f17061645a0ce0ad54ab78d0cf5fe7",
+      "paths": [
+        "public/app.css",
+        "public/app.js",
+        "public/messages.css",
+        "public/messages.js",
+        "src/app.js",
+        "src/routes/messages.js",
+        "src/services/messages.js",
+        "src/views/messages.js",
+        "test/demo.test.js",
+        "test/integration.test.js",
+        "test/response.test.js",
+        "testlib/check-message-ui.mjs",
+        "testlib/check-messages.mjs",
+        "testlib/helpers.js",
+        "testlib/message-browser.mjs",
+        "testlib/message-pair.mjs",
+        "testlib/repair-browser.mjs",
+        "testlib/t10.mjs"
+      ]
+    },
+    {
+      "task": "T2",
+      "commit": "118dcaed659e8cba064b116c355992ef956de2bb",
+      "paths": [
+        "README.md",
+        "public/app.css",
+        "public/app.js",
+        "src/app.js",
+        "src/db.js",
+        "src/routes/auth.js",
+        "src/services/auth.js",
+        "src/services/discovery.js",
+        "src/services/follows.js",
+        "src/views/feed.js",
+        "src/views/login.js",
+        "src/views/social.js",
+        "test/demo.test.js",
+        "test/response.test.js",
+        "testlib/check-messages.mjs",
+        "testlib/t10.mjs",
+        "testlib/verify-edge.mjs"
+      ]
+    },
+    {
+      "task": "T3",
+      "commit": "a6aef8d7930774e3733d53a1301fd4cd5154883d",
+      "paths": [
+        "README.md",
+        "public/app.css",
+        "public/app.js",
+        "public/media.js",
+        "public/messages.css",
+        "src/db.js",
+        "src/routes/auth.js",
+        "src/services/auth.js",
+        "src/views/feed.js",
+        "src/views/layout.js",
+        "src/views/login.js",
+        "src/views/profile.js",
+        "src/views/social.js",
+        "test/db.test.js",
+        "test/layout.test.js",
+        "test/posts.test.js",
+        "test/response.test.js",
+        "testlib/check-notifications.mjs",
+        "testlib/message-pair.mjs",
+        "testlib/nav-widths.js",
+        "testlib/nav-widths.mjs",
+        "testlib/old-chat-offline.mjs",
+        "testlib/profile-scenarios.mjs",
+        "testlib/repair-browser.mjs",
+        "testlib/startup-recovery.mjs",
+        "testlib/t8-browser-probe.js",
+        "testlib/verify-edge.mjs",
+        "testlib/verify-media.mjs",
+        "testlib/verify-v1.mjs"
+      ]
+    },
+    {
+      "task": "T4",
+      "commit": "e86095af71283bcd1a26117c930cc15d3360c6b7",
+      "paths": [
+        "testlib/repair-browser.mjs"
+      ]
+    }
+  ],
+  "verification": {
+    "task_id": "T4",
+    "attempt_id": "RUN-04.T4.1",
+    "commit": "e86095af71283bcd1a26117c930cc15d3360c6b7",
+    "input_refs": [
+      {
+        "commit_sha": "a6aef8d7930774e3733d53a1301fd4cd5154883d",
+        "id": "ART-RUN-04-T3-OUT-03",
+        "output_id": "OUT-03",
+        "task_id": "T3",
+        "version": 1
+      }
+    ],
+    "checks": [
+      {
+        "id": "4df50029027a4570b400d78633c56d12",
+        "kind": "browser",
+        "command": [
+          "node",
+          "testlib/repair-browser.mjs",
+          "{port}",
+          "--resume"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "c3a7c8d9d72fa92a72f99a9190cebf6ca9d3ea90d08b21b8e03cd4866b9a7b8f",
+            "size": 31213
+          },
+          {
+            "name": "screen.png",
+            "sha256": "037ca382c9ece6a6002305ca8f91405706a40ba8e2407c2c87aa14b46c12f646",
+            "size": 57354
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/login",
+          "final_protocol": "http",
+          "http_status": 200,
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 36,
+          "steps_total": 36,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 800,
+            "width": 1280
+          }
+        }
+      },
+      {
+        "id": "f45201153ff9445092f839caba7b3d6b",
+        "kind": "browser",
+        "command": [
+          "node",
+          "src/demo.js",
+          "start",
+          "-addr",
+          "127.0.0.1:{port}"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "9c59fe21ccadd053ae64aedcc3a3784e35747ee490aea87a82afd701ee985905",
+            "size": 1681
+          },
+          {
+            "name": "screen.png",
+            "sha256": "4a01ae48d738b80313179a41a06dc16716b41f92cf8b66f1cca18c493caf9a7e",
+            "size": 26917
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/login",
+          "final_protocol": "http",
+          "http_status": 200,
+          "layout": [
+            {
+              "client_width": 320,
+              "scroll_width": 320,
+              "step": 20
+            }
+          ],
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 22,
+          "steps_total": 22,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 480,
+            "width": 320
+          }
+        }
+      },
+      {
+        "id": "30f0116a2dfd446d839f3e9f041a9ad8",
+        "kind": "test",
+        "command": [
+          "node",
+          "testlib/repair-browser.mjs",
+          "51274",
+          "--demo",
+          "--chat",
+          "--relationship",
+          "--pair",
+          "--visit",
+          "--prepare-only"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "8cad7278fb25ee870f3cf70906ef9ee7d0b3853db5edb304363f0b24f7e79ee3",
+            "size": 1801
+          }
+        ]
+      },
+      {
+        "id": "ec17992016194f228f733845b86f4345",
+        "kind": "browser",
+        "command": [
+          "node",
+          "testlib/repair-browser.mjs",
+          "{port}",
+          "--demo",
+          "--chat",
+          "--relationship",
+          "--pair",
+          "--visit"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b2303119cf346565d738e51d261dfd66f442ced51bcfe876be6f0acacd75676f",
+            "size": 9689
+          },
+          {
+            "name": "screen.png",
+            "sha256": "19f81e95fcd39e9ae13851988bab877b315a311a87063599bd5c672378787e46",
+            "size": 40954
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/login",
+          "final_protocol": "http",
+          "http_status": 200,
+          "layout": [
+            {
+              "client_width": 390,
+              "scroll_width": 390,
+              "step": 9
+            }
+          ],
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 32,
+          "steps_total": 32,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 844,
+            "width": 390
+          }
+        }
+      },
+      {
+        "id": "e216764d6c56488da4daa77e63331338",
+        "kind": "browser",
+        "command": [
+          "node",
+          "testlib/repair-browser.mjs",
+          "{port}",
+          "--demo"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "850704edbccd13f7b4267b3e716169a7782ad593ca6c1b75ac4eb516010450a3",
+            "size": 1432
+          },
+          {
+            "name": "screen.png",
+            "sha256": "c3b18960267cd4a94e11ab37c222d146656fe1a16a48dce9634e72c5835d8ada",
+            "size": 30092
+          }
+        ],
+        "browser": {
+          "blocked_origins": [],
+          "blocked_requests": 0,
+          "engine": "159.0.4402.78",
+          "entry": "/login",
+          "final_protocol": "http",
+          "http_status": 200,
+          "layout": [
+            {
+              "client_width": 320,
+              "scroll_width": 320,
+              "step": 9
+            }
+          ],
+          "page_errors": [],
+          "protocol": "http",
+          "requested_protocol": "http",
+          "screenshot": "screen.png",
+          "steps_done": 9,
+          "steps_total": 9,
+          "viewport": {
+            "device_scale_factor": 1,
+            "height": 480,
+            "width": 320
+          }
+        }
+      },
+      {
+        "id": "68658669054b4c33b3d2d218514b5407",
+        "kind": "test",
+        "command": [
+          "node",
+          "testlib/verify-v1.mjs",
+          "--media"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b517822000647ce1c4f05b0df88bacae41ad2b4b3b655dba0143da0c853a0ef6",
+            "size": 1345
+          }
+        ]
+      },
+      {
+        "id": "b7004aeb2fc94f4b85e89611b011b0d3",
+        "kind": "test",
+        "command": [
+          "node",
+          "testlib/t10.mjs",
+          "--profile"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b28d3ade367b21bcb5a4b120fe5d2d10796ab2d2a4911d0e83e679932b746f48",
+            "size": 269
+          }
+        ]
+      }
+    ]
+  },
+  "source_archive": "source.zip",
+  "build_material": {
+    "bytes": 2538936,
+    "sha256": "5ea1c2aa9997c8aad071af2e479474335f25986a1c033b40f9a2814d76d7680f"
+  },
+  "documents": {
+    "binding": "5ade5c6b1a7d1e61cb89a6d3e5978d6cdcde81385d18f1e5d2dfefb3426ee636",
+    "revisions": {
+      "interface": 4,
+      "product": 5,
+      "technology": 6
+    }
+  },
+  "products": {
+    "result-1-1-screen.png": "screen.png",
+    "result-2-2-screen.png": "screen.png",
+    "result-4-3-screen.png": "screen.png",
+    "result-5-4-screen.png": "screen.png"
+  },
+  "result_meta": {
+    "result-1-1-screen.png": {
+      "kind": "evidence",
+      "check": 1,
+      "size": 57354,
+      "sha256": "037ca382c9ece6a6002305ca8f91405706a40ba8e2407c2c87aa14b46c12f646"
+    },
+    "result-2-2-screen.png": {
+      "kind": "evidence",
+      "check": 2,
+      "size": 26917,
+      "sha256": "4a01ae48d738b80313179a41a06dc16716b41f92cf8b66f1cca18c493caf9a7e"
+    },
+    "result-4-3-screen.png": {
+      "kind": "evidence",
+      "check": 4,
+      "size": 40954,
+      "sha256": "19f81e95fcd39e9ae13851988bab877b315a311a87063599bd5c672378787e46"
+    },
+    "result-5-4-screen.png": {
+      "kind": "evidence",
+      "check": 5,
+      "size": 30092,
+      "sha256": "c3b18960267cd4a94e11ab37c222d146656fe1a16a48dce9634e72c5835d8ada"
+    }
+  }
+}

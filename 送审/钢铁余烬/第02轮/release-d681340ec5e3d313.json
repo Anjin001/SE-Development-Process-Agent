@@ -1,0 +1,1818 @@
+{
+  "project_id": "9911ae7016434676bb72db1f3070339a",
+  "run_id": "RUN-02",
+  "plan_ref": {
+    "id": "PLAN-02",
+    "version": 22
+  },
+  "spec_ref": {
+    "id": "SPEC-9911ae70",
+    "version": 8
+  },
+  "baseline": "4ea2bd9a20e9f1efe2e5c427aac152eb043cfd50",
+  "parent_release": "3b05da4cdd5c1412",
+  "changed_paths": [
+    "README.md",
+    "actors/repair/drive.gd",
+    "actors/repair/effects.gd",
+    "actors/repair/footwork.gd",
+    "actors/repair/machine.gd",
+    "actors/repair/motion_feedback.gd",
+    "actors/repair/motion_feedback.md",
+    "actors/repair/sfx/cannon.wav",
+    "actors/repair/sfx/cannon.wav.import",
+    "actors/repair/sfx/dash.wav",
+    "actors/repair/sfx/dash.wav.import",
+    "actors/repair/sfx/dash_l.wav",
+    "actors/repair/sfx/dash_l.wav.import",
+    "actors/repair/sfx/dash_r.wav",
+    "actors/repair/sfx/dash_r.wav.import",
+    "actors/repair/sfx/flight.wav",
+    "actors/repair/sfx/flight.wav.import",
+    "actors/repair/sfx/liftoff.wav",
+    "actors/repair/sfx/liftoff.wav.import",
+    "actors/repair/sfx/restart.wav",
+    "actors/repair/sfx/restart.wav.import",
+    "actors/repair/sfx/salvo.wav",
+    "actors/repair/sfx/salvo.wav.import",
+    "actors/repair/sfx/salvo_l.wav",
+    "actors/repair/sfx/salvo_l.wav.import",
+    "actors/repair/sfx/salvo_r.wav",
+    "actors/repair/sfx/salvo_r.wav.import",
+    "actors/repair/sfx/scrape.wav",
+    "actors/repair/sfx/scrape.wav.import",
+    "actors/repair/sfx/slipstream.wav",
+    "actors/repair/sfx/slipstream.wav.import",
+    "actors/repair/sfx/step.wav",
+    "actors/repair/sfx/step.wav.import",
+    "actors/repair/sfx/thrust.wav",
+    "actors/repair/sfx/thrust.wav.import",
+    "actors/repair/sfx/touchdown.wav",
+    "actors/repair/sfx/touchdown.wav.import",
+    "actors/repair/sfx/valve_l.wav",
+    "actors/repair/sfx/valve_l.wav.import",
+    "actors/repair/sfx/valve_r.wav",
+    "actors/repair/sfx/valve_r.wav.import",
+    "actors/repair/side_nozzle.gd",
+    "actors/repair/skid_trails.gd",
+    "actors/repair/thrusters.gd",
+    "actors/repair/title/bay.webp.import",
+    "actors/repair/title/embers.webp.import",
+    "actors/repair/title/machine.webp.import",
+    "actors/repair/traverse.gd",
+    "app/application.gd",
+    "app/battle.gd",
+    "app/battle_report.gd",
+    "app/chase_camera.gd",
+    "app/controls.gd",
+    "app/field_view.gd",
+    "app/foundry.svg.import",
+    "app/player_rig.gd",
+    "app/settings_panel.gd",
+    "app/settings_store.gd",
+    "app/timeline.gd",
+    "art/guard/forge_sfx.py",
+    "battlefield/README.md",
+    "battlefield/deck.gdshader.uid",
+    "battlefield/relief_yard.gd",
+    "battlefield/steam.gdshader.uid",
+    "battlefield/steel.gdshader.uid",
+    "battlefield/storm.gdshader.uid",
+    "battlefield/yard_art.gd",
+    "battlefield/yard_gantry.gd",
+    "battlefield/yard_layout.gd",
+    "dash_curve.gd",
+    "evidence/field/defeat.png",
+    "evidence/field/details.png",
+    "evidence/field/incoming.png",
+    "evidence/field/rear.png",
+    "evidence/field/reload.png",
+    "evidence/field/result.png",
+    "evidence/field/salvo.png",
+    "evidence/field/title.png",
+    "guard.gd",
+    "guard/cue_track.gd",
+    "guard/effects.gd",
+    "guard/enamel.gdshader.uid",
+    "guard/exhaust.gdshader.uid",
+    "guard/gatekeeper.glb.import",
+    "guard/guard_view.gd",
+    "guard/radiance.gdshader.uid",
+    "guard/sfx/approach.wav.import",
+    "guard/sfx/damage.wav.import",
+    "guard/sfx/damage_l.wav.import",
+    "guard/sfx/damage_r.wav.import",
+    "guard/sfx/fire.wav.import",
+    "guard/sfx/flank.wav.import",
+    "guard/sfx/impact.wav.import",
+    "guard/sfx/lock.wav.import",
+    "guard/sfx/recover.wav.import",
+    "guard/sfx/reload.wav.import",
+    "guard/sfx/reload_l.wav.import",
+    "guard/sfx/reload_r.wav.import",
+    "guard/sfx/stagger.wav.import",
+    "guard/sfx/strafe.wav.import",
+    "guard/sfx/turn.wav.import",
+    "guard/tracer.gdshader.uid",
+    "guard/vapor.gdshader.uid",
+    "guard/voices.gd",
+    "guard_cannon.gd",
+    "guard_motion.gd",
+    "hand_aim.gd",
+    "hud/README.md",
+    "hud/ammo_reticle.gd",
+    "hud/combat_hud.gd",
+    "hud/direct_feedback.gd",
+    "hud/first_guide.gd",
+    "incoming.gd",
+    "mech/post.glb.import",
+    "movement.md",
+    "player_impact.gd",
+    "qa/guards-five.png",
+    "qa/guards-flight.png",
+    "qa/guards-player.png",
+    "qa/m3-air.png",
+    "qa/m3-air.png.import",
+    "qa/m3-landing.png",
+    "qa/m3-landing.png.import",
+    "qa/m3-narrow.png",
+    "qa/m3-narrow.png.import",
+    "qa/m3-reverse.png",
+    "qa/m3-reverse.png.import",
+    "qa/t17-repair.png",
+    "qa/t17-repair.png.import",
+    "qa/t17-stagger.png",
+    "qa/t17-stagger.png.import",
+    "qa/t17-stun.png",
+    "qa/t17-stun.png.import",
+    "qa/weapon_54.png",
+    "qa/weapon_54.png.import",
+    "qa/weapon_55.png",
+    "qa/weapon_55.png.import",
+    "qa/weapon_cover.png",
+    "qa/weapon_cover.png.import",
+    "qa/weapon_dash.png",
+    "qa/weapon_dash.png.import",
+    "qa/weapon_reload.png",
+    "qa/weapon_reload.png.import",
+    "range.gd",
+    "review/t11/handoff.md",
+    "review/t11/prepare_contact_order.py",
+    "review/t15/formal/tests/motion.gd",
+    "review/t23/tests/air_control.gd",
+    "review/t23/tests/response.gd",
+    "rig.gd",
+    "shoulders.gd",
+    "tests/T4.3.md",
+    "tests/air_motion.gd",
+    "tests/ammo_reticle_test.gd",
+    "tests/battle_flow.gd",
+    "tests/battle_view.gd",
+    "tests/battle_view.md",
+    "tests/camera/south_probe.gd",
+    "tests/chase_view.gd",
+    "tests/cold_recovery.py",
+    "tests/combat_hud_test.gd",
+    "tests/contact_order.gd",
+    "tests/continuous_flow.gd",
+    "tests/counter_contact_order.gd",
+    "tests/counter_test.gd",
+    "tests/counter_trajectories.gd",
+    "tests/counter_window.gd",
+    "tests/dash_test.gd",
+    "tests/display_settings.gd",
+    "tests/entry_review.gd",
+    "tests/first_counter.gd",
+    "tests/first_exchange.gd",
+    "tests/first_guide_test.gd",
+    "tests/first_legal_f_test.gd",
+    "tests/first_play.gd",
+    "tests/flight_test.gd",
+    "tests/follow_test.gd",
+    "tests/fuel.gd",
+    "tests/fuel.md",
+    "tests/guard_motion_test.gd",
+    "tests/guard_test.gd",
+    "tests/guidance_test.gd",
+    "tests/hand_aim_test.gd",
+    "tests/hand_control_test.gd",
+    "tests/hand_tracking.gd",
+    "tests/hover_flow.gd",
+    "tests/hud_capture.gd",
+    "tests/hud_exchange.gd",
+    "tests/hud_paths.gd",
+    "tests/hud_warning.gd",
+    "tests/impact_test.gd",
+    "tests/input_edges.gd",
+    "tests/loss_replay.gd",
+    "tests/lunge_test.gd",
+    "tests/missile_test.gd",
+    "tests/motion_feedback.gd",
+    "tests/motion_godot.py",
+    "tests/motion_views.gd",
+    "tests/multi_guard.gd",
+    "tests/opening.gd",
+    "tests/opening.md",
+    "tests/playable.gd",
+    "tests/propulsion_hud.gd",
+    "tests/range_test.gd",
+    "tests/reload_range_test.gd",
+    "tests/renewal.gd",
+    "tests/repair_clearance.gd",
+    "tests/repair_footwork.gd",
+    "tests/repair_footwork.md",
+    "tests/repair_test.gd",
+    "tests/repair_thruster_views.gd",
+    "tests/repair_thrusters.gd",
+    "tests/repair_thrusters.md",
+    "tests/repair_weight_views.gd",
+    "tests/replay_audit.gd",
+    "tests/retry_recovery.gd",
+    "tests/rush_motion.gd",
+    "tests/settings_case.gd",
+    "tests/settings_flow.gd",
+    "tests/settings_store.gd",
+    "tests/side_fire.gd",
+    "tests/t17_live.gd",
+    "tests/weapon_paths_test.gd",
+    "tests/west_landing.gd",
+    "tests/yard_clearance.gd",
+    "tests/yard_routes.gd",
+    "tools/godot_check.py"
+  ],
+  "integrated_commit": "61fc97d3e79ab7fc20871fbabf627003519eb514",
+  "approved_outputs": [
+    {
+      "task": "T1",
+      "commit": "1b015b4ebe8dcfb7c733fc04583d0f0ae31375ef",
+      "paths": [
+        "tests/opening.gd",
+        "tests/opening.md",
+        "tools/godot_check.py"
+      ]
+    },
+    {
+      "task": "T10",
+      "commit": "963ac78b545a9079e0385db1c058c1d2f5fa947d",
+      "paths": [
+        "actors/repair/title/bay.webp.import",
+        "actors/repair/title/embers.webp.import",
+        "actors/repair/title/machine.webp.import",
+        "app/battle.gd",
+        "app/foundry.svg.import",
+        "battlefield/deck.gdshader.uid",
+        "battlefield/steam.gdshader.uid",
+        "battlefield/steel.gdshader.uid",
+        "battlefield/storm.gdshader.uid",
+        "guard/enamel.gdshader.uid",
+        "guard/exhaust.gdshader.uid",
+        "guard/gatekeeper.glb.import",
+        "guard/radiance.gdshader.uid",
+        "guard/sfx/approach.wav.import",
+        "guard/sfx/damage.wav.import",
+        "guard/sfx/damage_l.wav.import",
+        "guard/sfx/damage_r.wav.import",
+        "guard/sfx/fire.wav.import",
+        "guard/sfx/flank.wav.import",
+        "guard/sfx/impact.wav.import",
+        "guard/sfx/lock.wav.import",
+        "guard/sfx/recover.wav.import",
+        "guard/sfx/reload.wav.import",
+        "guard/sfx/reload_l.wav.import",
+        "guard/sfx/reload_r.wav.import",
+        "guard/sfx/stagger.wav.import",
+        "guard/sfx/strafe.wav.import",
+        "guard/sfx/turn.wav.import",
+        "guard/tracer.gdshader.uid",
+        "guard/vapor.gdshader.uid",
+        "mech/post.glb.import",
+        "qa/weapon_54.png",
+        "qa/weapon_55.png",
+        "qa/weapon_cover.png",
+        "qa/weapon_cover.png.import",
+        "qa/weapon_dash.png",
+        "qa/weapon_dash.png.import",
+        "qa/weapon_reload.png",
+        "qa/weapon_reload.png.import",
+        "range.gd",
+        "shoulders.gd",
+        "tests/guidance_test.gd",
+        "tests/missile_test.gd",
+        "tests/reload_range_test.gd",
+        "tests/weapon_paths_test.gd"
+      ]
+    },
+    {
+      "task": "T11",
+      "commit": "15a745cce30bb8c69ca4ab2651cc016074869390",
+      "paths": [
+        "app/timeline.gd",
+        "guard_cannon.gd",
+        "guard_motion.gd",
+        "incoming.gd",
+        "range.gd",
+        "review/t11/handoff.md",
+        "review/t11/prepare_contact_order.py",
+        "tests/contact_order.gd",
+        "tests/counter_contact_order.gd",
+        "tests/counter_trajectories.gd",
+        "tests/counter_window.gd",
+        "tests/first_legal_f_test.gd",
+        "tests/guard_motion_test.gd",
+        "tests/lunge_test.gd"
+      ]
+    },
+    {
+      "task": "T12",
+      "commit": "380af52e30edcbe4843d61f536516ad62a7de412",
+      "paths": [
+        "actors/repair/effects.gd",
+        "actors/repair/motion_feedback.gd",
+        "actors/repair/motion_feedback.md",
+        "actors/repair/sfx/dash.wav",
+        "actors/repair/sfx/dash_l.wav",
+        "actors/repair/sfx/dash_r.wav",
+        "actors/repair/skid_trails.gd",
+        "app/field_view.gd",
+        "app/player_rig.gd",
+        "art/guard/forge_sfx.py",
+        "guard/voices.gd",
+        "tests/motion_feedback.gd",
+        "tests/motion_godot.py",
+        "tests/motion_views.gd"
+      ]
+    },
+    {
+      "task": "T13",
+      "commit": "7daf067859d0edce2ad2694a353f02721fa5ca3e",
+      "paths": [
+        "README.md",
+        "app/battle.gd",
+        "range.gd",
+        "tests/battle_view.gd",
+        "tests/camera/south_probe.gd",
+        "tests/chase_view.gd",
+        "tests/first_counter.gd",
+        "tests/first_exchange.gd",
+        "tests/first_play.gd",
+        "tests/side_fire.gd",
+        "tests/weapon_paths_test.gd"
+      ]
+    },
+    {
+      "task": "T14",
+      "commit": "b465623880be72a6db09382b02b71f0cc0851529",
+      "paths": [
+        "actors/repair/drive.gd",
+        "actors/repair/effects.gd",
+        "actors/repair/footwork.gd",
+        "actors/repair/machine.gd",
+        "actors/repair/side_nozzle.gd",
+        "actors/repair/thrusters.gd",
+        "app/player_rig.gd",
+        "range.gd",
+        "review/t15/formal/tests/motion.gd",
+        "review/t23/tests/response.gd",
+        "tests/repair_clearance.gd",
+        "tests/repair_footwork.gd",
+        "tests/repair_footwork.md",
+        "tests/repair_thruster_views.gd",
+        "tests/repair_thrusters.gd",
+        "tests/repair_thrusters.md",
+        "tests/repair_weight_views.gd"
+      ]
+    },
+    {
+      "task": "T15",
+      "commit": "edf2a6adde35dc7693329c90a6d6e0f81185911c",
+      "paths": [
+        "actors/repair/motion_feedback.gd",
+        "actors/repair/sfx/cannon.wav",
+        "actors/repair/sfx/flight.wav",
+        "actors/repair/sfx/liftoff.wav",
+        "actors/repair/sfx/restart.wav",
+        "actors/repair/sfx/salvo.wav",
+        "actors/repair/sfx/salvo_l.wav",
+        "actors/repair/sfx/salvo_r.wav",
+        "actors/repair/sfx/scrape.wav",
+        "actors/repair/sfx/slipstream.wav",
+        "actors/repair/sfx/step.wav",
+        "actors/repair/sfx/thrust.wav",
+        "actors/repair/sfx/touchdown.wav",
+        "actors/repair/sfx/valve_l.wav",
+        "actors/repair/sfx/valve_r.wav",
+        "actors/repair/side_nozzle.gd",
+        "actors/repair/skid_trails.gd",
+        "actors/repair/thrusters.gd",
+        "actors/repair/traverse.gd",
+        "app/field_view.gd",
+        "art/guard/forge_sfx.py",
+        "battlefield/yard_art.gd",
+        "guard/voices.gd",
+        "review/t23/tests/air_control.gd",
+        "review/t23/tests/response.gd",
+        "tests/first_play.gd",
+        "tests/motion_feedback.gd",
+        "tests/motion_views.gd",
+        "tests/repair_footwork.gd"
+      ]
+    },
+    {
+      "task": "T16",
+      "commit": "a7f25ed96a8bebbe4e41ed0ca74789932f3b7803",
+      "paths": [
+        "app/battle.gd",
+        "app/controls.gd",
+        "app/field_view.gd",
+        "app/settings_panel.gd",
+        "guard/cue_track.gd",
+        "guard_cannon.gd",
+        "hud/README.md",
+        "hud/ammo_reticle.gd",
+        "hud/combat_hud.gd",
+        "hud/direct_feedback.gd",
+        "hud/first_guide.gd",
+        "incoming.gd",
+        "range.gd",
+        "shoulders.gd",
+        "tests/ammo_reticle_test.gd",
+        "tests/combat_hud_test.gd",
+        "tests/continuous_flow.gd",
+        "tests/first_guide_test.gd",
+        "tests/hover_flow.gd",
+        "tests/hud_capture.gd",
+        "tests/hud_exchange.gd",
+        "tests/hud_paths.gd",
+        "tests/hud_warning.gd",
+        "tests/propulsion_hud.gd"
+      ]
+    },
+    {
+      "task": "T17",
+      "commit": "bb9de17c7b92213e375ac336c4629cafa4c3c860",
+      "paths": [
+        "app/battle.gd",
+        "guard_motion.gd",
+        "player_impact.gd",
+        "qa/t17-repair.png",
+        "qa/t17-stagger.png",
+        "qa/t17-stun.png",
+        "range.gd",
+        "tests/contact_order.gd",
+        "tests/continuous_flow.gd",
+        "tests/dash_test.gd",
+        "tests/guard_test.gd",
+        "tests/impact_test.gd",
+        "tests/loss_replay.gd",
+        "tests/lunge_test.gd",
+        "tests/repair_test.gd",
+        "tests/t17_live.gd"
+      ]
+    },
+    {
+      "task": "T18",
+      "commit": "41c423a08f9994c16913d2c69012c54c3d47a25c",
+      "paths": [
+        "actors/repair/title/bay.webp.import",
+        "actors/repair/title/embers.webp.import",
+        "actors/repair/title/machine.webp.import",
+        "app/battle.gd",
+        "app/battle_report.gd",
+        "app/field_view.gd",
+        "app/foundry.svg.import",
+        "app/player_rig.gd",
+        "app/timeline.gd",
+        "battlefield/deck.gdshader.uid",
+        "battlefield/steam.gdshader.uid",
+        "battlefield/steel.gdshader.uid",
+        "battlefield/storm.gdshader.uid",
+        "guard.gd",
+        "guard/enamel.gdshader.uid",
+        "guard/exhaust.gdshader.uid",
+        "guard/gatekeeper.glb.import",
+        "guard/radiance.gdshader.uid",
+        "guard/sfx/approach.wav.import",
+        "guard/sfx/damage.wav.import",
+        "guard/sfx/damage_l.wav.import",
+        "guard/sfx/damage_r.wav.import",
+        "guard/sfx/fire.wav.import",
+        "guard/sfx/flank.wav.import",
+        "guard/sfx/impact.wav.import",
+        "guard/sfx/lock.wav.import",
+        "guard/sfx/recover.wav.import",
+        "guard/sfx/reload.wav.import",
+        "guard/sfx/reload_l.wav.import",
+        "guard/sfx/reload_r.wav.import",
+        "guard/sfx/stagger.wav.import",
+        "guard/sfx/strafe.wav.import",
+        "guard/sfx/turn.wav.import",
+        "guard/tracer.gdshader.uid",
+        "guard/vapor.gdshader.uid",
+        "incoming.gd",
+        "mech/post.glb.import",
+        "range.gd",
+        "shoulders.gd",
+        "tests/battle_flow.gd",
+        "tests/cold_recovery.py",
+        "tests/contact_order.gd",
+        "tests/continuous_flow.gd",
+        "tests/counter_test.gd",
+        "tests/impact_test.gd",
+        "tests/loss_replay.gd",
+        "tests/opening.gd",
+        "tests/opening.md",
+        "tests/renewal.gd",
+        "tests/repair_test.gd",
+        "tests/replay_audit.gd",
+        "tests/retry_recovery.gd"
+      ]
+    },
+    {
+      "task": "T19",
+      "commit": "44ec2b7a335bbb1465001750bc4b8d411fcb2a70",
+      "paths": [
+        "README.md",
+        "actors/repair/drive.gd",
+        "actors/repair/effects.gd",
+        "actors/repair/motion_feedback.gd",
+        "actors/repair/sfx/cannon.wav.import",
+        "actors/repair/sfx/dash.wav.import",
+        "actors/repair/sfx/dash_l.wav.import",
+        "actors/repair/sfx/dash_r.wav.import",
+        "actors/repair/sfx/flight.wav.import",
+        "actors/repair/sfx/liftoff.wav.import",
+        "actors/repair/sfx/restart.wav.import",
+        "actors/repair/sfx/salvo.wav.import",
+        "actors/repair/sfx/salvo_l.wav.import",
+        "actors/repair/sfx/salvo_r.wav.import",
+        "actors/repair/sfx/scrape.wav.import",
+        "actors/repair/sfx/slipstream.wav.import",
+        "actors/repair/sfx/step.wav.import",
+        "actors/repair/sfx/thrust.wav.import",
+        "actors/repair/sfx/touchdown.wav.import",
+        "actors/repair/sfx/valve_l.wav.import",
+        "actors/repair/sfx/valve_r.wav.import",
+        "actors/repair/traverse.gd",
+        "app/application.gd",
+        "app/battle.gd",
+        "app/battle_report.gd",
+        "app/chase_camera.gd",
+        "app/controls.gd",
+        "app/field_view.gd",
+        "app/timeline.gd",
+        "battlefield/yard_art.gd",
+        "battlefield/yard_gantry.gd",
+        "battlefield/yard_layout.gd",
+        "dash_curve.gd",
+        "evidence/field/defeat.png",
+        "evidence/field/details.png",
+        "evidence/field/incoming.png",
+        "evidence/field/rear.png",
+        "evidence/field/reload.png",
+        "evidence/field/result.png",
+        "evidence/field/salvo.png",
+        "evidence/field/title.png",
+        "guard/effects.gd",
+        "guard/guard_view.gd",
+        "guard_cannon.gd",
+        "hud/ammo_reticle.gd",
+        "hud/combat_hud.gd",
+        "hud/direct_feedback.gd",
+        "incoming.gd",
+        "qa/guards-five.png",
+        "qa/guards-flight.png",
+        "qa/guards-player.png",
+        "qa/m3-air.png",
+        "qa/m3-air.png.import",
+        "qa/m3-landing.png",
+        "qa/m3-landing.png.import",
+        "qa/m3-narrow.png",
+        "qa/m3-narrow.png.import",
+        "qa/m3-reverse.png",
+        "qa/m3-reverse.png.import",
+        "qa/t17-repair.png.import",
+        "qa/t17-stagger.png.import",
+        "qa/t17-stun.png.import",
+        "qa/weapon_54.png.import",
+        "qa/weapon_55.png.import",
+        "range.gd",
+        "tests/air_motion.gd",
+        "tests/battle_flow.gd",
+        "tests/battle_view.gd",
+        "tests/chase_view.gd",
+        "tests/combat_hud_test.gd",
+        "tests/counter_contact_order.gd",
+        "tests/dash_test.gd",
+        "tests/first_counter.gd",
+        "tests/first_guide_test.gd",
+        "tests/first_legal_f_test.gd",
+        "tests/first_play.gd",
+        "tests/flight_test.gd",
+        "tests/fuel.gd",
+        "tests/guard_motion_test.gd",
+        "tests/hand_tracking.gd",
+        "tests/hud_paths.gd",
+        "tests/hud_warning.gd",
+        "tests/loss_replay.gd",
+        "tests/motion_feedback.gd",
+        "tests/multi_guard.gd",
+        "tests/playable.gd",
+        "tests/renewal.gd",
+        "tests/settings_flow.gd",
+        "tests/side_fire.gd",
+        "tests/weapon_paths_test.gd",
+        "tests/yard_clearance.gd",
+        "tests/yard_routes.gd"
+      ]
+    },
+    {
+      "task": "T2",
+      "commit": "b4d542052e3855b0e7ec7aedee6357dd1d60f9ac",
+      "paths": [
+        "app/application.gd",
+        "app/battle.gd",
+        "app/battle_report.gd",
+        "app/controls.gd",
+        "app/settings_panel.gd",
+        "app/settings_store.gd",
+        "hud/first_guide.gd",
+        "player_impact.gd",
+        "range.gd",
+        "tests/display_settings.gd",
+        "tests/guard_test.gd",
+        "tests/impact_test.gd",
+        "tests/input_edges.gd",
+        "tests/repair_test.gd",
+        "tests/settings_case.gd",
+        "tests/settings_flow.gd",
+        "tests/settings_store.gd"
+      ]
+    },
+    {
+      "task": "T20",
+      "commit": "61fc97d3e79ab7fc20871fbabf627003519eb514",
+      "paths": [
+        "tests/entry_review.gd"
+      ]
+    },
+    {
+      "task": "T21",
+      "commit": "f74e864ede32f2a40b7ebd4ff390bf5b72d4dcde",
+      "paths": [
+        "README.md",
+        "app/application.gd",
+        "app/battle.gd",
+        "app/battle_report.gd",
+        "app/controls.gd",
+        "app/field_view.gd",
+        "app/player_rig.gd",
+        "app/settings_panel.gd",
+        "app/settings_store.gd",
+        "app/timeline.gd",
+        "battlefield/README.md",
+        "battlefield/relief_yard.gd",
+        "battlefield/yard_art.gd",
+        "battlefield/yard_gantry.gd",
+        "battlefield/yard_layout.gd",
+        "dash_curve.gd",
+        "guard_cannon.gd",
+        "guard_motion.gd",
+        "hud/first_guide.gd",
+        "incoming.gd",
+        "movement.md",
+        "player_impact.gd",
+        "range.gd",
+        "tests/T4.3.md",
+        "tests/air_motion.gd",
+        "tests/dash_test.gd",
+        "tests/display_settings.gd",
+        "tests/flight_test.gd",
+        "tests/follow_test.gd",
+        "tests/fuel.gd",
+        "tests/fuel.md",
+        "tests/guard_test.gd",
+        "tests/hover_flow.gd",
+        "tests/impact_test.gd",
+        "tests/input_edges.gd",
+        "tests/opening.gd",
+        "tests/opening.md",
+        "tests/range_test.gd",
+        "tests/repair_test.gd",
+        "tests/rush_motion.gd",
+        "tests/settings_case.gd",
+        "tests/settings_flow.gd",
+        "tests/settings_store.gd",
+        "tests/yard_clearance.gd",
+        "tests/yard_routes.gd",
+        "tools/godot_check.py"
+      ]
+    },
+    {
+      "task": "T3",
+      "commit": "3a0bc7345d41fbdbe81b6befd41b3f60f437e8cf",
+      "paths": [
+        "app/battle.gd",
+        "dash_curve.gd",
+        "guard_cannon.gd",
+        "incoming.gd",
+        "movement.md",
+        "range.gd",
+        "tests/dash_test.gd",
+        "tests/follow_test.gd",
+        "tests/guard_test.gd",
+        "tests/range_test.gd"
+      ]
+    },
+    {
+      "task": "T4",
+      "commit": "6d9c73af9877ff176f4d8df18724d26d663111b0",
+      "paths": [
+        "app/battle.gd",
+        "app/controls.gd",
+        "app/settings_store.gd",
+        "app/timeline.gd",
+        "range.gd",
+        "tests/T4.3.md",
+        "tests/air_motion.gd",
+        "tests/dash_test.gd",
+        "tests/flight_test.gd",
+        "tests/hover_flow.gd",
+        "tests/rush_motion.gd"
+      ]
+    },
+    {
+      "task": "T5",
+      "commit": "c4e33ee2b57f38db727fd1b7b0b01b6ca1fa920c",
+      "paths": [
+        "app/battle.gd",
+        "app/controls.gd",
+        "app/player_rig.gd",
+        "range.gd",
+        "tests/fuel.gd",
+        "tests/fuel.md"
+      ]
+    },
+    {
+      "task": "T6",
+      "commit": "12749ed797869c8589cea941bbb1a439aa6cc7df",
+      "paths": [
+        "app/battle.gd",
+        "app/field_view.gd",
+        "battlefield/README.md",
+        "battlefield/relief_yard.gd",
+        "battlefield/yard_art.gd",
+        "battlefield/yard_gantry.gd",
+        "battlefield/yard_layout.gd",
+        "guard_cannon.gd",
+        "guard_motion.gd",
+        "tests/yard_clearance.gd",
+        "tests/yard_routes.gd"
+      ]
+    },
+    {
+      "task": "T7",
+      "commit": "f2520c02ef5a16467845b80817d22b01a59a08b1",
+      "paths": [
+        "range.gd",
+        "tests/dash_test.gd",
+        "tests/west_landing.gd"
+      ]
+    },
+    {
+      "task": "T8",
+      "commit": "4ed2edff320512c61af84def193bfcf776b7d4ae",
+      "paths": [
+        "app/battle.gd",
+        "app/chase_camera.gd",
+        "app/player_rig.gd",
+        "range.gd",
+        "tests/battle_view.gd",
+        "tests/battle_view.md",
+        "tests/camera/south_probe.gd",
+        "tests/chase_view.gd"
+      ]
+    },
+    {
+      "task": "T9",
+      "commit": "c50c16552d58b283e6b06447a8ede24c601ac278",
+      "paths": [
+        "actors/repair/drive.gd",
+        "actors/repair/traverse.gd",
+        "app/battle.gd",
+        "app/player_rig.gd",
+        "hand_aim.gd",
+        "hud/combat_hud.gd",
+        "range.gd",
+        "rig.gd",
+        "shoulders.gd",
+        "tests/hand_aim_test.gd",
+        "tests/hand_control_test.gd",
+        "tests/hand_tracking.gd",
+        "tests/replay_audit.gd",
+        "tests/side_fire.gd"
+      ]
+    }
+  ],
+  "verification": {
+    "task_id": "T20",
+    "attempt_id": "T20.5",
+    "commit": "61fc97d3e79ab7fc20871fbabf627003519eb514",
+    "input_refs": [
+      {
+        "commit_sha": "44ec2b7a335bbb1465001750bc4b8d411fcb2a70",
+        "id": "ART-RUN-02-T19-OUT-19",
+        "output_id": "OUT-19",
+        "task_id": "T19",
+        "version": 1
+      }
+    ],
+    "checks": [
+      {
+        "id": "36739f718bb4489ea63f061ec88301db",
+        "kind": "setup",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "711312dad98377b2935dc4c5fa6cd0b98a132db642540c9f3859b62361e89226",
+            "size": 25478
+          }
+        ]
+      },
+      {
+        "id": "19dcacf300d1452cbe1f1b624b499718",
+        "kind": "setup",
+        "command": [
+          "python",
+          "-c",
+          "from pathlib import Path\ns=Path('tests/first_play.gd').read_text(encoding='utf-8')\ndef add(anchor, code):\n    global s\n    assert s.count(anchor)==1, anchor\n    s=s.replace(anchor,code+anchor)\nadd('\\tvar jump_fuel:', '''\tvar sortie_id: int = app.run_id\n\tvar takeoff: float = arena.tick * arena.STEP\n\tvar floor_y: float = arena.player.global_position.y\n\tprint(\"M4 run=\", sortie_id, \" slide t=\", takeoff, \" velocity=\", carry, \" y=\", floor_y)\n''')\nanchor='\\tstep(13)\\n\\tfor side in 2:'\nassert s.count(anchor)==1\ns=s.replace(anchor,'''\\tvar climb_at := -1.0\n\tvar last_v := 14.0\n\tfor n in range(1, 15):\n\t\tif n > 1:\n\t\t\tstep()\n\t\tvar elapsed: float = n * arena.STEP\n\t\tvar y: float = arena.player.global_position.y\n\t\tvar vy: float = arena.vertical_speed\n\t\tprint(\"M4 run=\", sortie_id, \" tick=\", arena.tick, \" t=\", takeoff + elapsed, \" y=\", y, \" vy=\", vy, \" drain=\", arena.drain_rate, \" velocity=\", arena.previous_velocity)\n\t\tif n <= 6:\n\t\t\tcheck(arena.drain_rate == 0 and absf(vy - last_v + 32.0 * arena.STEP) < 0.001 and absf(y - floor_y - 14.0 * elapsed + 16.0 * elapsed * elapsed) < 0.001, \"free jump gravity and height at step %d\" % n)\n\t\telif climb_at < 0.0:\n\t\t\tclimb_at = takeoff + elapsed - arena.STEP\n\t\t\tcheck(arena.drain_rate == 12 and vy > last_v and absf(climb_at - takeoff - 0.1) < 0.00001, \"powered climb after free coast\")\n\t\tlast_v = vy\n\tprint(\"M4 run=\", sortie_id, \" climb onset=\", climb_at)\n\tfor side in 2:''')\nadd('\\tkey(KEY_ALT)\\n', '''\\tvar cutoff: float = arena.tick * arena.STEP\n\tprint(\"M4 run=\", sortie_id, \" rush before cutoff t=\", cutoff, \" drain=\", arena.drain_rate, \" vy=\", arena.vertical_speed)\n''')\nadd('\\tvar approach := false', '''\\tprint(\"M4 run=\", sortie_id, \" Alt cutoff t=\", cutoff, \" first sample t=\", arena.tick * arena.STEP, \" drain=\", arena.drain_rate, \" vy=\", arena.vertical_speed)\n''')\nadd('\\tcheck(sounds.count(\"touchdown\")', '''\\tif lands.size() == 1:\n\t\tprint(\"M4 run=\", sortie_id, \" touchdown=\", lands[0], \" post_vy=\", arena.vertical_speed, \" supported=\", arena.supported())\n\t\tcheck(climb_at > takeoff and cutoff > climb_at and lands[0].time > cutoff and lands[0].vertical_speed < 0 and arena.vertical_speed == 0, \"ordered touchdown and vertical stop\")\n''')\nadd('\\tfinish_sortie()\\n', '''\\tvar launches := events(\"fire\").filter(func(e): return e.has(\"id\"))\n\tcheck(app.run_id == sortie_id and launches.size() == 3 and lands.size() == 1, \"same sortie, three launches and one touchdown\")\n\tvar seen := {}\n\tfor shot in launches:\n\t\tvar hits := contacts.filter(func(e): return e.id == shot.id)\n\t\tcheck(not seen.has(shot.id) and hits.size() == 1, \"unique first contact for projectile %s\" % shot.id)\n\t\tseen[shot.id] = true\n\t\tif hits.size() != 1:\n\t\t\tcontinue\n\t\tvar hit: Dictionary = hits[0]\n\t\tprint(\"M4 run=\", sortie_id, \" id=\", shot.id, \" slot=\", shot.slot, \" input=\", shot.input_at, \" muzzle=\", shot.time, \" first contact=\", hit)\n\t\tcheck(hit.slot == shot.slot and hit.time > shot.time and hit.sequence > shot.sequence and hit.has(\"body\") and hit.has(\"position\"), \"actual contact after launch\")\n\t\tif shot == launches.back() and lands.size() == 1:\n\t\t\tcheck(shot.slot == 0 and shot.input_at >= lands[0].time and shot.input_at < lands[0].time + arena.STEP and shot.time > lands[0].time and shot.sequence > lands[0].sequence, \"first landing input and subsequent muzzle\")\n''')\ns=s.replace('PASS M3 live sortie, guided rush, C32 independent reversals and chains','PASS M3 live sortie, guided rush, C32 independent reversals and chains | M4 same-run gravity and first contacts')\nwith Path('tests/m4_sortie_trace.gd').open('x',encoding='utf-8') as f: f.write(s)"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "de69f9ecb7814a54bfd73d4f5f07fcb2",
+        "kind": "setup",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a638a6d4b28c2fe3a11fafa179ceb1a369bea573ccfba1639c1b70c7e2ab232f",
+            "size": 1409
+          }
+        ]
+      },
+      {
+        "id": "cdc49beed97c4556925ec9cae9d4ea84",
+        "kind": "setup",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--version"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e46e3f759e35322b493185edb3b8ff18be3409125144ce1f61aeb81a96066428",
+            "size": 230
+          }
+        ]
+      },
+      {
+        "id": "35d37bfa35af45d38f34b9264ce9e4cc",
+        "kind": "setup",
+        "command": [
+          "python",
+          "-c",
+          "from pathlib import Path\nc=Path('tests/chase_view.gd').read_text(encoding='utf-8')\nb=Path('tests/battle_view.gd').read_text(encoding='utf-8')\nrun=c[c.index('func run()'):c.index('func step(')]\nrun=run[:run.index('\\tawait reversal()')]+'\\tawait south_probe()\\n'+run[run.index('\\tapp.queue_free()'):]\nroute=b[b.index('func wall_slide()'):b.index('\\tkey(KEY_D, false, false)',b.index('func wall_slide()'))]\nroute=route.replace('func wall_slide()', 'func south_probe()').replace('step(25)','for n in 25:\\n\\t\\tstep()\\n\\t\\tawait sample(0)')\nwith Path('tests/south_probe.gd').open('x',encoding='utf-8') as out:\n    out.write('extends \"res://tests/chase_view.gd\"\\n'+run.replace('PASS battle camera C32','PASS south wall trace')+'\\nvar pitch: float\\n'+route.replace('var right :=','pitch = camera.rotation.x\\n\\tvar right :=')+'''\n\tkey(KEY_D,false,false)\n\tkey(KEY_S,false,false)\n\tkey(KEY_A)\n\tfor k in 3:\n\t\ttap(KEY_SHIFT)\n\t\tfor j in 16:\n\t\t\tvar mark: int = arena.events.size()\n\t\t\tvar pos: Vector3 = arena.player.global_position\n\t\t\tstep()\n\t\t\tif j == 0:\n\t\t\t\tvar edges: Array = arena.events.slice(mark).filter(func(e): return e.kind == \"dash\" and e.accepted)\n\t\t\t\tprint(\"south start \",k+1,\" \",edges,\" dx=\",arena.player.global_position.x-pos.x)\n\t\t\t\tcheck(edges.size()==1 and arena.player.global_position.x<pos.x and absf(pos.z-limit)<0.02,\"wall dash %d\" % (k+1))\n\t\t\tawait sample(k+1)\n\tkey(KEY_A,false,false)\n\tfor n in 30:\n\t\tstep()\n\t\tawait sample(4)\n\tplace(arena.player.global_position+Vector3(0,2,-12))\n\tprint(\"south F plan \",arena.lunge_plan(arena.tick*arena.STEP,false))\n\tlook(PI/2)\n\tfor n in 45:\n\t\tstep()\n\t\tawait sample(5)\n\tawait view(\"south-release\")\n\tvar file := FileAccess.open(\"res://qa/south.json\",FileAccess.WRITE)\n\tcheck(file!=null,\"trace file\")\n\tif file:\n\t\tfile.store_string(JSON.stringify(rows))\n\t\tfile.close()\n\tcheck(worst!=null and worst.save_png(\"res://qa/south-worst.png\")==OK,\"worst frame\")\n\tprint(\"south min arm \",minimum,\" worst margin \",margin,\" tick \",worst_tick,\" consecutive foot/contact outside \",longest)\n\nvar rows := []\nvar minimum := 1.0\nvar margin := INF\nvar worst: Image\nvar worst_tick := 0\nvar streak := 0\nvar longest := 0\n\nfunc sample(phase:int):\n\tawait RenderingServer.frame_post_draw\n\tvar box := outline()\n\tvar arm: float = arena.chase.arm\n\tvar row := {\"tick\":arena.tick,\"phase\":phase,\"position\":str(arena.player.global_position),\"arm\":arm,\"eye\":str(camera.global_position),\"pitch\":camera.rotation.x,\"outline\":str(box),\"paths\":arena.paths.duplicate(),\"sight\":arena.tracking.line_of_sight}\n\tvar edge := minf(minf(box.position.x,box.position.y),minf(1-box.end.x,1-box.end.y))\n\tvar outside := false\n\tfor s in [\"L\",\"R\"]:\n\t\tvar sole: Transform3D = rig.machine.mount_world(\"Sole\"+s)\n\t\tvar pad: Vector3 = rig.machine.mount_world(\"Support\"+s).origin\n\t\tvar floor_hit: Dictionary = arena.ray(pad+Vector3.UP,pad+Vector3.DOWN*3,1)\n\t\tcheck(not floor_hit.is_empty(),\"support ray \"+s)\n\t\tvar ground: Vector3 = floor_hit.get(\"position\",pad)\n\t\tvar points := [pad,ground]\n\t\tfor x in [-1,1]:\n\t\t\tfor z in [-1.469,0.779]:\n\t\t\t\tpoints.append(sole*Vector3(0.31*x,-0.35,z))\n\t\tfor p in points:\n\t\t\tif camera.is_position_behind(p) or not Rect2(0,0,1,1).has_point(project(p)):\n\t\t\t\toutside = true\n\t\tvar rack: Transform3D = rig.machine.mount_world(\"Rack\"+s)\n\t\trow[s] = {\"barrel\":str(project(rack*Vector3(0,0,-2.59))),\"rear\":str(project(rack*Vector3(0,0,0.97))),\"toe\":str(project(sole*Vector3(0,-0.35,-1.469))),\"heel\":str(project(sole*Vector3(0,-0.35,0.779))),\"pad\":str(project(pad)),\"ground\":str(project(ground))}\n\tfor i in 4:\n\t\tvar port: Transform3D = rig.ports[i].global_transform\n\t\tvar end: Vector3 = target.global_position if i in [1,2] else port.origin-port.basis.z*140\n\t\tvar hit: Dictionary = arena.ray(port.origin,end)\n\t\trow[\"slot%d\"%i] = [str(project(port.origin)),str(port.origin),str(end),str(hit.get(\"collider\",\"clear\"))]\n\trow[\"foot_or_ground_outside\"]=outside\n\trows.append(row)\n\tif phase<5:\n\t\tcheck(absf(camera.rotation.x-pitch)<0.0001,\"opening pitch\")\n\t\tminimum = minf(minimum,arm)\n\t\tstreak = streak+1 if outside else 0\n\t\tlongest = maxi(longest,streak)\n\t\tif edge<margin:\n\t\t\tmargin=edge\n\t\t\tworst_tick=arena.tick\n\t\t\tworst=root.get_texture().get_image()\n\tif phase in [1,2,3] and arena.tick==roundi(arena.dash_start/arena.STEP)+7:\n\t\tawait view(\"south-%d\"%phase)\n''')"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "06275ec493a54563b43374a0b3d01f24",
+        "kind": "setup",
+        "command": [
+          "python",
+          "tests/motion_godot.py",
+          "import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "47a298885f50bb9656ad4aedff743016b6ed210af2cbe86049b6ba00f28253de",
+            "size": 1278
+          }
+        ]
+      },
+      {
+        "id": "591d979595384849b4bad7861fb52589",
+        "kind": "setup",
+        "command": [
+          "python",
+          "-c",
+          "from pathlib import Path\np=Path('tests/first_guide_test.gd')\ns=p.read_text(encoding='utf-8')\na='\\tawait shoulder_priority(battle, capture)'\nb='''\n\tif capture:\n\t\tapp._discard_battle(true)\n\t\tawait settle()\n\t\tawait settle()\n\t\tawait airborne_reload(app.battle)\n\n\nfunc airborne_reload(battle) -> void:\n\tif not battle:\n\t\tcheck(false, \"#56 restart\")\n\t\treturn\n\tbattle.set_physics_process(false)\n\tbattle.set_process_input(false)\n\tbattle.field.enemy.volume = 0\n\tbattle.get_node(\"Pillar\").position.x = 15\n\tfor i in 21:\n\t\tbattle._physics_process(battle.STEP)\n\ttap(KEY_J)\n\tbattle._physics_process(battle.STEP)\n\tcheck(battle.shoulders.ammo == [1, 2], \"#56 single left launch\")\n\tvar steps := 48\n\tbattle.health.ap = 75\n\tbattle.energy = 45.0 + steps * battle.STEP * battle.LIFT_RATE\n\tvar start: Vector3 = battle.player.global_position\n\tkey(KEY_I)\n\tkey(KEY_SPACE)\n\tkey(KEY_R)\n\ttap(KEY_J)\n\tkey(KEY_R, false, false)\n\tfor i in steps:\n\t\tbattle._physics_process(battle.STEP)\n\tvar display: Hud = battle.hud\n\tvar motion: Vector3 = battle.player.global_position - start\n\tvar left: Dictionary = battle.shoulders.slots[1]\n\tvar sampled_tick: int = battle.tick\n\tprint(\"V04_56 tick \", sampled_tick, \" start \", left.reload_start, \" end \", left.reload_end, \" displacement \", motion, \" AP \", battle.health.ap, \" energy \", battle.energy, \" arcs \", display._arcs)\n\tcheck(motion.y > 0 and motion.z < 0 and not battle.supported() and display._state.player.airborne and battle.health.ap == 75 and display._state.player.ap == 75 and battle.energy == 45 and display._state.player.energy == 45 and display._energy_text == \"气 45\" and left.reload_end - left.reload_start == 180, \"#56 airborne pursuit\")\n\tvar labels := [\"8/8\", \"1/2\", \"2/2\", \"20/20\"]\n\tfor index in labels.size():\n\t\tvar arc: Dictionary = display._arcs[index]\n\t\tvar slot: Dictionary = battle.shoulders.slots[index]\n\t\tcheck(arc.label == labels[index] and slot.ammo == display._state.slots[index].ammo and (index == 1 or (slot.reload_end == 0 and arc.color == Hud.READY and arc.fraction == 1.0)), \"#56 ammunition \" + str(index))\n\tawait shoulder_reload_frame(battle, true, true, \"56_air\")\n\tcheck(battle.tick == sampled_tick and display._time == sampled_tick * battle.STEP, \"#56 same frame\")\n\tkey(KEY_SPACE, false, false)\n\tkey(KEY_I, false, false)'''\nassert s.count(a)==1\ns=s.replace(a,a+b)\na='func shoulder_reload_frame(battle, capture: bool, feeding: bool)'\nassert s.count(a)==1\ns=s.replace(a,a[:-1]+', frame_name := \"\")')\na='Capture.save(\"56_feed\" if feeding else \"56_open\", image, display)'\nassert s.count(a)==1\ns=s.replace(a,'Capture.save(frame_name if not frame_name.is_empty() else (\"56_feed\" if feeding else \"56_open\"), image, display)')\np.write_text(s,encoding='utf-8')"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "1846b532a3eb46cdbf18e75afd5bc9e8",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "3a06ed5c98593ef341bdf8871f9d9438fd219af447ad13c215736c9ff2ea246b",
+            "size": 1210
+          }
+        ]
+      },
+      {
+        "id": "e1ed185fc663431ab05c99c686fe2fb1",
+        "kind": "setup",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--version"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e46e3f759e35322b493185edb3b8ff18be3409125144ce1f61aeb81a96066428",
+            "size": 230
+          }
+        ]
+      },
+      {
+        "id": "27144019630842cab6209d6bb4882a18",
+        "kind": "setup",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a638a6d4b28c2fe3a11fafa179ceb1a369bea573ccfba1639c1b70c7e2ab232f",
+            "size": 1409
+          }
+        ]
+      },
+      {
+        "id": "54e12024b7e340798211e9083ab8ba31",
+        "kind": "setup",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "a638a6d4b28c2fe3a11fafa179ceb1a369bea573ccfba1639c1b70c7e2ab232f",
+            "size": 1409
+          }
+        ]
+      },
+      {
+        "id": "7d8d21d4debc4dc7a18894dc80990b51",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');const file='.se-local/t19-restart.json';if(fs.existsSync(file))throw Error('Expected absent '+file);fs.mkdirSync('.se-local',{recursive:true});console.log('Initial restart settings absent',process.cwd())"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6f7277a915ff6ef968ad34f0e23c4fc9f8b83c0be1a3fdd2649a2ea0b2e68bf4",
+            "size": 105
+          }
+        ]
+      },
+      {
+        "id": "5be73da3641c48488fd18a2bd3d45947",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--version"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "adc786c39ca3253345904010d4712ff39733a397dc67c8185cd19df55f352b6f",
+            "size": 31
+          }
+        ]
+      },
+      {
+        "id": "c10827a2e2394ccdb7591aa799c7fe9a",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "3a06ed5c98593ef341bdf8871f9d9438fd219af447ad13c215736c9ff2ea246b",
+            "size": 1210
+          }
+        ]
+      },
+      {
+        "id": "a40698db12e24053a59e1c1eab067aef",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "require('node:fs').writeFileSync('tests/t19_restart.gd', `extends \"res://tests/playable.gd\"\n\nconst SAVED := \"res://.se-local/t19-restart.json\"\n\nfunc run():\n\tvar reopening := FileAccess.file_exists(SAVED)\n\tapp.settings_path = SAVED\n\troot.add_child(app)\n\tawait settle()\n\tcheck(app.scene_file_path == ProjectSettings.get_setting(\"application/run/main_scene\") and app.page == \"title\" and app._preview.prepare_title() and app.report == null and app.battle == null, \"main title\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tif not reopening:\n\t\tcheck(app.settings.bindings.left_shoulder == \"Q\", \"default Q\")\n\t\tapp.buttons[1].pressed.emit()\n\t\tawait settle()\n\t\tvar panel = app.editor\n\t\tpanel.tabs[1].pressed.emit()\n\t\tpanel.rows.left_shoulder.pressed.emit()\n\t\tcheck(panel.modal == \"capture\", \"key capture\")\n\t\ttap(KEY_Z)\n\t\tpanel.footer[0].pressed.emit()\n\t\tcheck(FileAccess.file_exists(SAVED) and panel.active.bindings.left_shoulder == \"Z\", \"applied and saved\")\n\t\tpanel.footer[3].pressed.emit()\n\t\tawait settle()\n\tcheck(app.page == \"title\" and app.settings.bindings.left_shoulder == \"Z\", \"active Z\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tapp.buttons[2].pressed.emit()\n\tawait settle()\n\tcheck(app.page == \"guide\" and app.scroll.get_child(0).text.contains(\"Z 和 E 分别发射左右肩弹\"), \"visible guide Z/E\")\n\tapp.buttons[0].pressed.emit()\n\tawait settle()\n\tif not await enter():\n\t\tquit(1)\n\t\treturn\n\tvar state: Dictionary = arena.snapshot\n\tcheck(app.run_id == 1 and app.report == null and arena.events.is_empty() and state.projectiles.is_empty() and arena.shoulders.projectiles.is_empty() and arena.past_rounds.is_empty(), \"no prior report, events or rounds\")\n\tcheck(state.ap == 100 and state.impact == 0 and state.repair_count == 3 and state.energy == 100 and state.enemy_armor == 160 and state.enemy_impact == 0 and state.ammo == [8, 2, 2, 20] and not state.focused and not state.captured, \"full opening\")\n\tadvance(21)\n\tcheck(arena.shoulders.ready == [true, true] and arena.hud._state.slots[1].binding == \"Z\", \"guidance and HUD\")\n\ttap(KEY_Q)\n\tadvance(1)\n\tcheck(arena.snapshot.ammo == [8, 2, 2, 20] and arena.shoulders.projectiles.is_empty(), \"old Q inactive\")\n\ttap(KEY_Z)\n\tadvance(1)\n\tvar shots: Array = arena.shoulders.projectiles\n\tcheck(arena.snapshot.ammo == [8, 1, 2, 20] and shots.size() == 1 and shots[0].slot == 1, \"Z launches left shoulder\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\ttap(KEY_ESCAPE)\n\tawait settle()\n\tcheck(app.page == \"pause\", \"pause\")\n\tapp.buttons[3].pressed.emit()\n\tapp.buttons[1].pressed.emit()\n\tawait settle()\n\tcheck(app.page == \"title\" and app.report == null and app.battle == null and app.buttons[3].text == \"退出\", \"return to title\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tapp.buttons[3].pressed.emit()\n\tcheck(app._leaving, \"title quit\")\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tprint(\"PASS \", \"reloaded\" if reopening else \"saved\", \" Z guide full opening Q inactive Z launched title quit\")\n`,{flag:'wx'})"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "6c0f97e7ac9142dfbc881a0fae9973ee",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');for(const file of ['project.godot','tests/t19_restart.gd','.godot/global_script_class_cache.cfg'])fs.accessSync(file,fs.constants.R_OK);if(fs.existsSync('.se-local/t19-restart.json'))throw Error('Expected absent restart settings');console.log('Godot --path .',process.cwd(),'project.godot','tests/t19_restart.gd','Initial restart settings absent')"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "d9505b5c87e06130808ccf7e878c31efa5b0245bb392ac3685f59354d06ed238",
+            "size": 155
+          }
+        ]
+      },
+      {
+        "id": "b0f349af5ea24d90b9ca9ab21ecdd842",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');fs.accessSync('project.godot');if(fs.existsSync('.se-local/t19-restart.json'))throw Error('Expected absent restart settings');console.log('Initial restart settings absent',process.cwd())"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "6f7277a915ff6ef968ad34f0e23c4fc9f8b83c0be1a3fdd2649a2ea0b2e68bf4",
+            "size": 105
+          }
+        ]
+      },
+      {
+        "id": "5d0e8d1fa09d4c48a78a948712f1e30c",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "3a06ed5c98593ef341bdf8871f9d9438fd219af447ad13c215736c9ff2ea246b",
+            "size": 1210
+          }
+        ]
+      },
+      {
+        "id": "e2fd07947847448f8f4f441370bc8cc8",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "require('node:fs').writeFileSync('tests/t17_first_f_probe.gd', `extends \"res://tests/guard_motion_test.gd\"\n\nfunc events_of(kind: String) -> Array:\n\treturn arena.events.filter(func(e): return e.kind == kind)\n\nfunc run():\n\tawait physics_frame\n\tgrant_timeline()\n\tvar reference = arena.events.duplicate(true)\n\tconfirm_counter(true)\n\tadvance_to(80)\n\tcheck(arena.tick == 80 and arena.energy == 45 and arena.lunge.is_empty() and events_of(\"lunge_rejected\").is_empty() and events_of(\"lunge_started\").is_empty(), \"wait without F\")\n\tvar plan = arena.lunge_plan(80 * arena.STEP, false)\n\tinput_edge(KEY_F)\n\tstep()\n\tadvance_to(110)\n\tfor kind in [\"counter_granted\", \"lunge_started\", \"lunge_contact\"]:\n\t\tvar before = reference.filter(func(e): return e.kind == kind)\n\t\tvar after = events_of(kind)\n\t\tcheck(before.size() == 1 and after.size() == 1, kind)\n\t\tif before.size() == 1 and after.size() == 1:\n\t\t\tcheck(before[0].time == after[0].time, kind + \" timing\")\n\t\t\tif kind != \"lunge_contact\":\n\t\t\t\tcheck(before[0].distance == after[0].distance, kind + \" gap\")\n\tif failures == 0:\n\t\tvar grant = events_of(\"counter_granted\")[0]\n\t\tvar start = events_of(\"lunge_started\")[0]\n\t\tvar hit = events_of(\"lunge_contact\")[0]\n\t\tcheck(grant.time_us == 1286000 and grant.fire_at == 1.686 and start.time == 80 * arena.STEP and start.boosted and start.energy == 20 and start.distance == plan.distance and start.distance > 24 and arena.incoming.expires == 0, \"first F after braking\")\n\t\tcheck(hit.interrupted and hit.time < grant.fire_at and events_of(\"cannon_launch\").size() == 1 and events_of(\"lunge_rejected\").is_empty() and arena.target_armor == 106 and arena.target_impact == 66, \"interrupt without prior attempts\")\n\t\tprint(\"T18 remaining=\", grant.expires - start.time, \" unlock=\", grant.dash_end, \" start=\", start.time, \" gap=\", start.distance, \" contact=\", hit.time, \" margin=\", grant.fire_at - hit.time)\n\tcheck_order()\n\tarena.free()\n\tif failures == 0:\n\t\tprint(\"PASS first F at tick 80 matches rejected-attempt path\")\n\tquit(int(failures != 0))\n`, {flag:'wx'})"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "ee86b85ed79a4080a02483c2d1fbae28",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--version"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "adc786c39ca3253345904010d4712ff39733a397dc67c8185cd19df55f352b6f",
+            "size": 31
+          }
+        ]
+      },
+      {
+        "id": "c0fd92c2710d43d0b9a103a718b60b35",
+        "kind": "setup",
+        "command": [
+          "node",
+          "art/t2/prepare_import.mjs"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "1e6584c2b3fa976bbf99f44dd49870b531bf48b0badf48a76f002736b68ffaf1",
+            "size": 35
+          }
+        ]
+      },
+      {
+        "id": "6ef6692654cb4a83a8241ac1739a418e",
+        "kind": "setup",
+        "command": [
+          "godot",
+          "--headless",
+          "--path",
+          ".se-local/t2/import_check",
+          "--import"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "5cc796659e217ea92aa41dc7b2762e1cf0ddfee31db95d356f9cb646e3bc4e37",
+            "size": 3573
+          }
+        ]
+      },
+      {
+        "id": "3c8c535e094d4972b3d067ca7a287551",
+        "kind": "setup",
+        "command": [
+          "python",
+          "-c",
+          "from pathlib import Path\np=Path('tests/first_play.gd')\ns=p.read_text(encoding='utf-8')\ndef before(anchor,code):\n    global s\n    assert s.count(anchor)==1,anchor\n    s=s.replace(anchor,code+anchor)\nbefore('\\tvar voices = arena.field.enemy.voices\\n','\\tprint(\"SORTIE run=\", app.run_id, \" tick=\", arena.tick, \" position=\", arena.player.global_position, \" energy=\", arena.energy)\\n')\nbefore('\\t\\tcheck(shot.origin.distance_to(port.origin)', '\\t\\tprint(\"SLIDE run=\", app.run_id, \" tick=\", arena.tick, \" port=\", port, \" shot=\", shot)\\n')\nbefore('\\t\\t\\tawait view(\"m3-landing\")','\\t\\t\\tprint(\"DESCENT run=\", app.run_id, \" tick=\", arena.tick, \" target=\", project(target.global_position), \" rig=\", outline(), \" position=\", p, \" energy=\", arena.energy)\\n')\nbefore('\\tcheck(arena.snapshot.ammo[0] == 6', '\\tprint(\"TOUCH run=\", app.run_id, \" tick=\", arena.tick, \" landing=\", lands, \" target=\", project(target.global_position), \" muzzle=\", rig.ports[0].global_transform, \" fire=\", events(\"fire\").back(), \" energy=\", arena.energy)\\n')\nbefore('\\tfinish_sortie()\\n','\\tprint(\"RESUME run=\", app.run_id, \" tick=\", arena.tick, \" position=\", arena.player.global_position, \" energy=\", arena.energy, \" launches=\", events(\"fire\"), \" first_contacts=\", contacts)\\n')\nbefore('\\tvar jump_fuel:', '\\tprint(\"TAKEOFF run=\", app.run_id, \" tick=\", arena.tick, \" position=\", arena.player.global_position, \" velocity=\", arena.previous_velocity, \" energy=\", arena.energy)\\n')\nbefore('\\tvar approach := false','\\tprint(\"ALT run=\", app.run_id, \" tick=\", arena.tick, \" position=\", arena.player.global_position, \" velocity=\", arena.previous_velocity, \" vy=\", arena.vertical_speed, \" energy=\", arena.energy)\\n')\nbefore('\\tvar impulse := bank()', '\\tprint(\"REVERSE run=\", app.run_id, \" tick=\", arena.tick, \" delta=\", arena.player.position - before, \" energy=\", arena.energy)\\n')\nbefore('\\tawait view(\"m3-air\")','\\tprint(\"AIR run=\", app.run_id, \" tick=\", arena.tick, \" position=\", arena.player.global_position, \" velocity=\", arena.previous_velocity, \" vy=\", arena.vertical_speed, \" energy=\", arena.energy)\\n')\np.write_text(s,encoding='utf-8')\nprint('first_play trace only')"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b0d9bf071b8d49f0cd3f102cac2a90c5e5a07c586409ac6db8d7588c86bf7f04",
+            "size": 21
+          }
+        ]
+      },
+      {
+        "id": "40668052b9234e5591d383bcdf5de891",
+        "kind": "setup",
+        "command": [
+          "python",
+          "-c",
+          "from pathlib import Path\nPath('tests/t20_dual_victory.gd').open('x',encoding='utf-8').write('''extends \"res://tests/multi_guard.gd\"\n\nfunc run():\n\tapp.settings_path = path\n\troot.add_child(app)\n\tawait settle()\n\tcheck(app.page == \"title\" and app.guard_count == 1, \"default title\")\n\ttap(KEY_RIGHT)\n\tcheck(app.guard_count == 2, \"select two\")\n\tawait enter(2)\n\tif failed:\n\t\tquit(1)\n\t\treturn\n\tvar round_id: int = app.run_id\n\tvar previous := 2\n\tvar transitions := []\n\tvar direction := KEY_D\n\tvar last_dash := -36\n\tvar trigger := InputEventMouseButton.new()\n\ttrigger.button_index = MOUSE_BUTTON_RIGHT\n\ttrigger.pressed = true\n\tclick(Vector2.ZERO, MOUSE_BUTTON_MIDDLE)\n\troot.push_input(trigger)\n\tfor i in 2400:\n\t\tif app.page != \"battle\" or arena.finished:\n\t\t\tbreak\n\t\tif i == last_dash + 15:\n\t\t\tkey(direction, false, false)\n\t\tif not arena.focused and i % 4 == 0:\n\t\t\tif arena.captured:\n\t\t\t\tclick(Vector2.ZERO, MOUSE_BUTTON_MIDDLE)\n\t\t\telse:\n\t\t\t\tvar line: Vector3 = arena.target_body.global_position - arena.player.global_position\n\t\t\t\tvar yaw: float = wrapf(atan2(-line.x, -line.z) - arena.camera.rotation.y, -PI, PI)\n\t\t\t\tvar motion := InputEventMouseMotion.new()\n\t\t\t\tmotion.screen_relative = Vector2(-clampf(yaw, -0.26, 0.26) / 0.003, 0)\n\t\t\t\tmotion.relative = motion.screen_relative\n\t\t\t\troot.push_input(motion, true)\n\t\tif i % 27 == 20:\n\t\t\tclick(Vector2.ZERO)\n\t\tif i % 36 == 20:\n\t\t\ttap(KEY_Q)\n\t\t\ttap(KEY_E)\n\t\tif i - last_dash >= 36 and arena.guards.values().any(func(g): return g.defense.armor > 0 and g.cannon.phase == \"locked\"):\n\t\t\tdirection = KEY_A if direction == KEY_D else KEY_D\n\t\t\tkey(direction)\n\t\t\ttap(KEY_SHIFT)\n\t\t\tlast_dash = i\n\t\t\tprint(\"DODGE tick=\", arena.tick, \" key=\", direction, \" energy=\", arena.energy)\n\t\tstep(1)\n\t\tvar alive: int = arena.alive_count()\n\t\tif alive != previous:\n\t\t\ttransitions.append(alive)\n\t\t\tprint(\"DUAL run=\", round_id, \" tick=\", arena.tick, \" alive=\", previous, \" -> \", alive, \" page=\", app.page, \" AP=\", arena.health.ap, \" energy=\", arena.energy, \" guards=\", arena.snapshot.guards)\n\t\t\tif alive == 1:\n\t\t\t\tcheck(app.page == \"battle\" and not arena.finished and arena.health.ap > 0, \"first kill continues\")\n\t\t\tprevious = alive\n\ttrigger.pressed = false\n\troot.push_input(trigger)\n\tkey(direction, false, false)\n\tprint(\"DUAL end tick=\", arena.tick, \" AP=\", arena.health.ap, \" survivors=\", previous, \" page=\", app.page, \" kills=\", of_kind(\"guard_destroyed\"))\n\tcheck(transitions == [1, 0] and app.run_id == round_id and arena.health.ap > 0 and arena.snapshot.alive_count == 0, \"two distinct kills and survival\")\n\tcheck(app.page == \"result\" and app.report != null and app.report.outcome == \"战斗胜利\" and not app.report.mutual, \"full durability victory\")\n\tif app.page != \"result\":\n\t\tquit(1)\n\t\treturn\n\tvar kills = of_kind(\"guard_destroyed\")\n\tcheck(kills.size() == 2 and kills[0].guard_number != kills[1].guard_number, \"two guard identities\")\n\tfor number in [1, 2]:\n\t\tvar damage = of_kind(\"guard_damage\").filter(func(e): return e.guard_number == number)\n\t\tcheck(not damage.is_empty() and damage.front().before == 160 and damage.back().armor == 0, \"full armor ledger %d\" % number)\n\t\tprint(\"LEDGER \", number, \" \", damage)\n\tapp.buttons[1].pressed.emit()\n\tcheck(app.page == \"details\" and app.report.timeline.contains(\"守卫1\") and app.report.timeline.contains(\"守卫2\") and app.report.timeline.contains(\"弹体 #\"), \"both guards in details\")\n\ttap(KEY_ESCAPE)\n\tcheck(app.page == \"result\", \"back from details\")\n\tawait enter(2)\n\tcheck(app.run_id == round_id + 1 and app.report == null and arena.guards.size() == 2 and arena.snapshot.projectiles.is_empty(), \"clean two guard retry\")\n\tprint(\"RETRY run=\", app.run_id, \" AP=\", arena.health.ap, \" energy=\", arena.energy, \" guards=\", arena.snapshot.guards, \" ammo=\", arena.snapshot.ammo)\n\tapp.queue_free()\n\tawait settle()\n\tawait create_timer(0.2).timeout\n\tfinish(\"PASS full durability two guard victory, details and retry\")\n''')"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "size": 0
+          }
+        ]
+      },
+      {
+        "id": "685cac4c77a04e58b0437eb9c3c754e1",
+        "kind": "setup",
+        "command": [
+          "node",
+          "-e",
+          "const fs=require('node:fs');for(const file of ['project.godot','tests/t19_restart.gd','.godot/global_script_class_cache.cfg'])fs.accessSync(file,fs.constants.R_OK);fs.mkdirSync('.se-local',{recursive:true});for(const file of ['.se-local/t19-restart.json','.se-local/t21-saved.sha256'])if(fs.existsSync(file))throw Error('Expected absent '+file);console.log('Initial restart settings and hash absent',process.cwd())"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "fcaa6ba114bf608b1b76276c295a0dcf0409a05b5e80f65dbc61b1d1a3c7346e",
+            "size": 114
+          }
+        ]
+      },
+      {
+        "id": "7ebc2471a15944c2a20451c3792db131",
+        "kind": "test",
+        "command": [
+          "python",
+          "-c",
+          "from pathlib import Path\nfrom hashlib import sha256\nassert not Path('.godot').exists(), 'Expected a clean project before import'\npaths = sorted((p for p in Path('.').rglob('*') if p.is_file() and p.parts[0] not in ('.git', '.se-local', '.godot')), key=lambda p: p.as_posix().encode('utf-8'))\nmanifest = sha256()\nfor path in paths:\n    manifest.update(path.as_posix().encode('utf-8') + bytes(1) + sha256(path.read_bytes()).hexdigest().encode('ascii') + bytes([10]))\nresult = (len(paths), manifest.hexdigest())\nprint('files=%d SHA256=%s' % result)\nassert result == (537, 'd07152e7ab96de5a8a9efe50d4a45ac2ded4d5052b5f94af595f13b1ec763768'), result"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "ded272f630208e621a8061c80c608471fffc355f1586454915a18126e21c8b1f",
+            "size": 81
+          }
+        ]
+      },
+      {
+        "id": "c9da89a9b3124f07b9b47b6c9bf26f60",
+        "kind": "entry",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--windowed",
+          "--audio-driver",
+          "Dummy",
+          "--path",
+          ".",
+          "--max-fps",
+          "60",
+          "--script",
+          "tests/first_play.gd",
+          "--",
+          "--capture"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "b688d042d64dd386b80961875a70f87b0ee799c74df00098e5088a953e405426",
+            "size": 34334
+          },
+          {
+            "name": "qa/dash-air-glide.png",
+            "sha256": "eb5e1563a28a34009fab2c8a156fea9c13d0b6d8198d8108866a5d5d38aea4c2",
+            "size": 1309832
+          },
+          {
+            "name": "qa/dash-air-start-base.png",
+            "sha256": "5f9673df6d4269e5d9a0f5c3bda5512644e22530140fcf6961097cf1b5742043",
+            "size": 1336235
+          },
+          {
+            "name": "qa/dash-air-start.png",
+            "sha256": "24ab18dd521252f0d99e21bb6f36895450162cff0697f7017a71ac5881dfdee1",
+            "size": 1335899
+          },
+          {
+            "name": "qa/dash-back-early.png",
+            "sha256": "36af1e614492e13b395dd2b473c3183fc7f83d7738409adebafda471813898cf",
+            "size": 1276409
+          },
+          {
+            "name": "qa/dash-back-glide.png",
+            "sha256": "8ae85403338bc50dd6c8a918d333efbb74031fbee6fa695e2dfc3d5164f5ca73",
+            "size": 1266918
+          },
+          {
+            "name": "qa/dash-back-peak-base.png",
+            "sha256": "ff407524d9730381fa4e82c3509bdd7e65044fe0778810a6c54a6809affb779c",
+            "size": 1258868
+          },
+          {
+            "name": "qa/dash-back-peak.png",
+            "sha256": "7c0b41dc65a1d76510802f1372511ce28c8a86185c1a94f1faad738cf2650e7a",
+            "size": 1258906
+          },
+          {
+            "name": "qa/dash-back-start-base.png",
+            "sha256": "811d5a1b6bbadf7b923417c533a4ac5a07fb319c88d8a0f66a9f9491b19c7483",
+            "size": 1250590
+          },
+          {
+            "name": "qa/dash-back-start.png",
+            "sha256": "81477eaaca2c166b00d3146f602a3b5c8867c32f38d5704de9ae7e739b9028b6",
+            "size": 1250650
+          },
+          {
+            "name": "qa/dash-forward-early.png",
+            "sha256": "a6aca987147cb4bfd9b0c086dd19394591a0276353bb588f9cb22dde6d7059b8",
+            "size": 1237112
+          },
+          {
+            "name": "qa/dash-forward-glide.png",
+            "sha256": "66d95109779b9d18f05409eaf1cc49a1e8002b0ae6e84b5cd92097afaf7c6e95",
+            "size": 1226722
+          },
+          {
+            "name": "qa/dash-forward-peak-base.png",
+            "sha256": "e39f288c3bf88ab56401292a19d980ae12f21bd4c67a49acb4df78201e452e24",
+            "size": 1239068
+          },
+          {
+            "name": "qa/dash-forward-peak.png",
+            "sha256": "776f12df58bd28cbd1c9fd048ffeaf5fa613b646a4929da935183a96cb81612a",
+            "size": 1237313
+          },
+          {
+            "name": "qa/dash-forward-start-base.png",
+            "sha256": "4899f389f43f6e4d9d5310c0dc963f10ef4a1f5af9aef8a11c1a99ad42856675",
+            "size": 1244248
+          },
+          {
+            "name": "qa/dash-forward-start.png",
+            "sha256": "416f850bd2451d6643c2ea3451f6accaf36d543c408c31cecfd64b4fc5548a3d",
+            "size": 1242019
+          },
+          {
+            "name": "qa/dash-side-glide.png",
+            "sha256": "3baaa9d10225bc2eb75f9f2fc52d37df86cbf03a4b1c8b3a1b126028818a1d34",
+            "size": 1241328
+          },
+          {
+            "name": "qa/dash-side-peak-base.png",
+            "sha256": "19eab525a49bad940e4a1ccd6c6eec3a39b9288036e4e535a30dbe2c5f0342eb",
+            "size": 1250227
+          },
+          {
+            "name": "qa/dash-side-peak.png",
+            "sha256": "d1332764c6da9339deca97ce600d8c37bce9c9e4c6da444502ca8387830f64b1",
+            "size": 1249590
+          },
+          {
+            "name": "qa/dash-side-start.png",
+            "sha256": "fa5924d2c567a6827f46bfeabbe637effa0acf27fa2a1e49aa84ceec12362c08",
+            "size": 1246623
+          }
+        ]
+      },
+      {
+        "id": "b419da193a1043c48956e961b265d8a2",
+        "kind": "entry",
+        "command": [
+          "python",
+          "tools/godot_check.py",
+          "--windowed",
+          "--audio-driver",
+          "Dummy",
+          "--path",
+          ".",
+          "--max-fps",
+          "60",
+          "--script",
+          "tests/first_play.gd",
+          "--",
+          "--capture"
+        ],
+        "exit_code": 0,
+        "files": [
+          {
+            "name": "output.log",
+            "sha256": "e084ff2845ed08cde48a4ae9b9a9a5930bc4c3871e89c66e3b5d7f3e6325640b",
+            "size": 16993
+          },
+          {
+            "name": "qa/dash-air-glide.png",
+            "sha256": "eb5e1563a28a34009fab2c8a156fea9c13d0b6d8198d8108866a5d5d38aea4c2",
+            "size": 1309832
+          },
+          {
+            "name": "qa/dash-air-start-base.png",
+            "sha256": "5f9673df6d4269e5d9a0f5c3bda5512644e22530140fcf6961097cf1b5742043",
+            "size": 1336235
+          },
+          {
+            "name": "qa/dash-air-start.png",
+            "sha256": "24ab18dd521252f0d99e21bb6f36895450162cff0697f7017a71ac5881dfdee1",
+            "size": 1335899
+          },
+          {
+            "name": "qa/dash-back-early.png",
+            "sha256": "36af1e614492e13b395dd2b473c3183fc7f83d7738409adebafda471813898cf",
+            "size": 1276409
+          },
+          {
+            "name": "qa/dash-back-glide.png",
+            "sha256": "8ae85403338bc50dd6c8a918d333efbb74031fbee6fa695e2dfc3d5164f5ca73",
+            "size": 1266918
+          },
+          {
+            "name": "qa/dash-back-peak-base.png",
+            "sha256": "ff407524d9730381fa4e82c3509bdd7e65044fe0778810a6c54a6809affb779c",
+            "size": 1258868
+          },
+          {
+            "name": "qa/dash-back-peak.png",
+            "sha256": "7c0b41dc65a1d76510802f1372511ce28c8a86185c1a94f1faad738cf2650e7a",
+            "size": 1258906
+          },
+          {
+            "name": "qa/dash-back-start-base.png",
+            "sha256": "811d5a1b6bbadf7b923417c533a4ac5a07fb319c88d8a0f66a9f9491b19c7483",
+            "size": 1250590
+          },
+          {
+            "name": "qa/dash-back-start.png",
+            "sha256": "81477eaaca2c166b00d3146f602a3b5c8867c32f38d5704de9ae7e739b9028b6",
+            "size": 1250650
+          },
+          {
+            "name": "qa/dash-forward-early.png",
+            "sha256": "a6aca987147cb4bfd9b0c086dd19394591a0276353bb588f9cb22dde6d7059b8",
+            "size": 1237112
+          },
+          {
+            "name": "qa/dash-forward-glide.png",
+            "sha256": "66d95109779b9d18f05409eaf1cc49a1e8002b0ae6e84b5cd92097afaf7c6e95",
+            "size": 1226722
+          },
+          {
+            "name": "qa/dash-forward-peak-base.png",
+            "sha256": "e39f288c3bf88ab56401292a19d980ae12f21bd4c67a49acb4df78201e452e24",
+            "size": 1239068
+          },
+          {
+            "name": "qa/dash-forward-peak.png",
+            "sha256": "776f12df58bd28cbd1c9fd048ffeaf5fa613b646a4929da935183a96cb81612a",
+            "size": 1237313
+          },
+          {
+            "name": "qa/dash-forward-start-base.png",
+            "sha256": "4899f389f43f6e4d9d5310c0dc963f10ef4a1f5af9aef8a11c1a99ad42856675",
+            "size": 1244248
+          },
+          {
+            "name": "qa/dash-forward-start.png",
+            "sha256": "416f850bd2451d6643c2ea3451f6accaf36d543c408c31cecfd64b4fc5548a3d",
+            "size": 1242019
+          },
+          {
+            "name": "qa/dash-side-glide.png",
+            "sha256": "3baaa9d10225bc2eb75f9f2fc52d37df86cbf03a4b1c8b3a1b126028818a1d34",
+            "size": 1241328
+          },
+          {
+            "name": "qa/dash-side-peak-base.png",
+            "sha256": "19eab525a49bad940e4a1ccd6c6eec3a39b9288036e4e535a30dbe2c5f0342eb",
+            "size": 1250227
+          },
+          {
+            "name": "qa/dash-side-peak.png",
+            "sha256": "d1332764c6da9339deca97ce600d8c37bce9c9e4c6da444502ca8387830f64b1",
+            "size": 1249590
+          },
+          {
+            "name": "qa/dash-side-start.png",
+            "sha256": "fa5924d2c567a6827f46bfeabbe637effa0acf27fa2a1e49aa84ceec12362c08",
+            "size": 1246623
+          }
+        ]
+      }
+    ]
+  },
+  "source_archive": "source.zip",
+  "build_material": {
+    "bytes": 42582377,
+    "sha256": "a73311efcd8744ddab6c210080dc4a5b6f8d6053d22875ad8a9edf1f77bc6973"
+  },
+  "documents": {
+    "binding": "2537f488dbeb34a35a7785bf89870bd5fdd2b346af17694a8dd855a76a967b56",
+    "revisions": {
+      "interface": 35,
+      "product": 36,
+      "technology": 39
+    }
+  },
+  "products": {
+    "result-27-1-dash-air-glide.png": "qa/dash-air-glide.png",
+    "result-27-2-dash-air-start-base.png": "qa/dash-air-start-base.png",
+    "result-27-3-dash-air-start.png": "qa/dash-air-start.png",
+    "result-27-4-dash-back-early.png": "qa/dash-back-early.png",
+    "result-27-5-dash-back-glide.png": "qa/dash-back-glide.png",
+    "result-27-6-dash-back-peak-base.png": "qa/dash-back-peak-base.png",
+    "result-27-7-dash-back-peak.png": "qa/dash-back-peak.png",
+    "result-27-8-dash-back-start-base.png": "qa/dash-back-start-base.png",
+    "result-27-9-dash-back-start.png": "qa/dash-back-start.png",
+    "result-27-10-dash-forward-early.png": "qa/dash-forward-early.png",
+    "result-27-11-dash-forward-glide.png": "qa/dash-forward-glide.png",
+    "result-27-12-dash-forward-peak-base.png": "qa/dash-forward-peak-base.png",
+    "result-27-13-dash-forward-peak.png": "qa/dash-forward-peak.png",
+    "result-27-14-dash-forward-start-base.png": "qa/dash-forward-start-base.png",
+    "result-27-15-dash-forward-start.png": "qa/dash-forward-start.png",
+    "result-27-16-dash-side-glide.png": "qa/dash-side-glide.png",
+    "result-27-17-dash-side-peak-base.png": "qa/dash-side-peak-base.png",
+    "result-27-18-dash-side-peak.png": "qa/dash-side-peak.png",
+    "result-27-19-dash-side-start.png": "qa/dash-side-start.png",
+    "result-28-20-dash-air-glide.png": "qa/dash-air-glide.png",
+    "result-28-21-dash-air-start-base.png": "qa/dash-air-start-base.png",
+    "result-28-22-dash-air-start.png": "qa/dash-air-start.png",
+    "result-28-23-dash-back-early.png": "qa/dash-back-early.png",
+    "result-28-24-dash-back-glide.png": "qa/dash-back-glide.png",
+    "result-28-25-dash-back-peak-base.png": "qa/dash-back-peak-base.png",
+    "result-28-26-dash-back-peak.png": "qa/dash-back-peak.png",
+    "result-28-27-dash-back-start-base.png": "qa/dash-back-start-base.png",
+    "result-28-28-dash-back-start.png": "qa/dash-back-start.png",
+    "result-28-29-dash-forward-early.png": "qa/dash-forward-early.png",
+    "result-28-30-dash-forward-glide.png": "qa/dash-forward-glide.png",
+    "result-28-31-dash-forward-peak-base.png": "qa/dash-forward-peak-base.png",
+    "result-28-32-dash-forward-peak.png": "qa/dash-forward-peak.png",
+    "result-28-33-dash-forward-start-base.png": "qa/dash-forward-start-base.png",
+    "result-28-34-dash-forward-start.png": "qa/dash-forward-start.png",
+    "result-28-35-dash-side-glide.png": "qa/dash-side-glide.png",
+    "result-28-36-dash-side-peak-base.png": "qa/dash-side-peak-base.png",
+    "result-28-37-dash-side-peak.png": "qa/dash-side-peak.png",
+    "result-28-38-dash-side-start.png": "qa/dash-side-start.png"
+  },
+  "result_meta": {
+    "result-27-1-dash-air-glide.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1309832,
+      "sha256": "eb5e1563a28a34009fab2c8a156fea9c13d0b6d8198d8108866a5d5d38aea4c2"
+    },
+    "result-27-2-dash-air-start-base.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1336235,
+      "sha256": "5f9673df6d4269e5d9a0f5c3bda5512644e22530140fcf6961097cf1b5742043"
+    },
+    "result-27-3-dash-air-start.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1335899,
+      "sha256": "24ab18dd521252f0d99e21bb6f36895450162cff0697f7017a71ac5881dfdee1"
+    },
+    "result-27-4-dash-back-early.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1276409,
+      "sha256": "36af1e614492e13b395dd2b473c3183fc7f83d7738409adebafda471813898cf"
+    },
+    "result-27-5-dash-back-glide.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1266918,
+      "sha256": "8ae85403338bc50dd6c8a918d333efbb74031fbee6fa695e2dfc3d5164f5ca73"
+    },
+    "result-27-6-dash-back-peak-base.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1258868,
+      "sha256": "ff407524d9730381fa4e82c3509bdd7e65044fe0778810a6c54a6809affb779c"
+    },
+    "result-27-7-dash-back-peak.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1258906,
+      "sha256": "7c0b41dc65a1d76510802f1372511ce28c8a86185c1a94f1faad738cf2650e7a"
+    },
+    "result-27-8-dash-back-start-base.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1250590,
+      "sha256": "811d5a1b6bbadf7b923417c533a4ac5a07fb319c88d8a0f66a9f9491b19c7483"
+    },
+    "result-27-9-dash-back-start.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1250650,
+      "sha256": "81477eaaca2c166b00d3146f602a3b5c8867c32f38d5704de9ae7e739b9028b6"
+    },
+    "result-27-10-dash-forward-early.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1237112,
+      "sha256": "a6aca987147cb4bfd9b0c086dd19394591a0276353bb588f9cb22dde6d7059b8"
+    },
+    "result-27-11-dash-forward-glide.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1226722,
+      "sha256": "66d95109779b9d18f05409eaf1cc49a1e8002b0ae6e84b5cd92097afaf7c6e95"
+    },
+    "result-27-12-dash-forward-peak-base.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1239068,
+      "sha256": "e39f288c3bf88ab56401292a19d980ae12f21bd4c67a49acb4df78201e452e24"
+    },
+    "result-27-13-dash-forward-peak.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1237313,
+      "sha256": "776f12df58bd28cbd1c9fd048ffeaf5fa613b646a4929da935183a96cb81612a"
+    },
+    "result-27-14-dash-forward-start-base.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1244248,
+      "sha256": "4899f389f43f6e4d9d5310c0dc963f10ef4a1f5af9aef8a11c1a99ad42856675"
+    },
+    "result-27-15-dash-forward-start.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1242019,
+      "sha256": "416f850bd2451d6643c2ea3451f6accaf36d543c408c31cecfd64b4fc5548a3d"
+    },
+    "result-27-16-dash-side-glide.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1241328,
+      "sha256": "3baaa9d10225bc2eb75f9f2fc52d37df86cbf03a4b1c8b3a1b126028818a1d34"
+    },
+    "result-27-17-dash-side-peak-base.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1250227,
+      "sha256": "19eab525a49bad940e4a1ccd6c6eec3a39b9288036e4e535a30dbe2c5f0342eb"
+    },
+    "result-27-18-dash-side-peak.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1249590,
+      "sha256": "d1332764c6da9339deca97ce600d8c37bce9c9e4c6da444502ca8387830f64b1"
+    },
+    "result-27-19-dash-side-start.png": {
+      "kind": "evidence",
+      "check": 27,
+      "size": 1246623,
+      "sha256": "fa5924d2c567a6827f46bfeabbe637effa0acf27fa2a1e49aa84ceec12362c08"
+    },
+    "result-28-20-dash-air-glide.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1309832,
+      "sha256": "eb5e1563a28a34009fab2c8a156fea9c13d0b6d8198d8108866a5d5d38aea4c2"
+    },
+    "result-28-21-dash-air-start-base.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1336235,
+      "sha256": "5f9673df6d4269e5d9a0f5c3bda5512644e22530140fcf6961097cf1b5742043"
+    },
+    "result-28-22-dash-air-start.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1335899,
+      "sha256": "24ab18dd521252f0d99e21bb6f36895450162cff0697f7017a71ac5881dfdee1"
+    },
+    "result-28-23-dash-back-early.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1276409,
+      "sha256": "36af1e614492e13b395dd2b473c3183fc7f83d7738409adebafda471813898cf"
+    },
+    "result-28-24-dash-back-glide.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1266918,
+      "sha256": "8ae85403338bc50dd6c8a918d333efbb74031fbee6fa695e2dfc3d5164f5ca73"
+    },
+    "result-28-25-dash-back-peak-base.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1258868,
+      "sha256": "ff407524d9730381fa4e82c3509bdd7e65044fe0778810a6c54a6809affb779c"
+    },
+    "result-28-26-dash-back-peak.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1258906,
+      "sha256": "7c0b41dc65a1d76510802f1372511ce28c8a86185c1a94f1faad738cf2650e7a"
+    },
+    "result-28-27-dash-back-start-base.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1250590,
+      "sha256": "811d5a1b6bbadf7b923417c533a4ac5a07fb319c88d8a0f66a9f9491b19c7483"
+    },
+    "result-28-28-dash-back-start.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1250650,
+      "sha256": "81477eaaca2c166b00d3146f602a3b5c8867c32f38d5704de9ae7e739b9028b6"
+    },
+    "result-28-29-dash-forward-early.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1237112,
+      "sha256": "a6aca987147cb4bfd9b0c086dd19394591a0276353bb588f9cb22dde6d7059b8"
+    },
+    "result-28-30-dash-forward-glide.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1226722,
+      "sha256": "66d95109779b9d18f05409eaf1cc49a1e8002b0ae6e84b5cd92097afaf7c6e95"
+    },
+    "result-28-31-dash-forward-peak-base.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1239068,
+      "sha256": "e39f288c3bf88ab56401292a19d980ae12f21bd4c67a49acb4df78201e452e24"
+    },
+    "result-28-32-dash-forward-peak.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1237313,
+      "sha256": "776f12df58bd28cbd1c9fd048ffeaf5fa613b646a4929da935183a96cb81612a"
+    },
+    "result-28-33-dash-forward-start-base.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1244248,
+      "sha256": "4899f389f43f6e4d9d5310c0dc963f10ef4a1f5af9aef8a11c1a99ad42856675"
+    },
+    "result-28-34-dash-forward-start.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1242019,
+      "sha256": "416f850bd2451d6643c2ea3451f6accaf36d543c408c31cecfd64b4fc5548a3d"
+    },
+    "result-28-35-dash-side-glide.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1241328,
+      "sha256": "3baaa9d10225bc2eb75f9f2fc52d37df86cbf03a4b1c8b3a1b126028818a1d34"
+    },
+    "result-28-36-dash-side-peak-base.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1250227,
+      "sha256": "19eab525a49bad940e4a1ccd6c6eec3a39b9288036e4e535a30dbe2c5f0342eb"
+    },
+    "result-28-37-dash-side-peak.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1249590,
+      "sha256": "d1332764c6da9339deca97ce600d8c37bce9c9e4c6da444502ca8387830f64b1"
+    },
+    "result-28-38-dash-side-start.png": {
+      "kind": "evidence",
+      "check": 28,
+      "size": 1246623,
+      "sha256": "fa5924d2c567a6827f46bfeabbe637effa0acf27fa2a1e49aa84ceec12362c08"
+    }
+  }
+}

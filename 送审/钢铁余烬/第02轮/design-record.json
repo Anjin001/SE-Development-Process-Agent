@@ -1,0 +1,43 @@
+{
+  "selected": {
+    "batch": 1,
+    "feedback": "以方案 23 为主，继续深化，比较想要这样的感觉",
+    "id": "abb9784f5f8bac0870",
+    "image": {
+      "description": "沿用方案 23 的构图和视角，重点深化肩部武器、躯干与髋部的连接，以及腿部关节和推进器的结构。通过装甲搭接、承力支点和局部磨损，让人看出机体如何承重、转向和反推。",
+      "model": "gpt-6.2-sol · image_generation",
+      "sha": "38c5c7ec0b955ba8fe9c23e98ecd3aaec87061692adf633179890119d23412b5",
+      "size": [
+        1342,
+        1172
+      ],
+      "usage": {
+        "cache_write_input_tokens": 0,
+        "cached_input_tokens": 35360,
+        "input_tokens": 41025,
+        "output_tokens": 881,
+        "reasoning_output_tokens": 0
+      }
+    },
+    "locked": "保留方案 23 的整体轮廓、体量分配、主色与明暗关系。维持写实工业质感，按原图可见范围深化细节，保留肩部齐射与反向横闪所需的活动空间。",
+    "number": 24,
+    "pages": 0,
+    "parent": "a2959ee3692dddf26e",
+    "receipt": "c33a9121b495dc7a92f9cc1584a0a2efaac183e96aeeb00783abeffd4d5e9a51",
+    "refs": [
+      {
+        "id": "a2959ee3692dddf26e",
+        "use": "作为唯一视觉基准，沿用原图的机体比例、剪影、装甲分块、材质、配色和光影气质。"
+      }
+    ],
+    "sha": "486d4dc202ea9a9c294403b2f2d4ad9f8edb48a3450c47a1634659f20f08c79d",
+    "slot": 1,
+    "summary": "沿用原图机位，细化肩部挂架与装甲之间的间隙、髋膝关节的承力结构和喷口朝向。磨损集中在装甲边缘、活动接缝和喷口附近，保留大块装甲的完整感。",
+    "title": "《钢铁余烬》｜方案 23 机体深化 · 01",
+    "warnings": [
+      "当前版本尚无可试用页面。可以请主理人补全，也可保留为设计说明。"
+    ]
+  },
+  "skills": [],
+  "review": []
+}
